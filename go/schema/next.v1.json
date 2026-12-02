@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/next.v1.json",
+  "title": "gad tasks next, version 1",
+  "description": "Output of `gad tasks next`: the task to work on next under the plan's rule (the first in-progress task, else the first todo task by priority, in Task List order), or null when none is ready; and the open tasks it passed over, in Task List order, each with its open blockers. The task picked carries its Task Breakdown fields (design, relevant_files, unknowns, verification) when it has them; the tasks passed over leave them out.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task", "skipped"],
+  "properties": {
+    "task": {
+      "oneOf": [{"$ref": "plan.v1.json#/$defs/storedTask"}, {"type": "null"}]
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task", "reason", "blockers"],
+        "properties": {
+          "task": {"$ref": "plan.v1.json#/$defs/storedTask"},
+          "reason": {
+            "description": "paused: the task is paused. blocked: it's blocked, or has an open blocker.",
+            "type": "string"
+          },
+          "blockers": {
+            "description": "Its open blockers; empty for a paused task with none, or a blocked task with none (which gad warns about).",
+            "type": "array",
+            "items": {"$ref": "plan.v1.json#/$defs/storedBlocker"}
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+blockers (what a task waits on; an open one marks its task 🚫):
+  list [<plan>] [--kind k] [--open] [--task t]  every plan's when no plan is given;
+                                                --kind user --open is what waits on you
+  get <blocker>…
+  create [json]            {"task_id", "kind": "task", "blocking_task_id"}, or kind user,
+                           external or date
+  update <blocker> [json]  {"outcome": "…"} clears it; {"cleared_at": null} reopens it
+  delete <blocker>…        or a list on stdin
+details: gad blockers <verb> --help · bulk bodies: gad help bulk

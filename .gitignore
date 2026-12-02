@@ -1,0 +1,57 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Built binary
+/gad
+/go/gad
+
+# The web page's build output (make ui), embedded by go/api/static.go
+/go/api/dist/*
+!/go/api/dist/.gitkeep
+node_modules/
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work
+go.work.sum
+
+# Environment files
+.env
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local plan database
+gad.db
+gad.db-wal
+gad.db-shm
+
+# Repo gad layer: only the config is committed; the db and logs aren't
+/.gad/*
+!/.gad/config.toml
+
+# Local plan working files: `gad sync push` and `pull` keep them hidden beside each plan
+# (.<slug>.gad.json and .<slug>.gad.base.json); nobody edits them
+*.gad.json
+
+# Scratch files, such as agent handoff notes
+/tmp/
+*.gad.base.json

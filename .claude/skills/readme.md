@@ -1,0 +1,34 @@
+# Skills
+
+Each skill lives in `.claude/skills/<name>/SKILL.md`. To use them elsewhere, copy the folders into that agent's skills
+directory (for Claude Code, `.claude/skills/` or `~/.claude/skills/`).
+
+The plan skills call one another (for example, `plans-clean` runs `plan-complete`), so install the
+whole Plans group together. If you only want some of them, the table in `docs/plan-skills.md`
+under "Setting them up in a project" lists what each one needs.
+
+## Plans
+
+How these work together: `docs/plan-skills.md`.
+
+### Basic lifecycle
+
+| Skill | What it does |
+|---|---|
+| [`plan-create`](plan-create/SKILL.md) | Research a task and write a structured implementation plan from the standard template. |
+| [`plan-complete`](plan-complete/SKILL.md) | Close a plan: extract its learnings, then move it to `plans/archive/`. |
+
+### Organization
+
+| Skill | What it does |
+|---|---|
+| [`plan-spinoff`](plan-spinoff/SKILL.md) | Split work off into its own plan, or continue a plan that got too big in a fresh file. |
+| [`plan-consolidate`](plan-consolidate/SKILL.md) | Resequence a plan's remaining work into a sequel, or merge several plans into one. |
+
+### Utilities
+
+| Skill | What it does |
+|---|---|
+| [`plan-review`](plan-review/SKILL.md) | Brief the user on a plan: status, what it touches, risks, and the open questions. |
+| [`update-tasks`](update-tasks/SKILL.md) | Add work the conversation agreed on that the plan doesn't track yet. |
+| [`plans-clean`](plans-clean/SKILL.md) | Sweep stale plans (`/plans-clean plans`) or delete merged, idle branches (`/plans-clean branches`). |

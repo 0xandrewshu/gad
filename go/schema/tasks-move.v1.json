@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/tasks-move.v1.json",
+  "title": "gad tasks move input, version 1",
+  "description": "Body of `gad tasks move` with several tasks. Each item copies an open task into a phase of another plan, marks the original skipped and links it to the copy (replaced_by). Items run in order, so a task can move after one it waits on.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tasks"
+  ],
+  "properties": {
+    "tasks": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One task to move. With `tasks move <task-id> [json]`, the single object needs only phase_id (an id, if given, must equal <task-id>).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "phase_id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "The stored task to move: a Task List task, not completed or skipped."
+        },
+        "phase_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "The phase to move it to, in another plan."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/slug",
+          "description": "The copy's slug, in that phase (2B.3 in phase 2B). Default: the phase's next number."
+        }
+      }
+    }
+  }
+}

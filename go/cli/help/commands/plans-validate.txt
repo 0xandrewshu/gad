@@ -1,0 +1,9 @@
+usage: gad plans validate <file.md>…
+
+Check that markdown plans convert, store and round-trip (render, convert, update: unchanged),
+in a fresh in-memory database. Writes no file and ignores --db.
+Prints {"plans": [{"file", "ok", "errors", …}]}. Exit 1 if any plan fails, else 4 if any lacks
+its ## Blockers and ## Links tables (stderr has a draft of both), else 0.
+
+example:
+  gad plans validate plans/*.md

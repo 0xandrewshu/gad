@@ -1,0 +1,20 @@
+usage: gad tasks update <task> [json] [--dry-run] [--force]
+       gad tasks update [body]  [--dry-run] [--force]      (several tasks: gad help bulk)
+
+Change the fields given on a task; the rest stay as they are.
+  fields      phase_id, slug, title, status, priority, comments, and the Task Breakdown
+              fields design, relevant_files, unknowns, verification (markdown); null clears
+  status      todo, in_progress, completed, skipped, paused, blocked
+  priority    high, medium, low
+  fixed       id, plan_id, created_at: leave them out, or send the stored value
+  updated_at  send back the value you read: if the task changed since, nothing is saved
+  --force     keep a status that disagrees with its blockers (🚫 with none open, ⬜ or ⌛
+              while some are open)
+  --dry-run   run every check and print the result; save nothing
+Prints the task as gad tasks get does.
+
+example:
+  gad tasks update 2026-12-01-demo:1.2 '{"status": "completed"}'
+  gad tasks update 2026-12-01-demo:1.2 < task.json
+
+see also: gad help refs · json-input · concurrency · session · exit-codes

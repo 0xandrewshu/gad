@@ -1,0 +1,10 @@
+A command that writes (create, update, delete, sync push, tasks next, tasks move; not with
+--dry-run) needs a session: --session, else $GAD_SESSION, else $CLAUDE_CODE_SESSION_ID. A person
+sets GAD_SESSION=human. A Claude Code session must have its transcript at
+~/.claude/projects/*/<id>.jsonl ($GAD_TRANSCRIPT names another agent's). Without a session the
+command exits 2, saving nothing.
+Each change records the session, $AI_AGENT, the host, $USER and the working directory (home
+as ~), and --actor (else $GAD_ACTOR, else identity.actor from the config, else "unknown").
+Every command takes --db; without it, $GAD_DB, else db.path from the repo's .gad/config.toml, else
+from ~/.config/gad/config.toml, else ~/.config/gad/gad.db (gad config show says which).
+Flags may come before or after the arguments; -- ends them.

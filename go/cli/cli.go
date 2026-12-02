@@ -1,0 +1,434 @@
+// Package cli implements the gad commands. Handlers take their streams as arguments so tests can
+// call them directly.
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gad/internal/config"
+	"gad/internal/plan"
+	"gad/internal/store"
+)
+
+// Exit codes.
+const (
+	ExitOK    = 0
+	ExitError = 1
+	ExitUsage = 2
+	ExitSaved = 3 // the change was saved, but its output couldn't be written
+	ExitFix   = 4 // the input needs a fix stderr describes (a plan without its appendices); retry after it
+)
+
+// Env holds a command's streams and environment.
+type Env struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+	Getenv func(string) string
+	NewID  plan.IDGen // makes IDs for convert; tests pass plan.SeqIDs
+
+	// Where a change is made, recorded on each one (provenance.go). Nil leaves the field empty,
+	// so tests record nothing about the machine they run on.
+	Hostname func() (string, error)
+	Getwd    func() (string, error)
+	Stat     func(path string) error // checks a session's transcript exists
+	// Executable is the running binary's path, for `gad config show` and its log dir. Nil: unknown.
+	Executable func() (string, error)
+
+	// Config is the merged global and repo config (internal/config); it gives --db and --actor
+	// their defaults. Nil falls back to $GAD_DB, else ./gad.db, and $GAD_ACTOR, so tests that
+	// build an Env never read the machine's config.
+	Config *config.Resolved
+	// Logger gets a start and an end line per command (logging.go). Nil logs nothing.
+	Logger *slog.Logger
+	// Now is the clock for judging staleness (`plans list`). Nil means time.Now; tests fix it.
+	Now func() time.Time
+
+	// change is who's running which command, recorded on whatever the command writes. Run sets
+	// it; --actor (registered with --db) fills in the actor.
+	change *store.Change
+	force  *bool     // --force, on commands that register it with forceFlag
+	refs   *resolver // turns slug references into IDs (resolve.go); dbFlag points it at --db
+	// flagSets collects every FlagSet the command makes, so logged can name the flags it parsed.
+	flagSets *[]*flag.FlagSet
+	cmd      string // the command running ("tasks get"), or its noun alone: usageError's see line
+}
+
+// DefaultEnv uses the process's streams and environment.
+func DefaultEnv() Env {
+	return Env{
+		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, NewID: plan.NewID,
+		Hostname: os.Hostname, Getwd: os.Getwd, Executable: os.Executable,
+		Stat: func(path string) error { _, err := os.Stat(path); return err },
+	}
+}
+
+// commands maps noun, then verb, to a handler: `gad plans convert`. CRUD verbs are list, get,
+// create, update and delete; a noun may add its own (convert).
+var commands = map[string]map[string]func(env Env, args []string) int{
+	"plans": {
+		"apply":    retired("plans apply", "gad sync push <dir>/<slug>.md"),
+		"convert":  runConvertPlan,
+		"create":   runCreatePlan,
+		"delete":   runDeletePlan,
+		"get":      runGetPlan,
+		"list":     runListPlans,
+		"pull":     retired("plans pull", "gad sync pull <plan-id> [--dir plans]"),
+		"render":   runRenderPlan,
+		"update":   runUpdatePlan,
+		"validate": runValidatePlans,
+		"files":    runPlanFiles,
+	},
+	"blockers": {
+		"create": runCreateBlocker,
+		"delete": runDeleteBlocker,
+		"get":    runGetBlocker,
+		"list":   runListBlockers,
+		"update": runUpdateBlocker,
+	},
+	"changes": {
+		"list": runListChanges,
+	},
+	"links": {
+		"create": runCreateLink,
+		"delete": runDeleteLink,
+		"get":    runGetLink,
+		"list":   runListLinks,
+		"update": runUpdateLink,
+	},
+	"notes": {
+		"create": runCreateNote,
+		"delete": runDeleteNote,
+		"get":    runGetNote,
+		"list":   runListNotes,
+		"update": runUpdateNote,
+	},
+	"phases": {
+		"create": runCreatePhase,
+		"delete": runDeletePhase,
+		"get":    runGetPhase,
+		"list":   runListPhases,
+		"update": runUpdatePhase,
+	},
+	"config": {
+		"init": runConfigInit,
+		"logs": runConfigLogs,
+		"show": runConfigShow,
+	},
+	"sync": {
+		"pull": runSyncPull,
+		"push": runSyncPush,
+	},
+	"tasks": {
+		"create": runCreateTask,
+		"delete": runDeleteTask,
+		"get":    runGetTask,
+		"list":   runListTasks,
+		"move":   runMoveTask,
+		"next":   runNextTask,
+		"update": runUpdateTask,
+	},
+}
+
+// Run runs gad with args (without the program name) and returns the exit code.
+func Run(env Env, args []string) int {
+	return logged(env, args, dispatch)
+}
+
+// dispatch runs the command args names, or answers a request for help.
+func dispatch(env Env, args []string) int {
+	if len(args) == 0 {
+		return printHelp(env, topHelp(), ExitUsage)
+	}
+	if isHelpArg(args[0]) {
+		return printHelp(env, topHelp(), ExitOK)
+	}
+	if args[0] == "help" {
+		return runHelp(env, args[1:])
+	}
+	if args[0] == "schema" {
+		return runSchema(env, args[1:])
+	}
+	if args[0] == "serve" {
+		return runServe(env, args[1:])
+	}
+	if isVersionArg(args[0]) {
+		return runVersion(env, args[1:])
+	}
+	noun := args[0]
+	verbs, ok := commands[noun]
+	if !ok {
+		return usageError(env, "unknown noun %q (nouns: %s)", noun, strings.Join(helpNouns(), ", "))
+	}
+	env.cmd = noun
+	nounHelp, _ := helpText(nounHelpPath(noun))
+	if len(args) < 2 {
+		return printHelp(env, nounHelp, ExitUsage)
+	}
+	if isHelpArg(args[1]) {
+		return printHelp(env, nounHelp, ExitOK)
+	}
+	verb := args[1]
+	run, ok := verbs[verb]
+	if !ok {
+		return usageError(env, "%s: unknown verb %q (verbs: %s)", noun, verb, strings.Join(nounVerbs(noun), ", "))
+	}
+	if _, gone := retiredCommands[noun+" "+verb]; gone {
+		return run(env, nil) // its error names the replacement, and points at that one's help
+	}
+	env.cmd = noun + " " + verb
+	if wantsHelp(args[2:]) {
+		// Before the session check: asking for help writes nothing, so it needs no session.
+		text, _ := helpText(commandHelpPath(noun, verb))
+		return printHelp(env, text, ExitOK)
+	}
+	id, refuse := env.session(args[2:], writes(noun, verb, args[2:]))
+	if refuse != "" {
+		// Before the command opens the database: nothing is saved.
+		_, _ = fmt.Fprintf(env.Stderr, "gad: %s: %s\n  see: gad help session\n", env.cmd, refuse)
+		return ExitUsage
+	}
+	actor := env.Getenv("GAD_ACTOR")
+	if env.Config != nil {
+		actor = env.Config.Actor // GAD_ACTOR, else the config layers, else "unknown"
+	}
+	env.change = &store.Change{Actor: actor, Command: env.cmd}
+	env.change.Agent, env.change.Host, env.change.User, env.change.Cwd, env.change.Session = env.provenance(id)
+	env.force = new(bool)
+	env.refs = &resolver{}
+	env.refs.env = env
+	return run(env, args[2:])
+}
+
+// retired is the handler of a command that's gone: a usage error naming its replacement.
+func retired(name, instead string) func(Env, []string) int {
+	return func(env Env, _ []string) int {
+		env.cmd = retiredCommands[name]
+		return usageError(env, "%s is retired; use %s", name, instead)
+	}
+}
+
+// usageError prints a one-line error and the help to read next, and returns ExitUsage. The
+// message names its command itself ("tasks get: want …"); env.cmd picks the help.
+func usageError(env Env, format string, a ...any) int {
+	fmt.Fprintf(env.Stderr, "gad: "+format+"\n", a...)       //nolint:errcheck // stderr: nowhere left to report a failed write
+	fmt.Fprintf(env.Stderr, "  see: %s\n", seeAlso(env.cmd)) //nolint:errcheck // stderr: nowhere left to report a failed write
+	return ExitUsage
+}
+
+// newFlagSet returns a FlagSet that doesn't exit, and reports a bad flag in one line plus the
+// command's help to read, instead of the flag package's listing of every flag.
+func newFlagSet(env Env, name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(flagErrors{w: env.Stderr, cmd: strings.TrimPrefix(name, "gad ")})
+	fs.Usage = func() {} // -h and --help never get here: Run answers them with the command's help
+	if env.flagSets != nil {
+		*env.flagSets = append(*env.flagSets, fs)
+	}
+	return fs
+}
+
+// flagErrors is a FlagSet's output. The flag package writes only a parse error to it (Usage is
+// silenced), one line per write: it gets the "gad: <cmd>: " prefix and a see line.
+type flagErrors struct {
+	w   io.Writer
+	cmd string
+}
+
+func (f flagErrors) Write(p []byte) (int, error) {
+	_, err := fmt.Fprintf(f.w, "gad: %s: %s\n  see: %s\n", f.cmd, strings.TrimSpace(string(p)), seeAlso(f.cmd))
+	return len(p), err
+}
+
+// parseFlags parses args, allowing flags before and after positional arguments, and returns the
+// positional arguments. It maps flag errors to exit codes: done is true when the caller should
+// return code straight away. Everything after a "--" is positional.
+func parseFlags(fs *flag.FlagSet, args []string) (pos []string, code int, done bool) {
+	for {
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, ExitOK, true
+			}
+			return nil, ExitUsage, true
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return pos, 0, false
+		}
+		// Parse stops at the first positional or just after "--"; tell them apart.
+		consumed := len(args) - len(rest)
+		if consumed > 0 && args[consumed-1] == "--" {
+			return append(pos, rest...), 0, false
+		}
+		pos = append(pos, rest[0])
+		args = rest[1:]
+	}
+}
+
+// defaultDB is --db's default: the config's db.path (which already applies $GAD_DB), or without
+// a config, $GAD_DB, else ./gad.db.
+func defaultDB(env Env) string {
+	if env.Config != nil {
+		return env.Config.DBPath
+	}
+	if v := env.Getenv("GAD_DB"); v != "" {
+		return v
+	}
+	return "gad.db"
+}
+
+// dbFlag registers --db with its default from defaultDB.
+func dbFlag(env Env, fs *flag.FlagSet) *string {
+	def := defaultDB(env)
+	if env.change != nil {
+		fs.StringVar(&env.change.Actor, "actor", env.change.Actor, "who is writing, recorded on each change (env GAD_ACTOR; default unknown)")
+		fs.StringVar(&env.change.Session, "session", env.change.Session, "the session writing, recorded on each change (env GAD_SESSION, else CLAUDE_CODE_SESSION_ID; GAD_SESSION=human for a person)")
+	}
+	db := fs.String("db", def, "SQLite database path (env GAD_DB, else db.path in .gad/config.toml or ~/.config/gad/config.toml)")
+	if env.refs != nil {
+		env.refs.db = db
+	}
+	return db
+}
+
+// forceFlag registers --force on a command that saves task statuses: it keeps a status that
+// disagrees with the task's blockers instead of refusing it (store.SetForce).
+func forceFlag(env Env, fs *flag.FlagSet) {
+	if env.force != nil {
+		fs.BoolVar(env.force, "force", false, "save task statuses that disagree with their blockers (🚫 with none open, ⬜ or ⌛ while some are)")
+	}
+}
+
+// openStore opens (creating if needed) the database at path, recording env's actor and command
+// on what it writes, and printing each status the blocked sync moves as a warning.
+func openStore(env Env, path string) (*store.Store, error) {
+	// The default database lives in ~/.config/gad, which may not exist yet.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create the database's directory: %w", err)
+	}
+	st, err := store.Open(context.Background(), path)
+	if err != nil {
+		return st, err
+	}
+	if env.change != nil {
+		st.SetChange(*env.change)
+	}
+	if env.force != nil {
+		st.SetForce(*env.force)
+	}
+	st.SetWarn(func(msg string) { fmt.Fprintf(env.Stderr, "gad: warning: %s\n", msg) }) //nolint:errcheck // stderr: nowhere left to report a failed write
+	return st, nil
+}
+
+// fail prints an error and returns ExitError.
+func fail(env Env, format string, a ...any) int {
+	fmt.Fprintf(env.Stderr, "gad: "+format+"\n", a...) //nolint:errcheck // stderr: nowhere left to report a failed write
+	return ExitError
+}
+
+// newID makes an ID with env.NewID, or plan.NewID when it's unset.
+func (env Env) newID() string {
+	if env.NewID == nil {
+		return plan.NewID()
+	}
+	return env.NewID()
+}
+
+// errNoDB is returned by openExisting when the database file doesn't exist.
+var errNoDB = errors.New("no database")
+
+// openExisting opens the database at path, but never creates one: commands that only read or
+// change stored plans have nothing to do without it.
+func openExisting(env Env, path string) (*store.Store, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, errNoDB
+	} else if err != nil {
+		return nil, err
+	}
+	return openStore(env, path)
+}
+
+// openFor opens the existing database for a command about the <what> (plan, phase or task) with
+// the given ID. On failure it has printed the error, and returns the exit code with a nil store.
+func openFor(env Env, dbPath, what, id string) (*store.Store, int) {
+	st, err := openExisting(env, dbPath)
+	if errors.Is(err, errNoDB) {
+		return nil, fail(env, "%s not found: %s (no database at %s)", what, id, dbPath)
+	}
+	if err != nil {
+		return nil, fail(env, "%v", err)
+	}
+	return st, ExitOK
+}
+
+// loadPlan opens the existing database and loads the plan with the given ID. On failure it has
+// already printed the error, and returns the exit code with a nil store.
+func loadPlan(env Env, dbPath, id string) (*store.Store, plan.Document, int) {
+	st, code := openFor(env, dbPath, "plan", id)
+	if st == nil {
+		return nil, plan.Document{}, code
+	}
+	doc, err := st.LoadByID(context.Background(), id)
+	if err != nil {
+		st.Close() //nolint:errcheck // only read from: nothing to lose
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, plan.Document{}, fail(env, "plan not found: %s", id)
+		}
+		return nil, plan.Document{}, fail(env, "%v", err)
+	}
+	return st, doc, ExitOK
+}
+
+// txPlan loads, in tx, the plan with the given ID.
+func txPlan(ctx context.Context, tx *store.Tx, id string) (plan.Document, error) {
+	doc, err := tx.LoadByID(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return plan.Document{}, fmt.Errorf("plan not found: %s", id)
+	}
+	return doc, err
+}
+
+// output encodes to a buffer first, so a failed encode prints nothing, then copies to stdout.
+// It's for commands that save nothing; a command that saves uses encoded and writeSaved.
+func output(env Env, encode func(io.Writer) error) int {
+	out, err := encoded(encode)
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	return writeSaved(env, out, false, "")
+}
+
+// encoded runs encode into a buffer. A command that changes data calls it inside its
+// transaction, before the commit, so a failed encode saves nothing.
+func encoded(encode func(io.Writer) error) (*bytes.Buffer, error) {
+	var out bytes.Buffer
+	if err := encode(&out); err != nil {
+		return nil, fmt.Errorf("encode: %w", err)
+	}
+	return &out, nil
+}
+
+// writeSaved copies output encoded before a commit to stdout. If the write fails after a change
+// was saved (saved is false for a dry run or a read), the error says so and the exit code is
+// ExitSaved, so a caller knows not to retry; hint tells them how to see the result.
+func writeSaved(env Env, out *bytes.Buffer, saved bool, hint string) int {
+	_, err := io.Copy(env.Stdout, out)
+	switch {
+	case err == nil:
+		return ExitOK
+	case !saved:
+		return fail(env, "write: %v", err)
+	}
+	fmt.Fprintf(env.Stderr, "gad: saved, but couldn't write the output: %v\n  %s\n", err, hint) //nolint:errcheck // stderr: nowhere left to report a failed write
+	return ExitSaved
+}

@@ -1,0 +1,6 @@
+0  done
+1  failed; nothing saved
+2  usage: a wrong command, argument or flag, or no session
+3  saved, but the output couldn't be written; don't retry (stderr says how to see the result)
+4  fix the plan as stderr says and retry (a markdown plan without its ## Blockers and ## Links
+   tables: stderr has a draft of both)

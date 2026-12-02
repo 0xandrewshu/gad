@@ -1,0 +1,11 @@
+usage: gad tasks delete <task>… [--dry-run]
+       gad tasks delete [body] [--dry-run]        (a tasks list on stdin)
+
+Delete tasks: all or none. Prints what was deleted, which gad tasks create takes back.
+A body item that carries updated_at isn't deleted if the task changed since you read it.
+  --dry-run   run every check and print the result; save nothing
+
+example:
+  gad tasks list 2026-12-01-demo --status todo | gad tasks delete
+
+see also: gad help bulk · concurrency · session

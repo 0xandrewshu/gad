@@ -1,0 +1,3 @@
+usage: gad phases list <plan>
+
+List a plan's phases in Task List order (2B before 10).

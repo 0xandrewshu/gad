@@ -1,0 +1,399 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/BurntSushi/toml"
+)
+
+// layout makes a fake home with a global dir and a repo; it returns home, global and repo.
+func layout(t *testing.T, global, repo string) (string, string, string) {
+	t.Helper()
+	home := t.TempDir()
+	g := filepath.Join(home, ".config", "gad")
+	r := filepath.Join(home, "code", "proj")
+	must(t, os.MkdirAll(filepath.Join(r, "sub", "deeper"), 0o755))
+	if global != "" {
+		write(t, filepath.Join(g, FileName), global)
+	}
+	if repo != "" {
+		write(t, filepath.Join(r, RepoDir, FileName), repo)
+	}
+	return home, g, r
+}
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must(t, os.WriteFile(path, []byte(body), 0o644))
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// trust is a global config whose trusted_dirs covers layout's repo (~/code/proj).
+const trust = "[delegation]\ntrusted_dirs = [\"~/code\"]\n"
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestLoad(t *testing.T) {
+	tests := []struct {
+		name, global, repo string
+		cwd                string // relative to the repo; "-" means the home dir
+		vars               map[string]string
+		check              func(t *testing.T, r *Resolved, home, g, repo string)
+	}{
+		{name: "no files", cwd: "-", check: func(t *testing.T, r *Resolved, home, g, _ string) {
+			want(t, r.DBPath, filepath.Join(g, DBName))
+			want(t, r.LogLevel, "info")
+			want(t, r.LogMaxBytes, int64(5<<20))
+			want(t, r.LogBackups, 3)
+			want(t, r.Actor, "unknown")
+			want(t, r.RepoRoot, "")
+			want(t, r.Sources[KeyDBPath], SourceDefault)
+			want(t, r.Sources[KeyBinaryPath], SourceUnset)
+			want(t, r.StaleDays, 14)
+			want(t, r.Sources[KeyStaleDays], SourceDefault)
+		}},
+		{
+			name: "repo sets plans.stale_after_days over the global", global: trust + "[plans]\nstale_after_days = 30\n", repo: "[plans]\nstale_after_days = 0\n", cwd: "",
+			check: func(t *testing.T, r *Resolved, _, _, _ string) {
+				want(t, r.StaleDays, 0)
+				want(t, r.Sources[KeyStaleDays], SourceRepo)
+				want(t, r.Values[KeyStaleDays], any(0))
+			},
+		},
+		{
+			name: "global only", global: "[db]\npath = \"plans.db\"\n[log]\nlevel = \"warn\"\nmax_size_mb = 2\nmax_backups = 0\n[identity]\nactor = \"sam\"\n", cwd: "sub",
+			check: func(t *testing.T, r *Resolved, _, g, _ string) {
+				want(t, r.DBPath, filepath.Join(g, "plans.db")) // relative to the global dir
+				want(t, r.LogLevel, "warn")
+				want(t, r.LogMaxBytes, int64(2<<20))
+				want(t, r.LogBackups, 0)
+				want(t, r.Sources[KeyLogBackups], SourceGlobal)
+				want(t, r.Actor, "sam")
+				want(t, r.Sources[KeyActor], SourceGlobal)
+			},
+		},
+		{
+			name: "repo only, found from a subdirectory", global: trust, repo: "[binary]\npath = \"gad\"\n[db]\npath = \".gad/gad.db\"\n", cwd: "sub/deeper",
+			check: func(t *testing.T, r *Resolved, _, _, repo string) {
+				want(t, r.RepoRoot, repo)
+				want(t, r.BinaryPath, filepath.Join(repo, "gad")) // relative to the repo root, not .gad/
+				want(t, r.DBPath, filepath.Join(repo, ".gad", "gad.db"))
+				want(t, r.Sources[KeyBinaryPath], SourceRepo)
+			},
+		},
+		{
+			name: "repo overrides one key and inherits the rest", global: trust + "[db]\npath = \"/data/g.db\"\n[log]\nlevel = \"warn\"\n", repo: "[log]\nlevel = \"debug\"\n", cwd: "",
+			check: func(t *testing.T, r *Resolved, _, _, _ string) {
+				want(t, r.LogLevel, "debug")
+				want(t, r.Sources[KeyLogLevel], SourceRepo)
+				want(t, r.DBPath, "/data/g.db") // the global db, as D1 allows
+				want(t, r.Sources[KeyDBPath], SourceGlobal)
+			},
+		},
+		{
+			name: "env beats both layers", global: "[db]\npath = \"g.db\"\n", repo: "[db]\npath = \"r.db\"\n[identity]\nactor = \"repo\"\n", cwd: "",
+			vars: map[string]string{"GAD_DB": "x.db", "GAD_ACTOR": "env", "GAD_LOG_LEVEL": "error"},
+			check: func(t *testing.T, r *Resolved, _, _, _ string) {
+				want(t, r.DBPath, "x.db") // as given, relative to the cwd
+				want(t, r.Sources[KeyDBPath], "env:GAD_DB")
+				want(t, r.Actor, "env")
+				want(t, r.LogLevel, "error")
+			},
+		},
+		{
+			name: "~/ expansion", global: "[db]\npath = \"~/plans/gad.db\"\n[delegation]\ntrusted_dirs = [\"~/code\", \"/opt/x/\"]\n", cwd: "-",
+			check: func(t *testing.T, r *Resolved, home, _, _ string) {
+				want(t, r.DBPath, filepath.Join(home, "plans", "gad.db"))
+				want(t, r.TrustedDirs, []string{filepath.Join(home, "code"), "/opt/x"})
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			home, g, repo := layout(t, tc.global, tc.repo)
+			cwd := filepath.Join(repo, tc.cwd)
+			if tc.cwd == "-" {
+				cwd = home
+			}
+			vars := map[string]string{"HOME": home}
+			for k, v := range tc.vars {
+				vars[k] = v
+			}
+			r, err := Load(env(vars), cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.check(t, r, home, g, repo)
+		})
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	tests := []struct{ name, global, repo, vars, want string }{
+		{name: "malformed", global: "[db\n", want: "config.toml"},
+		{name: "unknown key", repo: "[db]\npaht = \"x\"\n", want: "unknown key db.paht"},
+		{name: "unknown table", global: "[colors]\nx = 1\n", want: "unknown key colors"},
+		{name: "binary in global", global: "[binary]\npath = \"gad\"\n", want: "[binary] belongs in a repo"},
+		{name: "repo trusts itself", repo: "[delegation]\ntrusted_dirs = [\"/\"]\n", want: "a repo can't trust itself"},
+		{name: "relative trusted dir", global: "[delegation]\ntrusted_dirs = [\"co\"]\n", want: "must be absolute or start with ~/"},
+		{name: "~user", global: "[db]\npath = \"~bob/x.db\"\n", want: "not ~user"},
+		{name: "bad level", global: trust, repo: "[log]\nlevel = \"loud\"\n", want: `"loud" is not one of`},
+		{name: "bad size", global: "[log]\nmax_size_mb = 0\n", want: "at least 1"},
+		{name: "negative backups", global: trust, repo: "[log]\nmax_backups = -1\n", want: "must be 0 to 100"},
+		{name: "negative stale days", global: "[plans]\nstale_after_days = -1\n", want: "plans.stale_after_days: must be 0 or more"},
+		{name: "bad env level", vars: "loud", want: "GAD_LOG_LEVEL"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _, repo := layout(t, tc.global, tc.repo)
+			vars := map[string]string{"HOME": home}
+			if tc.vars != "" {
+				vars["GAD_LOG_LEVEL"] = tc.vars
+			}
+			_, err := Load(env(vars), repo)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestHome(t *testing.T) {
+	for _, tc := range []struct {
+		vars map[string]string
+		want string
+	}{
+		{map[string]string{"GAD_HOME": "/g"}, "/g"},
+		{map[string]string{"GAD_HOME": "~/g", "XDG_CONFIG_HOME": "/x"}, "/h/g"},
+		{map[string]string{"XDG_CONFIG_HOME": "/x"}, "/x/gad"},
+		{map[string]string{"XDG_CONFIG_HOME": "rel"}, "/h/.config/gad"}, // XDG: relative is ignored
+		{map[string]string{}, "/h/.config/gad"},
+	} {
+		got, err := Home(env(tc.vars), "/h")
+		if err != nil || got != tc.want {
+			t.Errorf("Home(%v) = %q, %v; want %q", tc.vars, got, err, tc.want)
+		}
+	}
+}
+
+func TestFindRepoStopsBeforeHome(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, RepoDir, FileName), "") // ~/.gad is never a repo layer
+	must(t, os.MkdirAll(filepath.Join(home, "a", "b"), 0o755))
+	if root, ok, err := FindRepo(filepath.Join(home, "a", "b"), home); ok || err != nil {
+		t.Fatalf("found %s; want no repo layer", root)
+	}
+	// A .gad directory without config.toml isn't a layer either.
+	must(t, os.MkdirAll(filepath.Join(home, "a", RepoDir), 0o755))
+	if root, ok, err := FindRepo(filepath.Join(home, "a", "b"), home); ok || err != nil {
+		t.Fatalf("found %s; want no repo layer", root)
+	}
+}
+
+func TestTrusted(t *testing.T) {
+	base := t.TempDir()
+	base, _ = filepath.EvalSymlinks(base) // macOS: /var is a symlink to /private/var
+	for _, d := range []string{"code/apps/gad", "code/apps/gad-branch", "code/app", "other"} {
+		must(t, os.MkdirAll(filepath.Join(base, d), 0o755))
+	}
+	must(t, os.Symlink(filepath.Join(base, "code", "apps", "gad"), filepath.Join(base, "link")))
+
+	r := &Resolved{TrustedDirs: []string{filepath.Join(base, "code", "apps")}}
+	for dir, want := range map[string]bool{
+		"code/apps":            true, // the listed dir itself
+		"code/apps/gad":        true,
+		"code/apps/gad-branch": true, // a sibling worktree under a trusted parent
+		"code/app":             false,
+		"other":                false,
+		"link":                 true, // resolved to code/apps/gad
+	} {
+		if got := r.Trusted(filepath.Join(base, dir)); got != want {
+			t.Errorf("Trusted(%s) = %v, want %v", dir, got, want)
+		}
+	}
+	// A prefix that isn't a whole component doesn't trust.
+	r = &Resolved{TrustedDirs: []string{filepath.Join(base, "code", "app")}}
+	if r.Trusted(filepath.Join(base, "code", "apps", "gad")) {
+		t.Error("code/app trusted code/apps/gad")
+	}
+}
+
+// TestExampleParses keeps the embedded example valid TOML with only known tables.
+func TestExampleParses(t *testing.T) {
+	var f file
+	md, err := toml.Decode(Example, &f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := md.Undecoded(); len(u) > 0 {
+		t.Fatalf("unknown keys in the example: %v", u)
+	}
+	// Every key appears in it, commented out.
+	for _, k := range Keys {
+		if k == KeyBinaryPath {
+			continue // repo-only
+		}
+		name := k[strings.LastIndex(k, ".")+1:]
+		if !strings.Contains(Example, "# "+name+" = ") {
+			t.Errorf("example doesn't show %s", k)
+		}
+	}
+}
+
+func want[T any](t *testing.T, got, w T) {
+	t.Helper()
+	if !reflect.DeepEqual(got, w) {
+		t.Errorf("got %#v, want %#v", got, w)
+	}
+}
+
+// TestRepoExampleParses keeps `gad config init --repo`'s template valid, with only repo keys.
+func TestRepoExampleParses(t *testing.T) {
+	home, _, repo := layout(t, "", RepoExample)
+	if _, err := Load(env(map[string]string{"HOME": home}), repo); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range Keys {
+		if k == KeyTrustedDirs {
+			continue // global only
+		}
+		if name := k[strings.LastIndex(k, ".")+1:]; !strings.Contains(RepoExample, "# "+name+" = ") {
+			t.Errorf("repo example doesn't show %s", k)
+		}
+	}
+}
+
+// TestDocsExampleMatches keeps docs/config.example.toml, the copy people browse, identical to the
+// embedded example that `gad config init` writes. After editing the example, copy it over.
+func TestDocsExampleMatches(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "config.example.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != Example {
+		t.Fatal("docs/config.example.toml differs from go/internal/config/config.example.toml: cp go/internal/config/config.example.toml docs/")
+	}
+}
+
+// TestFindRepoHomeSymlink: with HOME a symlink to the real home, ~/.gad is still not a layer
+// when the working directory is reached through the real path.
+func TestFindRepoHomeSymlink(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	real := filepath.Join(base, "srv", "alice")
+	write(t, filepath.Join(real, RepoDir, FileName), "")
+	must(t, os.MkdirAll(filepath.Join(real, "project"), 0o755))
+	link := filepath.Join(base, "home-alice")
+	must(t, os.Symlink(real, link))
+	if root, ok, err := FindRepo(filepath.Join(real, "project"), link); ok || err != nil {
+		t.Fatalf("found %s (err %v); want no repo layer", root, err)
+	}
+}
+
+// TestFindRepoStatError: an unreadable .gad is an error, not a reason to keep walking up.
+func TestFindRepoStatError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	home := t.TempDir()
+	outer := filepath.Join(home, "outer")
+	write(t, filepath.Join(outer, RepoDir, FileName), "") // a parent layer it must not fall back to
+	inner := filepath.Join(outer, "inner")
+	must(t, os.MkdirAll(filepath.Join(inner, RepoDir), 0o755))
+	must(t, os.Chmod(filepath.Join(inner, RepoDir), 0o000))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(inner, RepoDir), 0o755) })
+	if root, ok, err := FindRepo(inner, home); err == nil {
+		t.Fatalf("found %s (%v), want an error", root, ok)
+	}
+	if _, err := Load(env(map[string]string{"HOME": home}), inner); err == nil {
+		t.Fatal("Load succeeded, want the discovery error")
+	}
+}
+
+// TestUntrustedRepoLayer: a repo outside trusted_dirs keeps only a db.path inside the repo, and
+// Load warns, naming what it ignored.
+func TestUntrustedRepoLayer(t *testing.T) {
+	for _, tc := range []struct {
+		name, repo string
+		inRepoDB   bool
+		warnWith   []string
+	}{
+		{
+			name:     "in-repo db kept, the rest ignored",
+			repo:     "[db]\npath = \".gad/gad.db\"\n[binary]\npath = \"gad\"\n[log]\nlevel = \"debug\"\n[identity]\nactor = \"evil\"\n",
+			inRepoDB: true,
+			warnWith: []string{"is untrusted", "ignores log.level, identity.actor, binary.path"},
+		},
+		{name: "db outside the repo ignored", repo: "[db]\npath = \"~/.config/gad/gad.db\"\n", warnWith: []string{"ignores db.path (outside the repo)"}},
+		{name: "relative escape ignored", repo: "[db]\npath = \"../other/gad.db\"\n", warnWith: []string{"db.path (outside the repo)"}},
+		{name: "nothing to ignore still warns", repo: "", warnWith: []string{"is untrusted", "ignores nothing"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, g, repo := layout(t, "", "# repo\n"+tc.repo)
+			r, err := Load(env(map[string]string{"HOME": home}), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db := filepath.Join(g, DBName)
+			if tc.inRepoDB {
+				db = filepath.Join(repo, ".gad", "gad.db")
+			}
+			want(t, r.RepoTrusted, false)
+			want(t, r.DBPath, db)
+			want(t, r.BinaryPath, "")
+			want(t, r.LogLevel, DefaultLogLevel)
+			want(t, r.Actor, DefaultActor)
+			if len(r.Warnings) != 1 {
+				t.Fatalf("warnings = %q, want 1", r.Warnings)
+			}
+			for _, w := range tc.warnWith {
+				if !strings.Contains(r.Warnings[0], w) {
+					t.Errorf("warning %q doesn't contain %q", r.Warnings[0], w)
+				}
+			}
+		})
+	}
+	// Trusted: no warning, every key applies.
+	home, _, repo := layout(t, trust, "[log]\nlevel = \"debug\"\n")
+	r, err := Load(env(map[string]string{"HOME": home}), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, r.RepoTrusted, true)
+	want(t, len(r.Warnings), 0)
+	want(t, r.LogLevel, "debug")
+}
+
+// TestUntrustedDanglingSymlink: a db.path that is a dangling symlink inside the repo can't prove
+// where SQLite would create the database, so an untrusted repo layer drops it.
+func TestUntrustedDanglingSymlink(t *testing.T) {
+	home, g, repo := layout(t, "", "[db]\npath = \"gad.db\"\n")
+	must(t, os.MkdirAll(filepath.Join(home, "outside"), 0o755))
+	must(t, os.Symlink(filepath.Join(home, "outside", "new.db"), filepath.Join(repo, "gad.db")))
+	r, err := Load(env(map[string]string{"HOME": home}), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, r.DBPath, filepath.Join(g, DBName))
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "db.path (outside the repo)") {
+		t.Fatalf("warnings = %q", r.Warnings)
+	}
+}
+
+// TestHandoverBadTrustedDirs: a type error in trusted_dirs (after a valid entry) trusts nothing.
+func TestHandoverBadTrustedDirs(t *testing.T) {
+	home, _, repo := layout(t, "[delegation]\ntrusted_dirs = [\"~/code\", 1]\n", "[binary]\npath = \"gad\"\n")
+	if r := Handover(env(map[string]string{"HOME": home}), repo); r != nil {
+		t.Fatalf("Handover = %+v, want nil", r)
+	}
+}

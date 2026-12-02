@@ -1,0 +1,775 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/plan.v1.json",
+  "title": "gad plan document, version 1",
+  "description": "A plan with its phases, tasks, notes, blockers and links. The document is flat: plan, phases, tasks, notes, blockers and links sit side by side, and each points to its parents by plan_id, phase_id and task_id, as the database rows do. Array order is the display order. Every object names its fields the same way: id, slug (the human-readable key), title.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plan",
+    "phases",
+    "tasks"
+  ],
+  "properties": {
+    "plan": {
+      "$ref": "#/$defs/plan"
+    },
+    "phases": {
+      "description": "The plan's phases, in order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/phase"
+      }
+    },
+    "tasks": {
+      "description": "The plan's tasks, in order. Each points to its phase by phase_id.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/task"
+      }
+    },
+    "notes": {
+      "description": "The plan's text outside the Task List: section headings, Background paragraphs, Task Breakdown entries, Work Log entries and so on. Each kind renders in its own section, in array order. May be left out on input (no notes).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/note"
+      }
+    },
+    "blockers": {
+      "description": "What stops each task from starting. A task is blocked while any of its blockers is open. May be left out on input (no blockers). Which fields each kind uses, and that the blocked task is in this document, are checked by gad, not by this schema.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/blocker"
+      }
+    },
+    "links": {
+      "description": "Records that never block: the plan's origin, related plans and references, and where a plan's or task's work went. May be left out on input (no links).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/link"
+      }
+    }
+  },
+  "$defs": {
+    "uuidv7": {
+      "description": "Lowercase, hyphenated UUIDv7 (RFC 9562).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "timestamp": {
+      "description": "A row timestamp set by gad: RFC 3339 in UTC, with or without fractional seconds.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "plan": {
+      "title": "the header of a plan; its parts are the other objects",
+      "description": "A plan's header in a plan document.",
+      "$ref": "#/$defs/planFields",
+      "unevaluatedProperties": false
+    },
+    "storedPlan": {
+      "description": "A plan header as `gad plans list` prints it: the plan's fields, then three read-only fields. `gad plans update` accepts and ignores them, so an item goes back in as a header.",
+      "$ref": "#/$defs/planFields",
+      "required": [
+        "updated_at",
+        "counts",
+        "stale"
+      ],
+      "properties": {
+        "updated_at": {
+          "title": "when the plan or anything in it last changed",
+          "description": "Read-only: when the plan, or any of its phases, tasks, notes, blockers or links, last changed.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "counts": {
+          "title": "its tasks by status; to-dos are left out",
+          "description": "Read-only: the plan's Task List rows (kind task; Future to-dos aren't counted) by status.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "todo",
+            "in_progress",
+            "completed",
+            "skipped",
+            "paused",
+            "blocked",
+            "total",
+            "done"
+          ],
+          "properties": {
+            "todo": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in_progress": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "paused": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "blocked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Every task of kind task."
+            },
+            "done": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "completed plus skipped."
+            }
+          }
+        },
+        "stale": {
+          "title": "updated_at is plans.stale_after_days old or more",
+          "description": "Read-only: updated_at is at least plans.stale_after_days days old (default 14; --stale-days overrides it for one run).",
+          "type": "boolean"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "planFields": {
+      "description": "A plan header's fields, shared by a plan document's plan and a stored plan. Not closed on its own: plan and storedPlan add unevaluatedProperties: false.",
+      "type": "object",
+      "required": [
+        "id",
+        "slug",
+        "title",
+        "objective",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "title": "the plan's ID",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "slug": {
+          "title": "the plan's filename without .md",
+          "description": "The plan's filename without .md.",
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "title": "the plan's title (its H1)",
+          "type": "string",
+          "minLength": 1
+        },
+        "objective": {
+          "title": "the paragraphs under the title (markdown)",
+          "description": "The paragraph(s) under the title, as markdown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "title": "the day from its **Created** line",
+          "format": "date",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "YYYY-MM-DD, from the plan's **Created** line."
+        },
+        "status": {
+          "title": "where the plan is: worked on, or archived",
+          "description": "active while the plan is worked; completed or shelved once /plan-complete has archived its file. Always present on output. Optional on input: left out, a save keeps the stored status (a new plan is active). The markdown has no line for it, so sync push never changes it; plans update sets it.",
+          "enum": ["active", "completed", "shelved"]
+        }
+      }
+    },
+    "phaseFields": {
+      "description": "A phase's fields, shared by a plan document's phase and a stored phase. Not closed on its own: phase and storedPhase add unevaluatedProperties: false.",
+      "type": "object",
+      "required": [
+        "id",
+        "plan_id",
+        "slug",
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "title": "the phase's ID",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "plan_id": {
+          "title": "the plan it belongs to",
+          "description": "The id of the plan this belongs to: the document's plan.id.",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "slug": {
+          "title": "the phase label: 1, 2, 2B",
+          "description": "The phase label: \"1\", \"2B\".",
+          "type": "string",
+          "pattern": "^[0-9]+[A-Z]*$"
+        },
+        "title": {
+          "title": "the phase's name",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "phase": {
+      "description": "A phase in a plan document, without row timestamps.",
+      "$ref": "#/$defs/phaseFields",
+      "unevaluatedProperties": false
+    },
+    "storedPhase": {
+      "title": "a phase of the Task List, which groups its tasks",
+      "description": "A phase as stored, as `gad phases get`, `list`, `create`, `update` and `delete` print it: the phase's fields, then created_at and updated_at. Send updated_at back on update or delete to turn on the stale-write check.",
+      "$ref": "#/$defs/phaseFields",
+      "required": [
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "created_at": {
+          "title": "when the row was inserted",
+          "description": "When the row was inserted.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "updated_at": {
+          "title": "when the row's contents last changed",
+          "description": "When the row's contents last changed.",
+          "$ref": "#/$defs/timestamp"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "taskFields": {
+      "description": "A task's fields, shared by a plan document's task and a stored task. Not closed on its own: task and storedTask add unevaluatedProperties: false.",
+      "type": "object",
+      "required": [
+        "id",
+        "plan_id",
+        "phase_id",
+        "slug",
+        "title",
+        "status",
+        "priority",
+        "comments"
+      ],
+      "properties": {
+        "id": {
+          "title": "the task's ID",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "plan_id": {
+          "title": "the plan it belongs to",
+          "description": "The id of the plan this belongs to: the document's plan.id.",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "phase_id": {
+          "title": "its phase; null for a to-do",
+          "description": "The id of a phase in this document's phases; null for a todo.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "title": "the task number: 1.1, 3.1B; todo-1 for a to-do",
+          "type": "string",
+          "pattern": "^([0-9]+[A-Z]*\\.[0-9]+[A-Z]*|todo-[0-9]+)$",
+          "description": "The task number: \"1.1\", \"3.1B\"; for a todo, \"todo-1\"."
+        },
+        "title": {
+          "title": "the task's title",
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "title": "a Task List row, or a Future to-do",
+          "description": "task: a row of the Task List, under a phase. todo: an item of Future to-dos, under no phase. Defaults to task on input.",
+          "enum": [
+            "task",
+            "todo"
+          ]
+        },
+        "status": {
+          "title": "the Task List status",
+          "description": "blocked is kept in step with the task's blockers: an open blocker added to a todo or in_progress task sets it to blocked, and when a blocked task's blockers have all closed it returns to in_progress if it has a Work Log entry, else todo. Saving blocked with no open blocker, or todo or in_progress while blockers it had are open, is refused unless --force.",
+          "enum": [
+            "todo",
+            "in_progress",
+            "completed",
+            "skipped",
+            "paused",
+            "blocked"
+          ]
+        },
+        "priority": {
+          "title": "how soon to take it",
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "comments": {
+          "title": "the Brief comments column (markdown)",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "design": {
+          "title": "Task Breakdown: the approach and its tradeoffs",
+          "description": "The **Design** field of the task's Task Breakdown entry: the approach, decisions and tradeoffs. Markdown; left out (or null) when the entry has no such field, never empty. A todo has none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "relevant_files": {
+          "title": "Task Breakdown: files to touch or read",
+          "description": "The **Relevant files** field: paths an implementer will touch or read. Markdown; left out (or null) when the entry has no such field, never empty. A todo has none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "unknowns": {
+          "title": "Task Breakdown: open questions and risks",
+          "description": "The **Unknowns / risks** field (also read from \"Unknowns / blockers\"): open questions and risks. Markdown; left out (or null) when the entry has no such field, never empty. A todo has none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "verification": {
+          "title": "Task Breakdown: how to confirm it is done",
+          "description": "The **Verification** field: how to confirm the task is done. Markdown; left out (or null) when the entry has no such field, never empty. A todo has none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "task": {
+      "description": "A task in a plan document. Plan documents carry no row timestamps, so they match the markdown they were converted from.",
+      "$ref": "#/$defs/taskFields",
+      "unevaluatedProperties": false
+    },
+    "storedTask": {
+      "title": "a Task List row or a Future to-do",
+      "description": "A task as stored, as `gad tasks get`, `list`, `create`, `update` and `delete` print it: the task's fields, then created_at and updated_at. Send updated_at back on update or delete to turn on the stale-write check.",
+      "$ref": "#/$defs/taskFields",
+      "required": [
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "created_at": {
+          "title": "when the row was inserted",
+          "description": "When the row was inserted.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "updated_at": {
+          "title": "when the row's contents last changed",
+          "description": "When the row's contents last changed.",
+          "$ref": "#/$defs/timestamp"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "noteFields": {
+      "description": "A note's fields, shared by a plan document's note and a stored note. Not closed on its own: note and storedNote add unevaluatedProperties: false. A block of the plan's text. It renders as its title (an H3, or the H2 for a section note) followed by its body, in the section its kind names.",
+      "type": "object",
+      "required": [
+        "id",
+        "plan_id",
+        "task_id",
+        "slug",
+        "title",
+        "kind",
+        "body"
+      ],
+      "properties": {
+        "id": {
+          "title": "the note's ID",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "plan_id": {
+          "title": "the plan it belongs to",
+          "description": "The id of the plan this belongs to: the document's plan.id.",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "task_id": {
+          "title": "the task it is about, if any",
+          "description": "The task this note is about (a Task Breakdown or Work Log entry), or null.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "title": "derived from kind and task: log_task_1.2",
+          "description": "Derived by gad at every save: <kind>_task_<task> for a note about a task (log_task_1.2), else <kind>_<n> (background_1); _2, _3 on a clash. A slug given in input is ignored.",
+          "type": "string"
+        },
+        "title": {
+          "title": "a heading, such as a Work Log entry's",
+          "description": "The heading the note starts with, without its #s; empty for a note with no heading.",
+          "type": "string"
+        },
+        "kind": {
+          "title": "the section it belongs to",
+          "description": "The section it renders in. section: an H2 heading (with its whole body, for a section gad doesn't know). header: the lines under the objective (**Created** and so on). workflow, task_list_intro (before the table), task_list (after it), background, breakdown, log, additional (Additional Notes), todos (Future to-dos text that isn't a checklist item).",
+          "enum": [
+            "section",
+            "header",
+            "workflow",
+            "task_list_intro",
+            "task_list",
+            "background",
+            "breakdown",
+            "log",
+            "additional",
+            "todos"
+          ]
+        },
+        "body": {
+          "title": "its text (markdown)",
+          "description": "The note's markdown, without its heading.",
+          "type": "string"
+        }
+      }
+    },
+    "note": {
+      "description": "A note in a plan document, without row timestamps.",
+      "$ref": "#/$defs/noteFields",
+      "unevaluatedProperties": false
+    },
+    "storedNote": {
+      "title": "text from one of the plan's sections",
+      "description": "A note as stored, as `gad notes get`, `list`, `create`, `update` and `delete` print it: the note's fields, then created_at and updated_at. Send updated_at back on update or delete to turn on the stale-write check.",
+      "$ref": "#/$defs/noteFields",
+      "required": [
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "created_at": {
+          "title": "when the row was inserted",
+          "description": "When the row was inserted.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "updated_at": {
+          "title": "when the row's contents last changed",
+          "description": "When the row's contents last changed.",
+          "$ref": "#/$defs/timestamp"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "blockerFields": {
+      "description": "A blocker's fields, shared by a plan document's blocker and a stored one. Not closed on its own: blocker adds unevaluatedProperties: false. Kinds: task (waits on blocking_task_id until that task is completed or skipped), user (a decision or action by the user, until cleared), date (until not_before, local time), external (anything else, until cleared). Any blocker can be cleared by hand.",
+      "type": "object",
+      "required": [
+        "id",
+        "plan_id",
+        "task_id",
+        "blocking_task_id",
+        "slug",
+        "title",
+        "kind",
+        "not_before",
+        "outcome",
+        "cleared_at"
+      ],
+      "properties": {
+        "id": {
+          "title": "the blocker's ID",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "plan_id": {
+          "title": "the plan it belongs to",
+          "description": "The id of the plan this belongs to: the document's plan.id.",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "task_id": {
+          "title": "the task that waits",
+          "description": "The blocked task: a task in this document.",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "blocking_task_id": {
+          "title": "kind task: the task it waits on, in any plan",
+          "description": "Kind task: the task it waits on, in this plan or any other. Null for the other kinds, and for a task blocker that names its task by blocking_task_ref.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "title": "derived: task_1.2_1.1, date_1.2_2026-12-04, …",
+          "description": "Derived by gad at every save: task_<task>_<waits-on> (task_1.2_1.1, task_1.2_plan-b:1.1), date_<task>_<day>, or <kind>_<task>_<n> for user and external (user_1.4_1); _2, _3 on a clash. A slug given in input is ignored.",
+          "type": "string"
+        },
+        "title": {
+          "title": "what it waits for; required for user and external",
+          "description": "What it waits for, one line of markdown: \"Approve the schema\". Required for user and external; \"\" for a task blocker.",
+          "type": "string"
+        },
+        "kind": {
+          "title": "what it waits on: a task, the user, a day, or else",
+          "enum": [
+            "task",
+            "user",
+            "date",
+            "external"
+          ]
+        },
+        "not_before": {
+          "title": "kind date: the day it opens by itself",
+          "format": "date",
+          "description": "Kind date: YYYY-MM-DD, the day it opens by itself. Null for the other kinds.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "outcome": {
+          "title": "how it was cleared (\"picked A\")",
+          "description": "How it was cleared (\"picked A\"), one line of markdown. Null while open, or when cleared without one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cleared_at": {
+          "title": "when it was cleared by hand; null while not",
+          "description": "When someone cleared it by hand; null while not cleared.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocking_task_ref": {
+          "title": "<plan-slug>:<task-slug> of a task in another plan",
+          "description": "\"<plan-slug>:<task-slug>\" for a blocking task in another plan. Written by gad on load, so a document can be rendered without the database, and ignored on save when blocking_task_id is set. A plan converted from markdown has it with blocking_task_id null: the store then finds the task by these slugs, and saves the blocker as external (titled with this text) if there is none. May be left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blocking_task_status": {
+          "title": "the status of that task in another plan",
+          "description": "The status of a blocking task in another plan, written by gad on load with blocking_task_ref, so render can show the blocker satisfied once that task is completed or skipped. Ignored on save. May be left out.",
+          "enum": [
+            "todo",
+            "in_progress",
+            "completed",
+            "skipped",
+            "paused",
+            "blocked",
+            null
+          ]
+        }
+      }
+    },
+    "blocker": {
+      "description": "A blocker in a plan document, without row timestamps.",
+      "$ref": "#/$defs/blockerFields",
+      "unevaluatedProperties": false
+    },
+    "storedBlocker": {
+      "title": "something a task waits on; an open one marks it 🚫",
+      "description": "A blocker as stored, as `gad blockers get`, `list`, `create`, `update` and `delete` print it: the blocker's fields, then created_at, updated_at, and two read-only fields. Send updated_at back on update or delete to turn on the stale-write check.",
+      "$ref": "#/$defs/blockerFields",
+      "required": [
+        "created_at",
+        "updated_at",
+        "open",
+        "task_ref"
+      ],
+      "properties": {
+        "created_at": {
+          "title": "when the row was inserted",
+          "description": "When the row was inserted.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "updated_at": {
+          "title": "when the row's contents last changed",
+          "description": "When the row's contents last changed.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "open": {
+          "title": "whether it still blocks its task",
+          "description": "Read-only: whether it holds its task now (not cleared; a blocking task not yet completed or skipped; a date not yet reached).",
+          "type": "boolean"
+        },
+        "task_ref": {
+          "title": "<plan-slug>:<task-slug> of the task that waits",
+          "description": "Read-only: the blocked task, \"<plan-slug>:<task-slug>\".",
+          "type": "string"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "linkFields": {
+      "description": "A link's fields, shared by a plan document's link and a stored one. Not closed on its own: link adds unevaluatedProperties: false. Kinds: origin (where the plan or task came from), related (read from both ends), replaced_by (where the work went). A target gad doesn't store is an orphan: orphan true, the target as text in to_ref, and no target ids.",
+      "type": "object",
+      "required": [
+        "id",
+        "plan_id",
+        "from_task_id",
+        "to_plan_id",
+        "to_task_id",
+        "slug",
+        "title",
+        "kind",
+        "orphan",
+        "to_ref"
+      ],
+      "properties": {
+        "id": {
+          "title": "the link's ID",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "plan_id": {
+          "title": "the plan it belongs to",
+          "description": "The plan on the \"from\" side: the document's plan.id.",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "from_task_id": {
+          "title": "the task it starts from; null for the plan",
+          "description": "The task on the \"from\" side, a task in this document; null for a link from the plan.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to_plan_id": {
+          "title": "the plan it points to",
+          "description": "The target plan, or a target task's plan, in any plan; null for an orphan.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to_task_id": {
+          "title": "the task it points to, in any plan",
+          "description": "The target task, in any plan; null for a plan target or an orphan.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "title": "derived: related_plan_plan-b, …",
+          "description": "Derived by gad at every save: <kind>_<from>_<to>, where from is plan or a task (related_plan_plan-b, replaced_by_1.2_plan-b:3.1, related_plan_pr-12 for an orphan); _2, _3 on a clash. A slug given in input is ignored.",
+          "type": "string"
+        },
+        "title": {
+          "title": "a note on the link",
+          "description": "The wording written with it, one line of markdown (\"spun off 2026-11-22\", \"moved\"); \"\" if none.",
+          "type": "string"
+        },
+        "kind": {
+          "title": "how it relates",
+          "enum": [
+            "origin",
+            "related",
+            "replaced_by"
+          ]
+        },
+        "orphan": {
+          "title": "true when it points to nothing gad stores",
+          "description": "True when the target isn't a stored plan or task: to_ref holds it and to_plan_id, to_task_id are null.",
+          "type": "boolean"
+        },
+        "to_ref": {
+          "title": "text for a target gad does not store (\"PR #12\")",
+          "description": "An orphan's target as text: \"old-plans/…md Task 3.2\", \"PR #12\". For a stored target, read-only: gad writes \"<plan-slug>\" or \"<plan-slug>:<task-slug>\" for a target in another plan, and ignores it on save.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "link": {
+      "description": "A link in a plan document, without row timestamps.",
+      "$ref": "#/$defs/linkFields",
+      "unevaluatedProperties": false
+    },
+    "storedLink": {
+      "title": "a plan's origin, a related plan, or where work went",
+      "description": "A link as stored, as `gad links get`, `list`, `create`, `update` and `delete` print it: the link's fields, then created_at, updated_at, and from_ref, read-only. Send updated_at back on update or delete to turn on the stale-write check.",
+      "$ref": "#/$defs/linkFields",
+      "required": [
+        "created_at",
+        "updated_at",
+        "from_ref"
+      ],
+      "properties": {
+        "created_at": {
+          "title": "when the row was inserted",
+          "description": "When the row was inserted.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "updated_at": {
+          "title": "when the row's contents last changed",
+          "description": "When the row's contents last changed.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "from_ref": {
+          "title": "<plan-slug> or <plan-slug>:<task-slug> it starts from",
+          "description": "Read-only: where it starts, \"<plan-slug>\" or \"<plan-slug>:<task-slug>\", so a link listed from its target names its source.",
+          "type": "string"
+        }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

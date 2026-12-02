@@ -1,0 +1,9 @@
+usage: gad config show
+
+Print every setting's resolved value and where it came from: default, global, repo, or
+env:<NAME>. Also the layers' paths (global_dir, global_file, repo_root, repo_file), whether the
+repo is trusted (repo_trusted; an untrusted repo layer only sets an in-repo db.path), this
+binary's path and log dir, and delegated_from when an installed gad handed the command over.
+Settings: GAD_DB (db.path), GAD_ACTOR (identity.actor), GAD_LOG_LEVEL (log.level).
+
+see also: README "Config, database and logs"

@@ -1,0 +1,83 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"testing"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"gad/schema"
+)
+
+// TestServe runs the built `gad serve`: GET /api/plans must match plans.v1.json and be what
+// `gad plans list` prints on the same database, and Ctrl-C must stop it with exit 0.
+func TestServe(t *testing.T) {
+	bin := buildGad(t)
+	db := filepath.Join(t.TempDir(), "gad.db")
+	doc, err := os.ReadFile("testdata/plans/basic.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGad(t, bin, doc, "plans", "create", "--db", db)
+
+	cmd := exec.Command(bin, "serve", "--port", "0", "--db", db)
+	cmd.Dir = t.TempDir()
+	cmd.Env = gadEnv(t)
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill() //nolint:errcheck // already stopped, unless the test failed
+	// A server that never answers would hang the reads below.
+	defer time.AfterFunc(30*time.Second, func() { _ = cmd.Process.Kill() }).Stop()
+	line, err := bufio.NewReader(stderr).ReadString('\n')
+	if err != nil {
+		t.Fatalf("no address on stderr: %v", err)
+	}
+	url := regexp.MustCompile(`http://127\.0\.0\.1:\d+`).FindString(line)
+	if url == "" {
+		t.Fatalf("no address in %q", line)
+	}
+
+	resp, err := http.Get(url + "/api/plans") //nolint:gosec // the server this test started
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // test cleanup after reads
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/plans: %d, %v\n%s", resp.StatusCode, err, got)
+	}
+	if want := runGad(t, bin, nil, "plans", "list", "--db", db); string(got) != string(want) {
+		t.Errorf("GET /api/plans:\n%s\ngad plans list:\n%s", got, want)
+	}
+	s, err := schema.Compile("plans.v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := jsonschema.UnmarshalJSON(bytes.NewReader(got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Validate(v); err != nil {
+		t.Errorf("GET /api/plans doesn't match schema/plans.v1.json: %v", err)
+	}
+
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("after Ctrl-C: %v, want exit 0", err)
+	}
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/notes-delete.v1.json",
+  "title": "gad notes delete input, version 1",
+  "description": "Body of `gad notes delete`. `gad notes list` output is a valid body, so it can be piped in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "notes"
+  ],
+  "properties": {
+    "notes": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One stored note to delete: id, plus optionally any other fields of the note as `notes list` prints it. plan_id and task_id, if given, must match the stored note; slug, title, kind and body are ignored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored note's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value."
+        },
+        "task_id": {
+          "description": "Optional; must equal the stored value.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/slug"
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/kind"
+        },
+        "body": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/body"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

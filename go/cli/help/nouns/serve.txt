@@ -1,0 +1,6 @@
+serve (a web page that lists the plans, on this machine only):
+  gad serve [--port 4321] [--db path]
+Serves http://127.0.0.1:4321 until Ctrl-C: the page, and GET /api/plans, the JSON that
+gad plans list prints. One server shows one database: the one gad config show reports, or --db.
+Reload the page to see changes. If the port is taken it exits 1; it never picks another by
+itself (--port 0 asks for any free one). The address goes to stderr.

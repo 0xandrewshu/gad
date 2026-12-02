@@ -1,0 +1,194 @@
+# Schema standards
+
+Rules for every table in the SQLite database and every object in the JSON documents that the CLI
+and the web app share. The two use the same field names, so a value reads the same in JSON, in the
+`sqlite3` shell and in logs.
+
+Example: `go/internal/store/migrations/00001_schema.sql` and `go/schema/plan.v1.json`.
+
+## Standard columns
+
+Every table has these. Put `id` first, foreign keys next, then `slug` and `title`:
+
+| Column       | Type                    | Meaning                                                                 |
+|--------------|-------------------------|-------------------------------------------------------------------------|
+| `id`         | `TEXT PRIMARY KEY`      | UUIDv7, lowercase and hyphenated. Made by Go or JS, never by SQLite      |
+| `slug`       | `TEXT NOT NULL`         | The human-readable key: a plan's filename, a phase label (`2B`), a task number (`1.1`) |
+| `title`      | `TEXT NOT NULL`         | The display name                                                         |
+
+And these two, last:
+
+| Column       | Type            | Meaning                                                  |
+|--------------|-----------------|----------------------------------------------------------|
+| `created_at` | `TEXT NOT NULL` | When the row was inserted, RFC 3339 in UTC               |
+| `updated_at` | `TEXT NOT NULL` | When the row's contents last changed, RFC 3339 in UTC    |
+
+### `id`
+
+- UUIDv7 (RFC 9562) sorts by creation time, and both Go (`github.com/google/uuid`) and JS (`uuid`)
+  can make one. So any client can create rows without asking a server for an ID, and databases can
+  be merged without IDs colliding.
+- Stored as `TEXT`, not a 16-byte `BLOB`, so every tool shows the same value.
+- Foreign keys are named `<table>_id` (`plan_id`, `phase_id`) and point at `id`.
+
+### `slug` and `title`
+
+- Use these two names for every entity's key and name. Don't add `name`, `label`, `number` or
+  `key` columns that mean the same thing.
+- A slug is unique within its parent: `UNIQUE (plan_id, slug)`. A top-level table makes it unique
+  outright.
+
+### `created_at` and `updated_at`
+
+- Set by the code that saves the row, not by SQLite defaults, so Go and JS behave the same way.
+- `updated_at` moves only when a field actually changes, so re-saving unchanged data leaves it
+  alone.
+- When the value comes from the source document instead of the clock (a plan's `**Created**`
+  date), keep the same column name and document the format in a column comment. It may be
+  nullable when the source can omit it (`plans.created_at`).
+
+### Log tables
+
+`changes`, `change_items` and `change_pending` are history, not entities, and
+keep only the columns that fit: no `slug` or `title` (nothing names a change but its ID), and no
+`updated_at` (their rows never change). `change_pending` is a scratch table filled by triggers
+and emptied by the store at the end of each command, so its key is an integer sequence: SQLite
+can't make a UUIDv7. A migration that adds a column to plans, phases, tasks or notes, or rebuilds
+one of them, must also recreate that table's `*_history_*` triggers and the matching
+`StageAll*` query in `queries/changes.sql`.
+
+## JSON documents are flat
+
+A JSON document lists each kind of object at the top level, side by side, and doesn't nest
+children inside parents:
+
+```json
+{ "plan": {…}, "phases": […], "tasks": […] }
+```
+
+Each object has the same fields as its row, foreign keys included (a task has `plan_id` and
+`phase_id`), so the lists map one-to-one onto tables and join the same way. The validator checks
+that every foreign key points at an object in the document.
+
+One exception: row timestamps. A plan document is what `gad plans convert` makes from markdown,
+which has no insert or change times, so its phases and tasks carry no `created_at` or
+`updated_at`, and a stored plan reads back equal to the markdown it came from. Output about stored
+rows that agents edit and send back does carry them: a stored task
+(`plan.v1.json#/$defs/storedTask`, in `task.v1.json` and `tasks.v1.json`) ends with `created_at`
+and `updated_at`, and `updated_at` is the token for the stale-write check. Both definitions
+`$ref` the shared `taskFields`, closed with `unevaluatedProperties: false`.
+
+A second exception: optional long text is left out when it's empty. A task's Task Breakdown fields
+(`design`, `relevant_files`, `unknowns`, `verification`) are nullable columns that most tasks
+leave NULL, so the JSON leaves out a NULL one instead of writing `null`. Readers treat a missing
+field as null; input takes either. A plan document without them stays byte for byte what it was
+before they existed.
+
+Timestamps that gad sets are RFC 3339 in UTC with fixed-width microseconds
+(`2026-11-28T12:00:00.123456Z`), so two writes in one second differ and values sort as text.
+
+Write fields in the same order as the table's columns: `id`, foreign keys, `slug`, `title`, the
+rest. Store-only columns (`rank`) stay out of documents.
+
+A `kind` column tells apart rows of one table that render differently: `tasks.kind` is `task` (a
+Task List row) or `todo` (a Future to-do, with `phase_id` NULL); `notes.kind` names the section a
+note renders in. Like any enum, it has no CHECK; the column comment lists the values. The slugs of
+notes, blockers and links (`log_task_1.2`, `task_1.2_1.1`, `related_plan_plan-b`) say what the
+row is, not where it sits: gad derives them at every save, so a renumbered task or a retargeted
+blocker renames them, and a slug given in input is ignored. The row's ID is its identity.
+
+## No `position` columns
+
+Don't store order. Sort by `slug` in natural order, comparing digit runs as numbers: `1 < 2 < 2B <
+10` and `1.1 < 1.2 < 1.2B < 1.10`. SQL's text sort gets this wrong (`10` before `2`), so sort in
+code after reading.
+
+Add a `position` column only when there's no slug to sort by and the order really matters, and say
+why in the migration.
+
+**The exception: `rank`.** Notes and to-dos (`notes.rank`, `tasks.rank` for `kind` todo) have no
+slug that means an order: a Work Log entry or a Background paragraph sits where someone put it.
+They store a `rank`, a fractional index (`go/internal/rank`): a base-62 string that sorts as plain
+text, so inserting between two items writes one row and renumbers nothing (unlike an integer
+`position`, which would move every later row's `updated_at`). Nobody writes ranks: JSON
+documents carry no rank, array order is the order, and the store works ranks out on save,
+keeping every stored rank it can (`rank.Assign`). Moving an item changes its rank but not its
+`updated_at`, since its contents didn't change.
+
+## No enum constraints in SQL
+
+Don't put `CHECK (x IN (...))` on columns such as `status` or `priority`. We prefer flexibility: a
+new value then needs no migration, and the web app can try one out before the CLI knows it.
+
+- List the expected values in a column comment.
+- Validate them where the data comes in: the JSON Schema and the Go validation.
+- Keep the constraints that protect integrity: `NOT NULL`, `UNIQUE`, `PRIMARY KEY` and
+  `REFERENCES … ON DELETE CASCADE`.
+
+## References across plans: blockers and links
+
+Most rows belong to one plan and point only inside it. `blockers` and `links`
+are the two tables whose rows may point into **another** plan, so they follow three extra rules.
+
+- **Rules that depend on time or on other rows live in a view.** A blocker is open by a rule per
+  kind: a `task` blocker until its task is completed or skipped, a `date` blocker until its day,
+  `user` and `external` until cleared, and any blocker cleared by hand is closed. That rule is the
+  `open_blockers` view, and everything that asks "is this task blocked?" reads it. Don't copy the
+  rule into Go or into another query.
+- **A target that isn't stored is an orphan, not an error.** A link to something gad doesn't store
+  (`PR #12`, a plan in another repo) has `orphan = 1`, its target as text in `to_ref`, and no
+  target IDs. A `CHECK` keeps the two shapes apart: an orphan has `to_ref` and no IDs, a stored
+  link has `to_plan_id` and no `to_ref`. This one CHECK is integrity, not an enum. When a plan
+  whose slug the text names is saved, gad links the orphan.
+- **Deleting a target never fails and never loses the reference.** `BEFORE DELETE` triggers on
+  `plans` and `tasks` turn blockers that wait on the deleted task into open `external` blockers
+  titled with its name (`plan-b:1.1 (deleted)`), and links into orphans with the name in
+  `to_ref`, before the foreign keys would refuse the delete. These triggers set `updated_at` in
+  SQL, an exception to "code sets timestamps": the row changed, and `updated_at` is its
+  stale-write token.
+
+In JSON, a reference into another plan also carries a **read-only display ref**
+(`blocking_task_ref`, a stored link's `to_ref`): `"<plan-slug>:<task-slug>"`, filled when a
+plan is loaded so it can be rendered without the database, and ignored on save. A document
+converted from markdown may give a blocker's task only as that ref; the store then looks it up by
+the two slugs.
+
+## Comment everything in a migration
+
+Every table, column and index in a migration gets a SQL comment (`--`) where it's defined:
+
+- **Table:** a comment line above `CREATE TABLE` saying what one row is.
+- **Column:** a trailing comment saying what the value means, its format (UUIDv7, RFC 3339,
+  `YYYY-MM-DD`) and, for columns without an enum constraint, the expected values. Standard columns
+  get one too; keep it short (`-- UUIDv7`).
+- **Index:** a comment above `CREATE INDEX` justifying it: which query or cascade it speeds up, and
+  why that matters more than what the index costs (slower writes, more disk, one more thing to keep
+  in step). An index without a reason to exist is left out. Indexes SQLite makes for you
+  (`PRIMARY KEY`, `UNIQUE`) don't need a separate justification, but the `UNIQUE` still gets a
+  comment saying what it guarantees.
+
+```sql
+-- A task in a plan's Task List. One row per task row in the markdown.
+CREATE TABLE tasks (
+  id        TEXT PRIMARY KEY,  -- UUIDv7
+  phase_id  TEXT NOT NULL REFERENCES phases(id) ON DELETE CASCADE,  -- the phase it sits under
+  ...
+);
+
+-- Deleting a phase cascades to its tasks, and SQLite finds them by scanning tasks.phase_id.
+-- Without this index every phase delete is a full scan of tasks.
+CREATE INDEX tasks_phase_id ON tasks (phase_id);
+```
+
+SQLite doesn't keep comments from `ALTER TABLE … ADD COLUMN`: the new column shows in `.schema`
+without one, spliced onto the last column's line, under that line's comment. The comment in the
+migration file is the one that counts. Rebuilding a table just to keep `.schema` tidy isn't worth
+recreating every trigger and foreign key that names it.
+
+## Migrations
+
+- One goose migration per change, numbered, in `go/internal/store/migrations/`. Never edit a
+  migration that has been merged or applied anywhere shared; add a new one.
+- The first seven were merged into `00001_schema.sql` (2026-12-01), and databases made before
+  then were reset.
+- Every `-- +goose Up` has a matching `-- +goose Down`.

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/phases-create.v1.json",
+  "title": "gad phases create input, version 1",
+  "description": "Body of `gad phases create` with several phases. A single phase is one item object on its own. `gad phases delete` output is a valid body, so deleted phases can be restored, IDs and all. Output from `delete --force` also lists the deleted tasks under `tasks`, which this body doesn't take: pass its `phases` part (`jq '{phases}'`), then restore the tasks with `gad tasks create`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "phases"
+  ],
+  "properties": {
+    "phases": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One new phase. Required: plan_id and title.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; made by gad if left out."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "The plan to add it to."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/phaseFields/properties/slug",
+          "description": "Optional; default the next whole number after the plan's highest phase (3 after 2 or 2B). An inserted phase such as 2B is given explicitly."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/phaseFields/properties/title"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        }
+      }
+    }
+  }
+}

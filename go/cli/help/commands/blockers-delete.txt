@@ -1,0 +1,7 @@
+usage: gad blockers delete <blocker>… [--dry-run]
+       gad blockers delete [body] [--dry-run]     (a blockers list on stdin)
+
+Delete blockers: all or none. Prints what was deleted, which gad blockers create takes back.
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help bulk · session

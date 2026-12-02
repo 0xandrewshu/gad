@@ -1,0 +1,7 @@
+create, update and delete also take a body of several items, {"<noun>": [<item>…]}:
+  {"tasks": […]}, {"phases": […]}, {"notes": […]}, {"blockers": […]}, {"links": […]}
+  schema/<noun>-{create,update,delete}.v1.json describe them
+  gad tasks move takes one too: schema/tasks-move.v1.json
+Each update, delete or move item carries its own id. The whole body is applied in one transaction,
+or none of it is; an error names the item: tasks[2] (<id>): …. Output is a list in body order.
+A list command's output is a delete body: gad tasks list <plan> --status todo | gad tasks delete

@@ -1,0 +1,5 @@
+Task output ends with created_at and updated_at. Send updated_at back on update or delete and
+the command fails, changing nothing, if the task changed since you read it; create ignores both.
+--dry-run on create, update, delete and plans delete runs every check and prints the result,
+but saves nothing.
+For a plan's markdown file, gad sync push merges instead: gad sync push --help.

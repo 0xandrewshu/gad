@@ -1,0 +1,5 @@
+[json] is one of:
+  inline     an argument starting with "{"         gad tasks update <task> '{"title": "x"}'
+  stdin      the argument left out, or "-"         gad tasks create < task.json
+To use a file, redirect it to stdin. create and update print the result as get does;
+delete prints what it deleted, which create takes back.

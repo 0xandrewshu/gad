@@ -1,0 +1,11 @@
+# Accepted zizmor findings, each with its reason (.github/agents.md, "Suppressions").
+rules:
+  github-env:
+    ignore:
+      # Putting gad on the PATH is what the action is for. The directory it adds is its own, under
+      # RUNNER_TEMP, and no input reaches it.
+      - action.yml
+  self-repository:
+    ignore:
+      # `uses: ./utils/release/external` runs the action from the PR's checkout, made one step earlier in the same job.
+      - check-setup-action.yml

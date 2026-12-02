@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/tasks.v1.json",
+  "title": "gad tasks list, version 1",
+  "description": "Output of `gad tasks list`: one plan's tasks, in plan order (by phase, then task slug), after any --phase and --status filters.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tasks"
+  ],
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "plan.v1.json#/$defs/storedTask"
+      }
+    }
+  }
+}

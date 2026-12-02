@@ -1,0 +1,7 @@
+usage: gad notes delete <note>… [--dry-run]
+       gad notes delete [body] [--dry-run]        (a notes list on stdin)
+
+Delete notes: all or none. Prints what was deleted, which gad notes create takes back.
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help bulk · session

@@ -1,0 +1,391 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"gad/internal/store"
+)
+
+// `gad plans files` lists a plan's
+// supporting files: the files in the plans directory's subfolders (research/, tasks/, notes/, …)
+// whose names start with the plan's slug, the conventions' "Plan artifacts". It scans the disk
+// and stores nothing, so nothing goes stale when /plan-complete moves files to the archive
+// (research note ). Paths are
+// relative to the git root holding the directory, so the output is the same in every checkout.
+
+// artifactFolders are the conventions' artifact folders. A link into one of them counts even
+// when the folder doesn't exist yet; any other subfolder of the plans directory counts too.
+var artifactFolders = []string{"research", "tasks", "logs", "notes", "todos", "mocks"}
+
+// PlanFile is one supporting file of a plan.
+type PlanFile struct {
+	Path   string `json:"path"`   // relative to the repo root: plans/research/<slug>-research-x.md
+	Folder string `json:"folder"` // the subfolder: research, tasks, …
+	Linked bool   `json:"linked"` // the plan's markdown links to it
+}
+
+// MissingFile is a link from the plan's markdown into an artifact folder whose file isn't there.
+type MissingFile struct {
+	Path string `json:"path"` // as a path relative to the repo root
+	From string `json:"from"` // where the link is: <plan file>:<line>
+}
+
+// PlanFiles is the output of `gad plans files`.
+type PlanFiles struct {
+	PlanID   string        `json:"plan_id"`
+	Slug     string        `json:"slug"`
+	Dir      string        `json:"dir"`       // the plans directory, relative to the repo root
+	PlanFile *string       `json:"plan_file"` // <dir>/<slug>.md, null when it isn't there
+	Files    []PlanFile    `json:"files"`
+	Missing  []MissingFile `json:"missing"`
+}
+
+// Orphan is a file in an artifact folder that no plan in the directory accounts for.
+type Orphan struct {
+	Path   string `json:"path"`
+	Folder string `json:"folder"`
+	Plan   string `json:"plan"`   // the slug it's named after, "" when it matches none
+	Reason string `json:"reason"` // no_plan, plan_not_in_dir or unlinked
+}
+
+// AllPlanFiles is the output of `gad plans files` with no <plan-id>.
+type AllPlanFiles struct {
+	Dir     string      `json:"dir"`
+	Plans   []PlanFiles `json:"plans"`
+	Orphans []Orphan    `json:"orphans"`
+}
+
+// runPlanFiles prints a plan's supporting files; with no <plan-id>, every plan's in the
+// directory, and the files no plan accounts for, which it also reports on stderr.
+func runPlanFiles(env Env, args []string) int {
+	fs := newFlagSet(env, "gad plans files")
+	dbPath := dbFlag(env, fs)
+	dir := fs.String("dir", "plans", "the plans directory: <slug>.md and the artifact folders under it")
+	pos, code, done := env.parseFlags(fs, args)
+	if done {
+		return code
+	}
+	if len(pos) > 1 {
+		return usageError(env, "plans files: want at most one <plan-id>")
+	}
+	d, err := readPlanDir(*dir)
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	if len(pos) == 0 {
+		return allPlanFiles(env, *dbPath, d)
+	}
+	st, doc, code := loadPlan(env, *dbPath, pos[0])
+	if st == nil {
+		return code
+	}
+	defer st.Close() //nolint:errcheck // read-only
+	stored, err := storedSlugs(st)
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	out, err := d.planFiles(doc.Plan.Slug, append(stored, d.plans...))
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	out.PlanID = doc.Plan.ID
+	if out.PlanFile == nil {
+		warnf(env, "%s isn't there: links not checked (an archived plan: pass --dir with its archive folder)", d.rel(d.planPath(doc.Plan.Slug)))
+	}
+	warnMissing(env, out.Missing)
+	return output(env, encodeIndented(out))
+}
+
+// allPlanFiles is `plans files` with no <plan-id>: each plan in the directory (a <slug>.md), and
+// the orphans, with a warning on stderr for each orphan and each missing file. The database is
+// optional: it adds the stored plans' slugs (and IDs), so an archived plan's leftovers are named.
+func allPlanFiles(env Env, dbPath string, d planDir) int {
+	ids := map[string]string{}
+	var stored []string
+	if st, err := openExisting(env, dbPath); err == nil {
+		defer st.Close() //nolint:errcheck // read-only
+		list, err := st.List(context.Background())
+		if err != nil {
+			return fail(env, "%v", err)
+		}
+		for _, p := range list {
+			ids[p.Slug] = p.ID
+			stored = append(stored, p.Slug)
+		}
+	} else if !errors.Is(err, errNoDB) {
+		return fail(env, "%v", err)
+	}
+	slugs := append(slices.Clone(d.plans), stored...)
+	out := AllPlanFiles{Dir: d.relDir, Plans: []PlanFiles{}, Orphans: []Orphan{}}
+	accounted := map[string]bool{} // paths of files a plan in the directory links to, directly or through its artifacts
+	for _, slug := range d.plans {
+		pf, err := d.planFiles(slug, slugs)
+		if err != nil {
+			return fail(env, "%v", err)
+		}
+		pf.PlanID = ids[slug]
+		out.Plans = append(out.Plans, pf)
+		for _, f := range pf.Files {
+			if f.Linked {
+				accounted[f.Path] = true
+			}
+		}
+		// A file linked only from its plan's other artifacts (a script a research note names)
+		// isn't an orphan.
+		for _, f := range pf.Files {
+			if !f.Linked {
+				continue
+			}
+			src, err := os.ReadFile(filepath.Join(d.root, filepath.FromSlash(f.Path))) //nolint:gosec // a file in the directory the user named
+			if err != nil {
+				return fail(env, "%v", err)
+			}
+			for _, l := range artifactLinks(string(src), d.relDir, f.Folder, d.folders) {
+				accounted[d.rel(filepath.Join(d.abs, filepath.FromSlash(l.path)))] = true
+			}
+		}
+		warnMissing(env, pf.Missing)
+	}
+	for _, f := range d.files {
+		o := Orphan{Path: d.rel(filepath.Join(d.abs, f.folder, f.name)), Folder: f.folder, Plan: owner(f.name, slugs)}
+		switch {
+		case o.Plan == "":
+			o.Reason = "no_plan"
+			warnf(env, "%s: no plan's slug starts its name", o.Path)
+		case !slices.Contains(d.plans, o.Plan):
+			o.Reason = "plan_not_in_dir"
+			warnf(env, "%s: its plan %s has no %s (archived? move the file with it)", o.Path, o.Plan, d.rel(d.planPath(o.Plan)))
+		case !accounted[o.Path]:
+			o.Reason = "unlinked"
+			warnf(env, "%s: %s doesn't link to it, nor do its other files", o.Path, d.rel(d.planPath(o.Plan)))
+		default:
+			continue
+		}
+		out.Orphans = append(out.Orphans, o)
+	}
+	return output(env, encodeIndented(out))
+}
+
+// warnMissing warns on stderr of each link to a file that isn't there.
+func warnMissing(env Env, missing []MissingFile) {
+	for _, m := range missing {
+		warnf(env, "%s: links to %s, which isn't there", m.From, m.Path)
+	}
+}
+
+// warnf prints "gad: warning: …" on stderr.
+func warnf(env Env, format string, a ...any) {
+	fmt.Fprintf(env.Stderr, "gad: warning: "+format+"\n", a...) //nolint:errcheck // stderr: nowhere left to report a failed write
+}
+
+// encodeIndented encodes v as gad prints JSON: indented, HTML characters as-is.
+func encodeIndented(v any) func(io.Writer) error {
+	return func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		return enc.Encode(v)
+	}
+}
+
+// storedSlugs returns the slugs of every stored plan.
+func storedSlugs(st *store.Store) ([]string, error) {
+	list, err := st.List(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	slugs := make([]string, len(list))
+	for i, p := range list {
+		slugs[i] = p.Slug
+	}
+	return slugs, nil
+}
+
+// planDir is a plans directory as read from the disk.
+type planDir struct {
+	abs, root, relDir string     // the directory, the git root holding it, and the one relative to the other
+	plans             []string   // the slugs of the <slug>.md files in it, by name
+	folders           []string   // the artifact folders: the conventions' and every subfolder
+	files             []dirEntry // the regular files in its subfolders, by folder then name
+}
+
+type dirEntry struct{ folder, name string }
+
+// readPlanDir reads dir: its plan files, its subfolders and their files. Hidden files and
+// folders, symlinks and anything else that isn't a regular file are left out.
+func readPlanDir(dir string) (planDir, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return planDir{}, err
+	}
+	if info, err := os.Stat(abs); err != nil {
+		return planDir{}, fmt.Errorf("--dir %s: %w", dir, err)
+	} else if !info.IsDir() {
+		return planDir{}, fmt.Errorf("--dir %s: not a directory", dir)
+	}
+	d := planDir{abs: abs, root: gitRoot(abs), folders: slices.Clone(artifactFolders)}
+	d.relDir = d.rel(abs)
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		return planDir{}, err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		switch {
+		case strings.HasPrefix(name, "."):
+		case e.Type().IsDir():
+			if !slices.Contains(d.folders, name) {
+				d.folders = append(d.folders, name)
+			}
+			files, err := os.ReadDir(filepath.Join(abs, name))
+			if err != nil {
+				return planDir{}, err
+			}
+			for _, f := range files {
+				if f.Type().IsRegular() && !strings.HasPrefix(f.Name(), ".") {
+					d.files = append(d.files, dirEntry{name, f.Name()})
+				}
+			}
+		case e.Type().IsRegular() && strings.HasSuffix(name, ".md"):
+			d.plans = append(d.plans, strings.TrimSuffix(name, ".md"))
+		}
+	}
+	return d, nil
+}
+
+// rel is p relative to the git root, with forward slashes.
+func (d planDir) rel(p string) string {
+	r, err := filepath.Rel(d.root, p)
+	if err != nil {
+		return filepath.ToSlash(p)
+	}
+	return filepath.ToSlash(r)
+}
+
+func (d planDir) planPath(slug string) string { return filepath.Join(d.abs, slug+".md") }
+
+// planFiles lists the files in d's subfolders that belong to the plan slug, and the links in
+// <dir>/<slug>.md into those folders. A file belongs to the plan whose slug is the longest
+// prefix of its name followed by "-", among slug and slugs, so plan-x's scan leaves out
+// plan-x-2's files. With no plan file, PlanFile is nil and no link is read.
+func (d planDir) planFiles(slug string, slugs []string) (PlanFiles, error) {
+	out := PlanFiles{Slug: slug, Dir: d.relDir, Files: []PlanFile{}, Missing: []MissingFile{}}
+	slugs = append([]string{slug}, slugs...)
+
+	// The plan's links into the artifact folders: folder/name relative to dir.
+	links := map[string]string{} // folder/name -> where the first link to it is
+	var linkOrder []string
+	planFile := d.planPath(slug)
+	if src, err := os.ReadFile(planFile); err == nil { //nolint:gosec // <dir>/<slug>.md, the plan file in the directory the user named
+		p := d.rel(planFile)
+		out.PlanFile = &p
+		for _, l := range artifactLinks(string(src), d.relDir, "", d.folders) {
+			if _, err := os.Lstat(filepath.Join(d.abs, filepath.FromSlash(l.path))); l.loose && os.IsNotExist(err) {
+				continue
+			}
+			if _, ok := links[l.path]; !ok {
+				links[l.path] = fmt.Sprintf("%s:%d", p, l.line)
+				linkOrder = append(linkOrder, l.path)
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return PlanFiles{}, err
+	}
+
+	for _, f := range d.files {
+		if owner(f.name, slugs) != slug {
+			continue
+		}
+		_, linked := links[f.folder+"/"+f.name]
+		out.Files = append(out.Files, PlanFile{Path: d.rel(filepath.Join(d.abs, f.folder, f.name)), Folder: f.folder, Linked: linked})
+	}
+	for _, l := range linkOrder {
+		p := filepath.Join(d.abs, filepath.FromSlash(l))
+		if _, err := os.Lstat(p); os.IsNotExist(err) {
+			out.Missing = append(out.Missing, MissingFile{Path: d.rel(p), From: links[l]})
+		}
+	}
+	return out, nil
+}
+
+// owner returns the slug among slugs that is the longest prefix of name followed by "-", or "".
+func owner(name string, slugs []string) string {
+	best := ""
+	for _, s := range slugs {
+		if len(s) > len(best) && strings.HasPrefix(name, s+"-") {
+			best = s
+		}
+	}
+	return best
+}
+
+type artifactLink struct {
+	path string // folder/name, relative to the plans directory
+	line int
+	// loose is a path in prose with no extension. It may be a pattern's start
+	// (plans/research/x-*), so it's a link only when the file is there.
+	loose bool
+}
+
+// linkPathRe is a relative path of two or more segments. The first has no "+", so a path on an
+// added line of a diff (+plans/research/x.md) is still found.
+var linkPathRe = regexp.MustCompile(`[\pL\pN_.-]+(?:/[\pL\pN_.+-]+)+`)
+
+// linkTargetRe is a markdown link's target, without its #fragment or ?query. It stops at
+// "<", so a placeholder (research/<file>.md) is left as its folder, which isn't a link.
+var linkTargetRe = regexp.MustCompile(`\]\(<?([^)\s#?<>]+)`)
+
+// artifactLinks finds the paths in a markdown file that point into an artifact folder: written
+// from the repo root (plans/research/x.md, where dir is "plans"), or as a markdown link target
+// relative to the file ([note](research/x.md)). from is the folder holding the file, relative to
+// dir: "" for a plan, "research" for a research note. A bare research/x.md in prose isn't a link:
+// it could be anything's (logs/gad.log).
+func artifactLinks(src, dir, from string, folders []string) []artifactLink {
+	var out []artifactLink
+	add := func(p string, line int, target bool) {
+		if dir != "." {
+			var ok bool
+			if p, ok = strings.CutPrefix(p, dir+"/"); !ok {
+				return
+			}
+		}
+		folder, name, ok := strings.Cut(p, "/")
+		if !ok || name == "" || strings.Contains(name, "/") || !slices.Contains(folders, folder) {
+			return
+		}
+		out = append(out, artifactLink{path: p, line: line, loose: !target && !strings.Contains(name, ".")})
+	}
+	for n, line := range strings.Split(src, "\n") {
+		for _, m := range linkTargetRe.FindAllStringSubmatch(line, -1) {
+			p := strings.TrimPrefix(m[1], "./")
+			switch {
+			case strings.HasPrefix(p, "/"): // an absolute path
+			case dir != "." && strings.HasPrefix(p, dir+"/"):
+				add(path.Clean(p), n+1, true)
+			default:
+				add(path.Join(dir, from, p), n+1, true)
+			}
+		}
+		if dir == "." {
+			continue // only link targets count: see above
+		}
+		prose := linkTargetRe.ReplaceAllString(line, "](")
+		for _, m := range linkPathRe.FindAllStringIndex(prose, -1) {
+			if m[0] > 0 && prose[m[0]-1] == '/' {
+				continue // the tail of a longer path (an absolute path, a URL)
+			}
+			add(strings.TrimPrefix(strings.TrimRight(prose[m[0]:m[1]], "."), "./"), n+1, false)
+		}
+	}
+	return out
+}

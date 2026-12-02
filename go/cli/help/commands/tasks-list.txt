@@ -1,0 +1,19 @@
+usage: gad tasks list [<plan>] [--phase p] [--status s] [--kind task|todo|all] [--blocked]
+                      [--ready] [--fields] [--plan-status active|completed|shelved|all]
+
+List a plan's tasks in plan order (to-dos last with --kind all). With no <plan>, every active
+plan's, plan by plan in plans list order.
+  --phase     only tasks in this phase; needs <plan>
+  --status    only this status: todo, in_progress, completed, skipped, paused, blocked
+  --kind      task (Task List rows; the default), todo (Future to-dos) or all
+  --blocked   only 🚫 tasks
+  --ready     only ⬜ and ⌛ tasks
+  --fields    add the Task Breakdown fields (design, relevant_files, unknowns,
+              verification); get always has them
+  --plan-status   with no <plan>: the plans to cover (default active)
+--status, --blocked and --ready don't combine.
+The output is a delete body: gad tasks list <plan> --status todo | gad tasks delete
+
+example:
+  gad tasks list 2026-12-01-demo --ready
+  gad tasks list --status in_progress

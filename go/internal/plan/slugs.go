@@ -1,0 +1,202 @@
+package plan
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Natural slugs for notes, blockers and links. A slug says what a row is, not where it sits:
+// log_task_1.2, task_1.2_1.1, related_plan_plan-b. The store sets every one of a plan's slugs at
+// the end of each save, and the markdown parser sets them the same way, so a converted file is the
+// stored plan; any other incoming slug is a placeholder. DeriveSlugs works from the document
+// alone: a target in another plan is named by its display ref (blocking_task_ref, to_ref).
+
+// slugNote is what a note's slug is made from.
+type slugNote struct {
+	id   string
+	kind string
+	task string // the slug of the task it's about; "" for none
+}
+
+// slugBlocker is what a blocker's slug is made from.
+type slugBlocker struct {
+	id        string
+	kind      string
+	task      string // the blocked task's slug
+	waitsOn   string // kind task: the blocking task, "1.1" in this plan or "plan-b:1.1" in another
+	notBefore string // kind date: the day, or a time that starts with it
+}
+
+// slugLink is what a link's slug is made from.
+type slugLink struct {
+	id     string
+	kind   string
+	from   string // "plan", or the slug of the task it's from
+	to     string // the target: "plan-b", "1.1", "plan-b:3.1"
+	orphan bool   // to is free text (an orphan's to_ref), made slug-safe
+}
+
+// slugSet hands out slugs unique within one table of a plan. The first row to ask for a slug gets
+// it; a later one gets <slug>_2, <slug>_3, and so on.
+type slugSet map[string]bool
+
+func (s slugSet) take(base string) string {
+	slug := base
+	for n := 2; s[slug]; n++ {
+		slug = fmt.Sprintf("%s_%d", base, n)
+	}
+	s[slug] = true
+	return slug
+}
+
+// noteSlugs returns each note's slug by ID. notes are in section order: each kind's notes by
+// rank. A note about a task is <kind>_task_<task>; any other is <kind>_<n>, counting that kind's
+// notes without a task.
+func noteSlugs(notes []slugNote) map[string]string {
+	out, set, n := map[string]string{}, slugSet{}, map[string]int{}
+	for _, x := range notes {
+		var base string
+		if x.task != "" {
+			base = x.kind + "_task_" + x.task
+		} else {
+			n[x.kind]++
+			base = fmt.Sprintf("%s_%d", x.kind, n[x.kind])
+		}
+		out[x.id] = set.take(base)
+	}
+	return out
+}
+
+// blockerSlugs returns each blocker's slug by ID. blockers are oldest first. Kind task is
+// task_<task>_<waits-on>; kind date is date_<task>_<day>; kinds user and external, and a task or
+// date blocker missing its target, are <kind>_<task>_<n>, counting per task and kind.
+func blockerSlugs(blockers []slugBlocker) map[string]string {
+	out, set, n := map[string]string{}, slugSet{}, map[string]int{}
+	for _, b := range blockers {
+		var base string
+		switch {
+		case b.kind == "task" && b.waitsOn != "":
+			base = fmt.Sprintf("task_%s_%s", b.task, b.waitsOn)
+		case b.kind == "date" && len(b.notBefore) >= 10:
+			base = fmt.Sprintf("date_%s_%s", b.task, b.notBefore[:10])
+		default:
+			k := b.kind + "_" + b.task
+			n[k]++
+			base = fmt.Sprintf("%s_%d", k, n[k])
+		}
+		out[b.id] = set.take(base)
+	}
+	return out
+}
+
+// linkSlugs returns each link's slug by ID: <kind>_<from>_<to>. links are oldest first.
+func linkSlugs(links []slugLink) map[string]string {
+	out, set := map[string]string{}, slugSet{}
+	for _, l := range links {
+		to := l.to
+		if l.orphan || to == "" {
+			to = slugSafe(to)
+		}
+		out[l.id] = set.take(fmt.Sprintf("%s_%s_%s", l.kind, l.from, to))
+	}
+	return out
+}
+
+// maxSafe is the longest slug-safe text.
+const maxSafe = 60
+
+// slugSafe makes free text fit in a slug: lowercase, each run of characters other than a-z, 0-9,
+// '.', ':' and '-' as one '-', trimmed of '-', at most 60 characters; "ref" when nothing is left.
+// "PR #12" → "pr-12".
+func slugSafe(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == ':' || r == '-' {
+			if r == '-' {
+				if dash {
+					continue
+				}
+				dash = true
+			} else {
+				dash = false
+			}
+			b.WriteRune(r)
+			continue
+		}
+		if !dash {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > maxSafe {
+		out = strings.TrimRight(out[:maxSafe], "-")
+	}
+	if out == "" {
+		return "ref"
+	}
+	return out
+}
+
+// DeriveSlugs sets the slug of each of d's notes, blockers and links. Notes are taken in d's
+// order (each kind's notes in section order); blockers and links in d's order, oldest first as
+// stored. A target in this document is named by its slug ("1.1", the plan's own slug); one in
+// another plan by its display ref ("plan-b:1.1", "plan-b"), as the store fills it.
+func (d *Document) DeriveSlugs() {
+	task := map[string]string{}
+	for _, t := range d.Tasks {
+		task[t.ID] = t.Slug
+	}
+	sn := make([]slugNote, len(d.Notes))
+	for i, n := range d.Notes {
+		sn[i] = slugNote{id: n.ID, kind: string(n.Kind), task: task[string(n.TaskID)]}
+	}
+	notes := noteSlugs(sn)
+	for i := range d.Notes {
+		d.Notes[i].Slug = notes[d.Notes[i].ID]
+	}
+
+	sb := make([]slugBlocker, len(d.Blockers))
+	for i, b := range d.Blockers {
+		sb[i] = slugBlocker{id: b.ID, kind: string(b.Kind), task: task[b.TaskID]}
+		if b.NotBefore != nil {
+			sb[i].notBefore = *b.NotBefore
+		}
+		if s, ok := task[string(b.BlockingTaskID)]; ok && b.BlockingTaskID != "" {
+			sb[i].waitsOn = s
+		} else if b.BlockingTaskRef != nil {
+			sb[i].waitsOn = *b.BlockingTaskRef
+		}
+	}
+	blockers := blockerSlugs(sb)
+	for i := range d.Blockers {
+		d.Blockers[i].Slug = blockers[d.Blockers[i].ID]
+	}
+
+	sl := make([]slugLink, len(d.Links))
+	for i, l := range d.Links {
+		sl[i] = slugLink{id: l.ID, kind: string(l.Kind), from: "plan"}
+		if l.FromTaskID != "" {
+			sl[i].from = task[string(l.FromTaskID)]
+		}
+		s, inDoc := task[string(l.ToTaskID)]
+		switch {
+		case l.Orphan:
+			sl[i].orphan = true
+			if l.ToRef != nil {
+				sl[i].to = *l.ToRef
+			}
+		case l.ToTaskID != "" && inDoc:
+			sl[i].to = s
+		case l.ToTaskID == "" && string(l.ToPlanID) == d.Plan.ID:
+			sl[i].to = d.Plan.Slug
+		case l.ToRef != nil:
+			sl[i].to = *l.ToRef
+		}
+	}
+	links := linkSlugs(sl)
+	for i := range d.Links {
+		d.Links[i].Slug = links[d.Links[i].ID]
+	}
+}

@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/tasks-update.v1.json",
+  "title": "gad tasks update input, version 1",
+  "description": "Body of `gad tasks update` with several tasks. A single task is one item, given without the wrapper (its id may then come from the command line).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tasks"
+  ],
+  "properties": {
+    "tasks": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "Changes to one stored task: id, plus only the fields to change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored task's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value (it can't be changed)."
+        },
+        "phase_id": {
+          "description": "A phase of the task's own plan; null (or left out) for a todo, which has no phase.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/slug"
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/kind"
+        },
+        "status": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/status"
+        },
+        "priority": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/priority"
+        },
+        "comments": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/comments"
+        },
+        "design": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/design"
+        },
+        "relevant_files": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/relevant_files"
+        },
+        "unknowns": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/unknowns"
+        },
+        "verification": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/verification"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; must equal the stored value (it can't be changed)."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/plans-validate.v1.json",
+  "title": "gad plans validate output, version 1",
+  "description": "What `gad plans validate <file.md>...` prints: one result per file, in argument order. A plan is ok when it converts, stores, and round-trips (render, convert, update) without changing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plans"],
+  "properties": {
+    "plans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "slug", "ok", "warnings", "errors"],
+        "properties": {
+          "file": {
+            "description": "The path as given on the command line.",
+            "type": "string",
+            "minLength": 1
+          },
+          "slug": {
+            "description": "The plan's slug: the file name without .md.",
+            "type": "string",
+            "minLength": 1
+          },
+          "ok": {
+            "description": "true when every step passed; errors is then empty.",
+            "type": "boolean"
+          },
+          "warnings": {
+            "description": "convert's warnings, as <file>:<line>: <message>. They don't fail the plan.",
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "errors": {
+            "description": "The step that failed, at most one: the round trip stops there.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["step", "message"],
+              "properties": {
+                "step": {
+                  "description": "read, appendices (no ## Blockers or ## Links: exit 4, with the draft on stderr), convert, create, convert the render, update from the render, round trip, or stable render.",
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+usage: gad phases delete <phase>… [--force] [--dry-run]
+       gad phases delete [body]                   (a phases list on stdin)
+
+Delete phases: all or none. A phase with tasks is refused unless --force, which deletes them
+too and prints them under "tasks". Prints what was deleted.
+  --force     delete a phase's tasks with it
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help bulk · session

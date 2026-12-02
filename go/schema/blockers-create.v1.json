@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/blockers-create.v1.json",
+  "title": "gad blockers create input, version 1",
+  "description": "Body of `gad blockers create` with several blockers. A single blocker is one item object on its own.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "blockers"
+  ],
+  "properties": {
+    "blockers": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One new blocker. Required: task_id and kind; then blocking_task_id (task), title (user, external) or not_before (date). `gad blockers delete` output restores deleted blockers, IDs and all.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; made by gad if left out."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must be the plan of task_id."
+        },
+        "task_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "The blocked task. It sets the plan; an update can move the blocker only to another task of that plan."
+        },
+        "blocking_task_id": {
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Kind task: the task it waits on, in any plan."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/slug",
+          "description": "Ignored: gad derives the slug at every save. Accepted so that delete output restores the row."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/kind"
+        },
+        "not_before": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/not_before"
+        },
+        "outcome": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/outcome",
+          "description": "How it was cleared. On update, an outcome for a blocker that isn't cleared clears it now (cleared_at) and adds a Work Log entry for its task."
+        },
+        "cleared_at": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/cleared_at",
+          "description": "When it was cleared; null opens it again (and drops the outcome, unless one is sent)."
+        },
+        "blocking_task_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Read-only; ignored."
+        },
+        "blocking_task_status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Read-only; ignored."
+        },
+        "open": {
+          "type": "boolean",
+          "description": "Read-only; ignored."
+        },
+        "task_ref": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        }
+      }
+    }
+  }
+}

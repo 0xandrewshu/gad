@@ -1,0 +1,8 @@
+usage: gad notes get <note>…
+
+Print a note as JSON. Several notes print a note list, in argument order; every one must exist.
+
+example:
+  gad notes get 2026-12-01-demo:log_task_1.2
+
+see also: gad help refs

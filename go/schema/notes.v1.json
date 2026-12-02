@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/notes.v1.json",
+  "title": "gad notes list, version 1",
+  "description": "Output of `gad notes list`: one plan's notes, in plan order (by section, then their order in it), after any --kind and --task filters; and of bulk notes commands, in input order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "notes"
+  ],
+  "properties": {
+    "notes": {
+      "type": "array",
+      "items": {
+        "$ref": "plan.v1.json#/$defs/storedNote"
+      }
+    }
+  }
+}

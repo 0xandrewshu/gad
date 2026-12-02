@@ -1,0 +1,288 @@
+{
+  "plan": {
+    "id": "00000000-0000-7000-8000-000000000001",
+    "slug": "blockers-links",
+    "title": "Blockers and links",
+    "objective": "Every kind of blocker and link, with targets in this plan, in another plan, and outside gad.",
+    "created_at": "2026-11-30",
+    "status": "active"
+  },
+  "phases": [
+    {
+      "id": "00000000-0000-7000-8000-000000000002",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "slug": "1",
+      "title": "Build"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "00000000-0000-7000-8000-000000000003",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "phase_id": "00000000-0000-7000-8000-000000000002",
+      "slug": "1.1",
+      "title": "Write the schema",
+      "kind": "task",
+      "status": "in_progress",
+      "priority": "high",
+      "comments": null
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000004",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "phase_id": "00000000-0000-7000-8000-000000000002",
+      "slug": "1.2",
+      "title": "Build on it",
+      "kind": "task",
+      "status": "blocked",
+      "priority": "medium",
+      "comments": null
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000005",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "phase_id": "00000000-0000-7000-8000-000000000002",
+      "slug": "1.3",
+      "title": "Roll it out",
+      "kind": "task",
+      "status": "blocked",
+      "priority": "medium",
+      "comments": null
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000006",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "phase_id": "00000000-0000-7000-8000-000000000002",
+      "slug": "1.4",
+      "title": "Old approach",
+      "kind": "task",
+      "status": "skipped",
+      "priority": "low",
+      "comments": null
+    }
+  ],
+  "notes": [
+    {
+      "id": "00000000-0000-7000-8000-000000000088",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "section_1",
+      "title": "Task List",
+      "kind": "section",
+      "body": ""
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000089",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "section_2",
+      "title": "Task Breakdown",
+      "kind": "section",
+      "body": ""
+    },
+    {
+      "id": "00000000-0000-7000-8000-00000000008a",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "section_3",
+      "title": "Work Log",
+      "kind": "section",
+      "body": ""
+    },
+    {
+      "id": "00000000-0000-7000-8000-00000000008b",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "section_4",
+      "title": "Future to-dos",
+      "kind": "section",
+      "body": ""
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000030",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "header_1",
+      "title": "",
+      "kind": "header",
+      "body": "- **Created**: 2026-11-30\n- **Origin**:\n- **Related Plans**:"
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000081",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "breakdown_1",
+      "title": "",
+      "kind": "breakdown",
+      "body": "Implementation design doc, one entry per task (or per phase). For each, capture:"
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000082",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "breakdown_2",
+      "title": "",
+      "kind": "breakdown",
+      "body": "- **Design**: the approach taken, with decisions and tradeoffs."
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000083",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "breakdown_3",
+      "title": "",
+      "kind": "breakdown",
+      "body": "- **Relevant files**: paths an implementer will touch or read."
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000084",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "breakdown_4",
+      "title": "",
+      "kind": "breakdown",
+      "body": "- **Unknowns / risks**: open questions and risks. A task this one waits on isn't written here: it\n  goes in the Task List as `Waits on 2.1`, with its row in `## Blockers`."
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000085",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "breakdown_5",
+      "title": "",
+      "kind": "breakdown",
+      "body": "- **Verification**: how to confirm the task is done (a test, CLI command, or browser check)."
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000086",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "log_1",
+      "title": "",
+      "kind": "log",
+      "body": "Task-keyed log. Append an entry each time a task's status changes."
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000087",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": null,
+      "slug": "todos_1",
+      "title": "",
+      "kind": "todos",
+      "body": "When the user tells you to save a task for later (not in scope of this plan), add it here as a\nchecklist item."
+    }
+  ],
+  "blockers": [
+    {
+      "id": "00000000-0000-7000-8000-000000000010",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": "00000000-0000-7000-8000-000000000004",
+      "blocking_task_id": "00000000-0000-7000-8000-000000000003",
+      "slug": "task_1.2_1.1",
+      "title": "",
+      "kind": "task",
+      "not_before": null,
+      "outcome": null,
+      "cleared_at": null
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000011",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": "00000000-0000-7000-8000-000000000004",
+      "blocking_task_id": null,
+      "slug": "user_1.2_1",
+      "title": "Approve the schema",
+      "kind": "user",
+      "not_before": null,
+      "outcome": null,
+      "cleared_at": null
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000012",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": "00000000-0000-7000-8000-000000000005",
+      "blocking_task_id": "00000000-0000-7000-8000-0000000000f2",
+      "slug": "task_1.3_plan-b:1.1",
+      "title": "",
+      "kind": "task",
+      "not_before": null,
+      "outcome": null,
+      "cleared_at": null,
+      "blocking_task_ref": "plan-b:1.1",
+      "blocking_task_status": "in_progress"
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000013",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": "00000000-0000-7000-8000-000000000005",
+      "blocking_task_id": null,
+      "slug": "date_1.3_2026-12-04",
+      "title": "",
+      "kind": "date",
+      "not_before": "2026-12-04",
+      "outcome": null,
+      "cleared_at": null
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000014",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "task_id": "00000000-0000-7000-8000-000000000005",
+      "blocking_task_id": null,
+      "slug": "external_1.3_1",
+      "title": "prod deploy + 7 days",
+      "kind": "external",
+      "not_before": null,
+      "outcome": "soak passed",
+      "cleared_at": "2026-11-30T18:00:00.123456Z"
+    }
+  ],
+  "links": [
+    {
+      "id": "00000000-0000-7000-8000-000000000020",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "from_task_id": null,
+      "to_plan_id": null,
+      "to_task_id": null,
+      "slug": "origin_plan_plans-2026-11-29-plan-editing.md",
+      "title": "spun off 2026-11-29",
+      "kind": "origin",
+      "orphan": true,
+      "to_ref": "plans/2026-11-29-plan-editing.md"
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000021",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "from_task_id": null,
+      "to_plan_id": "00000000-0000-7000-8000-0000000000f1",
+      "to_task_id": null,
+      "slug": "related_plan_plan-b",
+      "title": "",
+      "kind": "related",
+      "orphan": false,
+      "to_ref": "plan-b"
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000022",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "from_task_id": "00000000-0000-7000-8000-000000000006",
+      "to_plan_id": "00000000-0000-7000-8000-000000000001",
+      "to_task_id": "00000000-0000-7000-8000-000000000005",
+      "slug": "replaced_by_1.4_1.3",
+      "title": "moved",
+      "kind": "replaced_by",
+      "orphan": false,
+      "to_ref": null
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000023",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "from_task_id": "00000000-0000-7000-8000-000000000006",
+      "to_plan_id": null,
+      "to_task_id": null,
+      "slug": "related_1.4_pr-12",
+      "title": "",
+      "kind": "related",
+      "orphan": true,
+      "to_ref": "PR #12"
+    }
+  ]
+}

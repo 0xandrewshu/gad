@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/blocker.v1.json",
+  "title": "gad blocker, version 1",
+  "description": "Output of `gad blockers get`, `gad blockers create` and `gad blockers update`: one blocker, as stored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "blocker"
+  ],
+  "properties": {
+    "blocker": {
+      "$ref": "plan.v1.json#/$defs/storedBlocker"
+    }
+  }
+}

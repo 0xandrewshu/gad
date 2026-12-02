@@ -1,0 +1,15 @@
+usage: gad blockers create [json] [--dry-run]
+       gad blockers create '{"task_id": "<plan>:2.1", "kind": "task", "blocking_task_id": "1.1"}'
+
+Add something a task waits on. An open blocker marks its task 🚫.
+  {"task_id", "kind": "task", "blocking_task_id"}   another task, in any plan
+  {"task_id", "kind": "user", "title"}              a decision or action of the user's
+  {"task_id", "kind": "external", "title"}          anything else
+  {"task_id", "kind": "date", "not_before": "YYYY-MM-DD"}
+  --dry-run   run every check and print the result; save nothing
+The slug is derived (task_2.1_1.1). Prints the blocker as get does.
+
+example:
+  gad blockers create '{"task_id": "<plan>:2.1", "kind": "task", "blocking_task_id": "1.1"}'
+
+see also: gad help refs · json-input · session

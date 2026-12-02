@@ -1,0 +1,8 @@
+usage: gad config init [--repo]
+
+Write ~/.config/gad/config.example.toml, and config.toml there if it's missing.
+  --repo   write the git root's .gad/config.toml instead; refused if it exists
+Every key is described in the example file.
+
+example:
+  gad config init

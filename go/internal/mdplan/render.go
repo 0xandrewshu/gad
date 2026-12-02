@@ -1,0 +1,354 @@
+package mdplan
+
+import (
+	"slices"
+	"strings"
+
+	"gad/internal/plan"
+)
+
+// Render writes doc as a markdown plan: the inverse of Parse. Every plan, phase, task, to-do,
+// note, blocker and link carries its ID in an HTML comment, so Parse of the result gets the same
+// IDs back. The "## Blockers" and "## Links" appendices come last, and the summaries drawn from
+// them (Brief comments, the header's Origin and Related Plans) are filled in (appendix.go).
+//
+// Render is stable: Parse(Render(d)) renders to the same bytes. It isn't byte-equal to a
+// hand-written plan the first time: whitespace between blocks is normalized (one blank line, and
+// none between list items), table cells lose their padding, and wrapped to-do text is joined
+// onto one line.
+func Render(doc plan.Document) []byte {
+	// A task with fields needs a Breakdown heading to render under; one the store didn't add
+	// renders without an ID, and the next convert gives it one.
+	doc.Notes = slices.Clone(doc.Notes)
+	doc.AddBreakdownHeadings(func() string { return "" })
+	doc.AddHeaderSlots(func() string { return "" })
+	r := renderer{doc: doc}
+	parts := []string{"# " + doc.Plan.Title + " " + idComment(idPlan, doc.Plan.ID)}
+	if doc.Plan.Objective != nil && strings.TrimSpace(*doc.Plan.Objective) != "" {
+		parts = append(parts, *doc.Plan.Objective)
+	}
+	if h := r.untitled(plan.NoteHeader); h != "" {
+		parts = append(parts, fillHeader(h, doc))
+	} else if doc.Plan.CreatedAt != nil {
+		parts = append(parts, "- **Created**: "+*doc.Plan.CreatedAt)
+	}
+	parts = append(parts, r.sections()...)
+	parts = append(parts, renderAppendices(doc, today()))
+	return []byte(strings.Join(parts, "\n\n") + "\n")
+}
+
+type renderer struct {
+	doc plan.Document
+}
+
+// notes returns the notes of a kind, in document order.
+func (r renderer) notes(kind plan.NoteKind) []plan.Note {
+	var out []plan.Note
+	for _, n := range r.doc.Notes {
+		if n.Kind == kind {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// block is one rendered item and whether it's a list item, which joins its neighbor list items
+// with a single newline (a tight list) instead of a blank line.
+type block struct {
+	text string
+	list bool
+}
+
+func join(blocks []block) string {
+	var b strings.Builder
+	for i, bl := range blocks {
+		if i > 0 {
+			if blocks[i-1].list && bl.list {
+				b.WriteString("\n")
+			} else {
+				b.WriteString("\n\n")
+			}
+		}
+		b.WriteString(bl.text)
+	}
+	return b.String()
+}
+
+func noteBlock(n plan.Note) block {
+	if n.Title != "" {
+		text := "### " + n.Title
+		if n.ID != "" {
+			text += " " + idComment(idNote, n.ID)
+		}
+		if body := strings.Trim(n.Body, "\n"); body != "" {
+			text += "\n\n" + body
+		}
+		return block{text: text}
+	}
+	body := strings.Trim(n.Body, "\n")
+	return block{text: withID(n.ID, body), list: isListItem(firstLine(body))}
+}
+
+// untitled renders the untitled notes of a kind: a section's text before its first H3.
+func (r renderer) untitled(kind plan.NoteKind) string {
+	var bs []block
+	for _, n := range r.notes(kind) {
+		if n.Title == "" {
+			bs = append(bs, noteBlock(n))
+		}
+	}
+	return join(bs)
+}
+
+// content renders a known section's contents. Untitled notes come first, since Parse reads
+// whatever follows an H3 as part of it.
+func (r renderer) content(kind plan.NoteKind) string {
+	var bs []block
+	var titled []block
+	for _, n := range r.notes(kind) {
+		if n.Title == "" {
+			bs = append(bs, noteBlock(n))
+			continue
+		}
+		if kind == plan.NoteBreakdown && n.TaskID != "" && strings.TrimSpace(n.Body) == "" {
+			if t, ok := taskByID(r.doc, string(n.TaskID)); ok && t.HasFields() {
+				n.Body = renderFields(t)
+			}
+		}
+		titled = append(titled, noteBlock(n))
+	}
+	switch kind {
+	case plan.NoteTaskList:
+		var intro []block
+		for _, n := range r.notes(plan.NoteTaskIntro) {
+			intro = append(intro, noteBlock(n))
+		}
+		bs = append(append(intro, block{text: r.table()}), bs...)
+	case plan.NoteTodos:
+		for _, t := range r.doc.Tasks {
+			if t.Kind == plan.KindTodo {
+				bs = append(bs, todoBlock(t))
+			}
+		}
+	}
+	return join(append(bs, titled...))
+}
+
+func todoBlock(t plan.Task) block {
+	box := "[ ]"
+	if t.Status == plan.StatusCompleted {
+		box = "[x]"
+	}
+	text := "- " + box + " " + t.Title + " " + idComment(idTodo, t.ID)
+	if t.Comments != nil {
+		if c := strings.Trim(*t.Comments, "\n"); c != "" {
+			sep := "\n"
+			first := firstLine(c)
+			if !isListItem(first) && !strings.HasPrefix(first, "```") && !strings.HasPrefix(first, "~~~") {
+				sep = "\n\n" // a plain line right under the item would join its title
+			}
+			text += sep + indentLines(c, "  ")
+		}
+	}
+	return block{text: text, list: true}
+}
+
+func indentLines(s, prefix string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if l != "" {
+			lines[i] = prefix + l
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// section is one H2 to render: a section note, or a known section the plan has content for but
+// no section note.
+type section struct {
+	note *plan.Note    // nil for a section with no section note
+	kind plan.NoteKind // the kind its contents are; "" for a section gad doesn't know
+}
+
+// EnsureSections adds a section note, with a new ID from gen, for each known section that has
+// content but no heading of its own, where Render would put it, and a header note for the
+// **Created** line Render would otherwise write without an ID. Then every H2 Render writes
+// carries an ID, and converting the markdown back gives the same document. `sync push` runs it
+// before saving.
+func EnsureSections(doc *plan.Document, gen plan.IDGen) {
+	if doc.Plan.CreatedAt != nil && len((renderer{doc: *doc}).notes(plan.NoteHeader)) == 0 {
+		doc.Notes = append(doc.Notes, plan.Note{
+			ID: gen(), PlanID: doc.Plan.ID, Kind: plan.NoteHeader,
+			Body: "- **Created**: " + *doc.Plan.CreatedAt,
+		})
+	}
+	r := renderer{doc: *doc}
+	list := r.sectionList()
+	var sections, rest []plan.Note
+	added := false
+	for _, s := range list {
+		if s.note != nil {
+			sections = append(sections, *s.note)
+			continue
+		}
+		sections = append(sections, plan.Note{
+			ID: gen(), PlanID: doc.Plan.ID,
+			Title: headingFor(s.kind), Kind: plan.NoteSection,
+		})
+		added = true
+	}
+	if !added {
+		doc.SortNotes()
+		doc.DeriveSlugs()
+		return
+	}
+	for _, n := range doc.Notes {
+		if n.Kind != plan.NoteSection {
+			rest = append(rest, n)
+		}
+	}
+	doc.Notes = append(sections, rest...)
+	doc.SortNotes()
+	doc.DeriveSlugs()
+}
+
+// sections renders every H2.
+func (r renderer) sections() []string {
+	var out []string
+	for _, s := range r.sectionList() {
+		out = append(out, r.renderSection(s))
+	}
+	return out
+}
+
+// sectionList lists every H2 to render. Section notes come in document order; a known section
+// that has content but no section note goes where the template puts it relative to the others.
+func (r renderer) sectionList() []section {
+	var list []section
+	seen := map[plan.NoteKind]bool{}
+	for i := range r.doc.Notes {
+		n := &r.doc.Notes[i]
+		if n.Kind != plan.NoteSection {
+			continue
+		}
+		k := sectionKind(n.Title)
+		if seen[k] {
+			k = ""
+		}
+		if k != "" {
+			seen[k] = true
+		}
+		list = append(list, section{note: n, kind: k})
+	}
+	for idx, so := range sectionOrder {
+		if seen[so.kind] || !r.hasContent(so.kind) {
+			continue
+		}
+		at := len(list)
+		for i, s := range list {
+			if s.kind != "" && orderOf(s.kind) > idx {
+				at = i
+				break
+			}
+		}
+		list = append(list[:at], append([]section{{kind: so.kind}}, list[at:]...)...)
+	}
+	return list
+}
+
+// renderSection writes one H2 and what's under it.
+func (r renderer) renderSection(s section) string {
+	{
+		var head, body string
+		switch s.note {
+		case nil:
+			head = "## " + headingFor(s.kind)
+		default:
+			head = "## " + s.note.Title + " " + idComment(idNote, s.note.ID)
+			body = strings.Trim(s.note.Body, "\n")
+		}
+		var parts []string
+		if body != "" {
+			parts = append(parts, body)
+		}
+		if s.kind != "" {
+			if c := r.content(s.kind); c != "" {
+				parts = append(parts, c)
+			}
+		}
+		if len(parts) == 0 {
+			return head
+		}
+		return head + "\n\n" + strings.Join(parts, "\n\n")
+	}
+}
+
+// hasContent reports whether a known section has anything to render. The Task List always does.
+func (r renderer) hasContent(kind plan.NoteKind) bool {
+	if kind == plan.NoteTaskList {
+		return true
+	}
+	if len(r.notes(kind)) > 0 {
+		return true
+	}
+	if kind == plan.NoteTodos {
+		for _, t := range r.doc.Tasks {
+			if t.Kind == plan.KindTodo {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func orderOf(kind plan.NoteKind) int {
+	for i, so := range sectionOrder {
+		if so.kind == kind {
+			return i
+		}
+	}
+	return len(sectionOrder)
+}
+
+func headingFor(kind plan.NoteKind) string { return sectionOrder[orderOf(kind)].heading }
+
+// statusCell is what the Task List shows for a status.
+var statusCell = map[plan.Status]string{
+	plan.StatusTodo:       "⬜ TODO",
+	plan.StatusInProgress: "⌛ In Progress",
+	plan.StatusCompleted:  "✅ Completed",
+	plan.StatusSkipped:    "⏩ Skipped",
+	plan.StatusPaused:     "⏸️ Paused",
+	plan.StatusBlocked:    "🚫 Blocked",
+}
+
+var priorityCell = map[plan.Priority]string{
+	plan.PriorityHigh:   "High",
+	plan.PriorityMedium: "Medium",
+	plan.PriorityLow:    "Low",
+}
+
+// table renders the Task List table: each phase row, then its tasks.
+func (r renderer) table() string {
+	var b strings.Builder
+	b.WriteString("| # | Task | Status | Priority | Brief comments |\n")
+	b.WriteString("|---|------|--------|----------|----------|")
+	for _, ph := range r.doc.Phases {
+		b.WriteString("\n|| **Phase " + ph.Slug + ": " + cell(ph.Title) + "** " + idComment(idPhase, ph.ID) + " ||||")
+		for _, t := range r.doc.Tasks {
+			if t.Kind.Or() != plan.KindTask || string(t.PhaseID) != ph.ID {
+				continue
+			}
+			comments := ""
+			if c := withSummary(t, r.doc); c != "" {
+				comments = cell(c) + " "
+			}
+			b.WriteString("\n| " + t.Slug + " | " + cell(t.Title) + " | " + statusCell[t.Status] + " | " +
+				priorityCell[t.Priority] + " | " + comments + idComment(idTask, t.ID) + " |")
+		}
+	}
+	return b.String()
+}
+
+// cell escapes a table cell's pipes; Parse turns \| back into |.
+func cell(s string) string { return strings.ReplaceAll(s, "|", `\|`) }

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/links.v1.json",
+  "title": "gad links list, version 1",
+  "description": "Output of `gad links list`: the links a plan starts, in plan order, then the related links other plans start to it, after any --kind and --task filters; and of bulk links commands, in input order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "links"
+  ],
+  "properties": {
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "plan.v1.json#/$defs/storedLink"
+      }
+    }
+  }
+}

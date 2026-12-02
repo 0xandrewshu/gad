@@ -1,0 +1,7 @@
+usage: gad links update <link> [json] [--dry-run]
+       gad links update [body] [--dry-run]        (several links: gad help bulk)
+
+Change the fields given. id, plan_id and created_at can't change. Prints the link as get does.
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help json-input · session

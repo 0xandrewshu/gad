@@ -1,0 +1,7 @@
+usage: gad plans delete <plan>… [--dry-run]
+
+Delete plans with their phases, tasks and everything else in them. Every plan is checked
+first: all are deleted, or none. Prints what was deleted.
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help session

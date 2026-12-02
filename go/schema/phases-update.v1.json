@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/phases-update.v1.json",
+  "title": "gad phases update input, version 1",
+  "description": "Body of `gad phases update` with several phases; each item names its phase by id. `gad phases list` output is a valid body.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "phases"
+  ],
+  "properties": {
+    "phases": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "Changes to one stored phase: id, plus only the fields to change. A new slug renumbers the phase's tasks: under phase 2 changed to 3, task 2.1 becomes 3.1.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored phase's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value (it can't be changed)."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/phaseFields/properties/slug",
+          "description": "The new label; it must be free in the plan."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/phaseFields/properties/title"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; must equal the stored value (it can't be changed)."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+usage: gad blockers list [<plan>] [--kind k] [--open] [--task t]
+
+List a plan's blockers, or every plan's when no plan is given, oldest first.
+  --kind   only this kind: task, user, date, external
+  --open   only open blockers: not cleared, a blocking task not yet ✅ or ⏩, a date not yet
+           reached
+  --task   only the blockers this task holds
+
+example:
+  gad blockers list --kind user --open          (what waits on you, in every plan)

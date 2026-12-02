@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Cuts a gad release: tags the tip of origin/main, pushes the tag once you confirm, and watches
+# release.yml build and publish it. See docs/releasing.md.
+#
+# It never touches your working tree, branches or local tags, so it runs from any checkout. Needs
+# `gh`, logged in.
+#
+# Usage: utils/release/cli.sh [vX.Y.Z]     (asks for the version if you leave it out)
+set -euo pipefail
+
+# As release.yml checks it: no -rc or other suffix.
+VERSION_PATTERN='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+
+die() {
+  echo "release: $*" >&2
+  exit 1
+}
+
+# highest: the highest of the vX.Y.Z lines on stdin, or nothing. Other lines are ignored.
+highest() {
+  { grep -E "$VERSION_PATTERN" || true; } | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | sed -n '$s/^/v/p'
+}
+
+# next_minor <vX.Y.Z>
+next_minor() {
+  local major minor
+  IFS=. read -r major minor _ <<<"${1#v}"
+  echo "v$major.$((minor + 1)).0"
+}
+
+# release_run <tag> <sha>: the ID of the tag's release.yml run, or nothing if it hasn't started.
+release_run() {
+  gh run list --workflow release.yml --event push --branch "$1" --commit "$2" --limit 1 \
+    --json databaseId --jq '.[].databaseId'
+}
+
+main() {
+  local sha tags latest suggested version ci reply run=''
+  if (($# > 1)) || [[ ${1:-} == -* ]]; then
+    echo "usage: utils/release/cli.sh [vX.Y.Z]" >&2
+    exit 2
+  fi
+  cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+  command -v gh >/dev/null || die "needs the GitHub CLI, gh"
+  # Every gh call below uses the repo the tag is pushed to, not gh's default, which can differ.
+  GH_REPO=$(git remote get-url --push origin)
+  export GH_REPO
+
+  git fetch --quiet --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+  sha=$(git rev-parse origin/main)
+
+  # The remote's tags, not the local ones, which can be stale or never pushed.
+  tags=$(git ls-remote --tags --refs origin)
+  latest=$(cut -d/ -f3- <<<"$tags" | highest)
+  if [[ -n $latest ]]; then suggested=$(next_minor "$latest"); else suggested=v0.1.0; fi
+
+  echo "Latest release tag: ${latest:-none}"
+  version=${1:-}
+  if [[ -z $version ]]; then
+    read -r -p "New version [$suggested]: " version || die "no version given"
+    version=${version:-$suggested}
+  fi
+  version=v${version#v}
+  [[ $version =~ $VERSION_PATTERN ]] || die "$version isn't vX.Y.Z, such as $suggested"
+  if [[ -n $latest ]] &&
+    [[ $version == "$latest" || $(printf '%s\n' "$latest" "$version" | highest) != "$version" ]]; then
+    die "$version isn't higher than $latest"
+  fi
+
+  # release.yml runs only the Go tests, so the rest of check.yml must have passed on this commit.
+  ci=$(gh run list --workflow check.yml --event push --branch main --commit "$sha" --limit 1 \
+    --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"')
+  [[ $ci == "completed success "* ]] || die "Check hasn't passed on main at ${sha:0:7}: ${ci:-no run found}"
+
+  echo
+  if [[ -n $latest ]]; then
+    git fetch --quiet --no-tags origin "refs/tags/$latest"
+    echo "Commits since $latest:"
+    git --no-pager log --oneline "FETCH_HEAD..$sha"
+  else
+    echo "First release, from:"
+    git --no-pager log --oneline -1 "$sha"
+  fi
+  echo
+  read -r -p "Publish $version from ${sha:0:7}? [y/N] " reply || reply=''
+  if [[ ! $reply =~ ^[Yy]([Ee][Ss])?$ ]]; then
+    echo "Nothing pushed."
+    exit 1
+  fi
+
+  # Straight to the remote, so a failed push leaves no local tag behind. --no-follow-tags: with
+  # push.followTags set, git would also push (and so release) other local tags.
+  git push --no-follow-tags origin "$sha:refs/tags/$version" ||
+    die "the push failed. Check whether the tag got there: git ls-remote --tags origin $version"
+
+  echo "Waiting for the release workflow to start..."
+  for _ in {1..24}; do
+    run=$(release_run "$version" "$sha") || run=''
+    [[ -z $run ]] || break
+    sleep 5
+  done
+  if [[ -z $run ]]; then
+    die "$version is pushed, but no release run started in 2 minutes. Look again with
+  gh run list --workflow release.yml
+If there's still none, GitHub may have dropped the push. Push the tag again, at the same commit:
+  git push origin :refs/tags/$version
+  git push --no-follow-tags origin $sha:refs/tags/$version"
+  fi
+
+  gh run watch "$run" --exit-status --interval 10 ||
+    die "the release run failed, or watching it did: gh run view $run --log-failed"
+  echo
+  gh release view "$version" --json url,assets --jq '.url, (.assets[].name | "  " + .)'
+}
+
+main "$@"

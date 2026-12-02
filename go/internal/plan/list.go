@@ -1,0 +1,310 @@
+package plan
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"time"
+)
+
+// List is the document `gad plans list` prints: plan headers only, no phases or tasks. Its JSON
+// contract is schema/plans.v1.json.
+type List struct {
+	Plans []StoredPlan `json:"plans"`
+}
+
+// StoredPlan is a plan header as `gad plans list` prints it (plan.v1.json#/$defs/storedPlan): its
+// fields, then three read-only ones. UpdatedAt is when the plan or any of its rows last changed
+// (RFC 3339, UTC); Counts counts its Task List rows by status; Stale says UpdatedAt is at least
+// plans.stale_after_days (or --stale-days) old. `plans update` accepts and ignores all three, so
+// an item still goes back in as a header.
+type StoredPlan struct {
+	Plan
+	UpdatedAt string     `json:"updated_at"`
+	Counts    TaskCounts `json:"counts"`
+	Stale     bool       `json:"stale"`
+}
+
+// MarkStale sets each plan's Stale: whether its UpdatedAt is at least days × 24 hours before now.
+// That's elapsed time, so the time zone doesn't matter.
+func MarkStale(plans []StoredPlan, now time.Time, days int) error {
+	for i, p := range plans {
+		t, err := time.Parse(time.RFC3339Nano, p.UpdatedAt)
+		if err != nil {
+			return fmt.Errorf("plan %s: updated_at %q: %w", p.Slug, p.UpdatedAt, err)
+		}
+		// Compare whole days: days as a Duration overflows above about 106,000.
+		age := now.Sub(t)
+		plans[i].Stale = age >= 0 && int(age/(24*time.Hour)) >= days
+	}
+	return nil
+}
+
+// TaskCounts counts a plan's tasks of kind task (Future to-dos aren't counted) by status. Done is
+// Completed plus Skipped, as /plans-clean counts progress; Total is every task.
+type TaskCounts struct {
+	Todo       int `json:"todo"`
+	InProgress int `json:"in_progress"`
+	Completed  int `json:"completed"`
+	Skipped    int `json:"skipped"`
+	Paused     int `json:"paused"`
+	Blocked    int `json:"blocked"`
+	Total      int `json:"total"`
+	Done       int `json:"done"`
+}
+
+// Add counts n tasks with status s. An unknown status counts toward Total only.
+func (c *TaskCounts) Add(s Status, n int) {
+	switch s {
+	case StatusTodo:
+		c.Todo += n
+	case StatusInProgress:
+		c.InProgress += n
+	case StatusCompleted:
+		c.Completed += n
+	case StatusSkipped:
+		c.Skipped += n
+	case StatusPaused:
+		c.Paused += n
+	case StatusBlocked:
+		c.Blocked += n
+	}
+	c.Total += n
+	c.Done = c.Completed + c.Skipped
+}
+
+// StoredTask is a task as stored: its fields, then its row's timestamps (RFC 3339, UTC). Its JSON
+// contract is plan.v1.json#/$defs/storedTask. Plan documents hold plain Tasks, without them.
+type StoredTask struct {
+	Task
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// TaskList is the document `gad tasks list` prints: tasks in plan order, or in the order a bulk
+// command was given them. Its JSON contract is schema/tasks.v1.json.
+type TaskList struct {
+	Tasks []StoredTask `json:"tasks"`
+}
+
+// TaskDocument is the document `gad tasks get`, `create` and `update` print: one task. Its JSON
+// contract is schema/task.v1.json.
+type TaskDocument struct {
+	Task StoredTask `json:"task"`
+}
+
+// EncodeList writes l like Encode does: indented, trailing newline, HTML characters as-is.
+func EncodeList(w io.Writer, l List) error {
+	if l.Plans == nil {
+		l.Plans = []StoredPlan{}
+	}
+	return encodeJSON(w, l)
+}
+
+// EncodeTaskList writes l like Encode does.
+func EncodeTaskList(w io.Writer, l TaskList) error {
+	if l.Tasks == nil {
+		l.Tasks = []StoredTask{}
+	}
+	return encodeJSON(w, l)
+}
+
+// EncodeTask writes d like Encode does.
+func EncodeTask(w io.Writer, d TaskDocument) error {
+	return encodeJSON(w, d)
+}
+
+func encodeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
+// StoredPhase is a phase as stored: its fields, then its row's timestamps (RFC 3339, UTC). Its
+// JSON contract is plan.v1.json#/$defs/storedPhase.
+type StoredPhase struct {
+	Phase
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// PhaseList is the document `gad phases list` prints (schema/phases.v1.json).
+type PhaseList struct {
+	Phases []StoredPhase `json:"phases"`
+	// Tasks is set only by `gad phases delete --force`: the tasks deleted with their phases.
+	Tasks []StoredTask `json:"tasks,omitempty"`
+}
+
+// PhaseDocument is the document `gad phases get`, `create` and `update` print: one phase
+// (schema/phase.v1.json).
+type PhaseDocument struct {
+	Phase StoredPhase `json:"phase"`
+}
+
+// EncodePhaseList writes l like Encode does.
+func EncodePhaseList(w io.Writer, l PhaseList) error {
+	if l.Phases == nil {
+		l.Phases = []StoredPhase{}
+	}
+	return encodeJSON(w, l)
+}
+
+// EncodePhase writes d like Encode does.
+func EncodePhase(w io.Writer, d PhaseDocument) error {
+	return encodeJSON(w, d)
+}
+
+// StoredNote is a note as stored: its fields, then its row's timestamps (RFC 3339, UTC). Its JSON
+// contract is plan.v1.json#/$defs/storedNote.
+type StoredNote struct {
+	Note
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// NoteList is the document `gad notes list` prints (schema/notes.v1.json).
+type NoteList struct {
+	Notes []StoredNote `json:"notes"`
+}
+
+// NoteDocument is the document `gad notes get`, `create` and `update` print: one note
+// (schema/note.v1.json).
+type NoteDocument struct {
+	Note StoredNote `json:"note"`
+}
+
+// EncodeNoteList writes l like Encode does.
+func EncodeNoteList(w io.Writer, l NoteList) error {
+	if l.Notes == nil {
+		l.Notes = []StoredNote{}
+	}
+	return encodeJSON(w, l)
+}
+
+// EncodeNote writes d like Encode does.
+func EncodeNote(w io.Writer, d NoteDocument) error {
+	return encodeJSON(w, d)
+}
+
+// StoredBlocker is a blocker as stored (schema/blocker.v1.json): its fields, its row's
+// timestamps, and two read-only fields: open (by the rule of the open_blockers view) and task_ref,
+// "<plan-slug>:<task-slug>" of the blocked task, so a list across plans names it.
+type StoredBlocker struct {
+	Blocker
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+	Open      bool   `json:"open"`
+	TaskRef   string `json:"task_ref"`
+}
+
+// BlockerList is the document `gad blockers list` prints (schema/blockers.v1.json).
+type BlockerList struct {
+	Blockers []StoredBlocker `json:"blockers"`
+}
+
+// BlockerDocument is one blocker, as `gad blockers get`, `create` and `update` print it.
+type BlockerDocument struct {
+	Blocker StoredBlocker `json:"blocker"`
+}
+
+// StoredLink is a link as stored (schema/link.v1.json): its fields, its row's timestamps, and
+// from_ref, read-only: "<plan-slug>" or "<plan-slug>:<task-slug>" of where it starts, so a
+// link listed from its target names its source.
+type StoredLink struct {
+	Link
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+	FromRef   string `json:"from_ref"`
+}
+
+// LinkList is the document `gad links list` prints (schema/links.v1.json).
+type LinkList struct {
+	Links []StoredLink `json:"links"`
+}
+
+// LinkDocument is one link, as `gad links get`, `create` and `update` print it.
+type LinkDocument struct {
+	Link StoredLink `json:"link"`
+}
+
+// EncodeBlockers writes one blocker as a BlockerDocument, or several (or list) as a BlockerList.
+func EncodeBlockers(w io.Writer, bs []StoredBlocker, list bool) error {
+	if !list && len(bs) == 1 {
+		return encodeJSON(w, BlockerDocument{bs[0]})
+	}
+	if bs == nil {
+		bs = []StoredBlocker{}
+	}
+	return encodeJSON(w, BlockerList{bs})
+}
+
+// EncodeLinks writes one link as a LinkDocument, or several (or list) as a LinkList.
+func EncodeLinks(w io.Writer, ls []StoredLink, list bool) error {
+	if !list && len(ls) == 1 {
+		return encodeJSON(w, LinkDocument{ls[0]})
+	}
+	if ls == nil {
+		ls = []StoredLink{}
+	}
+	return encodeJSON(w, LinkList{ls})
+}
+
+// NextTask is the document `gad tasks next` prints (schema/next.v1.json): the task to work on
+// next under the plan's rule, or null when none is ready, and the open tasks it passed over.
+type NextTask struct {
+	Task    *StoredTask   `json:"task"`
+	Skipped []SkippedTask `json:"skipped"`
+}
+
+// SkippedTask is a task `tasks next` passed over: reason "paused" (⏸️) or "blocked" (🚫, or an
+// open blocker), with its open blockers.
+type SkippedTask struct {
+	Task     StoredTask      `json:"task"`
+	Reason   string          `json:"reason"`
+	Blockers []StoredBlocker `json:"blockers"`
+}
+
+// NextAll is the document `gad tasks next` prints with no plan ID (schema/next-all.v1.json): one
+// NextTask per plan, in `plans list` order.
+type NextAll struct {
+	Plans []PlanNext `json:"plans"`
+}
+
+// PlanNext is one plan's pick: the plan's ID and slug, then its NextTask's fields.
+type PlanNext struct {
+	PlanID string `json:"plan_id"`
+	Slug   string `json:"slug"`
+	NextTask
+}
+
+// EncodeNextAll writes a like Encode does.
+func EncodeNextAll(w io.Writer, a NextAll) error {
+	if a.Plans == nil {
+		a.Plans = []PlanNext{}
+	}
+	for i := range a.Plans {
+		if a.Plans[i].Skipped == nil {
+			a.Plans[i].Skipped = []SkippedTask{}
+		}
+		for j := range a.Plans[i].Skipped {
+			if a.Plans[i].Skipped[j].Blockers == nil {
+				a.Plans[i].Skipped[j].Blockers = []StoredBlocker{}
+			}
+		}
+	}
+	return encodeJSON(w, a)
+}
+
+// EncodeNextTask writes n like Encode does.
+func EncodeNextTask(w io.Writer, n NextTask) error {
+	if n.Skipped == nil {
+		n.Skipped = []SkippedTask{}
+	}
+	for i := range n.Skipped {
+		if n.Skipped[i].Blockers == nil {
+			n.Skipped[i].Blockers = []StoredBlocker{}
+		}
+	}
+	return encodeJSON(w, n)
+}

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/plans-files.v1.json",
+  "title": "gad plans files output, version 1",
+  "description": "A plan's supporting files: the files in the plans directory's subfolders whose names start with the plan's slug, and the plan's links into those folders whose file is missing. Read from the disk; gad stores none of it. Paths are relative to the git root holding the plans directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plan_id", "slug", "dir", "plan_file", "files", "missing"],
+  "properties": {
+    "plan_id": {
+      "description": "The stored plan's ID; \"\" in the listing with no plan ID, for a plan file that isn't stored.",
+      "oneOf": [
+        {
+          "$ref": "plan.v1.json#/$defs/uuidv7"
+        },
+        {
+          "const": ""
+        }
+      ]
+    },
+    "slug": {
+      "type": "string",
+      "description": "The plan's slug, its file name without .md."
+    },
+    "dir": {
+      "type": "string",
+      "description": "The plans directory (--dir), relative to the repo root."
+    },
+    "plan_file": {
+      "description": "<dir>/<slug>.md, whose links were read; null when it isn't there (then no link is checked).",
+      "type": ["string", "null"]
+    },
+    "files": {
+      "type": "array",
+      "description": "In folder order, then by name.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "folder", "linked"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "plans/research/<slug>-research-x.md"
+          },
+          "folder": {
+            "type": "string",
+            "description": "The subfolder of the plans directory: research, tasks, notes, logs, todos, mocks, or another."
+          },
+          "linked": {
+            "type": "boolean",
+            "description": "The plan's markdown links to it."
+          }
+        }
+      }
+    },
+    "missing": {
+      "type": "array",
+      "description": "Links from the plan into an artifact folder whose file isn't there, in the order they appear.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "from"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "description": "<plan file>:<line> of the first link to it."
+          }
+        }
+      }
+    }
+  }
+}

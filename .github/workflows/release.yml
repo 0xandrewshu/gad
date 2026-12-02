@@ -1,0 +1,99 @@
+name: Release
+
+# Pushing a tag vX.Y.Z builds gad for every platform and publishes a GitHub release, which
+# utils/release/external/install.sh downloads from. How to cut one: docs/releasing.md.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+# One release at a time, never cancelled halfway.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  # npm runs here and nowhere else in a release: a compromised package can change the page, but not
+  # the Go source, the archives or the release, which another machine makes. That's worth the extra job.
+  page:
+    name: web page
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Build the web page
+        run: make ui
+
+      - name: Upload the web page
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-page
+          path: go/api/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: release
+    needs: page
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # creates the release
+    steps:
+      # Full history: the next step checks that the tag is on main.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        run: |
+          if [[ ! $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The tag isn't vX.Y.Z (no -rc or other suffix)."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit isn't on main."
+            exit 1
+          fi
+
+      # No cache: a release is built only from the tagged source and checksummed modules.
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+
+      - name: Test
+        run: go -C go test ./...
+
+      # After Test, which would run a _test.go file put in the artifact. From here on the page is only
+      # data: the build embeds it and compiles nothing in that folder.
+      - name: Download the web page
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-page
+          path: go/api/dist
+
+      - name: Build
+        run: utils/release/internal/release-build.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/dist"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --verify-tag --generate-notes

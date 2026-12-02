@@ -1,0 +1,8 @@
+usage: gad phases get <phase>…
+
+Print a phase as JSON. Several phases print a list, in argument order; every one must exist.
+
+example:
+  gad phases get 2026-12-01-demo:2
+
+see also: gad help refs

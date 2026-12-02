@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/plan-files.v1.json",
+  "title": "gad sync push and pull output, version 1",
+  "description": "What `gad sync push` and `gad sync pull` print: the plan, the files they wrote (or, with --dry-run, would write), and for push, how many phases, tasks, notes, blockers and links it created, changed and deleted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plan_id",
+    "slug",
+    "cache",
+    "base",
+    "markdown",
+    "created",
+    "updated",
+    "deleted",
+    "dry_run"
+  ],
+  "properties": {
+    "plan_id": {
+      "$ref": "plan.v1.json#/$defs/uuidv7"
+    },
+    "slug": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cache": {
+      "description": "The hidden working copy, the markdown as a plan document: <dir>/.<slug>.gad.json. Nobody edits it.",
+      "type": "string"
+    },
+    "base": {
+      "description": "The hidden base, the plan as last pushed or pulled, which push merges from: <dir>/.<slug>.gad.base.json.",
+      "type": "string"
+    },
+    "markdown": {
+      "description": "The plan's markdown, <dir>/<slug>.md: the file to edit. Both push and pull write it.",
+      "type": "string"
+    },
+    "created": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "updated": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "deleted": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "dry_run": {
+      "description": "true when nothing was saved or written.",
+      "type": "boolean"
+    }
+  }
+}

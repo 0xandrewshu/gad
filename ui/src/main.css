@@ -1,0 +1,11 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+
+th,
+td {
+  padding: 0.25rem 1.5rem 0.25rem 0;
+  text-align: left;
+  vertical-align: top;
+}

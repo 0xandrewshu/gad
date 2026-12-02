@@ -1,0 +1,8 @@
+usage: gad config logs [-n 50]
+
+Print the last lines of this binary's gad.log, one JSON object per line: a start and an end line
+per command (its name, the flags it parsed, exit code, duration), and each "gad: " error or
+warning it printed. Argument and flag values are never logged.
+  -n   how many lines, from the end (default 50)
+
+see also: gad config show (log_dir)

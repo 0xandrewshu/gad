@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/links-create.v1.json",
+  "title": "gad links create input, version 1",
+  "description": "Body of `gad links create` with several links. A single link is one item object on its own.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "links"
+  ],
+  "properties": {
+    "links": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One new link. Required: plan_id, kind, and a target: to_task_id, to_plan_id, or to_ref. `gad links delete` output restores deleted links, IDs and all.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; made by gad if left out."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "The plan it starts from."
+        },
+        "from_task_id": {
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The task it starts from, a task of plan_id; null for the plan."
+        },
+        "to_plan_id": {
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The target plan (any plan). With to_task_id, optional: it must be that task's plan."
+        },
+        "to_task_id": {
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The target task, in any plan."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/slug",
+          "description": "Ignored: gad derives the slug at every save. Accepted so that delete output restores the row."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/kind"
+        },
+        "orphan": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/orphan",
+          "description": "Optional: true with no target ids and to_ref set; gad works it out from the target fields."
+        },
+        "to_ref": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/to_ref",
+          "description": "With no target ids, the target as text: gad links it if it names a stored plan or task (\"plan-b\", \"plan-b:2.1\"), and keeps it as an orphan otherwise. Ignored for a stored target."
+        },
+        "from_ref": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        }
+      }
+    }
+  }
+}

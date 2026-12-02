@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/plans.v1.json",
+  "title": "gad plans list, version 1",
+  "description": "Output of `gad plans list`: stored plan headers with their updated_at, task counts by status and whether they're stale, oldest created_at first, plans without one last, ties by slug. Phases and tasks aren't included; read a plan for those.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plans"
+  ],
+  "properties": {
+    "plans": {
+      "type": "array",
+      "items": {
+        "$ref": "plan.v1.json#/$defs/storedPlan"
+      }
+    }
+  }
+}

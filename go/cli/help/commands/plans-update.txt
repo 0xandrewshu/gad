@@ -1,0 +1,12 @@
+usage: gad plans update <plan> [json] [--force]
+
+  a whole document   replaces the stored plan; rows are matched by id, then slug
+  header fields      a partial object such as {"title": "New"} changes just those fields
+  {"status": …}      active, completed or shelved: the only way a plan's status changes
+  --force            keep task statuses that disagree with their blockers
+id, plan_id and created_at can't change. Prints the plan as get does.
+
+example:
+  gad plans update 2026-12-01-demo '{"status": "completed"}'
+
+see also: gad help json-input · session

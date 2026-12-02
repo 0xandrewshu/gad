@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/tasks-delete.v1.json",
+  "title": "gad tasks delete input, version 1",
+  "description": "Body of `gad tasks delete`. `gad tasks list` output is a valid body, so it can be piped in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tasks"
+  ],
+  "properties": {
+    "tasks": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One stored task to delete: id, plus optionally any other fields of the task as `tasks list` prints it. Every field given must match the stored task, except that fields gad doesn't check (slug, title, status, priority, comments) are ignored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored task's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value."
+        },
+        "phase_id": {
+          "description": "Optional; must equal the stored value (null for a todo).",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/slug"
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/kind"
+        },
+        "status": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/status"
+        },
+        "priority": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/priority"
+        },
+        "comments": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/comments"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

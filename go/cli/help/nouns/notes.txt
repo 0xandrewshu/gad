@@ -1,0 +1,7 @@
+notes (the text of a plan's sections; agents usually edit the markdown and sync push instead):
+  list <plan> [--kind k] [--task t]  in plan order
+  get <note>…
+  create [json]                      {"plan_id", "kind": "log", "body"}; last in its section
+  update <note> [json]               task_id, title, kind (moves it), body
+  delete <note>…                     or a list on stdin
+details: gad notes <verb> --help · bulk bodies: gad help bulk

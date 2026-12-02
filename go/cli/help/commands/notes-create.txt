@@ -1,0 +1,15 @@
+usage: gad notes create [json] [--dry-run]
+       gad notes create [body] [--dry-run]        (several notes: gad help bulk)
+
+Add a note, last in its section. Agents usually edit the plan's markdown instead and run
+gad sync push, which can also reorder notes.
+  plan_id, kind, body   required; kind is the section: log (Work Log), background,
+                        breakdown, additional, todos, …: gad notes list --help has them all
+  task_id, title        optional; the slug is derived (log_task_1.2)
+  --dry-run             run every check and print the result; save nothing
+Prints the note as get does.
+
+example:
+  gad notes create '{"plan_id": "<plan>", "kind": "log", "body": "- did it"}'
+
+see also: gad help json-input · session

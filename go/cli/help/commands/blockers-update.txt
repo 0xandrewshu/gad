@@ -1,0 +1,13 @@
+usage: gad blockers update <blocker> [json] [--dry-run]
+       gad blockers update [body] [--dry-run]     (several blockers: gad help bulk)
+
+Change the fields given.
+  {"outcome": "approved"}   clears the blocker and adds a Work Log entry for its task
+  {"cleared_at": null}      opens it again
+  --dry-run                 run every check and print the result; save nothing
+id, plan_id and created_at can't change. Prints the blocker as get does.
+
+example:
+  gad blockers update <blocker> '{"outcome": "approved"}'
+
+see also: gad help json-input · session

@@ -1,0 +1,5 @@
+usage: gad links list <plan> [--kind k] [--task t]
+
+List the links a plan starts, then the related links to it from other plans.
+  --kind   only this kind: origin, related, replaced_by
+  --task   only links from or to this task

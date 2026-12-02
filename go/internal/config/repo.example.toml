@@ -1,0 +1,36 @@
+# gad repo config: <repo>/.gad/config.toml. Commit this file; gitignore the rest of .gad/
+# (its gad.db and logs/):
+#
+#   /.gad/*
+#   !/.gad/config.toml
+#
+# This layer sits on top of the global ~/.config/gad/config.toml. Each key set here replaces the
+# global one, and any key left out comes from the global file, so an empty file is fine.
+# Relative paths resolve against the repo root (the directory holding .gad/).
+#
+# All of this applies only when the repo is under delegation.trusted_dirs in the global config.
+# In an untrusted repo, gad uses only a db.path inside the repo, ignores the other keys, and
+# warns on every command.
+# `gad config show` prints every resolved value and where it came from.
+
+[binary]
+# The gad on your PATH runs this binary instead whenever you run gad in this repo. It does so
+# only if the repo is under a delegation.trusted_dirs entry in the global config. If the binary
+# isn't built, gad warns and runs itself.
+# path = "gad"
+
+[db]
+# A database for this repo alone. Left out, the repo uses the global one.
+# path = ".gad/gad.db"
+
+[log]
+# Logs go beside the binary that runs, not where this file says, so only the level is set here.
+# level = "info"
+# max_size_mb = 5
+# max_backups = 3
+
+[identity]
+# actor = "unknown"
+
+[plans]
+# stale_after_days = 14

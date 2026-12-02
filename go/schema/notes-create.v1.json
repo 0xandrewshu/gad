@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/notes-create.v1.json",
+  "title": "gad notes create input, version 1",
+  "description": "Body of `gad notes create` with several notes. A single note is one item object on its own. `gad notes delete` output is a valid body, so deleted notes can be restored, IDs and all.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "notes"
+  ],
+  "properties": {
+    "notes": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One new note. Required: plan_id and kind, and a title or a body. A note goes last in its section.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; made by gad if left out."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "The plan to add it to."
+        },
+        "task_id": {
+          "description": "The task it's about, a task of the same plan; null for none.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/slug",
+          "description": "Ignored: gad derives the slug at every save. Accepted so that delete output restores the row."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/kind"
+        },
+        "body": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/body"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        }
+      }
+    }
+  }
+}

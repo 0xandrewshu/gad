@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/tasks-create.v1.json",
+  "title": "gad tasks create input, version 1",
+  "description": "Body of `gad tasks create` with several tasks. A single task is one item, given without the wrapper.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tasks"
+  ],
+  "properties": {
+    "tasks": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One task to create. Fields left out get defaults: a new id, the phase's next slug (todo-<n> for a todo), kind task, status todo, priority medium, comments null. A todo (kind todo) has no phase: it needs plan_id and title instead of phase_id.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must not be a stored task's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must be the plan of phase_id."
+        },
+        "phase_id": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/phase_id"
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/slug"
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/kind"
+        },
+        "status": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/status"
+        },
+        "priority": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/priority"
+        },
+        "comments": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/comments"
+        },
+        "design": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/design"
+        },
+        "relevant_files": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/relevant_files"
+        },
+        "unknowns": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/unknowns"
+        },
+        "verification": {
+          "$ref": "plan.v1.json#/$defs/taskFields/properties/verification"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Accepted and ignored, so delete output can be given back to create; gad sets it."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Accepted and ignored, so delete output can be given back to create; gad sets it."
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "todo"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "plan_id",
+          "title"
+        ]
+      },
+      "else": {
+        "required": [
+          "phase_id",
+          "title"
+        ]
+      }
+    }
+  }
+}

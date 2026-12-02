@@ -1,0 +1,7 @@
+phases (the Task List's phase rows; a phase groups its tasks):
+  list <plan>                    in Task List order (2B before 10)
+  get <phase>…
+  create [json]                  {"plan_id", "title"} plus optional slug (default: next number)
+  update <phase> [json]          slug or title; a new slug renumbers its tasks
+  delete <phase>… [--force]      a phase with tasks is refused unless --force
+details: gad phases <verb> --help · bulk bodies: gad help bulk

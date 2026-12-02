@@ -1,0 +1,18 @@
+usage: gad sync push <dir>/<slug>.md [--resolve=file|db] [--dry-run] [--force]
+
+Store a plan's markdown file in SQLite.
+  first push     stores the file as a new plan
+  later pushes   merge the file's edits with changes made in SQLite since; a field changed on
+                 both sides is a conflict: nothing is saved or written
+  --resolve      settle every conflict with the file's values (file) or SQLite's (db)
+  --force        keep task statuses that disagree with their blockers
+  --dry-run      run every check and print the result; save nothing
+A stored plan's file with no base: every difference is a conflict; with none, the push just
+writes the base. A row removed from the file is deleted, and named on stderr.
+Then it rewrites the file with an ID comment on each row (<!-- gad:<type>:<id> -->), and the
+hidden <dir>/.<slug>.gad.json and .<slug>.gad.base.json, which nobody edits.
+
+example:
+  gad sync push plans/2026-12-01-demo.md        (push again after each edit)
+
+see also: gad help session · exit-codes

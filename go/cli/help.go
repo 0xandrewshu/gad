@@ -1,0 +1,190 @@
+package cli
+
+import (
+	"embed"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// Help comes in levels, so an agent reads only as much as it needs:
+//
+//  1. gad, gad --help: the nouns, each with a description and its verbs (built here).
+//  2. gad <noun> --help: one line per verb, with its arguments (help/nouns/<noun>.txt).
+//  3. gad <noun> <verb> --help: everything about one command (help/commands/<noun>-<verb>.txt).
+//
+// and topics, the rules every command shares (help/topics/<topic>.txt). Usage errors print one
+// line and the help to read next, never the whole help.
+//
+//go:embed help
+var helpFiles embed.FS
+
+// helpGroup is a heading of the top-level help and the nouns under it, in order.
+type helpGroup struct {
+	title string
+	nouns []string
+}
+
+var helpGroups = []helpGroup{
+	{"plans and their markdown files", []string{"plans", "sync"}},
+	{"the parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "changes"}},
+	{"gad itself", []string{"config"}},
+}
+
+// nounDescriptions is each noun's line in the top-level help.
+var nounDescriptions = map[string]string{
+	"plans":    "A whole plan: its header, phases, tasks and notes as one document.",
+	"sync":     "Moves a plan between plans/<slug>.md and SQLite; the usual way to edit a plan.",
+	"phases":   "The Task List's phase rows (Phase 1, 2, 2B…), which group its tasks.",
+	"tasks":    "Work items and to-dos, with status and priority; next picks what to do next.",
+	"notes":    "The text of the plan's sections, such as Work Log entries, optionally tied to a task.",
+	"blockers": "What a task waits on; an open blocker marks its task 🚫.",
+	"links":    "Where a plan came from, the plans it relates to, and where a task's work went.",
+	"changes":  "Every write to a plan, with who made it and where (session, agent, host).",
+	"config":   "Its settings (database, actor, log level) from ~/.config/gad and a repo's .gad/.",
+}
+
+// helpTopics are the shared rules, in the order the top-level help lists them.
+var helpTopics = []string{"refs", "json-input", "bulk", "session", "concurrency", "exit-codes"}
+
+// verbless are the commands that take no verb, each with a help/nouns file: not in commands.
+var verbless = []string{"schema", "serve", "version"}
+
+// retiredCommands are registered only to name their replacement; help doesn't list them.
+var retiredCommands = map[string]string{
+	"plans apply": "sync push",
+	"plans pull":  "sync pull",
+}
+
+// crudVerbs come first in a verb list, in this order; a noun's own verbs follow, sorted, unless
+// ownVerbOrder gives their order.
+var crudVerbs = []string{"list", "get", "create", "update", "delete"}
+
+var ownVerbOrder = map[string][]string{"sync": {"push", "pull"}, "config": {"show", "init", "logs"}}
+
+// nounVerbs lists a noun's verbs for help: CRUD verbs first, then its own, without retired ones.
+func nounVerbs(noun string) []string {
+	var crud, own []string
+	for _, v := range slices.Sorted(maps.Keys(commands[noun])) {
+		if _, gone := retiredCommands[noun+" "+v]; gone {
+			continue
+		}
+		if slices.Contains(crudVerbs, v) {
+			continue
+		}
+		own = append(own, v)
+	}
+	for _, v := range crudVerbs {
+		if _, ok := commands[noun][v]; ok {
+			crud = append(crud, v)
+		}
+	}
+	if order, ok := ownVerbOrder[noun]; ok {
+		slices.SortStableFunc(own, func(a, b string) int {
+			return slices.Index(order, a) - slices.Index(order, b)
+		})
+	}
+	return append(crud, own...)
+}
+
+// helpNouns lists every noun in top-level order.
+func helpNouns() []string {
+	var out []string
+	for _, g := range helpGroups {
+		out = append(out, g.nouns...)
+	}
+	return out
+}
+
+// topHelp is level 1: the nouns by group, each with its description and verbs.
+func topHelp() string {
+	var b strings.Builder
+	b.WriteString("usage: gad <noun> <verb> [flags] [args]\n")
+	for _, g := range helpGroups {
+		fmt.Fprintf(&b, "\n%s:\n", g.title)
+		for _, n := range g.nouns {
+			fmt.Fprintf(&b, "  %-10s %s\n", n, nounDescriptions[n])
+			fmt.Fprintf(&b, "  %-10s [Verbs: %s]\n", "", strings.Join(nounVerbs(n), " "))
+		}
+	}
+	b.WriteString(`
+everyday:
+  gad sync push plans/x.md
+  gad tasks next <plan>
+  gad tasks update <task> '{"status":"completed"}'
+
+more: gad <noun> --help · gad <noun> <verb> --help · gad help <topic>
+fields and types: gad schema <name>, such as gad schema task, or gad schema all
+the plans in a web page: gad serve
+which gad this is: gad version
+`)
+	fmt.Fprintf(&b, "topics: %s\n", strings.Join(helpTopics, ", "))
+	return b.String()
+}
+
+// helpText reads one embedded help file; ok is false when there's none.
+func helpText(path string) (string, bool) {
+	b, err := helpFiles.ReadFile("help/" + path)
+	return string(b), err == nil
+}
+
+func nounHelpPath(noun string) string          { return "nouns/" + noun + ".txt" }
+func commandHelpPath(noun, verb string) string { return "commands/" + noun + "-" + verb + ".txt" }
+func topicHelpPath(topic string) string        { return "topics/" + topic + ".txt" }
+
+// printHelp writes help to stderr (stdout carries only JSON) and returns code.
+func printHelp(env Env, text string, code int) int {
+	fmt.Fprint(env.Stderr, text) //nolint:errcheck // stderr: nowhere left to report a failed write
+	return code
+}
+
+// isHelpArg reports whether a is a request for help: -h, -help or --help (with or without =value).
+func isHelpArg(a string) bool {
+	name, _, _ := strings.Cut(a, "=")
+	return name == "-h" || name == "-help" || name == "--help"
+}
+
+// wantsHelp reports whether args ask for help: a whole -h/--help argument before any "--". A
+// "--help" inside a JSON argument is part of that argument, not a flag.
+func wantsHelp(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if isHelpArg(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// runHelp is `gad help [<noun> [<verb>] | <topic>]`.
+func runHelp(env Env, args []string) int {
+	switch len(args) {
+	case 0:
+		return printHelp(env, topHelp(), ExitOK)
+	case 1:
+		if _, ok := commands[args[0]]; ok || slices.Contains(verbless, args[0]) {
+			text, _ := helpText(nounHelpPath(args[0]))
+			return printHelp(env, text, ExitOK)
+		}
+		if text, ok := helpText(topicHelpPath(args[0])); ok {
+			return printHelp(env, text, ExitOK)
+		}
+	case 2:
+		if text, ok := helpText(commandHelpPath(args[0], args[1])); ok {
+			return printHelp(env, text, ExitOK)
+		}
+	}
+	return usageError(env, "help: no help for %q (nouns: %s; topics: %s)", strings.Join(args, " "),
+		strings.Join(helpNouns(), ", "), strings.Join(helpTopics, ", "))
+}
+
+// seeAlso names the help to read after a usage error in cmd ("", "tasks" or "tasks get").
+func seeAlso(cmd string) string {
+	if cmd == "" {
+		return "gad --help"
+	}
+	return "gad " + cmd + " --help"
+}

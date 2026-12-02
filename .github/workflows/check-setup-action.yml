@@ -1,0 +1,42 @@
+name: Check setup action
+
+# Runs the repo's own action (utils/release/external/action.yml) the way another repo would, on PRs that change it.
+# install.sh and the release build are tested by check.yml (install_test.go, Cross-compile).
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches:
+      - main
+    paths:
+      - 'utils/release/external/action.yml'
+      - '.github/workflows/check-setup-action.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: setup action
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up gad
+        id: gad
+        uses: ./utils/release/external
+
+      - name: Run gad from the PATH
+        env:
+          WANT: ${{ steps.gad.outputs.path }}
+        run: |
+          [[ $(command -v gad) == "$WANT" ]]
+          gad plans validate go/testdata/plans/basic.md

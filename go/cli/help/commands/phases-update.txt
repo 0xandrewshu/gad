@@ -1,0 +1,11 @@
+usage: gad phases update <phase> [json] [--dry-run]
+       gad phases update [body] [--dry-run]       (several phases: gad help bulk)
+
+Change a phase's slug or title. A new slug renumbers the phase's tasks (2.1 becomes 3.1) and
+their headings. id, plan_id and created_at can't change. Prints the phase as get does.
+  --dry-run   run every check and print the result; save nothing
+
+example:
+  gad phases update 2026-12-01-demo:2 '{"title": "Backend"}'
+
+see also: gad help json-input · session

@@ -1,0 +1,81 @@
+# Installing and releasing gad
+
+gad ships as GitHub releases on `0xandrewshu/gad`. Every install needs
+GitHub access to read the release. What users fetch is in `utils/release/external/`, so moving a file there breaks
+their commands; `utils/release/internal/` and `utils/release/cli.sh` are ours to change.
+
+| File                            | Does                                                                       |
+|---------------------------------|----------------------------------------------------------------------------|
+| `utils/release/cli.sh`          | Cuts a release: tags `main`, pushes the tag and watches the workflow       |
+| `utils/release/external/install.sh` | Downloads a release, checks its SHA-256 and installs it                    |
+| `utils/release/external/action.yml` | The same for a GitHub Actions job, built from source                       |
+| `utils/release/internal/release-build.sh` | Builds the archives: linux and darwin, amd64 and arm64                     |
+| `.github/workflows/release.yml` | Runs on a `vX.Y.Z` tag: builds the web page in its own job, then tests, builds gad and publishes                           |
+
+## Install with curl
+
+On a machine logged in to `gh`:
+
+```sh
+echo "Authorization: Bearer $(gh auth token)" | curl -fsSL -H @- \
+  https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
+```
+
+Without `gh`, export a fine-grained token with read access to this repo's contents as `GH_TOKEN`,
+and use `Bearer $GH_TOKEN` in the command. The header goes to curl on stdin (`-H @-`) so that other
+users of the machine can't read the token from the process list.
+
+It installs to `~/.local/bin/gad` without sudo and says so if that isn't on your PATH. Run it again
+to update. Settings go after the pipe:
+
+```sh
+… | GAD_VERSION=v0.1.0 sh                     # a given release, not the latest
+… | GAD_INSTALL_DIR="$HOME/bin" sh            # somewhere else
+```
+
+`gad version` prints which gad you have. Inside this repo, the repo's own `./gad` answers
+(`docs/local_gad.md`); `GAD_DELEGATED=1 gad version` asks the installed one.
+
+From a checkout, `make install` builds the working tree into the same place (`BINDIR=…` to change it).
+
+## Install in GitHub Actions
+
+```yaml
+- uses: 0xandrewshu/gad/utils/release/external@<commit SHA> # v0.1.0
+- run: gad plans validate plans/*.md
+```
+
+Once, so that your other repos may use it: in this repo, Settings → Actions → General →
+Access → "Accessible from repositories owned by the user '0xandrewshu'". Or:
+
+```sh
+gh api -X PUT repos/0xandrewshu/gad/actions/permissions/access -f access_level=user
+```
+
+The action needs no token: it builds the source GitHub fetched for it, at the commit you pin, and
+caches the binary. That gad has no web page (`gad serve` says so), since building it takes Node. It runs on Linux and macOS with Go 1.21 or later, which GitHub's runners have.
+A step that writes plans needs a session, such as `GAD_SESSION: human` in its `env:`
+(`gad help session`).
+
+## Cut a release
+
+```sh
+utils/release/cli.sh           # suggests the next minor version, or v0.1.0 for the first release
+utils/release/cli.sh v0.1.1    # a given version, higher than the last
+```
+
+It tags the tip of `origin/main`, whatever you have checked out, and needs `gh` logged in. It stops
+if the Check workflow hasn't passed on that commit, and asks before it pushes the tag, which is what
+publishes the release. Then it watches the release workflow and lists what was published.
+
+By hand, it's:
+
+```sh
+git fetch origin
+git tag v0.1.0 origin/main
+git push origin v0.1.0
+```
+
+The workflow refuses a tag that isn't `vX.Y.Z` or isn't on `main`. Watch it with
+`gh run list --workflow release.yml`. If it fails before publishing, fix `main` and tag the next
+version.

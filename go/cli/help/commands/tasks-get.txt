@@ -1,0 +1,9 @@
+usage: gad tasks get <task>…
+
+Print a task as JSON, with its Task Breakdown fields. Several tasks print a task list, in
+argument order; every one must exist.
+
+example:
+  gad tasks get 2026-12-01-demo:1.2
+
+see also: gad help refs · concurrency

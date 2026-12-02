@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/phases.v1.json",
+  "title": "gad phases list, version 1",
+  "description": "Output of `gad phases list`: one plan's phases, in Task List order (by label: 2B before 10); and of bulk phases commands, in input order. `gad phases delete --force` adds tasks: the tasks it deleted with their phases.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "phases"
+  ],
+  "properties": {
+    "phases": {
+      "type": "array",
+      "items": {
+        "$ref": "plan.v1.json#/$defs/storedPhase"
+      }
+    },
+    "tasks": {
+      "description": "Only from `gad phases delete --force`: the tasks deleted with their phases, as `tasks list` prints them, so `gad tasks create` can restore them once the phases are back.",
+      "type": "array",
+      "items": {
+        "$ref": "plan.v1.json#/$defs/storedTask"
+      }
+    }
+  }
+}

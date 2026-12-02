@@ -1,0 +1,15 @@
+usage: gad phases create [json] [--dry-run]
+       gad phases create [body] [--dry-run]       (several phases: gad help bulk)
+
+Add a phase to a plan's Task List.
+  plan_id, title   required
+  slug             default: the next whole number (3 after 2B); give an inserted label such
+                   as 2B yourself
+  id               optional
+  --dry-run        run every check and print the result; save nothing
+Prints the phase as get does.
+
+example:
+  gad phases create '{"plan_id": "<plan>", "title": "Verify"}'
+
+see also: gad help json-input · session

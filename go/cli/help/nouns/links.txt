@@ -1,0 +1,7 @@
+links (where a plan came from, what it relates to, where a task's work went):
+  list <plan> [--kind k] [--task t]  the links it starts, then related links from other plans
+  get <link>…
+  create [json]                      {"plan_id", "kind", and to_plan_id, to_task_id or to_ref}
+  update <link> [json]               the fields given
+  delete <link>…                     or a list on stdin
+details: gad links <verb> --help · bulk bodies: gad help bulk

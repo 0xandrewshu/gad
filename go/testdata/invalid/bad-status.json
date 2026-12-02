@@ -1,0 +1,65 @@
+{
+  "plan": {
+    "id": "00000000-0000-7000-8000-000000000001",
+    "slug": "basic",
+    "title": "Basic Plan",
+    "objective": "Build a small thing, with `inline code` and a [link](https://example.com).",
+    "created_at": "2026-11-01"
+  },
+  "phases": [
+    {
+      "id": "00000000-0000-7000-8000-000000000002",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "slug": "1",
+      "title": "Contract"
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000005",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "slug": "2B",
+      "title": "Inserted phase"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "00000000-0000-7000-8000-000000000003",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "phase_id": "00000000-0000-7000-8000-000000000002",
+      "slug": "1.1",
+      "title": "Write the schema",
+      "status": "done",
+      "priority": "high",
+      "comments": "Done in `schema/`"
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000004",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "phase_id": "00000000-0000-7000-8000-000000000002",
+      "slug": "1.2",
+      "title": "Review it",
+      "status": "in_progress",
+      "priority": "medium",
+      "comments": null
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000006",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "phase_id": "00000000-0000-7000-8000-000000000005",
+      "slug": "2B.1",
+      "title": "Handle a | pipe",
+      "status": "todo",
+      "priority": "low",
+      "comments": "Cell with an escaped pipe"
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000007",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "phase_id": "00000000-0000-7000-8000-000000000005",
+      "slug": "2B.1B",
+      "title": "Inserted task",
+      "status": "skipped",
+      "priority": "high",
+      "comments": "Superseded"
+    }
+  ]
+}

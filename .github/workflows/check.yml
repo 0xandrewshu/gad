@@ -1,0 +1,236 @@
+name: Check
+
+# Every check the git hooks run (utils/git_hooks/), on the whole codebase, on every PR to main and
+# every push to main: the backstop for `git commit/push --no-verify`. Plus the checks the hooks
+# lack: go mod verify, govulncheck, gad plans validate on every plan, the web page's build, and a
+# cross-compile.
+# utils/git_hooks/README.md ("CI") maps each step to its hook check and local command.
+#
+# No path filter: a path-filtered check stays pending on PRs that skip it, so it can never be a
+# required check. One job, run in sequence.
+#
+# Reproduce a failure locally (repo root, after `make tools`):
+#   make ci                                   format, lint, tidy, verify, vet, sql-check, sqlc,
+#                                             migrations, go test -race
+#   scripts/size-check.sh main HEAD           the size check
+#   gitleaks git --config .gitleaks.toml --log-opts="main..HEAD" .
+#   go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+#   make gad && ./gad plans validate plans/[0-9]*-*.md
+#   make ui && utils/release/internal/release-build.sh v0.0.0-ci tmp/dist
+# Conventions for this folder (SHA pins, permissions, env: over ${{ }} in run:): .github/agents.md.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A newer push to a PR cancels its stale run. A push to main has no PR number, so its group is
+# its commit SHA: each one runs to the end, and every commit on main gets a full result. (A
+# shared group, such as the ref, would still drop all but the newest of several queued runs.)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Full history: the size check and gitleaks scan the PR's commit range.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # go.mod's toolchain directive picks the Go version (setup-go v7 reads it). Its own cache is
+      # off: it saves only when the job succeeds, so a failing run (the one you'd rerun) left
+      # nothing behind and every run started cold, with the tools built again. The caches below save on failure too.
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+
+      # Module, build and golangci-lint caches. The build cache changes on every run, so the key
+      # is unique per run and restore takes the newest cache for this go.sum, else any for this
+      # OS. Saved at the end of the job (Save Go caches). The go run tools (goose, govulncheck)
+      # build into these too.
+      - name: Restore Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-
+            go-${{ runner.os }}-
+
+      # sqlc, golangci-lint and gitleaks, at the Makefile's pinned versions. The key covers the
+      # Makefile (the pins) and go.mod (the toolchain they're built with).
+      - name: Restore tools
+        id: tools-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin
+          key: tools-${{ runner.os }}-${{ hashFiles('Makefile', 'go/go.mod') }}
+
+      # go install checks each module against the Go checksum database.
+      - name: Install tools
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        run: make tools
+
+      # Saved right away, so a later failing step can't lose it.
+      - name: Save tools
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
+
+      - name: Add tools to PATH
+        run: echo "$HOME/go/bin" >> "$GITHUB_PATH"
+
+      # The range this run checks: a PR's own commits (from where it forked off main), or a
+      # push's new commits. Empty when there's no usable base (a force push to main), and the
+      # range-based steps then skip.
+      - name: Find the commit range
+        id: range
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_HEAD: ${{ github.sha }}
+        run: |
+          if [[ $EVENT == pull_request ]]; then
+            base=$(git merge-base "$PR_BASE" "$PR_HEAD") head=$PR_HEAD
+          else
+            base=$PUSH_BEFORE head=$PUSH_HEAD
+          fi
+          if [[ -z $base || $base =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            # A warning annotation, so a green run doesn't read as "secrets were scanned".
+            echo "::warning title=Range checks skipped::No base commit for this run, so the size check and gitleaks didn't run."
+            exit 0
+          fi
+          echo "Checking $base..$head"
+          {
+            echo "base=$base"
+            echo "head=$head"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Size check
+        if: ${{ !cancelled() && steps.range.outputs.base != '' }}
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
+        run: scripts/size-check.sh "$BASE" "$HEAD"
+
+      # --diff-merges=separate also scans merge commits' diffs, as the pre-push hook does.
+      # Leaks exit 3; any other failure is gitleaks itself (for example a bad .gitleaks.toml).
+      - name: Secrets (gitleaks)
+        if: ${{ !cancelled() && steps.range.outputs.base != '' }}
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
+        run: |
+          gitleaks git --no-banner --redact --verbose --no-color --log-level error \
+            --config .gitleaks.toml --exit-code 3 \
+            --log-opts="--diff-merges=separate $BASE..$HEAD" .
+
+      - name: make ci
+        if: ${{ !cancelled() }}
+        run: make ci
+
+      # Every top-level dated plan must convert, store and round-trip with this commit's gad, so
+      # a plan edit gad can't read (or a parser change that breaks a plan) fails the PR. In
+      # memory: it writes no file and no database. Each failing plan becomes an annotation.
+      - name: gad plans validate
+        if: ${{ !cancelled() }}
+        run: |
+          go -C go build -o "$RUNNER_TEMP/gad" .
+          # stderr can quote plan text (a missing-appendix draft), so workflow commands are off
+          # while it prints: a plan line starting with "::" can't add annotations or mask logs.
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          status=0
+          "$RUNNER_TEMP/gad" plans validate plans/[0-9]*-*.md > "$RUNNER_TEMP/validate.json" || status=$?
+          echo "::$token::"
+          # The annotations themselves, with data escaped per GitHub's workflow-command rules:
+          # % CR LF in the message, and also : and , in the file property.
+          jq -r '
+            def esc: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
+            def prop: esc | gsub(":"; "%3A") | gsub(","; "%2C");
+            .plans[] | select(.ok | not)
+            | "::error file=\(.file | prop)::\(.errors[0].step | esc): \(.errors[0].message | esc)"
+          ' "$RUNNER_TEMP/validate.json"
+          exit "$status"
+
+      # The web page (ui/): type check and build, into go/api/dist, for Cross-compile to embed. Steps,
+      # not a job, which would bill its own minute. No cache: npm ci takes seconds.
+      - name: Set up Node
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Web page
+        if: ${{ !cancelled() }}
+        run: make ui
+
+      # The release build itself, for all its platforms, so a PR can't break it unnoticed. One step,
+      # not a matrix: each matrix job would bill its own minute.
+      - name: Cross-compile
+        if: ${{ !cancelled() }}
+        run: utils/release/internal/release-build.sh v0.0.0-ci "$RUNNER_TEMP/dist"
+
+      # Preinstalled on the runner. actionlint already covers the workflows' own scripts.
+      - name: shellcheck
+        if: ${{ !cancelled() }}
+        run: shellcheck utils/release/cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh
+
+      # Fails on vulnerabilities in code paths gad actually calls, except the accepted IDs in
+      # ALLOWED (none yet). Accepted IDs, one line each with the reason:
+      #   (none)
+      # Version-pinned; `go run` checks it against the Go checksum database.
+      - name: govulncheck
+        if: ${{ !cancelled() }}
+        env:
+          ALLOWED: ""
+        run: |
+          go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -format json ./... > "$RUNNER_TEMP/govulncheck.json"
+          # JSON mode always exits 0. A finding is reachable when its trace names a function
+          # (package- and module-level findings don't fail).
+          jq -rs --arg allowed "$ALLOWED" '
+            (map(.osv // empty | {(.id): .summary}) | add // {}) as $summary
+            | map(.finding // empty | select(.trace[0].function) | .osv) | unique[]
+            | if IN($allowed | split(" ")[]) then "allowed\t\(.)" else "blocking\t\(.)\t\($summary[.])" end
+          ' "$RUNNER_TEMP/govulncheck.json" > "$RUNNER_TEMP/govulncheck.tsv"
+          cat "$RUNNER_TEMP/govulncheck.tsv"
+          if grep -q '^blocking' "$RUNNER_TEMP/govulncheck.tsv"; then
+            echo "Reachable vulnerabilities found; see https://pkg.go.dev/vuln/<ID>"
+            exit 1
+          fi
+
+      # Last, and on failure too, so the next run (often a fix for this one) starts warm. Skipped
+      # when cancelled: a half-built cache isn't worth the upload.
+      - name: Save Go caches
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}

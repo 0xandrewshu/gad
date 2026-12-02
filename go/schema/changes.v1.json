@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/changes.v1.json",
+  "title": "gad changes list output, version 1",
+  "description": "A plan's history (or, with --session and no plan, one session's changes in every plan): one change per gad command that wrote, and one change item per row it created, updated or deleted. Both lists are oldest first; --session, --agent, --host and --user keep only the matching changes and their items. Tables: changes (migrations 00003 and 00006) and change_items.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changes", "change_items"],
+  "properties": {
+    "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}},
+    "change_items": {"type": "array", "items": {"$ref": "#/$defs/change_item"}}
+  },
+  "$defs": {
+    "change": {
+      "title": "one command that wrote, with where it ran",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "actor", "command", "created_at"],
+      "properties": {
+        "id": {"title": "the change's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "actor": {"title": "--actor, else $GAD_ACTOR, else \"unknown\"", "description": "--actor, else $GAD_ACTOR, else \"unknown\"; \"gad\" for the baseline.", "type": "string", "minLength": 1},
+        "command": {"title": "the command that wrote: \"tasks update\"", "description": "The command that wrote, such as \"tasks update\"; \"baseline\" for rows stored before history began.", "type": "string", "minLength": 1},
+        "agent": {"title": "$AI_AGENT when it ran", "description": "$AI_AGENT when the command ran. Left out when unknown, as are the four below: changes before migration 00006, and gad's own (baseline, outside gad).", "type": "string", "minLength": 1},
+        "host": {"title": "the host it ran on", "description": "The hostname the command ran on.", "type": "string", "minLength": 1},
+        "user": {"title": "$USER when it ran", "description": "$USER when the command ran: the username.", "type": "string", "minLength": 1},
+        "cwd": {"title": "the working directory (home as ~)", "description": "The working directory, with the home directory written as ~.", "type": "string", "minLength": 1},
+        "session": {"title": "the session that wrote; \"human\" for a person", "description": "The session that wrote: --session, $GAD_SESSION or $CLAUDE_CODE_SESSION_ID; \"human\" for a person.", "type": "string", "minLength": 1},
+        "created_at": {"title": "when the command ran", "type": "string", "format": "date-time"}
+      }
+    },
+    "change_item": {
+      "title": "one row a change created, updated or deleted",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "change_id", "plan_id", "entity", "row_id", "op", "row", "created_at"],
+      "properties": {
+        "id": {"title": "the item's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "change_id": {"title": "the change it belongs to", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "plan_id": {"title": "the plan it belongs to", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "entity": {"title": "the table it changed", "enum": ["plans", "phases", "tasks", "notes", "blockers", "links"]},
+        "row_id": {"title": "the ID of the row it changed", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "op": {"title": "what it did to the row", "enum": ["create", "update", "delete"]},
+        "row": {"title": "the row after the change (before, for a delete)", "description": "Every column of the row, keyed by column name: as it was after the change, or before it for a delete.", "type": "object"},
+        "created_at": {"title": "when the change was made", "type": "string", "format": "date-time"}
+      }
+    }
+  }
+}

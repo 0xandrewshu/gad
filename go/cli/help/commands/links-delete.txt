@@ -1,0 +1,7 @@
+usage: gad links delete <link>… [--dry-run]
+       gad links delete [body] [--dry-run]        (a links list on stdin)
+
+Delete links: all or none. Prints what was deleted, which gad links create takes back.
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help bulk · session

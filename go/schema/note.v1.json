@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/note.v1.json",
+  "title": "gad note, version 1",
+  "description": "Output of `gad notes get`, `gad notes create` and `gad notes update`: one note, as stored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "note"
+  ],
+  "properties": {
+    "note": {
+      "$ref": "plan.v1.json#/$defs/storedNote"
+    }
+  }
+}

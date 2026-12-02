@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/phases-delete.v1.json",
+  "title": "gad phases delete input, version 1",
+  "description": "Body of `gad phases delete`. `gad phases list` output is a valid body, so it can be piped in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "phases"
+  ],
+  "properties": {
+    "phases": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One stored phase to delete: id, plus optionally any other fields of the phase as `phases list` prints it. plan_id, if given, must match the stored phase; slug and title are ignored. A phase with tasks is refused unless --force, which deletes its tasks too.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored phase's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/phaseFields/properties/slug"
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/phaseFields/properties/title"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

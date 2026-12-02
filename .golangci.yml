@@ -1,0 +1,43 @@
+# golangci-lint v2 config. Run with `make lint`; the pre-push hook runs it when Go files change.
+version: "2"
+
+linters:
+  # "standard" = errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+  settings:
+    gosec:
+      excludes:
+        - G104 # unchecked errors: errcheck covers these, with the exclusions below
+    errcheck:
+      exclude-functions:
+        # Deferred after Commit, where it returns sql.ErrTxDone by design.
+        - (*database/sql.Tx).Rollback
+  exclusions:
+    generated: lax
+    # No std-error-handling preset: an unchecked Close, print or os.Remove is flagged unless its
+    # line says why ignoring the error is safe (`//nolint:errcheck // <reason>`).
+    rules:
+      # Tests build temp files and paths from test data on purpose.
+      - path: _test\.go
+        linters: [gosec]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    # The module is named `gad`, with no dot, so gofumpt would take gad/... imports for standard
+    # library ones and fight goimports' grouping unless it's told the module path.
+    gofumpt:
+      module-path: gad
+    goimports:
+      local-prefixes: [gad]

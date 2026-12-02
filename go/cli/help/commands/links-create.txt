@@ -1,0 +1,16 @@
+usage: gad links create [json] [--dry-run]
+       gad links create [body] [--dry-run]        (several links: gad help bulk)
+
+Add a link from a plan (or one of its tasks, from_task_id) to:
+  "to_plan_id"            another plan
+  "to_task_id"            a task, in any plan
+  "to_ref": "PR #12"     text, for something gad doesn't store
+  plan_id, kind           required; kind is origin, related or replaced_by
+  from_task_id, title     optional; the slug is derived (related_plan_plan-b)
+  --dry-run               run every check and print the result; save nothing
+Prints the link as get does.
+
+example:
+  gad links create '{"plan_id": "<plan>", "kind": "related", "to_plan_id": "<other plan>"}'
+
+see also: gad help refs · json-input · session

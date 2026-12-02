@@ -1,0 +1,8 @@
+usage: gad blockers get <blocker>…
+
+Print a blocker as JSON. Several print a list, in argument order; every one must exist.
+
+example:
+  gad blockers get 2026-12-01-demo:task_2.1_1.1
+
+see also: gad help refs

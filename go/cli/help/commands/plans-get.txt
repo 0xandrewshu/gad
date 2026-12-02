@@ -1,0 +1,10 @@
+usage: gad plans get <plan> [--as-of <change>]
+
+Print a stored plan as JSON: {"plan", "phases", "tasks", "notes", "blockers", "links"}.
+  --as-of   the plan as it was right after that change (an id from gad changes list)
+
+example:
+  gad plans get 2026-12-01-demo
+  gad plans get 2026-12-01-demo --as-of <change-id>
+
+see also: gad help refs

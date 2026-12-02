@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/plans-files-all.v1.json",
+  "title": "gad plans files output with no plan ID, version 1",
+  "description": "Every plan in a plans directory with its supporting files, and the files in its artifact folders that no plan there accounts for. Read from the disk; gad stores none of it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["dir", "plans", "orphans"],
+  "properties": {
+    "dir": {
+      "type": "string",
+      "description": "The plans directory (--dir), relative to the repo root."
+    },
+    "plans": {
+      "type": "array",
+      "description": "One per <slug>.md in the directory, by name. plan_id is \"\" for a plan that isn't stored.",
+      "items": {
+        "$ref": "plans-files.v1.json"
+      }
+    },
+    "orphans": {
+      "type": "array",
+      "description": "Files in the artifact folders, by folder then name, that no plan in the directory accounts for. Each is also a warning on stderr.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "folder", "plan", "reason"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string",
+            "description": "The slug of the plan it's named after (the longest matching slug, among the directory's and the stored plans), \"\" when none matches."
+          },
+          "reason": {
+            "type": "string",
+            "description": "no_plan: its name starts with no plan's slug. plan_not_in_dir: its plan has no <slug>.md in the directory (archived, the file left behind). unlinked: neither its plan nor the plan's linked files link to it."
+          }
+        }
+      }
+    }
+  }
+}

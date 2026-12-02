@@ -1,0 +1,15 @@
+usage: gad tasks next [<plan>] [--dry-run] [--plan-status active|completed|shelved|all]
+
+Print {"task", "skipped"}: the task to work on next, and the ones passed over with what holds
+them. The next task is the first ⌛, else the first ⬜ by priority (high, then medium, then
+low), in Task List order, passing over ⏸️, 🚫 and tasks with an open blocker.
+With no <plan>, one pick per active plan: {"plans": [{"plan_id", "slug", "task", "skipped"}]},
+leaving out plans with nothing to report.
+It first brings 🚫 statuses up to date in every plan, so it writes and needs a session.
+  --dry-run       show the result; save nothing
+  --plan-status   with no <plan>: the plans to cover (default active)
+
+example:
+  gad tasks next 2026-12-01-demo
+
+see also: gad help session

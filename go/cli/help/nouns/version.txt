@@ -1,0 +1,4 @@
+version (which gad this is):
+  gad version                  prints {"version", "exe"}; gad --version does the same
+A release prints its tag (v0.1.0); a build from source prints the commit it was built from. In a
+repo with its own gad (binary.path), that build answers; GAD_DELEGATED=1 asks the installed one.

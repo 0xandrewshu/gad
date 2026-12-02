@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/links-delete.v1.json",
+  "title": "gad links delete input, version 1",
+  "description": "Body of `gad links delete`. `gad links list` output is a valid body, so it can be piped in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "links"
+  ],
+  "properties": {
+    "links": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One stored link to delete: id, plus optionally any other fields as `gad links list` prints them. plan_id, if given, must match; the rest is ignored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored link's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value."
+        },
+        "from_task_id": {
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The task it starts from, a task of plan_id; null for the plan."
+        },
+        "to_plan_id": {
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The target plan (any plan). With to_task_id, optional: it must be that task's plan."
+        },
+        "to_task_id": {
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The target task, in any plan."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/slug",
+          "description": "Optional; must equal the stored value (it can't be changed)."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/kind"
+        },
+        "orphan": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/orphan",
+          "description": "Optional: true with no target ids and to_ref set; gad works it out from the target fields."
+        },
+        "to_ref": {
+          "$ref": "plan.v1.json#/$defs/linkFields/properties/to_ref",
+          "description": "With no target ids, the target as text: gad links it if it names a stored plan or task (\"plan-b\", \"plan-b:2.1\"), and keeps it as an orphan otherwise. Ignored for a stored target."
+        },
+        "from_ref": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

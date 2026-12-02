@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/notes-update.v1.json",
+  "title": "gad notes update input, version 1",
+  "description": "Body of `gad notes update` with several notes. A single update is `gad notes update <note-id>` with one item object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "notes"
+  ],
+  "properties": {
+    "notes": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "Changes to one stored note: id, plus only the fields to change. slug is derived by gad, so it can't be set.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored note's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value (gad derives it at every save)."
+        },
+        "task_id": {
+          "description": "The task it's about, a task of the same plan; null for none.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/slug",
+          "description": "Optional; must equal the stored value (gad derives it at every save)."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/kind"
+        },
+        "body": {
+          "$ref": "plan.v1.json#/$defs/noteFields/properties/body"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; must equal the stored value (gad derives it at every save)."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

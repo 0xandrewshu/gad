@@ -1,0 +1,20 @@
+usage: gad tasks move <task> [json] [--dry-run]
+       gad tasks move [body] [--dry-run]        (several tasks)
+
+Move an open task to a phase of another plan, in one change: copy its title, status, priority and
+Task Breakdown fields there, mark the original ⏩, and link it to the copy (replaced_by, rendered
+"Moved to <plan>:<n>"). The copy's comments become "Moved from <plan>:<n>".
+Its open blockers go to the copy, and blockers in any plan that waited on it wait on the copy.
+Notes stay with the original; a free-text Task Breakdown entry is one, and the move warns.
+Prints a task list: each original, then its copy.
+  phase_id    required: the phase to move it to, such as plan-b:2
+  slug        the copy's number (default: the phase's next)
+  --dry-run   run every check and print the result; save nothing
+A body, {"tasks": [{"id", "phase_id", "slug"}…]}, moves several in order, all or none.
+A ✅ or ⏩ task, a Future to-do and a phase of the same plan are refused (gad tasks update moves a
+task within its plan).
+
+example:
+  gad tasks move 2026-12-01-demo:1.2 '{"phase_id": "plan-b:1"}'
+
+see also: gad help refs · bulk · session

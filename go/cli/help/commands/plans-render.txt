@@ -1,0 +1,9 @@
+usage: gad plans render <plan>
+       gad plans render [json]
+
+Print a stored plan, or a plan document (inline or on stdin), as markdown. Saves nothing. To
+write a plan's file with its ID comments and hidden files, use gad sync pull.
+
+example:
+  gad plans render 2026-12-01-demo
+  gad plans get 2026-12-01-demo | gad plans render

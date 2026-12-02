@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/phase.v1.json",
+  "title": "gad phase, version 1",
+  "description": "Output of `gad phases get`, `gad phases create` and `gad phases update`: one phase, as stored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "phase"
+  ],
+  "properties": {
+    "phase": {
+      "$ref": "plan.v1.json#/$defs/storedPhase"
+    }
+  }
+}

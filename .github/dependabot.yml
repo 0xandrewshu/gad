@@ -1,0 +1,84 @@
+# Dependabot version and security updates for gad.
+#
+# What this covers:
+#   - gomod           (Go modules):        go/go.mod + go/go.sum
+#   - npm             (the web page):      ui/package.json + ui/package-lock.json
+#   - github-actions  (workflow versions): .github/workflows/*.yml, utils/release/external/action.yml
+#
+# Not covered: the dev tools pinned in the Makefile (SQLC_VERSION, GOOSE_VERSION,
+# GOLANGCI_LINT_VERSION, GITLEAKS_VERSION), go.mod's `toolchain` line, govulncheck's version in
+# check.yml, Node's in check.yml and release.yml, and the zizmor and actionlint image digests in
+# check-gh-action-security.yml.
+# Dependabot doesn't read those; bump them by hand.
+#
+# Notes (tuned for few reviewers, since unreviewed Dependabot PRs end up
+# filling every open-PR slot and silently freezing updates):
+#   - Schedule: monthly for gomod and npm, quarterly for github-actions (slow-moving; actions are
+#     SHA-pinned, see .github/agents.md). The schedule only governs *version* updates; security
+#     updates open as soon as an alert fires.
+#   - Groups: per ecosystem, all minor+patch version updates land as ONE PR, and all security
+#     updates as ONE PR. Major bumps stay individual PRs, since each needs real migration work.
+#   - `cooldown.default-days: 7`: wait 7 days before proposing a newly published version. A
+#     compromised maintainer's malicious release is usually caught and yanked within days.
+#     Cooldown doesn't apply to security updates.
+#   - `open-pull-requests-limit` counts already-open version-update PRs, so close stale ones
+#     rather than letting them hold the slots. Security PRs aren't subject to it.
+#   - commit-message.prefix "chore(deps)" follows the repo's `type(scope)` convention.
+#
+# Reference: https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+
+version: 2
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/go"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "npm"
+    directory: "/ui"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directories: ["/", "/utils/release/external"] # "/" is .github/workflows
+    schedule:
+      interval: "quarterly"
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+      minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

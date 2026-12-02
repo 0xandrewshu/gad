@@ -1,0 +1,5 @@
+config (gad's own settings: ~/.config/gad/config.toml, under a repo's .gad/config.toml):
+  show                every setting's value and where it came from; the layers' paths
+  init [--repo]       write the global example and config.toml, or --repo the repo's
+  logs [-n 50]        the last lines of this binary's gad.log
+details: gad config <verb> --help

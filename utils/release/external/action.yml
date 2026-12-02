@@ -1,0 +1,69 @@
+name: Set up gad
+description: Puts gad on the PATH of a Linux or macOS job.
+
+# Use it from another repo of the same owner (docs/releasing.md has the one-time setting):
+#
+#   - uses: 0xandrewshu/gad/utils/release/external@<commit SHA> # v0.1.0
+#   - run: gad plans validate plans/*.md
+#
+# It builds the source GitHub already fetched for this action instead of downloading a release: a
+# caller's github.token can't read this repo's releases, so that would take a personal
+# token in every repo. The build is cached, so only the first run of a version compiles.
+#
+# No setup-go here: it would change the Go version the caller's later steps use. The runner's own
+# go (1.21 or later) downloads the toolchain go.mod asks for.
+
+outputs:
+  path:
+    description: The installed gad binary.
+    value: ${{ steps.source.outputs.bin }}/gad
+
+runs:
+  using: composite
+  steps:
+    # All of go/, so no embedded file (a migration, a schema) is missed. This file is hashed too:
+    # it holds the build flags.
+    - name: Hash gad's source
+      id: source
+      shell: bash
+      env:
+        VERSION: ${{ github.action_ref }}
+      run: |
+        cd "$GITHUB_ACTION_PATH/../../.." # the repo root: GitHub fetches all of it
+        hash=$(find go utils/release/external/action.yml -type f -print0 |
+          LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
+        key=$(printf '%s %s' "$hash" "$VERSION" | shasum -a 256 | cut -d' ' -f1)
+        # A directory per key: the cache is saved when the job ends, so two versions of this action
+        # in one job would otherwise save the second's gad under the first's key.
+        {
+          echo "bin=$RUNNER_TEMP/gad-bin/$key"
+          echo "key=$key"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore gad
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.source.outputs.bin }}
+        key: setup-gad-${{ runner.os }}-${{ runner.arch }}-${{ steps.source.outputs.key }}
+
+    # The caller's Go settings (a go.work, GOFLAGS=-mod=vendor, a cross-compile) don't apply here,
+    # nor do any saved with `go env -w` (GOENV=off).
+    - name: Build gad
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        BIN: ${{ steps.source.outputs.bin }}
+        VERSION: ${{ github.action_ref }}
+      run: |
+        cd "$GITHUB_ACTION_PATH/../../../go" # the Go module
+        env -u GOOS -u GOARCH GOENV=off GOWORK=off GOFLAGS= GOTOOLCHAIN=auto CGO_ENABLED=0 \
+          go build -trimpath -buildvcs=false -ldflags "-s -w -X gad/cli.version=$VERSION" -o "$BIN/gad" .
+
+    - name: Add gad to PATH
+      shell: bash
+      env:
+        BIN: ${{ steps.source.outputs.bin }}
+      run: |
+        echo "$BIN" >> "$GITHUB_PATH"
+        GAD_DELEGATED=1 "$BIN/gad" version

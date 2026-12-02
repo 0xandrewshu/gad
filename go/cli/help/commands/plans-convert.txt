@@ -1,0 +1,8 @@
+usage: gad plans convert [--slug s] [file.md]
+
+Read a markdown plan (the file, or stdin) and print it as a plan document (JSON). Saves nothing
+and opens no database. IDs in the markdown's <!-- gad:<type>:<id> --> comments are kept.
+  --slug   the plan's slug (default: the filename without .md; required for stdin)
+
+example:
+  gad plans convert plans/2026-12-01-demo.md | gad plans create

@@ -1,0 +1,21 @@
+usage: gad tasks create [json] [--dry-run] [--force]
+       gad tasks create [body] [--dry-run] [--force]   (several tasks: gad help bulk)
+
+Add a task.
+  phase_id, title   required for a task
+  "kind": "todo"    a to-do (Future to-dos) instead: {"kind": "todo", "plan_id", "title"}
+  slug              default: the phase's next number (1.3 after 1.2)
+  status            todo (default), in_progress, completed, skipped, paused, blocked
+  priority          medium (default), high, low
+  comments          the Task List's Brief comments
+  design, relevant_files, unknowns, verification
+                    the Task Breakdown fields (markdown)
+  id, plan_id       optional
+  --force           keep a status that disagrees with its blockers
+  --dry-run         run every check and print the result; save nothing
+Prints the task as get does.
+
+example:
+  gad tasks create '{"phase_id": "2026-12-01-demo:2", "title": "Add the endpoint"}'
+
+see also: gad help refs · json-input · session

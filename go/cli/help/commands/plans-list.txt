@@ -1,0 +1,12 @@
+usage: gad plans list [--status active|completed|shelved] [--stale] [--stale-days N]
+
+List stored plans, oldest first: the header (id, slug, title, objective, created_at, status),
+then updated_at, counts and stale.
+  --status       only plans with this status
+  --stale        only stale plans
+  --stale-days   call a plan stale after N days for this run
+counts has a number per task status, total, and done (completed + skipped); Future to-dos
+aren't counted. stale means updated_at is at least plans.stale_after_days old (default 14).
+
+example:
+  gad plans list --status active --stale

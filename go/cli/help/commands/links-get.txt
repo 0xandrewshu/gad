@@ -1,0 +1,8 @@
+usage: gad links get <link>…
+
+Print a link as JSON. Several print a list, in argument order; every one must exist.
+
+example:
+  gad links get 2026-12-01-demo:related_plan_plan-b
+
+see also: gad help refs

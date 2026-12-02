@@ -1,0 +1,16 @@
+usage: gad plans create [json] [--dry-run] [--force]
+
+Start a plan from the template, or store a whole plan document. The usual way to start a plan
+is to write plans/<slug>.md and gad sync push it.
+  {"title": …}     plus optional objective and slug (default YYYY-MM-DD-<title>)
+  {"plan": …, …}   a whole document, as gad plans convert prints it; missing IDs, plan_id,
+                   created_at and lists are filled in, and items may name each other by slug
+  --force          keep task statuses that disagree with their blockers
+  --dry-run        run every check and print the result; save nothing
+Only stores: write the markdown file with gad sync pull <plan>. Prints the plan as get does.
+
+example:
+  gad plans create '{"title": "Search autocomplete"}'
+  gad plans convert plans/x.md | gad plans create
+
+see also: gad help json-input · session

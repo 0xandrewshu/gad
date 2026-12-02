@@ -1,0 +1,5 @@
+sync (moves a plan between <dir>/<slug>.md and SQLite; the usual way to edit a plan):
+  push <dir>/<slug>.md [--resolve=file|db]  store the file, merging its edits with SQLite's;
+                                            then rewrite it with an ID comment on each row
+  pull <plan> [--dir plans] [--discard]     write the file from SQLite
+details: gad sync <verb> --help

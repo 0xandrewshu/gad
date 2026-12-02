@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/next-all.v1.json",
+  "title": "gad tasks next with no plan ID, version 1",
+  "description": "Output of `gad tasks next` with no <plan-id>: one pick per plan (active plans by default; --plan-status picks others), in `gad plans list` order. Each is what `gad tasks next <plan-id>` prints for that plan, with the plan's ID and slug. Priority ranks tasks only within a plan, so there is no single pick across plans. A plan with no task to pick and none passed over is left out.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plans"],
+  "properties": {
+    "plans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["plan_id", "slug", "task", "skipped"],
+        "properties": {
+          "plan_id": {"$ref": "plan.v1.json#/$defs/uuidv7"},
+          "slug": {
+            "description": "The plan's slug: its filename without .md.",
+            "type": "string",
+            "minLength": 1
+          },
+          "task": {"$ref": "next.v1.json#/properties/task"},
+          "skipped": {"$ref": "next.v1.json#/properties/skipped"}
+        }
+      }
+    }
+  }
+}
