@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/artifacts-update.v1.json",
+  "title": "gad artifacts update input, version 1",
+  "description": "Body of `gad artifacts update` with several artifacts. A single update is `gad artifacts update <artifact-id>` with one item object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifacts"
+  ],
+  "properties": {
+    "artifacts": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "Changes to one stored artifact: id, plus only the fields to change. `gad artifacts get` output can be edited and sent back.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored artifact's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/slug",
+          "description": "Optional; must equal the stored value."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/kind",
+          "description": "Optional; must equal the stored value. It's part of the label."
+        },
+        "target": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/target"
+        },
+        "task_ids": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/task_ids",
+          "description": "The tasks it matters to, by ID or number (\"1.2\"), in this plan. Replaces the stored list; [] makes it the plan's as a whole."
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; must equal the stored value."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        },
+        "label": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        }
+      }
+    }
+  }
+}

@@ -4,7 +4,9 @@ usage: gad tasks update <task> [json] [--dry-run] [--force]
 Change the fields given on a task; the rest stay as they are.
   fields      phase_id, slug, title, status, priority, comments, and the Task Breakdown
               fields design, relevant_files, unknowns, verification (markdown); null clears
+              (no headings in them, and no line that starts with a bold label: **Options:**)
   status      todo, in_progress, completed, skipped, paused, blocked
+  kind        task, decision, todo; a todo made a task or decision needs a phase_id
   priority    high, medium, low
   fixed       id, plan_id, created_at: leave them out, or send the stored value
   updated_at  send back the value you read: if the task changed since, nothing is saved
@@ -15,6 +17,8 @@ Prints the task as gad tasks get does.
 
 example:
   gad tasks update 2026-12-01-demo:1.2 '{"status": "completed"}'
+  gad tasks update 2026-12-01-demo:1.3 '{"status": "completed", "comments": "Yes, redirect"}'
+                                        (answers a decision; comments is the answer)
   gad tasks update 2026-12-01-demo:1.2 < task.json
 
 see also: gad help refs · json-input · concurrency · session · exit-codes

@@ -64,6 +64,14 @@
         "verification": {
           "$ref": "plan.v1.json#/$defs/taskFields/properties/verification"
         },
+        "blocks": {
+          "title": "tasks that wait on this one",
+          "description": "Tasks of the same plan that can't start until this one is done, each by slug (which may be one this body adds) or ID. Each gets a blocker of kind task. Not stored on the task.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "created_at": {
           "$ref": "plan.v1.json#/$defs/timestamp",
           "description": "Accepted and ignored, so delete output can be given back to create; gad sets it."

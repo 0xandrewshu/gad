@@ -191,3 +191,34 @@ func TestRenderFieldsWithoutNote(t *testing.T) {
 		t.Error("convert didn't make a note for 1.2's heading")
 	}
 }
+
+// TestCheckField checks that CheckField accepts exactly the values that read back from the
+// markdown renderFields writes.
+func TestCheckField(t *testing.T) {
+	for _, c := range []struct{ name, value, want string }{
+		{"paragraphs and a list", "Why.\n\n- A: one\n- B: two\n\nRecommendation: A", ""},
+		{"label on the first line", "**Background:** why\n\nmore", ""},
+		{"bold text that isn't a label", "Why.\n\n**Important** for A", ""},
+		{"bold label in a list", "Why.\n- **Options:** A", ""},
+		{"label and heading in a code block", "Why.\n\n```md\n**Options:**\n# Title\n```", ""},
+		{"code block first", "```sh\n# comment\n```", ""},
+		{"unknown label", "Why.\n\n**Options:**\n- A", "line 3 starts with a bold label"},
+		{"unknown label, colon outside", "Why.\n**Options**: A", "line 2 starts with a bold label"},
+		{"another field's label", "Why.\n**Verification**: run it", "line 2 starts with a bold label"},
+		{"heading", "Why.\n\n#### Options", "line 3 is a heading"},
+		{"open code block", "Why.\n```\ncode", "opened on line 2 is never closed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := CheckField(c.value)
+			if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("CheckField: %v, want %q", err, c.want)
+			}
+			design, verification := c.value, "go test"
+			got, ok := splitFields(renderFields(plan.Task{Design: &design, Verification: &verification}))
+			back := ok && got[0] != nil && *got[0] == design && got[3] != nil && *got[3] == verification
+			if back != (err == nil) {
+				t.Errorf("reads back: %v, but CheckField says %v", back, err)
+			}
+		})
+	}
+}

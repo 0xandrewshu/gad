@@ -82,6 +82,9 @@ func runCreatePlan(env Env, args []string) int {
 		if res, err = createPlan(ctx, tx, doc, name, hint); err != nil {
 			return err
 		}
+		if err := setOrigin(ctx, tx, env, res.Doc.Plan.ID, "."); err != nil {
+			return err
+		}
 		out, err = encodePlan(res.Doc)
 		return err
 	})
@@ -389,7 +392,7 @@ func runUpdatePlan(env Env, args []string) int {
 func updatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, obj object, name string) (store.SaveResult, error) {
 	// updated_at, counts and stale are `plans list`'s read-only fields: accepted, so a list item
 	// goes back in, and ignored.
-	if err := obj.checkKeys("id", "slug", "title", "objective", "created_at", "status", "updated_at", "counts", "stale"); err != nil {
+	if err := obj.checkKeys("id", "slug", "title", "objective", "created_at", "status", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree"); err != nil {
 		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
 	}
 	p := &stored.Plan
@@ -468,6 +471,9 @@ func updateWholePlan(ctx context.Context, tx *store.Tx, stored plan.Document, da
 		}
 		for i := range doc.Blockers {
 			doc.Blockers[i].PlanID = id
+		}
+		for i := range doc.Artifacts {
+			doc.Artifacts[i].PlanID = id
 		}
 		for i := range doc.Links {
 			doc.Links[i].PlanID = id
@@ -560,6 +566,7 @@ func runListPlans(env Env, args []string) int {
 	status := fs.String("status", "", "only plans with this status: "+joinStatuses())
 	staleOnly := fs.Bool("stale", false, "only stale plans: updated_at at least the stale threshold old")
 	staleDays := fs.Int("stale-days", -1, "the stale threshold in days for this run (default: plans.stale_after_days, else 14)")
+	allRepos := allReposFlag(fs)
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -588,6 +595,12 @@ func runListPlans(env Env, args []string) int {
 		defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
 		if list.Plans, err = st.List(context.Background()); err != nil {
 			return fail(env, "%v", err)
+		}
+		total := len(list.Plans)
+		repos := env.repoNames(*allRepos)
+		list.Plans = slices.DeleteFunc(list.Plans, func(p plan.StoredPlan) bool { return !store.InRepo(p.Repo, repos) })
+		if total > 0 && len(list.Plans) == 0 {
+			fmt.Fprintf(env.Stderr, "gad: no plans of %s; %d of other repos: gad plans list --all-repos\n", repos[0], total) //nolint:errcheck // stderr: nowhere left to report a failed write
 		}
 		if *status != "" {
 			list.Plans = slices.DeleteFunc(list.Plans, func(p plan.StoredPlan) bool { return string(p.Status) != *status })

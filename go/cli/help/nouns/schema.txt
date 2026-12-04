@@ -1,6 +1,6 @@
 schema (the fields of what gad stores and prints, read from schema/*.json):
-  gad schema <name> [--json]   one object: plan, phase, task, note, blocker, link, change,
-                               change_item
+  gad schema <name> [--json]   one object: plan, phase, task, note, blocker, link, artifact,
+                               comment, change, change_item
   gad schema all [--json]      every object
 Each row is a field, its type and what it holds. Types: uuid, string, date (YYYY-MM-DD),
 timestamp (RFC 3339, UTC), enum (values in parentheses), boolean, object; "?" means it may be

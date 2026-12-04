@@ -24,6 +24,11 @@ Build a small thing, with `inline code` and a [link](https://example.com).
 | 2B.1 | Handle a \| pipe | ⬜ TODO | Low | Cell with an escaped pipe <!-- gad:task:00000000-0000-7000-8000-000000000006 --> |
 | 2B.1B | Inserted task | ⏩ Skipped | High | Superseded <!-- gad:task:00000000-0000-7000-8000-000000000007 --> |
 
+## Artifacts
+
+| Artifact | Title | Tasks |
+|----------|-------|-------|
+
 ## Task Breakdown <!-- gad:note:00000000-0000-7000-8000-00000000000c -->
 
 <!-- gad:note:00000000-0000-7000-8000-00000000000d -->

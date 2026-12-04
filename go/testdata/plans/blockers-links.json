@@ -284,5 +284,28 @@
       "orphan": true,
       "to_ref": "PR #12"
     }
+  ],
+  "artifacts": [
+    {
+      "id": "00000000-0000-7000-8000-0000000000a1",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "slug": "mock-1",
+      "title": "The page, as a Claude artifact",
+      "kind": "mock",
+      "target": "https://claude.ai/artifact/abc123",
+      "task_ids": []
+    },
+    {
+      "id": "00000000-0000-7000-8000-0000000000a2",
+      "plan_id": "00000000-0000-7000-8000-000000000001",
+      "slug": "task_doc-2",
+      "title": "Sketch of the `schema`",
+      "kind": "task_doc",
+      "target": "tasks/blockers-links-task-1.1-schema.md",
+      "task_ids": [
+        "00000000-0000-7000-8000-000000000003",
+        "00000000-0000-7000-8000-000000000004"
+      ]
+    }
   ]
 }

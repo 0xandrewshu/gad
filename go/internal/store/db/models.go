@@ -8,6 +8,26 @@ import (
 	"database/sql"
 )
 
+type Artifact struct {
+	ID        string
+	PlanID    string
+	Slug      string
+	Title     string
+	Kind      string
+	Target    string
+	CreatedAt string
+	UpdatedAt string
+}
+
+type ArtifactTask struct {
+	ID         string
+	PlanID     string
+	ArtifactID string
+	TaskID     string
+	CreatedAt  string
+	UpdatedAt  string
+}
+
 type Blocker struct {
 	ID             string
 	PlanID         string
@@ -53,6 +73,26 @@ type ChangePending struct {
 	RowID  string
 	Op     string
 	Row    string
+}
+
+type Comment struct {
+	ID        string
+	PlanID    string
+	TaskID    sql.NullString
+	BlockerID sql.NullString
+	ParentID  sql.NullString
+	Kind      string
+	Verdict   sql.NullString
+	Body      string
+	Actor     string
+	Agent     sql.NullString
+	Session   sql.NullString
+	Host      sql.NullString
+	Repo      sql.NullString
+	Cwd       sql.NullString
+	StartedAt sql.NullString
+	CreatedAt string
+	UpdatedAt string
 }
 
 type Link struct {
@@ -115,6 +155,9 @@ type Plan struct {
 	CreatedAt sql.NullString
 	UpdatedAt string
 	Status    string
+	Repo      sql.NullString
+	Branch    sql.NullString
+	Worktree  sql.NullString
 }
 
 type Task struct {

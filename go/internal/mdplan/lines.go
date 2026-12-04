@@ -16,27 +16,58 @@ import (
 // type of the row it's on before anything reads it, so the readers here take any type. The older
 // untyped form, <!-- gad:<id> -->, still matches the patterns, so checkIDTypes can refuse it by
 // line (T4) instead of it being read as text.
+//
+// The plan's own comment, on the title, also holds the version of the plan the file was written from:
+// <!-- gad:plan:<id> <updated_at> -->. `gad sync push` reads it to tell the file's edits from an older
+// file put back by git. It isn't part of the plan document.
 const (
-	idPlan    = "plan"
-	idPhase   = "phase"
-	idTask    = "task"
-	idTodo    = "todo"
-	idNote    = "note"
-	idBlocker = "blocker"
-	idLink    = "link"
+	idPlan     = "plan"
+	idPhase    = "phase"
+	idTask     = "task"
+	idTodo     = "todo"
+	idNote     = "note"
+	idBlocker  = "blocker"
+	idLink     = "link"
+	idArtifact = "artifact"
 )
+
+const versionPattern = `[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z`
 
 const uuidPattern = `[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`
 
 var (
 	// The type token is wider than the known types, so checkIDTypes can name a bad one ("Task",
 	// "task2") instead of the comment going unread.
-	idSuffixRe = regexp.MustCompile(` ?<!-- gad:(?:([A-Za-z0-9_-]+):)?(` + uuidPattern + `) -->$`)
+	idSuffixRe = regexp.MustCompile(` ?<!-- gad:(?:([A-Za-z0-9_-]+):)?(` + uuidPattern + `)(?: (` + versionPattern + `))? -->$`)
 	idLineRe   = regexp.MustCompile(`^<!-- gad:(?:([A-Za-z0-9_-]+):)?(` + uuidPattern + `) -->$`)
 )
 
 // idComment returns the comment that carries a row's type and id.
 func idComment(typ, id string) string { return "<!-- gad:" + typ + ":" + id + " -->" }
+
+// planComment is the title's ID comment, with the plan's version unless it's "".
+func planComment(id, version string) string {
+	if version != "" {
+		id += " " + version
+	}
+	return idComment(idPlan, id)
+}
+
+// Version returns the version a markdown plan's title says it was written from: the plan's updated_at
+// then. It's "" when the title has none: a file nobody has pushed, or one from before gad wrote versions.
+func Version(src []byte) string {
+	lines := strings.Split(strings.ReplaceAll(string(src), "\r\n", "\n"), "\n")
+	fence := fences(lines)
+	for i := range lines {
+		if lv, text := headingAt(lines, fence, i); lv == 1 {
+			if m := idSuffixRe.FindStringSubmatch(text); m != nil && m[1] == idPlan {
+				return m[3]
+			}
+			return ""
+		}
+	}
+	return ""
+}
 
 // cutID removes a trailing ID comment from s, returning s without it and the ID ("" if none).
 func cutID(s string) (string, string) {

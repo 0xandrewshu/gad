@@ -1,6 +1,9 @@
 # AGENTS.md
 
-## Agent workflow
+Gad lets one person direct many agents. Their judgement is the scarce resource, so prefer designs
+that let them answer or review without opening an agent's terminal.
+
+## Code layout and conventions
 
 - All Go code is in `go/` (the module root: `go -C go test ./...`, or the `make` targets), and the
   web page `gad serve` shows is in `ui/` (TypeScript and React). `make ui` builds it into
@@ -9,15 +12,33 @@
   `position`, no enum CHECKs, a comment on every table, column and index).
 - CLI commands follow `docs/guidelines/cli-interface.md` (`gad <noun> <verb>`, JSON inline or on
   stdin, JSON only on stdout, `gad: ` errors naming `tasks[i] (<id>)`, exit codes 0-3).
+- After changing SQL in `go/internal/store` (migrations or queries), run `make generate`. Keep
+  `queries/*.sql` ASCII: other characters, even in a comment, break sqlc's output.
+- The README stays short: the problem, the pieces and the workflows. Command details go in
+  `docs/cli.md` and the command's `--help`, and developer commands in `docs/local_gad.md`.
+
+## Git, hooks and CI
+
 - History is linear: a branch that conflicts with `main` is rebased onto it, never merged.
 - Git hooks live in `utils/git_hooks/` (`make tools hooks` installs them). A plan over the
   100 KB size limit is split with `/plan-spinoff replace`.
 - CI lives in `.github/workflows/` and follows `.github/agents.md` (actions pinned by commit SHA,
   read-only permissions, no `${{ }}` inside `run:`). `make ci` runs the same checks locally.
+
+## Local setup and worktrees
+
 - gad's config is layered: global `~/.config/gad/config.toml` and this repo's committed
-  `.gad/config.toml`, which points gad at `./gad` (`make gad`) and `.gad/gad.db`. `gad config
-  show` prints what's in effect; `docs/local_gad.md` explains how the pieces connect.
-- Plans go in the database of the checkout: `.gad/gad.db` under its root, so a
+  `.config/gad/config.toml`, which points gad at `bin/gad` (`make gad`) and `.config/gad/gad.db`.
+  `gad config show` prints what's in effect; `docs/local_gad.md` explains how the pieces connect.
+- A tool's project config goes in `.config/<tool>/` when the tool can read it there, not in a new
+  dotfile or dot folder in the root.
+- Each worktree has its own 10 ports, in `.config/gad/env`: `bin/gad serve` shows the page on
+  the first, with gad's API on the second. `bin/wt ports` prints them; don't hard-code a port or take
+  another worktree's.
+
+## Plans and skills
+
+- Plans go in the database of the checkout: `.config/gad/gad.db` under its root, so a
   worktree has its own, which starts empty.
 - Project skills live in `.claude/skills/` (index: `.claude/skills/readme.md`). How the plan
   skills fit together: `docs/plan-skills.md`.

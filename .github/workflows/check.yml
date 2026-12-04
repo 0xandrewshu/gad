@@ -15,7 +15,7 @@ name: Check
 #   scripts/size-check.sh main HEAD           the size check
 #   gitleaks git --config .gitleaks.toml --log-opts="main..HEAD" .
 #   go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-#   make gad && ./gad plans validate plans/[0-9]*-*.md
+#   make gad && bin/gad plans validate plans/[0-9]*-*.md
 #   make ui && utils/release/internal/release-build.sh v0.0.0-ci tmp/dist
 # Conventions for this folder (SHA pins, permissions, env: over ${{ }} in run:): .github/agents.md.
 

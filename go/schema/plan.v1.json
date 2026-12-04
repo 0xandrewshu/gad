@@ -48,6 +48,13 @@
       "items": {
         "$ref": "#/$defs/link"
       }
+    },
+    "artifacts": {
+      "description": "The plan's files and web pages, in label order. May be left out on input (no artifacts).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/artifact"
+      }
     }
   },
   "$defs": {
@@ -68,14 +75,42 @@
       "unevaluatedProperties": false
     },
     "storedPlan": {
-      "description": "A plan header as `gad plans list` prints it: the plan's fields, then three read-only fields. `gad plans update` accepts and ignores them, so an item goes back in as a header.",
+      "description": "A plan header as `gad plans list` prints it: the plan's fields, then read-only fields. `gad plans update` accepts and ignores them, so an item goes back in as a header.",
       "$ref": "#/$defs/planFields",
       "required": [
+        "repo",
+        "branch",
+        "worktree",
         "updated_at",
         "counts",
+        "open_blockers",
         "stale"
       ],
       "properties": {
+        "repo": {
+          "title": "the git repo it was first stored from",
+          "description": "Read-only: the repo the plan was first stored from: its origin remote as host/owner/name (github.com/acme/shop), else the main checkout's folder name. Null outside a git repo, and for a plan not pushed since gad began recording it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "title": "the branch it was first stored from",
+          "description": "Read-only: the branch checked out when the plan was first stored. Null on a detached HEAD, or when repo is null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "title": "the checkout it was first stored from",
+          "description": "Read-only: the checkout's root when the plan was first stored, with the home directory as ~. Null when repo is null.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "updated_at": {
           "title": "when the plan or anything in it last changed",
           "description": "Read-only: when the plan, or any of its phases, tasks, notes, blockers or links, last changed.",
@@ -132,6 +167,12 @@
               "description": "completed plus skipped."
             }
           }
+        },
+        "open_blockers": {
+          "title": "how many blockers its tasks have open",
+          "description": "Read-only: the plan's open blockers, as `gad blockers list <plan> --open` lists them. A task can have several.",
+          "type": "integer",
+          "minimum": 0
         },
         "stale": {
           "title": "updated_at is plans.stale_after_days old or more",
@@ -298,10 +339,11 @@
           "minLength": 1
         },
         "kind": {
-          "title": "a Task List row, or a Future to-do",
-          "description": "task: a row of the Task List, under a phase. todo: an item of Future to-dos, under no phase. Defaults to task on input.",
+          "title": "task, decision (a question for the user) or todo",
+          "description": "task: a row of the Task List, under a phase. decision: a question for the user, also a row of the Task List; design holds the question, and comments the answer, which it needs once completed. gad tasks next never picks it. todo: an item of Future to-dos, under no phase. Defaults to task on input.",
           "enum": [
             "task",
+            "decision",
             "todo"
           ]
         },
@@ -766,6 +808,102 @@
         "from_ref": {
           "title": "<plan-slug> or <plan-slug>:<task-slug> it starts from",
           "description": "Read-only: where it starts, \"<plan-slug>\" or \"<plan-slug>:<task-slug>\", so a link listed from its target names its source.",
+          "type": "string"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "artifactFields": {
+      "description": "An artifact's fields, shared by a plan document's artifact and a stored one. Not closed on its own: artifact adds unevaluatedProperties: false. gad stores where a file or web page is, never what it says.",
+      "type": "object",
+      "required": [
+        "id",
+        "plan_id",
+        "slug",
+        "title",
+        "kind",
+        "target",
+        "task_ids"
+      ],
+      "properties": {
+        "id": {
+          "title": "the artifact's ID",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "plan_id": {
+          "title": "the plan it belongs to",
+          "description": "The document's plan.id.",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "slug": {
+          "title": "its label: note-1 shows as Note 1",
+          "description": "<kind>-<number>, its short link's label: \"note-1\" shows as \"Note 1\". gad gives a new artifact (\"\" or left out) the next number of its kind in the plan. It never changes, and a deleted artifact's number isn't used again.",
+          "type": "string",
+          "pattern": "^([a-z]+(_[a-z]+)*-[1-9][0-9]*)?$"
+        },
+        "title": {
+          "title": "what it is",
+          "description": "What it is, one line of markdown: \"Two worktrees pushing one plan\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "title": "what sort of file or page it is",
+          "description": "log, mock, note, research, task_doc (plans/tasks/) or todo_doc (plans/todos/); link for a web page that is none of them. Part of the label, so it never changes.",
+          "enum": [
+            "link",
+            "log",
+            "mock",
+            "note",
+            "research",
+            "task_doc",
+            "todo_doc"
+          ]
+        },
+        "target": {
+          "title": "a path relative to the plan's file, or a URL",
+          "description": "A file's path relative to the plan's markdown file (\"notes/2026-12-02-x.md\"), or an http(s) URL. One artifact per target in a plan.",
+          "type": "string",
+          "minLength": 1
+        },
+        "task_ids": {
+          "title": "the tasks it matters to; none for the whole plan",
+          "description": "The tasks it matters to, in this document, in plan order. Empty when it belongs to the plan as a whole.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuidv7"
+          }
+        }
+      }
+    },
+    "artifact": {
+      "description": "An artifact in a plan document, without row timestamps.",
+      "$ref": "#/$defs/artifactFields",
+      "unevaluatedProperties": false
+    },
+    "storedArtifact": {
+      "title": "a file or web page of a plan",
+      "description": "An artifact as stored, as `gad artifacts get`, `list`, `create`, `update` and `delete` print it: the artifact's fields, then created_at and updated_at, and label, read-only. Send updated_at back on update or delete to turn on the stale-write check.",
+      "$ref": "#/$defs/artifactFields",
+      "required": [
+        "created_at",
+        "updated_at",
+        "label"
+      ],
+      "properties": {
+        "created_at": {
+          "title": "when the row was inserted",
+          "description": "When the row was inserted.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "updated_at": {
+          "title": "when the row's contents last changed",
+          "description": "When the row's contents last changed. Adding or removing a task changes it too.",
+          "$ref": "#/$defs/timestamp"
+        },
+        "label": {
+          "title": "its short link's text: Note 1",
+          "description": "Read-only: the slug as people see it, \"Note 1\".",
           "type": "string"
         }
       },

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/artifacts-create.v1.json",
+  "title": "gad artifacts create input, version 1",
+  "description": "Body of `gad artifacts create` with several artifacts. A single artifact is one item object on its own.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifacts"
+  ],
+  "properties": {
+    "artifacts": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One new artifact. Required: plan_id, title and target. `gad artifacts delete` output restores deleted ones, IDs and labels and all.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "title",
+        "target"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; made by gad if left out."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "The plan it belongs to."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/slug",
+          "description": "Leave it out: gad gives the next number of its kind. Accepted with an id, so that delete output restores the row with its label."
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/kind",
+          "description": "Optional: a file's kind is its folder's (notes/ is note, tasks/ is task_doc), and a URL's is link. Needed for a file outside those folders."
+        },
+        "target": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/target"
+        },
+        "task_ids": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/task_ids",
+          "description": "The tasks it matters to, by ID or number (\"1.2\"), in this plan. Left out or empty: the plan as a whole."
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored: gad sets it."
+        },
+        "label": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        }
+      }
+    }
+  }
+}

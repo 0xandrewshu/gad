@@ -1,0 +1,4 @@
+usage: gad comments get <comment>…
+
+Print a comment as JSON. Several print a list, in argument order; every one must exist. A comment
+is named by its ID.

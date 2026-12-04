@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/comments-update.v1.json",
+  "title": "gad comments update input, version 1",
+  "description": "Body of `gad comments update` with several comments. A single update is `gad comments update <comment-id>` with one item object.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "comments"
+  ],
+  "properties": {
+    "comments": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "A change to one stored comment: id and body. `gad comments get` output can be edited and sent back.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/id",
+          "description": "A stored comment's id."
+        },
+        "plan_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/plan_id",
+          "description": "Optional; must equal the stored value."
+        },
+        "task_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/task_id",
+          "description": "Optional; must equal the stored value."
+        },
+        "blocker_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/blocker_id",
+          "description": "Optional; must equal the stored value."
+        },
+        "parent_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/parent_id",
+          "description": "Optional; must equal the stored value."
+        },
+        "kind": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/kind",
+          "description": "Optional; must equal the stored value."
+        },
+        "verdict": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/verdict",
+          "description": "Optional; must equal the stored value."
+        },
+        "body": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/body"
+        },
+        "actor": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/actor",
+          "description": "Optional; must equal the stored value."
+        },
+        "agent": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/agent",
+          "description": "Optional; must equal the stored value."
+        },
+        "session": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/session",
+          "description": "Optional; must equal the stored value."
+        },
+        "host": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/host",
+          "description": "Optional; must equal the stored value."
+        },
+        "repo": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/repo",
+          "description": "Optional; must equal the stored value."
+        },
+        "cwd": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/cwd",
+          "description": "Optional; must equal the stored value."
+        },
+        "started_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/started_at",
+          "description": "Optional; must equal the stored value."
+        },
+        "created_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/created_at",
+          "description": "Optional; must equal the stored value."
+        },
+        "updated_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/updated_at",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

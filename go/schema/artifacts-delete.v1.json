@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/artifacts-delete.v1.json",
+  "title": "gad artifacts delete input, version 1",
+  "description": "Body of `gad artifacts delete`. `gad artifacts list` output is a valid body, so it can be piped in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifacts"
+  ],
+  "properties": {
+    "artifacts": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One stored artifact to delete: id, plus optionally any other fields as `gad artifacts list` prints them. plan_id, if given, must match; the rest is ignored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "A stored artifact's id."
+        },
+        "plan_id": {
+          "$ref": "plan.v1.json#/$defs/uuidv7",
+          "description": "Optional; must equal the stored value."
+        },
+        "slug": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/slug"
+        },
+        "title": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/title"
+        },
+        "kind": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/kind"
+        },
+        "target": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/target"
+        },
+        "task_ids": {
+          "$ref": "plan.v1.json#/$defs/artifactFields/properties/task_ids"
+        },
+        "created_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional; ignored."
+        },
+        "updated_at": {
+          "$ref": "plan.v1.json#/$defs/timestamp",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        },
+        "label": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        }
+      }
+    }
+  }
+}

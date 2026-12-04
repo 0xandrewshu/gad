@@ -1,6 +1,9 @@
 usage: gad sync pull <plan> [--dir plans] [--discard]
+       gad sync pull --all [dir] [--discard]
 
 Write <dir>/<slug>.md and its hidden files from SQLite.
+  --all       write every active plan of the repo you're in, into dir (default plans); if one is
+              refused, none is written. Completed and shelved plans are left out
   --dir       the folder to write in (default plans)
   --discard   overwrite a file that has edits not yet pushed, losing them
 Refused over edits not yet pushed unless --discard, and for a completed or shelved plan

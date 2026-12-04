@@ -3,13 +3,17 @@ usage: gad tasks create [json] [--dry-run] [--force]
 
 Add a task.
   phase_id, title   required for a task
+  "kind": "decision"  a question for the user: design holds it (gad tasks next skips it)
   "kind": "todo"    a to-do (Future to-dos) instead: {"kind": "todo", "plan_id", "title"}
   slug              default: the phase's next number (1.3 after 1.2)
   status            todo (default), in_progress, completed, skipped, paused, blocked
   priority          medium (default), high, low
   comments          the Task List's Brief comments
   design, relevant_files, unknowns, verification
-                    the Task Breakdown fields (markdown)
+                    the Task Breakdown fields (markdown, with no headings and no line
+                    that starts with a bold label such as **Options:**)
+  blocks            tasks in this plan that wait on this one, by slug or ID, including
+                    ones the same body adds: ["1.1", "1.2"]
   id, plan_id       optional
   --force           keep a status that disagrees with its blockers
   --dry-run         run every check and print the result; save nothing
@@ -17,5 +21,9 @@ Prints the task as get does.
 
 example:
   gad tasks create '{"phase_id": "2026-12-01-demo:2", "title": "Add the endpoint"}'
+  gad tasks create '{"tasks": [
+    {"phase_id": "2026-12-01-demo:2", "slug": "2.4", "title": "Move the pages"},
+    {"phase_id": "2026-12-01-demo:2", "kind": "decision", "title": "Keep old URLs?",
+     "design": "…", "blocks": ["2.4"]}]}'
 
 see also: gad help refs · json-input · session

@@ -243,7 +243,7 @@ func TestCreateFromTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idRe := regexp.MustCompile(` ?<!-- gad:[a-z0-9:-]+ -->`)
+	idRe := regexp.MustCompile(` ?<!-- gad:[a-z0-9:-]+( [0-9TZ:.-]+)? -->`)
 	content := func(s string) []string {
 		var out []string
 		for _, l := range strings.Split(idRe.ReplaceAllString(s, ""), "\n") {

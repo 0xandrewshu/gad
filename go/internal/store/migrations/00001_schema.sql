@@ -75,7 +75,7 @@ CREATE TABLE tasks (
   phase_id    TEXT REFERENCES phases(id) ON DELETE CASCADE,           -- the phase it sits under; goes with the phase. NULL for a todo
   slug        TEXT NOT NULL,         -- the task number: "1.1", "3.1B"; for a todo, "todo-1", "todo-2"
   title       TEXT NOT NULL,         -- the Task cell, or the to-do's text, as markdown (one line)
-  kind        TEXT NOT NULL DEFAULT 'task',  -- task (a Task List row) or todo (a Future to-dos item); no CHECK: see guideline
+  kind        TEXT NOT NULL DEFAULT 'task',  -- task (a Task List row), decision (a Task List row that is a question for the user: design holds the question, comments the answer) or todo (a Future to-dos item); no CHECK: see guideline
   status      TEXT NOT NULL,         -- todo, in_progress, completed, skipped, paused, blocked (no CHECK: see guideline)
   priority    TEXT NOT NULL,         -- high, medium, low (no CHECK: see guideline)
   comments    TEXT,                  -- the Brief comments cell, or a to-do's nested lines, as markdown; NULL when empty

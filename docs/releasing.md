@@ -33,10 +33,11 @@ to update. Settings go after the pipe:
 … | GAD_INSTALL_DIR="$HOME/bin" sh            # somewhere else
 ```
 
-`gad version` prints which gad you have. Inside this repo, the repo's own `./gad` answers
+`gad version` prints which gad you have. Inside this repo, the repo's own `bin/gad` answers
 (`docs/local_gad.md`); `GAD_DELEGATED=1 gad version` asks the installed one.
 
-From a checkout, `make install` builds the working tree into the same place (`BINDIR=…` to change it).
+The installed gad always comes from a release, never from a checkout, `main` included: it's the only one that
+may create or upgrade the shared database, `~/.config/gad/gad.db`. A checkout builds its own `bin/gad` (`make gad`).
 
 ## Install in GitHub Actions
 

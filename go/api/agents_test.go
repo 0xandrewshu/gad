@@ -1,0 +1,574 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"gad/internal/agent"
+	"gad/internal/mdplan"
+	"gad/internal/plan"
+	"gad/internal/store"
+)
+
+const rewritten = "More background.\n\n- A: Keep `it` | all. It stays. Cost: space.\n- B: Really drop it?\n\nRecommendation: A, because it's small."
+
+// fakeRunner answers each run when the test says so.
+type fakeRunner struct {
+	none bool // not installed
+	mu   sync.Mutex
+	runs []*fakeRun // in the order they started
+}
+
+type fakeRun struct {
+	req  agent.Request
+	done chan struct {
+		out string
+		err error
+	}
+	ended chan struct{}
+}
+
+func (f *fakeRunner) Installed() bool { return !f.none }
+
+func (f *fakeRunner) Run(ctx context.Context, r agent.Request) (agent.Reply, error) {
+	run := &fakeRun{req: r, done: make(chan struct {
+		out string
+		err error
+	}, 1), ended: make(chan struct{})}
+	defer close(run.ended)
+	f.mu.Lock()
+	f.runs = append(f.runs, run)
+	f.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return agent.Reply{}, &agent.Error{Problem: agent.Stopped}
+	case d := <-run.done:
+		return agent.Reply{Output: json.RawMessage(d.out), Session: "run-session"}, d.err
+	}
+}
+
+func (r *fakeRun) reply(out map[string]any) {
+	b, _ := json.Marshal(out)
+	r.done <- struct {
+		out string
+		err error
+	}{string(b), nil}
+}
+
+func (r *fakeRun) fail(p agent.Problem) {
+	r.done <- struct {
+		out string
+		err error
+	}{"", &agent.Error{Problem: p, Detail: "why"}}
+}
+
+type agentFixture struct {
+	fixture
+	runner *fakeRunner
+	agents *Agents
+}
+
+// newAgentFixture has the demo plan with four more questions, 1.6 to 1.9, like 1.1.
+func newAgentFixture(t *testing.T) agentFixture {
+	md := demo
+	for _, n := range []string{"1.6", "1.7", "1.8", "1.9"} {
+		md = strings.Replace(md, "\n## Task Breakdown\n", "| "+n+" | **Decision:** Keep it? | ⬜ TODO | High | |\n\n## Task Breakdown\n", 1)
+		md = strings.Replace(md, "\n## Blockers\n", "\n### Task "+n+" — Keep it?\n\n**Design**: Why.\n\n- A: Keep it. It stays.\n- B: Drop it. It goes.\n\nRecommendation: A.\n\n## Blockers\n", 1)
+	}
+	md = strings.Replace(md, "|\n\n| 1.6", "|\n| 1.6", 1)
+	for _, n := range []string{"1.7", "1.8", "1.9"} {
+		md = strings.Replace(md, "|\n\n| "+n, "|\n| "+n, 1)
+	}
+	st := newStore(t)
+	st.SetChange(store.Change{Actor: "user", Command: "serve", Session: "human"})
+	doc, _, err := mdplan.Parse([]byte(md), "demo", plan.NewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Save(context.Background(), doc); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRunner{}
+	name := "claude-code"
+	a := NewAgents(AgentConfig{
+		Runner: f, Dir: t.TempDir(), Repos: []string{"github.com/acme/shop"},
+		Change: store.Change{Actor: "agent", Agent: name, Command: "serve"}, By: plan.Comment{Actor: "agent", Agent: &name},
+	})
+	t.Cleanup(a.Close)
+	return agentFixture{fixture{t, st, New(Config{Store: st, UI: builtUI, Agents: a})}, f, a}
+}
+
+func (f agentFixture) send(numbers ...string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	var qs []map[string]string
+	for _, n := range numbers {
+		qs = append(qs, map[string]string{"task": n, "updated_at": f.task(n).Question.UpdatedAt})
+	}
+	return f.sendBody(qs)
+}
+
+func (f agentFixture) sendBody(qs []map[string]string) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(map[string]any{"questions": qs})
+	return f.post("/api/plans/demo/agent", string(body))
+}
+
+func (f agentFixture) clarify(numbers ...string) {
+	f.t.Helper()
+	for _, n := range numbers {
+		if w := f.answer(n, "clarify", "What's it?"); w.Code != http.StatusOK {
+			f.t.Fatalf("%d %s", w.Code, w.Body)
+		}
+	}
+}
+
+// states are the plan's runs: "1.1 running, 1.6 waiting".
+func (f agentFixture) states() string {
+	f.t.Helper()
+	var p PageAgent
+	if err := json.Unmarshal(request(f.h, "GET", "/api/plans/demo/agent", "localhost").Body.Bytes(), &p); err != nil {
+		f.t.Fatal(err)
+	}
+	var s []string
+	for _, r := range p.Runs {
+		line := r.Task + " " + r.State
+		if r.Problem != "" {
+			line += " " + string(r.Problem)
+		}
+		s = append(s, line)
+	}
+	return strings.Join(s, ", ")
+}
+
+func (f agentFixture) wait(want string) {
+	f.t.Helper()
+	got := ""
+	for i := 0; i < 300; i++ {
+		if got = f.states(); got == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.t.Fatalf("runs: %q, want %q", got, want)
+}
+
+// run waits for the nth run to start.
+func (f agentFixture) run(n int) *fakeRun {
+	f.t.Helper()
+	for i := 0; i < 300; i++ {
+		f.runner.mu.Lock()
+		if len(f.runner.runs) > n {
+			defer f.runner.mu.Unlock()
+			return f.runner.runs[n]
+		}
+		f.runner.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.t.Fatalf("run %d didn't start", n)
+	return nil
+}
+
+// runOf waits for the run of a question to start. Two start at once, in either order.
+func (f agentFixture) runOf(number string) *fakeRun {
+	f.t.Helper()
+	for i := 0; i < 300; i++ {
+		f.runner.mu.Lock()
+		for _, r := range f.runner.runs {
+			if strings.Contains(r.req.Prompt, "Decision "+number+" of") {
+				f.runner.mu.Unlock()
+				return r
+			}
+		}
+		f.runner.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.t.Fatalf("no run for %s", number)
+	return nil
+}
+
+// TestClarify: the question is rewritten, stays the user's, and has the reply under what they wrote.
+func TestClarify(t *testing.T) {
+	f := newAgentFixture(t)
+	f.clarify("1.1")
+	if got := f.task("1.1").Question.Submit; got != "clarify" {
+		t.Errorf("submit %q", got)
+	}
+	w := f.send("1.1")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"refused":[]`) || !strings.Contains(w.Body.String(), `"state":"running"`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	r := f.run(0)
+	for _, want := range []string{"What's it?", "Title: Keep it?", "- A: Keep `it` | all.", "Task 1.3: Build it (blocked)", "isn't in this checkout as a file", "Can it be undone: <"} {
+		if !strings.Contains(r.req.Prompt, want) {
+			t.Errorf("the prompt has no %q", want)
+		}
+	}
+	if r.req.Dir != f.agents.Dir || !json.Valid([]byte(r.req.Schema)) {
+		t.Errorf("dir %s, schema %s", r.req.Dir, r.req.Schema)
+	}
+	r.reply(map[string]any{"design": rewritten, "reply": "It's **the thing**."})
+	f.wait("")
+
+	got := f.task("1.1")
+	if got.Status != plan.StatusTodo || got.CommentsHTML != "" || got.Question.SentBack != "" || got.Question.Submit != "" || got.Question.BackgroundHTML != "<p>More background.</p>" {
+		t.Errorf("%s %+v", got.Status, got.Question)
+	}
+	if held := f.task("1.3"); held.Status != plan.StatusBlocked {
+		t.Errorf("1.3 is %s", held.Status)
+	}
+	all, short := f.comments()
+	if short != "send_back: Clarify: What's it?\n> rewrite: It's **the thing**." {
+		t.Fatalf("comments:\n%s", short)
+	}
+	if c := all[1]; c.Actor != "agent" || c.Agent == nil || *c.Agent != "claude-code" || c.Session == nil || *c.Session != "run-session" || c.StartedAt == nil || *c.StartedAt > c.CreatedAt {
+		t.Errorf("the reply is from %+v", c)
+	}
+	if err := f.st.View(context.Background(), func(tx *store.Tx) error {
+		changes, _, err := tx.Changes(context.Background(), all[0].PlanID)
+		last, before := changes[len(changes)-1], changes[len(changes)-2]
+		if last.Actor != "agent" || last.Command != "serve" || last.Session == nil || *last.Session != "run-session" || before.Actor != "user" {
+			t.Errorf("the last changes: %+v, %+v", before, last)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.answer("1.1", "B", "")
+	if _, short := f.comments(); !strings.HasSuffix(short, "\nanswer: B: Really drop it?") {
+		t.Errorf("after the answer:\n%s", short)
+	}
+}
+
+// TestBadReply: a rewrite that the page couldn't show isn't saved.
+func TestBadReply(t *testing.T) {
+	for _, tc := range []struct{ name, design, reply, detail string }{
+		{"no reply", rewritten, " ", "it has no reply"},
+		{"empty", "", "x", "the question is empty"},
+		{"a heading", "Why.\n\n## Options\n\n" + rewritten, "x", "line 3 is a heading"},
+		{"a bold label", "Why.\n**Options**: none\n" + rewritten, "x", "line 2 starts with a bold label"},
+		{"no background", strings.TrimPrefix(rewritten, "More background.\n\n"), "x", "has no background"},
+		{"no options", "Just say what you think.", "x", "has no options anymore"},
+		{"no recommendation", strings.Split(rewritten, "\n\nRecommendation")[0], "x", "no recommendation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentFixture(t)
+			f.clarify("1.1")
+			f.send("1.1")
+			f.run(0).reply(map[string]any{"design": tc.design, "reply": tc.reply})
+			f.wait("1.1 failed bad_reply")
+			if d := f.agents.page(f.doc(), plan.StoredPlan{}).Runs[0].Detail; !strings.Contains(d, tc.detail) {
+				t.Errorf("detail %q", d)
+			}
+			if got := f.task("1.1").Question; got.SentBack != "clarify" || got.BackgroundHTML != "<p>Why.</p>" || got.Submit != "clarify" {
+				t.Errorf("%+v", got)
+			}
+			if _, short := f.comments(); short != "send_back: Clarify: What's it?" {
+				t.Errorf("comments: %s", short)
+			}
+		})
+	}
+}
+
+func (f fixture) doc() plan.Document {
+	f.t.Helper()
+	doc, err := f.st.Load(context.Background(), "demo")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return doc
+}
+
+// edit changes a task as another command would.
+func (f fixture) edit(number string, fn func(*plan.Task)) {
+	f.t.Helper()
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		doc, err := tx.Load(context.Background(), "demo")
+		if err != nil {
+			return err
+		}
+		for i := range doc.Tasks {
+			if doc.Tasks[i].Slug == number {
+				fn(&doc.Tasks[i])
+			}
+		}
+		_, err = tx.SaveByID(context.Background(), doc)
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// TestChangedMeanwhile: what the user or another agent does during a run stays, and the reply isn't used.
+func TestChangedMeanwhile(t *testing.T) {
+	t.Run("answered on the page", func(t *testing.T) {
+		f := newAgentFixture(t)
+		f.clarify("1.1")
+		f.send("1.1")
+		r := f.run(0)
+		w := f.answer("1.1", "B", "")
+		if !strings.Contains(w.Body.String(), `"runs":[]`) {
+			t.Error("the page still has the run")
+		}
+		<-r.ended // stopped
+		f.wait("")
+		if got := f.task("1.1"); got.CommentsHTML != "B: Really drop it?" || got.Question.BackgroundHTML != "<p>Why.</p>" {
+			t.Errorf("%+v", got)
+		}
+		if _, short := f.comments(); short != "answer: B: Really drop it?" {
+			t.Errorf("comments: %s", short)
+		}
+	})
+	t.Run("rewritten by another agent", func(t *testing.T) {
+		f := newAgentFixture(t)
+		f.clarify("1.1")
+		f.send("1.1")
+		r := f.run(0)
+		other := strings.Replace(rewritten, "More", "Other", 1)
+		f.edit("1.1", func(t *plan.Task) { t.Design, t.Comments = &other, nil })
+		r.reply(map[string]any{"design": rewritten, "reply": "x"})
+		f.wait("1.1 changed")
+		if got := f.task("1.1").Question; got.BackgroundHTML != "<p>Other background.</p>" || len(got.Replies) != 1 {
+			t.Errorf("%+v", got)
+		}
+	})
+	t.Run("changed while it waits", func(t *testing.T) {
+		f := newAgentFixture(t)
+		f.clarify("1.1", "1.6", "1.7")
+		f.send("1.1", "1.6", "1.7")
+		f.run(1)
+		f.edit("1.7", func(t *plan.Task) { t.Comments = nil })
+		f.runOf("1.1").fail(agent.TooSlow)
+		f.wait("1.1 failed too_slow, 1.6 running, 1.7 changed")
+	})
+}
+
+// TestBatch: at most two at a time, and each question is refused, stopped or failed by itself.
+func TestBatch(t *testing.T) {
+	f := newAgentFixture(t)
+	f.clarify("1.1", "1.6", "1.7", "1.8")
+	w := f.sendBody([]map[string]string{
+		{"task": "1.1", "updated_at": f.task("1.1").Question.UpdatedAt},
+		{"task": "1.6", "updated_at": "2026-01-01T00:00:00Z"},
+		{"task": "1.7", "updated_at": f.task("1.7").Question.UpdatedAt},
+		{"task": "1.8", "updated_at": f.task("1.8").Question.UpdatedAt},
+		{"task": "1.9", "updated_at": f.task("1.9").Question.UpdatedAt},
+		{"task": "1.3", "updated_at": "x"},
+	})
+	var sent struct {
+		Refused []refused
+		Page    Page
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &sent); err != nil || w.Code != http.StatusOK || len(sent.Refused) != 3 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for i, want := range []refused{{"1.6", "the question changed since this page showed it"}, {"1.9", "there's nothing here for an agent to do"}, {"1.3", "there's no decision 1.3"}} {
+		if sent.Refused[i] != want {
+			t.Errorf("refused %+v, want %+v", sent.Refused[i], want)
+		}
+	}
+	f.wait("1.1 running, 1.7 running, 1.8 waiting")
+	f.run(1)
+
+	f.send("1.1", "1.6") // 1.1 is under way, so it isn't started again
+	f.wait("1.1 running, 1.6 waiting, 1.7 running, 1.8 waiting")
+
+	stop := func(path string) {
+		t.Helper()
+		if w := request(f.h, "DELETE", "/api/plans/demo/agent"+path, "localhost"); w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+	}
+	stop("/1.6")
+	stop("/1.1")
+	f.wait("1.1 stopped, 1.6 stopped, 1.7 running, 1.8 running")
+	if n := len(f.comments2()); n != 4 {
+		t.Errorf("%d comments, want one for each question", n)
+	}
+	stop("")
+	f.wait("1.1 stopped, 1.6 stopped, 1.7 stopped, 1.8 stopped")
+	f.send("1.1")
+	f.wait("1.1 running, 1.6 stopped, 1.7 stopped, 1.8 stopped")
+	if w := request(f.h, "DELETE", "/api/plans/demo/agent/9.9", "localhost"); w.Code != http.StatusNotFound {
+		t.Errorf("no such task: %d", w.Code)
+	}
+	if w := request(f.h, "DELETE", "/api/plans/nope/agent", "localhost"); w.Code != http.StatusNotFound {
+		t.Errorf("no such plan: %d", w.Code)
+	}
+	if w := request(f.h, "GET", "/api/plans/nope/agent", "localhost"); w.Code != http.StatusNotFound {
+		t.Errorf("no such plan: %d", w.Code)
+	}
+}
+
+func (f fixture) comments2() []plan.Comment { all, _ := f.comments(); return all }
+
+// TestSentAgain: a question that changed in some other way while an agent works on it gets a new run when it's
+// sent again, and the old one ends.
+func TestSentAgain(t *testing.T) {
+	f := newAgentFixture(t)
+	f.clarify("1.1")
+	f.send("1.1")
+	old := f.run(0)
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		doc, _, err := tx.LoadUpdated(context.Background(), "demo")
+		if err != nil {
+			return err
+		}
+		for i := range doc.Tasks {
+			if doc.Tasks[i].Slug == "1.1" {
+				why := "Clarify: something else"
+				doc.Tasks[i].Comments = &why
+			}
+		}
+		_, err = tx.SaveByID(context.Background(), doc)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.send("1.1")
+	if again := f.run(1); again == old || !strings.Contains(again.req.Prompt, "something else") {
+		t.Errorf("the new run: %q", again.req.Prompt)
+	}
+	f.wait("1.1 running")
+}
+
+// TestWholeBatchFails: not logged in and the usage limit are no better for the next question.
+func TestWholeBatchFails(t *testing.T) {
+	for _, p := range []agent.Problem{agent.NotLoggedIn, agent.UsageLimit} {
+		f := newAgentFixture(t)
+		f.clarify("1.1", "1.6", "1.7", "1.8")
+		f.send("1.1", "1.6", "1.7", "1.8")
+		f.runOf("1.6")
+		f.runOf("1.1").fail(p)
+		f.wait("1.1 failed " + string(p) + ", 1.6 running, 1.7 failed " + string(p) + ", 1.8 failed " + string(p))
+	}
+}
+
+// TestAgentsOff: where no agent can be started, the page says why, and a batch is refused.
+func TestAgentsOff(t *testing.T) {
+	f := newAgentFixture(t)
+	f.clarify("1.1")
+	off := func(why, where string) {
+		t.Helper()
+		var p Page
+		if err := json.Unmarshal(request(f.h, "GET", "/api/plans/demo", "localhost").Body.Bytes(), &p); err != nil || p.Agent.Off != why || p.Agent.Where != where {
+			t.Errorf("off %q %q, %v; want %q %q", p.Agent.Off, p.Agent.Where, err, why, where)
+		}
+		if w := f.send("1.1"); why != "" && (w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no agent can be started")) {
+			t.Errorf("%s: %d %s", why, w.Code, w.Body)
+		}
+	}
+	f.runner.none = true
+	off("not_installed", "")
+	f.runner.none = false
+	f.agents.Dir = ""
+	off("no_checkout", "")
+	f.agents.Dir = t.TempDir()
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		return tx.SetPlanOrigin(context.Background(), f.docID(), "github.com/acme/other", "main", "~/code/other")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	off("other_repo", "~/code/other")
+	if f.states() != "" {
+		t.Errorf("runs: %s", f.states())
+	}
+	f.h = New(Config{Store: f.st, UI: builtUI})
+	off("not_installed", "")
+}
+
+func (f fixture) docID() string { return f.doc().Plan.ID }
+
+// TestAgentRefusals: what isn't a batch from gad's own page starts nothing.
+func TestAgentRefusals(t *testing.T) {
+	f := newAgentFixture(t)
+	f.clarify("1.1")
+	body := `{"questions": [{"task": "1.1", "updated_at": "` + f.task("1.1").Question.UpdatedAt + `"}]}`
+	other := header{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}
+	if w := f.post("/api/plans/demo/agent", body, other); w.Code != http.StatusForbidden {
+		t.Errorf("another site: %d", w.Code)
+	}
+	if w := f.post("/api/plans/demo/agent", `{"questions": []}`); w.Code != http.StatusBadRequest {
+		t.Errorf("empty: %d", w.Code)
+	}
+	if w := f.post("/api/plans/nope/agent", body); w.Code != http.StatusNotFound {
+		t.Errorf("no plan: %d %s", w.Code, w.Body)
+	}
+	r := httptest.NewRequest("DELETE", "/api/plans/demo/agent", nil)
+	r.Host = "localhost"
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("another site stops: %d", w.Code)
+	}
+	if f.states() != "" {
+		t.Errorf("runs: %s", f.states())
+	}
+	// An approval that needs changes is for an agent that can make them.
+	f.edit("1.1", func(t *plan.Task) { s := plan.MarkChanges + " Bigger"; t.Comments = &s })
+	if got := f.task("1.1").Question.Submit; got != "" {
+		t.Errorf("changes: submit %q", got)
+	}
+}
+
+// TestClarifyOtherwise: a question that was sent back some other way than on the page gets its comment with the batch.
+func TestClarifyOtherwise(t *testing.T) {
+	f := newAgentFixture(t)
+	f.edit("1.1", func(t *plan.Task) { s := plan.MarkClarify + " Why?"; t.Comments = &s })
+	if w := f.send("1.1"); w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	f.run(0).reply(map[string]any{"design": rewritten, "reply": "So."})
+	f.wait("")
+	if _, short := f.comments(); short != "send_back: Clarify: Why?\n> rewrite: So." {
+		t.Errorf("comments:\n%s", short)
+	}
+}
+
+// TestClose stops what runs, and starts nothing more.
+func TestClose(t *testing.T) {
+	f := newAgentFixture(t)
+	f.clarify("1.1", "1.6", "1.7")
+	f.send("1.1", "1.6", "1.7")
+	a, b := f.run(0), f.run(1)
+	f.agents.Close()
+	<-a.ended
+	<-b.ended
+	f.agents.start(runKey{"p", "t"}, "", func(context.Context, string) error { t.Error("started"); return errors.New("x") })
+	if n := len(f.runner.runs); n != 2 {
+		t.Errorf("%d runs", n)
+	}
+}
+
+// TestClarifyWaiting: a question that can't be answered yet can be sent back, and is rewritten while it waits.
+func TestClarifyWaiting(t *testing.T) {
+	f := newAgentFixture(t)
+	if w := f.answer("1.4", "reset", ""); w.Code != http.StatusConflict {
+		t.Errorf("nothing to reset: %d", w.Code)
+	}
+	f.clarify("1.4")
+	if got := f.task("1.4"); got.Status != plan.StatusBlocked || got.Question.SentBack != "clarify" || got.Question.Submit != "clarify" {
+		t.Fatalf("%s %+v", got.Status, got.Question)
+	}
+	for _, option := range []string{"Approve", "new", "Request changes"} {
+		if w := f.answer("1.4", option, "x"); w.Code != http.StatusConflict {
+			t.Errorf("%s: %d", option, w.Code)
+		}
+	}
+	if w := f.answer("1.4", "reset", ""); w.Code != http.StatusOK || f.task("1.4").Status != plan.StatusBlocked || f.task("1.4").CommentsHTML != "" {
+		t.Errorf("reset: %d %+v", w.Code, f.task("1.4"))
+	}
+	f.clarify("1.4")
+	f.send("1.4")
+	f.run(0).reply(map[string]any{"design": "Look at it, please.\n\n- Approve: it ships.\n- Request changes: say what.", "reply": "So."})
+	f.wait("")
+	if got := f.task("1.4"); got.Status != plan.StatusBlocked || got.CommentsHTML != "" || got.Question.BackgroundHTML != "<p>Look at it, please.</p>" || len(got.WaitsOn) != 1 {
+		t.Errorf("%s %+v", got.Status, got.Question)
+	}
+}

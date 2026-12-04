@@ -49,7 +49,7 @@ func (q *Queries) GetTaskByID(ctx context.Context, id string) (Task, error) {
 
 const getTaskBySlug = `-- name: GetTaskBySlug :one
 SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification FROM tasks t JOIN plans p ON p.id = t.plan_id
-WHERE p.slug = ?1 AND t.slug = ?2 AND t.kind = 'task'
+WHERE p.slug = ?1 AND t.slug = ?2 AND t.kind <> 'todo'
 ORDER BY t.id
 LIMIT 1
 `
@@ -59,7 +59,7 @@ type GetTaskBySlugParams struct {
 	TaskSlug string
 }
 
-// A task (not a to-do) by its plan's slug and its own: how a markdown plan names a task in
+// A Task List row (not a to-do) by its plan's slug and its own: how a markdown plan names a task in
 // another plan ("plan-b:1.1").
 func (q *Queries) GetTaskBySlug(ctx context.Context, arg GetTaskBySlugParams) (Task, error) {
 	row := q.db.QueryRowContext(ctx, getTaskBySlug, arg.PlanSlug, arg.TaskSlug)

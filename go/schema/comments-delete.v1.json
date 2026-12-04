@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/comments-delete.v1.json",
+  "title": "gad comments delete input, version 1",
+  "description": "Body of `gad comments delete`. `gad comments list` output is a valid body, so it can be piped in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "comments"
+  ],
+  "properties": {
+    "comments": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One stored comment to delete, with its replies: id, plus optionally any other fields as `gad comments list` prints them. plan_id, if given, must match; the rest is ignored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/id",
+          "description": "A stored comment's id."
+        },
+        "plan_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/plan_id",
+          "description": "Optional; must equal the stored value."
+        },
+        "task_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/task_id"
+        },
+        "blocker_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/blocker_id"
+        },
+        "parent_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/parent_id"
+        },
+        "kind": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/kind"
+        },
+        "verdict": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/verdict"
+        },
+        "body": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/body"
+        },
+        "actor": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/actor"
+        },
+        "agent": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/agent"
+        },
+        "session": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/session"
+        },
+        "host": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/host"
+        },
+        "repo": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/repo"
+        },
+        "cwd": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/cwd"
+        },
+        "started_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/started_at"
+        },
+        "created_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/created_at",
+          "description": "Optional; ignored."
+        },
+        "updated_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/updated_at",
+          "description": "Optional stale-write check: the batch fails if the stored value differs."
+        }
+      }
+    }
+  }
+}

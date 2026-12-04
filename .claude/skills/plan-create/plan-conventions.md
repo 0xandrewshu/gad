@@ -11,7 +11,8 @@ A plan lives directly in the project's plans directory (`plans/` by default) as
 `YYYY-MM-DD-feature-name.md`, dated when the plan was created.
 
 A plan has these sections: an objective and header (**Created**, **Origin**, **Related Plans**),
-**Task Update Workflow**, **Task List**, **Project Background**, **Task Breakdown**, **Work Log**,
+**Task Update Workflow**, **Task List**, **Artifacts** (the plan's files and web pages),
+**Project Background**, **Task Breakdown**, **Work Log**,
 **Additional Notes**, **Future to-dos**, and last the two appendix tables, **Blockers** (what each
 task waits on) and **Links** (origin, related plans, where a skipped task's work went). The
 appendices keep their header rows when empty; gad refuses a plan without them.
@@ -76,6 +77,121 @@ it.
   no label fits, so add the task to Phase 2A and order it with `Waits on` (and its `## Blockers`
   row).
 
+## Decisions
+
+A **decision** is a question for the user: a choice, an approval, or something only they can do. It's a
+row of the Task List, so it has a number, other tasks can wait on it, and it's still there when the
+conversation is gone. **Write it into the plan before you ask it.** `/plan-create` and `/move-on` follow these rules
+when they write one.
+
+- **What to file.** Every choice you're asking the user to make, and every action of theirs that an open
+  task waits on. Not small gaps (those get a default, noted in the Work Log), and not routine offers
+  such as "shall I commit?". Never file a question twice: if the plan has it, improve that row.
+- **Title.** The question itself, on one line: `**Decision:** Keep the old URLs?`
+- **Design.** The whole question, for a reader who can't see the conversation, in the format below, not
+  squeezed into one line. No secrets or private data, since the plan is stored in gad and shown on its page. No headings, and no line
+  that starts with a bold label (`**Options:**`): gad would take it for another Task Breakdown field, so
+  `gad tasks create` and `update` refuse it.
+
+  ```markdown
+  <Background, in a few sentences. Name every task and term in full.>
+
+  - A: <option>. <What it means.> Cost: <what it costs or risks>
+  - B: <option>. <What it means.> Cost: <what it costs or risks>
+
+  Example: <a concrete situation, in a sentence>
+
+  - A: <what happens then>
+  - B: <what happens then>
+
+  Recommendation: <which, and why>
+
+  Can it be undone: <what changing your mind later would cost>
+
+  See also: <headings in this plan that explain more, split by ";">
+  ```
+
+  Keep the labels as they are, each starting its own line: the Blockers tab of `gad serve` shows each part
+  in its own place, with the options to pick from. `Example:` and `See also:` are optional. Use the first
+  when the options are hard to picture, and the second when the plan has background the question relies on
+  (`See also: Project Background`). `gad` warns when an open decision isn't in this format, and saves it
+  anyway: fix the Design when you see that.
+
+  For an approval, name the file to review; the options are
+  `- Approve: <what happens then>` and `- Request changes: <what happens then>`. For an
+  action, say why it needs the user and give the exact steps, with no recommendation. What to look at goes
+  in **Relevant files**, or is an artifact of the decision: `gad` warns when an approval that can be answered
+  has neither.
+- **Priority.** High, as research is: its answer affects other tasks.
+- **What it holds up.** Every task that can't be done, or might have to be redone, without the answer, and
+  no others. That includes the task you're working on: it gets a `## Blockers` row and shows as 🚫 until
+  the answer comes. Other tasks that only wait on that task don't need a row of their own.
+- **Brief comments.** Empty until the question is answered. What waits on what goes in `## Blockers`, not
+  here or in the waiting task's comments.
+- **Placement.** This replaces the placement rule above for decisions.
+  - **Right after the task you're working on**, in its phase: after 2.1 it's 2.1B, then 2.1C and 2.1D.
+    After a lettered task, use the next free letter (after 2.1B, 2.1C), or add one if that's taken
+    (2.1BB).
+  - **Somewhere better, when there is one.** If it only holds up tasks in a later phase, put it just
+    before the first of them: before 3.2 it's 3.1B, and before 3.1 it's 3.0. With no task in progress, put
+    it just before the first task it holds up.
+  - In a new plan nothing is numbered yet, so it takes the next ordinary number, just before the first
+    task it holds up.
+- **Answer.** The user's answer goes in Brief comments, on one line and in words, not just a letter. Add
+  nothing they didn't say. Then mark the decision ✅, which frees the tasks it held up. Never answer one
+  yourself, and don't go ahead on a guess, even when it's easy to undo.
+- **Sent back.** Comments that start with `Clarify:` or `Request changes:` aren't an answer. The user wants
+  the question rewritten, or the thing under review changed, first. The decision stays ⬜, what it holds up
+  stays 🚫, and `gad tasks next` offers it as work. Do what the comments ask: for `Clarify:`, rewrite the
+  Design so that it answers what they asked, for someone who hasn't seen the code. For `Request changes:`,
+  make the changes. Then say in the Work Log what changed, and empty the comments, which puts the question
+  back to the user. Don't mark it ✅. One that's 🚫 can be sent back too: rework it now, and leave it 🚫. The user can also have `gad serve` rewrite a `Clarify:` one, so read it
+  again just before you save, and leave it alone if its comments are empty by then.
+- **From a review.** An agent that `gad serve` started may file a decision right after one that the user
+  answered (1.5B after 1.5), about something the answer left open. Treat it like any other.
+
+In markdown, a decision is a row, its Task Breakdown entry, and a `## Blockers` row for each task it holds
+up:
+
+```markdown
+| 2.1B | **Decision:** Keep the old URLs? | ⬜ TODO | High | |
+
+### Task 2.1B — Keep the old URLs?
+
+**Design**: The pages move to new addresses in Task 2.2 (move the pages). …
+
+| 2.2 | 2.1B | task | | open |
+```
+
+In a project that uses gad, a plan that's already stored can take all of it in one call. Push the file
+first (`gad sync push <file>`), and pull the plan after (`gad sync pull <plan>`):
+
+```sh
+jq -n --arg phase "2026-12-01-demo:2" --arg title "Keep the old URLs?" --rawfile design "<file>" \
+  '{tasks: [{kind: "decision", phase_id: $phase, slug: "2.1B", title: $title, priority: "high",
+             design: $design, relevant_files: "src/routes.ts", blocks: ["2.2", "2.3"]}]}' |
+  gad tasks create
+```
+
+More questions, and any new tasks they hold up, go in the same call as more items in `tasks`. `blocks` can
+name a task that the same call adds, by its `slug`. To answer one:
+
+```sh
+jq -n --arg answer "Keep them, as redirects" '{status: "completed", comments: $answer}' |
+  gad tasks update 2026-12-01-demo:2.1B
+```
+
+To put one back to the user after they sent it back, once it's reworked, send the `updated_at` from when you last
+read it (the output of `gad tasks next`, `get` and `update` has it):
+
+```sh
+jq -n --rawfile design "<file>" --arg at "<updated_at>" '{design: $design, comments: null, updated_at: $at}' |
+  gad tasks update 2026-12-01-demo:2.1B
+```
+
+It fails, changing nothing, if the user wrote or answered something in the meantime. Then read the decision
+again: rework it for the new comment, or leave it if it's answered now.
+
 ## Stopping for the user
 
 The Task Update Workflow tells the agent to work through the plan without asking, and to stop
@@ -88,11 +204,11 @@ get a sensible default, noted in the Work Log.
 ## Plans in gad: draft, ready for next, push
 
 In a project that uses gad (a `gad` binary on PATH or in the repo, a `gad.db`, or a
-`.gad/config.toml`), SQLite is the
+`.config/gad/config.toml`), SQLite is the
 plan's source of truth and the markdown file is the agent's scratchpad. A lifecycle skill
 (`/plan-create`, `/update-tasks`, `/plan-spinoff`, `/plan-consolidate`, `/plan-complete`) drafts its
 changes in the plan's markdown and stores them in gad only once the user says the draft is ready for
-next. Use `./gad` when gad isn't on PATH. If neither runs, ask the user where the binary is (or to
+next. Use `bin/gad` when gad isn't on PATH. If neither runs, ask the user where the binary is (or to
 build it, for example with `make gad`); don't skip the push. Use the database gad picks from where
 it runs (`gad config show` names it): don't pass `--db` or set `GAD_DB` to another checkout's
 database, and don't ask which one to use, unless the project's AGENTS.md or CLAUDE.md says so.
@@ -131,8 +247,8 @@ database, and don't ask which one to use, unless the project's AGENTS.md or CLAU
    and push with `--resolve=file`. Report each conflict and the value you kept. SQLite's losing
    values stay in its change history (`gad changes list <plan>`).
 
-   Known limitation: the first push of a plan file that has no base (a fresh clone or a new
-   worktree) into a database that already holds the plan is noisy: every difference from SQLite
+   Known limitation: pushing a plan file whose title has no version (one last pushed by an older gad) from
+   a fresh clone or a new worktree, or one from another database, is noisy: every difference from SQLite
    (tasks another session moved, log entries it added) is a conflict, even when this run changed
    one row. Expect the list, settle it by the rules above,
    and report it; it's not a sign that something went wrong.
@@ -169,7 +285,8 @@ copy, and adds a Work Log entry to both plans. It refuses ✅ and ⏩ tasks. The
 6. **Finish in markdown and push again**: the copy's Brief comment is only `Moved from
    <plan>:<n>`, so add back what the original's said that still matters; copy a free-text Task
    Breakdown entry, which stays with the original (the move warns); update task numbers inside the
-   copied text; and add blockers between new and moved tasks. Then commit.
+   copied text; add blockers between new and moved tasks; and link the files and web pages the moved
+   tasks need to the new plan ("Linking files and web pages in gad", below). Then commit.
 
 ## Work Log discipline
 
@@ -195,6 +312,9 @@ that belongs in it, move the detail to the matching folder under the plans direc
 | `plans/todos/`    | Future to-dos       | Deferred work too long for a checklist item                 | `-todos-<topic>`                                                   |
 | `plans/mocks/`    | Task Breakdown (UI) | HTML mockups of UI changes                                  | `-mock-<topic>`                                                    |
 
+**A mockup of a UI change is a standalone HTML page** in `plans/mocks/`: one page per surface, with static sample
+data, openable in a browser. Link it from the task it's for.
+
 ### Naming
 
 An artifact's filename starts with its plan's **exact filename stem**, the plan's filename without
@@ -218,10 +338,34 @@ This makes everything for one plan findable with `ls plans/*/2026-11-03-search-a
 - **No plan at all** (for example a skill's run log): use `YYYY-MM-DD-<topic>-<suffix>`, dated when
   the artifact was created.
 
+### Linking files and web pages in gad
+
+In a project that uses gad, link each file to the plan as soon as you write it, and each web page that
+matters to it too (a Claude artifact, a design, a PR). Name the tasks it matters to, or leave `task_ids`
+out when it's for the whole plan. Push the plan first, so gad has the tasks you name:
+
+```bash
+gad artifacts create '{"plan_id": "<plan>", "title": "What two worktrees do", "target": "notes/<file>", "task_ids": ["1.1", "1.2"]}'
+gad artifacts create '{"plan_id": "<plan>", "title": "Dropdown mockup", "target": "mocks/<file>.html", "kind": "mock", "task_ids": ["2.1"]}'
+gad sync pull <plan>
+```
+
+- **gad gives the label** (Note 1, Mock 2). The pull adds a row to `## Artifacts` and the short links to
+  the end of those tasks' Brief comments. Don't type either by hand. To change a title, target or tasks,
+  edit the row and push, or use `gad artifacts update`.
+- **The target is relative to the plan's file** (`notes/x.md`, not `plans/notes/x.md`), so it still works
+  in the archive if the file keeps its folder.
+- **When you rename a file**, change its row's target too. When tasks move to another plan, link the files
+  they need to that plan as well: a file can belong to several.
+- **A push warns about files no plan links.** Research each one: read it, find its plan and tasks, and link
+  it. Only notes and research may belong to no plan. If none fits, put `gad:no-plan` in the file's first
+  five lines (`<!-- gad:no-plan -->`). Ask the user before you delete one.
+
 ### Discipline
 
 - **Link every artifact from the matching plan section** with a one-line summary of what it says.
-  An unlinked file is an orphan.
+  In a project that uses gad, link it with `gad artifacts create` too (above): a file that isn't is an
+  orphan, even when the plan's text mentions it.
 - **Keep the outcome in the plan.** A task's status, the decision taken and any error that changed
   the approach stay in the plan; the artifact holds the supporting detail.
 - **Record decisions when they're made**: what was chosen, the alternatives and why.

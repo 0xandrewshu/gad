@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gad.local/schema/plans-files.v1.json",
   "title": "gad plans files output, version 1",
-  "description": "A plan's supporting files: the files in the plans directory's subfolders whose names start with the plan's slug, and the plan's links into those folders whose file is missing. Read from the disk; gad stores none of it. Paths are relative to the git root holding the plans directory.",
+  "description": "A plan's supporting files: the files in the plans directory's subfolders whose names start with the plan's slug (and its artifacts named after no plan), and the plan's links into those folders whose file is missing. Read from the disk; gad stores none of it. Paths are relative to the git root holding the plans directory.",
   "type": "object",
   "additionalProperties": false,
   "required": ["plan_id", "slug", "dir", "plan_file", "files", "missing"],
@@ -48,7 +48,7 @@
           },
           "linked": {
             "type": "boolean",
-            "description": "The plan's markdown links to it."
+            "description": "It's one of the plan's artifacts (gad artifacts), in the database or in the plan file's ## Artifacts table."
           }
         }
       }

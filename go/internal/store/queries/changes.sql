@@ -49,7 +49,7 @@ DELETE FROM change_pending;
 -- name: StageAllPlans :exec
 -- The baseline: every plans row, as a pending create (the triggers' json_object, same columns).
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'created_at', plans.created_at, 'updated_at', plans.updated_at)
+SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'updated_at', plans.updated_at)
 FROM plans ORDER BY id;
 
 -- name: StageAllPhases :exec
@@ -76,8 +76,26 @@ INSERT INTO change_pending (entity, plan_id, row_id, op, row)
 SELECT 'blockers', plan_id, id, 'create', json_object('id', blockers.id, 'plan_id', blockers.plan_id, 'task_id', blockers.task_id, 'blocking_task_id', blockers.blocking_task_id, 'slug', blockers.slug, 'title', blockers.title, 'kind', blockers.kind, 'not_before', blockers.not_before, 'outcome', blockers.outcome, 'cleared_at', blockers.cleared_at, 'created_at', blockers.created_at, 'updated_at', blockers.updated_at)
 FROM blockers ORDER BY id;
 
+-- name: StageAllComments :exec
+-- The baseline: every comments row, as a pending create (the triggers' json_object, same columns).
+INSERT INTO change_pending (entity, plan_id, row_id, op, row)
+SELECT 'comments', plan_id, id, 'create', json_object('id', comments.id, 'plan_id', comments.plan_id, 'task_id', comments.task_id, 'blocker_id', comments.blocker_id, 'parent_id', comments.parent_id, 'kind', comments.kind, 'verdict', comments.verdict, 'body', comments.body, 'actor', comments.actor, 'agent', comments.agent, 'session', comments.session, 'host', comments.host, 'repo', comments.repo, 'cwd', comments.cwd, 'started_at', comments.started_at, 'created_at', comments.created_at, 'updated_at', comments.updated_at)
+FROM comments ORDER BY id;
+
 -- name: StageAllLinks :exec
 -- The baseline: every links row, as a pending create (the triggers' json_object, same columns).
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
 SELECT 'links', plan_id, id, 'create', json_object('id', links.id, 'plan_id', links.plan_id, 'from_task_id', links.from_task_id, 'to_plan_id', links.to_plan_id, 'to_task_id', links.to_task_id, 'slug', links.slug, 'title', links.title, 'kind', links.kind, 'orphan', links.orphan, 'to_ref', links.to_ref, 'created_at', links.created_at, 'updated_at', links.updated_at)
 FROM links ORDER BY id;
+
+-- name: StageAllArtifacts :exec
+-- The baseline: every artifacts row, as a pending create (the triggers' json_object, same columns).
+INSERT INTO change_pending (entity, plan_id, row_id, op, row)
+SELECT 'artifacts', plan_id, id, 'create', json_object('id', artifacts.id, 'plan_id', artifacts.plan_id, 'slug', artifacts.slug, 'title', artifacts.title, 'kind', artifacts.kind, 'target', artifacts.target, 'created_at', artifacts.created_at, 'updated_at', artifacts.updated_at)
+FROM artifacts ORDER BY id;
+
+-- name: StageAllArtifactTasks :exec
+-- The baseline: every artifact_tasks row, as a pending create (the triggers' json_object, same columns).
+INSERT INTO change_pending (entity, plan_id, row_id, op, row)
+SELECT 'artifact_tasks', plan_id, id, 'create', json_object('id', artifact_tasks.id, 'plan_id', artifact_tasks.plan_id, 'artifact_id', artifact_tasks.artifact_id, 'task_id', artifact_tasks.task_id, 'created_at', artifact_tasks.created_at, 'updated_at', artifact_tasks.updated_at)
+FROM artifact_tasks ORDER BY id;

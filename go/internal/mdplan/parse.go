@@ -81,7 +81,8 @@ func (p *parser) fail(offset int, format string, a ...any) {
 // order: the plan, then each phase followed by its tasks, then the appendices' rows, then the
 // notes. Warnings don't stop the conversion; an error (an *Error) lists every row that couldn't be
 // read. A plan without its "## Blockers" or "## Links" appendix is a *MissingAppendixError, with
-// a draft of them.
+// a draft of them. One without "## Artifacts" was written before gad had it, and reads as having
+// none (see HasArtifacts).
 func Parse(src []byte, slug string, gen plan.IDGen) (plan.Document, []Warning, error) {
 	return parseOpts(src, slug, gen, false)
 }
@@ -115,16 +116,17 @@ func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan
 	d := plan.Document{Plan: plan.Plan{
 		ID:   planID,
 		Slug: slug,
-	}, Phases: []plan.Phase{}, Tasks: []plan.Task{}, Notes: []plan.Note{}, Blockers: []plan.Blocker{}, Links: []plan.Link{}}
+	}, Phases: []plan.Phase{}, Tasks: []plan.Task{}, Notes: []plan.Note{}, Blockers: []plan.Blocker{}, Links: []plan.Link{}, Artifacts: []plan.Artifact{}}
 	if slug == "" {
 		p.fail(0, "plan slug is empty")
 	}
 	p.checkIDTypes(lines, fence)
 	p.header(root, &d.Plan)
 	p.taskList(root, &d)
-	var hasBlockers, hasLinks bool
+	var hasBlockers, hasLinks, hasArtifacts bool
 	if len(p.errors) == 0 {
-		hasBlockers, hasLinks = p.appendices(root, &d)
+		found := p.appendices(root, &d)
+		hasBlockers, hasLinks, hasArtifacts = found[blockersHeading], found[linksHeading], found[artifactsHeading]
 		p.slots = hasBlockers && hasLinks
 	}
 	if h1 >= 0 && len(p.errors) == 0 {
@@ -158,13 +160,17 @@ func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan
 		// from the appendices: take them off.
 		for i := range d.Tasks {
 			t := &d.Tasks[i]
-			if t.Kind.Or() != plan.KindTask || t.Comments == nil {
+			if !t.Kind.InTaskList() || t.Comments == nil {
 				continue
+			}
+			if hasArtifacts {
+				c := p.stripShortLinks(*t, d)
+				t.Comments = &c
 			}
 			sum := summary(*t, d)
 			items, _ := blockerItems(*t, d)
 			c := stripListed(stripSummary(*t.Comments, sum), items)
-			if c == *t.Comments {
+			if c == *t.Comments && !t.UserWrote() { // an answer can read like a summary: "Replaced by 1.2"
 				// A summary rendered before the appendices changed: drop it, the tables win.
 				var stale []string
 				c, stale = stripStale(c, sum)
@@ -189,6 +195,7 @@ func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan
 			}
 		}
 	}
+	d.SortArtifacts()
 	splitBreakdown(&d)
 	d.DeriveSlugs()
 	if err := d.Validate(); err != nil {

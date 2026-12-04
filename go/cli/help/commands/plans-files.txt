@@ -3,13 +3,15 @@ usage: gad plans files [<plan>] [--dir plans]
 List a plan's supporting files, <dir>/*/<slug>-*, and its links to files that aren't there.
 Reads the disk and stores nothing.
   --dir   the plans directory (default plans); for an archived plan, its archive folder
-files: each file's path, folder, and linked (<dir>/<slug>.md links to it). A file belongs to the
-plan with the longest matching slug. missing: each broken link, and the line it's on.
-Paths are relative to the git root holding <dir>.
-With no <plan>: every <slug>.md in <dir>, and orphans, the files no plan there accounts for:
+files: each file's path, folder, and linked (it's an artifact of the plan: gad help artifacts). A
+file belongs to the plan with the longest matching slug. missing: each broken link, and the line
+it's on. Paths are relative to the git root holding <dir>.
+With no <plan>: every <slug>.md in <dir>, and orphans, the files in logs, mocks, notes, research,
+tasks and todos that aren't an artifact of any plan, stored or in <dir>:
   no_plan           named after no plan
-  plan_not_in_dir   its plan has no file in <dir> (archived, say)
-  unlinked          neither its plan nor the files that plan links to link to it
+  plan_not_in_dir   the plan it's named after has no file in <dir> (archived, say)
+  unlinked          named after a plan in <dir>
+A note or research file with gad:no-plan in its first five lines isn't an orphan.
 Each orphan and broken link is also a warning on stderr; the exit code is still 0.
 
 examples:

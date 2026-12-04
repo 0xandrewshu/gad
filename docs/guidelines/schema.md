@@ -53,9 +53,21 @@ And these two, last:
 keep only the columns that fit: no `slug` or `title` (nothing names a change but its ID), and no
 `updated_at` (their rows never change). `change_pending` is a scratch table filled by triggers
 and emptied by the store at the end of each command, so its key is an integer sequence: SQLite
-can't make a UUIDv7. A migration that adds a column to plans, phases, tasks or notes, or rebuilds
-one of them, must also recreate that table's `*_history_*` triggers and the matching
-`StageAll*` query in `queries/changes.sql`.
+can't make a UUIDv7. A migration that adds a column to a table with history, or
+rebuilds one, must also recreate that table's `*_history_*` triggers and the matching `StageAll*`
+query in `queries/changes.sql`.
+
+### Tables that tie two others together
+
+`artifact_tasks` ties an artifact to each task it matters to. Nothing names one of its rows but its two
+ends, so it has no `slug` or `title`. It keeps `plan_id`, which history needs on every row.
+
+### Comments
+
+`comments` has no `slug` or `title` either: nothing names a comment but its ID, and `created_at` puts them
+in order. Comments aren't in a plan document, and are saved one by one. A comment has a column for each kind of
+thing it can be on (`task_id`, `blocker_id`), so that SQLite deletes it with that thing, and a `CHECK` that
+exactly one is set. A new kind of thing needs a migration that rebuilds the table.
 
 ## JSON documents are flat
 
@@ -86,6 +98,9 @@ before they existed.
 
 Timestamps that gad sets are RFC 3339 in UTC with fixed-width microseconds
 (`2026-11-28T12:00:00.123456Z`), so two writes in one second differ and values sort as text.
+
+A third exception: rows that only tie two others together are a list on one of them. A plan document
+has no `artifact_tasks`; each artifact has `task_ids`, in plan order.
 
 Write fields in the same order as the table's columns: `id`, foreign keys, `slug`, `title`, the
 rest. Store-only columns (`rank`) stay out of documents.

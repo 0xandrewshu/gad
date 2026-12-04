@@ -1,8 +1,8 @@
 // Package logx opens gad's log: JSON lines (log/slog) in gad.log, rotated by size at startup.
 //
 // Where the log goes depends on where the running binary lives, not on any config
-// . A binary inside a repo that has a .gad/
-// directory logs to <repo>/.gad/logs; any other binary logs to <global config dir>/logs.
+// . A binary inside a repo that has a .config/gad/
+// directory logs to <repo>/.config/gad/logs; any other binary logs to <global config dir>/logs.
 package logx
 
 import (
@@ -18,9 +18,9 @@ import (
 // FileName is the current log; rotated ones are FileName + ".1" (newest), ".2" and so on.
 const FileName = "gad.log"
 
-// Dir returns the log directory for the binary at exe: <repo>/.gad/logs for the nearest
-// directory above exe that holds a .gad/ directory (stopping before home), else global/logs.
-// exe has its symlinks resolved first, so ~/bin/gad -> ~/code/gad/gad logs to ~/code/gad/.gad/logs.
+// Dir returns the log directory for the binary at exe: <repo>/.config/gad/logs for the nearest
+// directory above exe that holds a .config/gad/ directory (stopping before home), else global/logs.
+// exe has its symlinks resolved first, so ~/bin/gad -> ~/code/gad/gad logs to ~/code/gad/.config/gad/logs.
 func Dir(exe, home, global string) string {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
@@ -32,8 +32,8 @@ func Dir(exe, home, global string) string {
 	}
 	dir := filepath.Dir(filepath.Clean(exe))
 	for home == "" || dir != filepath.Clean(home) {
-		if fi, err := os.Stat(filepath.Join(dir, ".gad")); err == nil && fi.IsDir() {
-			return filepath.Join(dir, ".gad", "logs")
+		if fi, err := os.Stat(filepath.Join(dir, ".config", "gad")); err == nil && fi.IsDir() {
+			return filepath.Join(dir, ".config", "gad", "logs")
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {

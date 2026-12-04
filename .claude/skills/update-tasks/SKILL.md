@@ -250,7 +250,8 @@ and the order it ships. For each new task, ask:
 
 If every new task can run where it landed, say so in one line in the report. Otherwise, raise
 each problem as a numbered decision: a highlighted question label, then Background, Options,
-Recommendation, Affects (the full form in "Questions and actions" of `plan-conventions.md`). Typical options:
+Recommendation, Affects (the full form in "Questions and actions" of `plan-conventions.md`). When a decision goes in the plan, write it as
+"Decisions" in `/plan-create`'s `plan-conventions.md` says. Typical options:
 
 - A: move the new task right before the dependent task's phase, into an inserted phase labelled
   by the Numbering rule (Phase 3B before Phase 4), so it runs first, and name the task it
@@ -301,7 +302,7 @@ progress and open, with this run's additions and changes marked) and what `gad s
 --dry-run` would store (created, updated and deleted counts, each row it would delete, and any
 conflict with how you'll settle it). Open decisions don't stop it being ready for next; the tasks
 waiting on them are stored as they are. Don't push or commit yet. On Revise, edit the draft and ask
-again. On Ready for next, run `gad sync push <plan>` (`./gad sync push …` when gad isn't on PATH; if
+again. On Ready for next, run `gad sync push <plan>` (`bin/gad sync push …` when gad isn't on PATH; if
 neither runs, ask where the binary is rather than skip the push), fix what it reports and push
 again, and settle any conflict yourself as the conventions say, reporting each conflict and the
 value you kept. Then commit as below.

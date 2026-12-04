@@ -35,7 +35,7 @@ func Handover(getenv func(string) string, cwd string) *Resolved {
 	if err != nil {
 		return nil
 	}
-	root, ok, err := FindRepo(cwd, home)
+	root, ok, err := FindRepo(cwd, home, global)
 	if err != nil || !ok {
 		return nil
 	}

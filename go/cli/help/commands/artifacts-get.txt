@@ -1,0 +1,8 @@
+usage: gad artifacts get <artifact>…
+
+Print an artifact as JSON. Several print a list, in argument order; every one must exist.
+
+example:
+  gad artifacts get 2026-12-01-demo:note-1
+
+see also: gad help refs

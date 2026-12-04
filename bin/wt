@@ -3,9 +3,13 @@
 #   add <branch>
 #   list|ls|status [-a|--all]
 #   remove|rm <query> [--exact|-e] [--force|-f] [--yes|-y]
+#   ports
 #
 # Worktrees live beside the main repo as ../<repo>-<descriptor>, where the
 # descriptor is the branch name camel-cased (feat/bulk-edit -> featBulkEdit).
+#
+# Each worktree has 10 ports of its own, kept in its .config/gad/env (gitignored): the main repo
+# the first 10, the others the lowest 10 no worktree has. Removing a worktree frees its ports.
 
 set -e
 
@@ -17,6 +21,10 @@ cd "$MAIN_REPO"
 MAIN_REAL=$(pwd -P)
 PARENT_DIR=$(dirname "$MAIN_REAL")
 REPO_NAME=$(basename "$MAIN_REAL")
+
+# Ports: worktree blocks are PORT_FIRST+0, +10, +20 ... up to PORT_LAST. In a block, +0 is the web
+# page (Vite) and +1 is gad's API; the rest are spare.
+readonly PORT_FIRST=8000 PORT_LAST=8999 PORT_BLOCK=10
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -48,6 +56,96 @@ default_base() {
 rel_path() {
   local real="$1"
   if [[ "$real" == "$PARENT_DIR/"* ]]; then echo "../${real#"$PARENT_DIR"/}"; else echo "$real"; fi
+}
+
+# The first port of a worktree's block; nothing if it has none yet.
+port_base() {
+  [ -f "$1/.config/gad/env" ] || return 0
+  sed -n 's/^GAD_PORT_BASE=//p' "$1/.config/gad/env" | head -1
+}
+
+# The real path of every worktree that still exists, .claude/worktrees/ included.
+worktree_dirs() {
+  git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r dir; do
+    (cd "$dir" 2>/dev/null && pwd -P) || true
+  done
+}
+
+# Gives a worktree (a real path) its block of ports, unless it has one, and sets BASE to it.
+# Returns 1, with the reason on stderr, if it can't. Run it under lock_ports.
+assign_ports() {
+  local dir="$1" taken=" " other base
+  while IFS= read -r other; do
+    [ "$other" = "$dir" ] && continue
+    base=$(port_base "$other")
+    [ -n "$base" ] && taken="$taken$base "
+  done < <(worktree_dirs)
+
+  BASE=$(port_base "$dir")
+  if [ -n "$BASE" ]; then
+    if ! [[ "$BASE" =~ ^[1-9][0-9]{3}$ ]] || (( BASE < PORT_FIRST || BASE > PORT_LAST || (BASE - PORT_FIRST) % PORT_BLOCK )); then
+      echo "Error: $dir/.config/gad/env: GAD_PORT_BASE=$BASE isn't one of $PORT_FIRST, $((PORT_FIRST + PORT_BLOCK)) ... Delete the file to get new ports." >&2
+      return 1
+    fi
+    if [[ "$taken" == *" $BASE "* ]]; then
+      echo "Error: $dir/.config/gad/env: another worktree has ports $BASE-$((BASE + PORT_BLOCK - 1)) too (see ./bin/wt list). Delete the file to get new ones." >&2
+      return 1
+    fi
+    return 0
+  fi
+
+  BASE=$PORT_FIRST
+  if [ "$dir" != "$MAIN_REAL" ]; then
+    # The first block is the main repo's, even before it has asked for it.
+    BASE=$((PORT_FIRST + PORT_BLOCK))
+    while [[ "$taken" == *" $BASE "* ]]; do BASE=$((BASE + PORT_BLOCK)); done
+    if [ "$BASE" -gt "$PORT_LAST" ]; then
+      echo "Error: no ports left in $PORT_FIRST-$PORT_LAST: remove a worktree (./bin/wt list)" >&2
+      return 1
+    fi
+  elif [[ "$taken" == *" $BASE "* ]]; then
+    echo "Error: another worktree has the main repo's ports, $BASE-$((BASE + PORT_BLOCK - 1)) (see ./bin/wt list). Delete its .config/gad/env." >&2
+    return 1
+  fi
+  # The branch decides what's at these paths: never write through a symlink.
+  if [ -L "$dir/.config" ] || [ -L "$dir/.config/gad" ] || [ -L "$dir/.config/gad/env" ]; then
+    echo "Error: $dir has a symlink at .config, .config/gad or .config/gad/env" >&2
+    return 1
+  fi
+  mkdir -p "$dir/.config/gad" || return 1
+  cat >> "$dir/.config/gad/env" <<EOF || return 1
+# This worktree's ports, $BASE-$((BASE + PORT_BLOCK - 1)), from bin/wt. bin/gad serve shows the page on GAD_UI_PORT, with
+# its API on GAD_API_PORT, which is also where an installed gad's \`gad serve\` listens.
+GAD_PORT_BASE=$BASE
+GAD_UI_PORT=$BASE
+GAD_API_PORT=$((BASE + 1))
+EOF
+}
+
+# Keeps two worktrees that ask at once from getting the same ports. Held until the script exits.
+lock_ports() {
+  local tries=0
+  PORTS_LOCK="$(git rev-parse --path-format=absolute --git-common-dir)/wt-ports.lock"
+  until mkdir "$PORTS_LOCK" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 50 ]; then
+      echo "Error: can't lock $PORTS_LOCK. If no other bin/wt is running, delete that directory." >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  trap 'rmdir "$PORTS_LOCK"' EXIT
+}
+
+# ── ports ─────────────────────────────────────────────────────────────────────
+
+cmd_ports() {
+  [ $# -eq 0 ] || { echo "Usage: ./bin/wt ports" >&2; exit 1; }
+  local top
+  top=$(cd "$(git -C "$INVOKE_DIR" rev-parse --show-toplevel)" && pwd -P)
+  lock_ports
+  assign_ports "$top" || exit 1
+  cat "$top/.config/gad/env"
 }
 
 # ── add ───────────────────────────────────────────────────────────────────────
@@ -106,6 +204,11 @@ cmd_add() {
     fi
   fi
 
+  # The worktree is usable without ports, and bin/gad serve asks again.
+  if lock_ports && assign_ports "$(cd "$abs" && pwd -P)"; then
+    echo "✓ Ports $BASE-$((BASE + PORT_BLOCK - 1)) (.config/gad/env)"
+  fi
+
   echo ""
   echo "✓ Worktree ready:"
   echo "  cd $rel"
@@ -158,7 +261,7 @@ cmd_list() {
     [ ${#d} -gt $width ] && width=${#d}
   done
 
-  printf '  %-*s  %-7s  %s\n' "$width" "PATH" "HEAD" "BRANCH"
+  printf '  %-*s  %-7s  %-9s  %s\n' "$width" "PATH" "HEAD" "PORTS" "BRANCH"
   {
     [ -n "$main_row" ] && echo "$main_row"
     [ ${#others[@]} -gt 0 ] && printf '%s\n' "${others[@]}" | sort
@@ -167,7 +270,10 @@ cmd_list() {
     [ "$real" = "$invoke_real" ] && mark="*"
     local label="$d"
     [ "$real" = "$MAIN_REAL" ] && label="$d (main)"
-    printf '%s %-*s  %-7s  %s\n' "$mark" "$width" "$label" "$s" "$b"
+    local ports="-" base
+    base=$(port_base "$real")
+    [[ "$base" =~ ^[1-9][0-9]{3}$ ]] && ports="$base-$((base + PORT_BLOCK - 1))"
+    printf '%s %-*s  %-7s  %-9s  %s\n' "$mark" "$width" "$label" "$s" "$ports" "$b"
   done
 }
 
@@ -291,6 +397,9 @@ Commands:
                                 Remove a worktree by fuzzy match (dry run
                                 unless -y; -f discards uncommitted changes;
                                 -e treats the argument as a path)
+  ports                         Print this worktree's ports (.config/gad/env),
+                                giving it the next free $PORT_BLOCK of $PORT_FIRST-$PORT_LAST
+                                if it has none
 EOF
 }
 
@@ -298,6 +407,7 @@ case "${1:-}" in
   add)                 shift; cmd_add    "$@" ;;
   list|ls|status)      shift; cmd_list   "$@" ;;
   remove|rm)           shift; cmd_remove "$@" ;;
+  ports)               shift; cmd_ports  "$@" ;;
   help|-h|--help)      cmd_help ;;
   *)                   cmd_help; exit 1 ;;
 esac

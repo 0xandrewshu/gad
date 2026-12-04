@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/comments.v1.json",
+  "title": "gad comments list, version 1",
+  "description": "Output of `gad comments list`: a plan's comments, oldest first, after any --task filter; and of bulk comments commands, in input order. `gad comments delete` prints the replies it deleted too, each after what it replies to.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "comments"
+  ],
+  "properties": {
+    "comments": {
+      "type": "array",
+      "items": {
+        "$ref": "comment.v1.json#/$defs/comment"
+      }
+    }
+  }
+}

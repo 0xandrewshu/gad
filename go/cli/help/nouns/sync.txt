@@ -2,4 +2,5 @@ sync (moves a plan between <dir>/<slug>.md and SQLite; the usual way to edit a p
   push <dir>/<slug>.md [--resolve=file|db]  store the file, merging its edits with SQLite's;
                                             then rewrite it with an ID comment on each row
   pull <plan> [--dir plans] [--discard]     write the file from SQLite
+  push --all [dir], pull --all [dir]        every plan file, or every active plan; all or none
 details: gad sync <verb> --help

@@ -18,16 +18,17 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Document is the top-level JSON object. It's flat: the plan, its phases, tasks, notes, blockers
-// and links sit side by side, and each points to its parents by plan_id (and phase_id, task_id), as
+// Document is the top-level JSON object. It's flat: the plan, its phases, tasks, notes, blockers,
+// links and artifacts sit side by side, and each points to its parents by plan_id (and phase_id, task_id), as
 // the database rows do. Array order is the display order.
 type Document struct {
-	Plan     Plan      `json:"plan"`
-	Phases   []Phase   `json:"phases"`
-	Tasks    []Task    `json:"tasks"`
-	Notes    []Note    `json:"notes"`
-	Blockers []Blocker `json:"blockers"`
-	Links    []Link    `json:"links"`
+	Plan      Plan       `json:"plan"`
+	Phases    []Phase    `json:"phases"`
+	Tasks     []Task     `json:"tasks"`
+	Notes     []Note     `json:"notes"`
+	Blockers  []Blocker  `json:"blockers"`
+	Links     []Link     `json:"links"`
+	Artifacts []Artifact `json:"artifacts"`
 }
 
 // Plan is a plan's header.
@@ -67,8 +68,8 @@ type Phase struct {
 	Title  string `json:"title"`
 }
 
-// Task is a task row of the Task List (kind task), or an item of Future to-dos (kind todo), which
-// has no phase.
+// Task is a row of the Task List (kind task or decision), or an item of Future to-dos (kind todo),
+// which has no phase.
 type Task struct {
 	ID       string   `json:"id"`
 	PlanID   string   `json:"plan_id"`
@@ -107,16 +108,44 @@ func (t Task) HasFields() bool {
 	return false
 }
 
-// TaskKind says whether a task is a Task List row or a to-do.
+// TaskKind says whether a task is work for an agent, a question for the user, or a to-do.
 type TaskKind string
 
 const (
 	KindTask TaskKind = "task" // a row of the Task List, under a phase
 	KindTodo TaskKind = "todo" // an item of Future to-dos, under no phase
+	// KindDecision is a question for the user: a row of the Task List like a task, but `tasks next`
+	// never picks it. Its design holds the question, and its comments the answer, once completed.
+	KindDecision TaskKind = "decision"
 )
 
+// DecisionLabel starts a decision's Task cell in the markdown. It isn't part of the title.
+const DecisionLabel = "**Decision:**"
+
+// What starts the comments of a decision that the user sent back instead of answering. The rest of the
+// line is what they wrote. It stays open, and is an agent's to work on until its comments are empty again.
+const (
+	MarkClarify = "Clarify:"         // the question isn't clear: rewrite it
+	MarkChanges = "Request changes:" // not approved: make the changes, then ask again
+)
+
+// SentBack reports whether t is a decision that the user sent back. It's the one place that reads the
+// marks.
+func (t Task) SentBack() bool {
+	return t.Kind == KindDecision && t.Status != StatusCompleted && t.Status != StatusSkipped && t.Comments != nil &&
+		(strings.HasPrefix(*t.Comments, MarkClarify) || strings.HasPrefix(*t.Comments, MarkChanges))
+}
+
+// UserWrote reports whether t's comments are the user's words: an answer, or why they sent it back.
+func (t Task) UserWrote() bool {
+	return t.SentBack() || (t.Kind == KindDecision && t.Status == StatusCompleted && t.Comments != nil)
+}
+
 // Valid reports whether k is one of the TaskKind constants.
-func (k TaskKind) Valid() bool { return k == KindTask || k == KindTodo }
+func (k TaskKind) Valid() bool { return k == KindTask || k == KindTodo || k == KindDecision }
+
+// InTaskList reports whether k is a row of the Task List, under a phase: anything but a to-do.
+func (k TaskKind) InTaskList() bool { return k != KindTodo }
 
 // Or returns k, or task when k is empty: a Task built in Go without a kind is a Task List row.
 func (k TaskKind) Or() TaskKind {
@@ -273,7 +302,7 @@ func ValidTodoSlug(slug string) bool { return todoSlugRe.MatchString(slug) }
 
 // ValidDerivedSlug reports whether slug looks like a note's, blocker's or link's: log_task_1.2,
 // background_1, task_1.2_1.1, related_plan_plan-b; or a placeholder, log-3. gad derives these
-// slugs.
+// slugs at every save (DeriveSlugs), so Validate doesn't check them; this is for references.
 func ValidDerivedSlug(slug string) bool { return derivedSlugRe.MatchString(slug) }
 
 // ValidID reports whether id is a lowercase, hyphenated UUIDv7.
@@ -365,7 +394,7 @@ func (d Document) Validate() error {
 		checkID(where, t.ID)
 		taskIDs[t.ID] = t
 		switch t.Kind.Or() {
-		case KindTask:
+		case KindTask, KindDecision:
 			if !taskSlugRe.MatchString(t.Slug) {
 				add("%s: slug %q doesn't look like 1.1 or 2B.3", where, t.Slug)
 			}
@@ -380,7 +409,7 @@ func (d Document) Validate() error {
 				add("%s: a todo has no phase, so phase_id must be null", where)
 			}
 		default:
-			add("%s: unknown kind %q (want task or todo)", where, t.Kind)
+			add("%s: unknown kind %q (want task, decision or todo)", where, t.Kind)
 		}
 		if taskSlugs[t.Slug] {
 			add("%s: duplicate task slug %q", where, t.Slug)
@@ -395,8 +424,14 @@ func (d Document) Validate() error {
 		if strings.Contains(t.Title, "\n") {
 			add("%s: title has a line break; a title is one line (put the rest in comments)", where)
 		}
-		if t.Kind.Or() == KindTask && t.Comments != nil && strings.Contains(*t.Comments, "\n") {
+		if t.Kind.InTaskList() && t.Comments != nil && strings.Contains(*t.Comments, "\n") {
 			add("%s: comments has a line break; a Task List cell is one line", where)
+		}
+		if strings.HasPrefix(t.Title, DecisionLabel) {
+			add("%s: title starts with %s; leave that out and set kind to decision", where, DecisionLabel)
+		}
+		if t.Kind == KindDecision && t.Status == StatusCompleted && (t.Comments == nil || strings.TrimSpace(*t.Comments) == "") {
+			add("%s: a completed decision needs its answer in comments", where)
 		}
 		if !t.Status.Valid() {
 			add("%s: unknown status %q", where, t.Status)
@@ -444,6 +479,7 @@ func (d Document) Validate() error {
 	}
 
 	d.refs(add, checkID, taskIDs)
+	d.artifacts(add, checkID, taskIDs)
 
 	if len(probs) > 0 {
 		return &ValidationError{Problems: probs}
@@ -517,11 +553,12 @@ func Encode(w io.Writer, d Document) error {
 	if d.Links == nil {
 		d.Links = []Link{}
 	}
+	d.Artifacts = withTaskIDs(d.Artifacts)
 	return encodeJSON(w, d)
 }
 
-// defaults fills what input may leave out: a task's kind is task, and notes, blockers and links
-// are none.
+// defaults fills what input may leave out: a task's kind is task, and notes, blockers, links and
+// artifacts are none.
 func (d *Document) defaults() {
 	for i := range d.Tasks {
 		if d.Tasks[i].Kind == "" {
@@ -537,6 +574,18 @@ func (d *Document) defaults() {
 	if d.Links == nil {
 		d.Links = []Link{}
 	}
+	d.Artifacts = withTaskIDs(d.Artifacts)
+}
+
+// withTaskIDs returns a copy of as with every nil list empty, so JSON has [] and never null.
+func withTaskIDs(as []Artifact) []Artifact {
+	out := append([]Artifact{}, as...)
+	for i := range out {
+		if out[i].TaskIDs == nil {
+			out[i].TaskIDs = []string{}
+		}
+	}
+	return out
 }
 
 // LogBulletTaskRe matches a Work Log bullet that names its task in a bold lead, "- **1.1**: …";
@@ -650,7 +699,7 @@ func (d *Document) AddBreakdownHeadings(newID IDGen) {
 		slugOf[t.ID] = t.Slug
 	}
 	for _, t := range d.Tasks {
-		if t.Kind.Or() != KindTask || !t.HasFields() || has[t.ID] {
+		if !t.Kind.InTaskList() || !t.HasFields() || has[t.ID] {
 			continue
 		}
 		n := Note{

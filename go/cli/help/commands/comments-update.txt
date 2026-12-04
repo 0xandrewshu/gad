@@ -1,0 +1,7 @@
+usage: gad comments update <comment> [json] [--dry-run]
+       gad comments update [body] [--dry-run]    (several comments: gad help bulk)
+
+Change what a comment says: body. The rest can't change. Prints the comment as get does.
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help json-input · session

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store/db"
 )
@@ -159,6 +160,29 @@ func (t *Tx) unblock(ctx context.Context, forced func(string) bool, touched map[
 		}
 		touched[tk.PlanID] = true
 		t.warnf("%s: %s → %s: its blockers have closed", t.name(ctx, tk), plan.StatusBlocked.Symbol(), to.Symbol())
+		if err := t.warnApproval(ctx, tk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// warnApproval warns about an approval that the user can answer from now on, and that has nothing to look
+// at. What it's about was just made, so this is when it can be linked.
+func (t *Tx) warnApproval(ctx context.Context, tk db.Task) error {
+	if tk.Kind != string(plan.KindDecision) {
+		return nil
+	}
+	doc, err := t.LoadByID(ctx, tk.PlanID)
+	if err != nil {
+		return err
+	}
+	for _, d := range doc.Tasks {
+		if d.ID == tk.ID {
+			if p := mdplan.NothingToApprove(doc, d); p != "" {
+				t.warnf("%s: the question %s", t.name(ctx, tk), p)
+			}
+		}
 	}
 	return nil
 }

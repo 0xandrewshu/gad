@@ -1,6 +1,6 @@
 ---
 name: plan-review
-description: Brief the user on a plan in the project's plans directory (often plans/) as both a design document and an implementation plan, in one structured message they can review fast. Opens with highlighted Plan, Summary (the objective), Status, Related plans and Needs from you paragraphs, then a phase table with X of Y tasks done, a preflight of what the plan touches (backend API or background jobs, frontend pages, CLI, database and other storage, config and new dependencies, cloud infrastructure and CI/CD), a watch list of migrations, persistence and third-party interfaces, a design-first audit (every UI change needs an HTML mockup in plans/mocks/ and every database migration a sketch in plans/tasks/ with the actual migration code, made as High-priority tasks), the security and rollout risks, a privacy audit, and the open design questions explained for a reader without context. Ends with a What Next table of the recommended task order and a Your Choices list (Elaborate, Research, Implementation, Update Tasks), answers drill-downs in the same layered format, records each research request as a task in the plan, and on Update Tasks adds recommended steps the plan doesn't cover as new tasks via /update-tasks, including a High-priority task for each UI change with no mockup and each migration with no sketch. Use when the user types /plan-review, or asks to review, summarize, brief them on, or explain a plan, or asks "what does this plan touch?" or "what are the risks in this plan?".
+description: Brief the user on a plan in the project's plans directory (often plans/) as both a design document and an implementation plan, in one structured message they can review fast. Opens with highlighted Plan, Summary (the objective), Status, Related plans and Needs from you paragraphs, then a phase table with X of Y tasks done, a preflight of what the plan touches (backend API or background jobs, frontend pages, CLI, database and other storage, config and new dependencies, cloud infrastructure and CI/CD), a watch list of migrations, persistence and third-party interfaces, a design-first audit (every UI change needs a mockup, as a standalone HTML page in plans/mocks/, and every database migration a sketch in plans/tasks/ with the actual migration code, made as High-priority tasks), the security and rollout risks, a privacy audit, and the open design questions explained for a reader without context. Ends with a What Next table of the recommended task order and a Your Choices list (Elaborate, Research, Implementation, Update Tasks), answers drill-downs in the same layered format, records each research request as a task in the plan, and on Update Tasks adds recommended steps the plan doesn't cover as new tasks via /update-tasks, including a High-priority task for each UI change with no mockup and each migration with no sketch. Use when the user types /plan-review, or asks to review, summarize, brief them on, or explain a plan, or asks "what does this plan touch?" or "what are the risks in this plan?".
 allowed-tools: Bash, Read, Edit, Glob, Grep, AskUserQuestion, Skill
 ---
 
@@ -84,8 +84,9 @@ the code, or git.
 7. **Mockups and migration sketches**: list every UI change the design needs (a new or changed
    page, tab, panel, dialog, chart or empty state) and every database migration (a new or changed
    table, column or index), including the ones the plan implies but doesn't say. For each UI
-   change, look for a mockup: a task whose name or Design says it mocks that surface, or a file
-   `plans/mocks/<plan stem>-mock-*.html` or a link to a design tool in the plan that covers it.
+   change, look for a mockup that covers it: a task whose name or Design says it mocks that surface, a
+   link in the plan to a design tool, or a file
+   `plans/mocks/<plan stem>-mock-*.html`.
    For each migration, look for a sketch: a task that sketches it, or a file
    `plans/tasks/<plan stem>-task-*-migration-*.md` that covers it. Migration code written into the
    plan's Design counts too. Note where a new draft would go, by the placement rule above.
@@ -199,8 +200,8 @@ user can change the design while it's still cheap. Mockup and migration tasks ar
 an inserted phase right before the first phase with an open task that needs them (Task priority
 and placement, above):
 
-- **UI mockup**: a standalone HTML page in `plans/mocks/<plan stem>-mock-<surface>.html`, one
-  per surface, with static sample data, openable in a browser. If the project has mockup
+- **UI mockup**: a standalone HTML page, one per surface, with static sample data, in
+  `plans/mocks/<plan stem>-mock-<surface>.html`, openable in a browser, linked from the plan task. If the project has mockup
   conventions (check AGENTS.md, CLAUDE.md, or the mocks folder), follow them.
 - **Migration sketch**: a task design file in
   `plans/tasks/<plan stem>-task-<number>-migration-<topic>.md`, numbered after the task that
@@ -211,7 +212,7 @@ and placement, above):
 
 Using Step 2.7, give one bullet per UI surface and per migration:
 
-- **Drafted**: the mockup or sketch task by ID and name, or the file by path.
+- **Drafted**: the mockup or sketch task by ID and name, the artifact by URL, or the file by path.
 - **No mockup** or **No sketch**: one is needed. It gets a What next row and an Update Tasks
   option (Layers 7 and 8).
 - **Built already**: the task that builds it is ✅ or ⌛, so a draft now would only document
@@ -397,6 +398,9 @@ question is tracked:
 3. **Work Log**: add an entry for the task saying the user opened the question during a plan
    review, with today's date.
 
+A question only the user can answer is a decision instead. Write it as "Decisions" in
+`/plan-create`'s `plan-conventions.md` says, so that they can also answer it in `gad serve`.
+
 Then do the research and report it in the Step 4 layers. Record the answer in the Work Log entry
 (and in Project Background or a `plans/tasks/` decision record if it's long), then mark the task
 ✅ Completed. If the answer changes the design or other tasks, say so and ask before editing
@@ -422,7 +426,7 @@ priority and places them by the same rule:
 
 ```text
 Skill(skill="update-tasks", args="plan=<plan path> source=\"plan review\" items:
-1. Mock up the suggestion dropdown: HTML mockup in plans/mocks/<plan stem>-mock-suggestion-dropdown.html, before Task 3.1 (suggestion dropdown) (from the design-first audit)
+1. Mock up the suggestion dropdown: an HTML page linked from the task, before Task 3.1 (suggestion dropdown) (from the design-first audit)
 2. Sketch the search_queries migration: migration and model code in plans/tasks/<plan stem>-task-1.1-migration-search-queries.md, before Task 1.1 (search queries table) (from the design-first audit)
 3. ...")
 ```
@@ -540,7 +544,7 @@ No changes: CLI, New dependencies, Cloud / infra, CI/CD.
 
 | Order | Task ID | Task name                               | What it involves                                | Waiting on                         |
 |-------|---------|-----------------------------------------|-------------------------------------------------|------------------------------------|
-| 1     | —       | Mock up the suggestion dropdown         | HTML mockup: dropdown, highlighting, no results | Me                                 |
+| 1     | —       | Mock up the suggestion dropdown         | HTML page: dropdown, highlighting, no results   | Me                                 |
 | 2     | —       | Filter personal data from suggestions   | Drop queries that look like emails or phones    | Me                                 |
 | 3     | 3.1     | Suggestion dropdown                     | Dropdown, loading and error states              | Mock up the suggestion dropdown    |
 | 4     | 3.3     | No-results state                        | Message when nothing matches                    | Task 3.1 (suggestion dropdown)     |

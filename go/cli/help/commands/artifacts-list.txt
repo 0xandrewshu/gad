@@ -1,0 +1,5 @@
+usage: gad artifacts list <plan> [--kind k] [--task t]
+
+List a plan's files and web pages, in label order.
+  --kind   only this kind: log, mock, note, research, task_doc, todo_doc, link
+  --task   only the ones tied to this task

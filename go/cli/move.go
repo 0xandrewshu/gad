@@ -186,7 +186,7 @@ func moveTask(ctx context.Context, tx *store.Tx, newID func() string, id, phaseI
 	ph := dst.Phases[findPhase(dst, phaseID)]
 	switch {
 	case slug == "":
-		slug = nextTaskSlug(dst, ph.Slug)
+		slug = plan.NextTaskSlug(dst, ph.Slug)
 	case !plan.ValidTaskSlug(slug):
 		return "", "", fmt.Errorf("slug %q doesn't look like 1.1 or 2B.3", slug)
 	case !strings.HasPrefix(slug, ph.Slug+"."):
@@ -204,7 +204,7 @@ func moveTask(ctx context.Context, tx *store.Tx, newID func() string, id, phaseI
 	from := fmt.Sprintf("Moved from %s:%s", src.Plan.Slug, t.Slug)
 	cp := plan.Task{
 		ID: newID(), PlanID: dst.Plan.ID, PhaseID: plan.NullID(phaseID), Slug: slug, Title: t.Title,
-		Kind: plan.KindTask, Status: t.Status, Priority: t.Priority, Comments: &from,
+		Kind: t.Kind.Or(), Status: t.Status, Priority: t.Priority, Comments: &from,
 		Design: t.Design, RelevantFiles: t.RelevantFiles, Unknowns: t.Unknowns, Verification: t.Verification,
 	}
 	dst.Tasks = append(dst.Tasks, cp)

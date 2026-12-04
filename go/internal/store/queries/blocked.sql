@@ -18,6 +18,10 @@ WHERE t.plan_id = ? AND t.status = 'blocked'
   AND NOT EXISTS (SELECT 1 FROM open_blockers o WHERE o.task_id = t.id)
 ORDER BY t.id;
 
+-- name: CountOpenBlockersByPlan :many
+-- `gad plans list`'s open_blockers: how many each plan has; a plan with none has no row.
+SELECT plan_id, COUNT(*) AS n FROM open_blockers GROUP BY plan_id;
+
 -- name: TaskHasLog :one
 -- Whether a task has a Work Log entry: unblocking returns it to in_progress if so, else todo
 --.

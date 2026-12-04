@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/comment.v1.json",
+  "title": "gad comment, version 1",
+  "description": "Output of `gad comments get`, `gad comments create` and `gad comments update`: one comment, as stored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "comment"
+  ],
+  "properties": {
+    "comment": {
+      "$ref": "#/$defs/comment"
+    }
+  },
+  "$defs": {
+    "comment": {
+      "title": "what the user or an agent wrote on a task or blocker",
+      "description": "A comment as stored. It's on a task or on a blocker, and may also reply to another comment. Comments aren't part of a plan document or its markdown. Send updated_at back on update or delete to turn on the stale-write check.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "plan_id",
+        "task_id",
+        "blocker_id",
+        "parent_id",
+        "kind",
+        "verdict",
+        "body",
+        "actor",
+        "agent",
+        "session",
+        "host",
+        "repo",
+        "cwd",
+        "started_at",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": {
+          "title": "the comment's ID",
+          "$ref": "plan.v1.json#/$defs/uuidv7"
+        },
+        "plan_id": {
+          "title": "the plan of what it's on",
+          "$ref": "plan.v1.json#/$defs/uuidv7"
+        },
+        "task_id": {
+          "title": "the task it's on; a question is a task",
+          "description": "The task it's on. A question for the user is a task, of kind decision. Null when it's on a blocker.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocker_id": {
+          "title": "the blocker it's on, when that has no question",
+          "description": "The blocker it's on, of kind user, date or external. Null when it's on a task.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent_id": {
+          "title": "the comment it replies to",
+          "description": "The comment it replies to, in the same plan. Null when it starts a thread.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "title": "what it's for",
+          "description": "From the user: answer, or send_back (clarify or change the question first). From an agent: rewrite (how it rewrote the question), review (of the answer it replies to), raised (on a new question: the review it replies to filed it), or answer (to a question the user asked). From either: comment.",
+          "enum": [
+            "answer",
+            "send_back",
+            "rewrite",
+            "review",
+            "raised",
+            "comment"
+          ]
+        },
+        "verdict": {
+          "title": "kind review: what it found",
+          "description": "Kind review: fine or concern. Null for the others.",
+          "enum": [
+            "fine",
+            "concern",
+            null
+          ]
+        },
+        "body": {
+          "title": "what it says, as markdown",
+          "description": "What it says, as markdown. Not empty.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "actor": {
+          "title": "who posted it: agent, user, or another --actor",
+          "description": "Who posted it, as in a change. A label, not proof of identity.",
+          "type": "string"
+        },
+        "agent": {
+          "title": "the coding agent",
+          "description": "The coding agent (\"claude-code\"). Null when there was none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "title": "the session that wrote it",
+          "description": "The session that wrote it. Null when not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "title": "the machine's hostname",
+          "description": "The machine's hostname. Null when not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "title": "the git repo it was working in",
+          "description": "The repo it was working in (\"github.com/acme/shop\"). Null outside a git repo.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "title": "the directory it was working in",
+          "description": "The directory it was working in, with ~ for the home directory. Null when not known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at": {
+          "title": "when an agent that gad started began on it",
+          "description": "When an agent that gad started began on it. Null for the others.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "title": "when the row was inserted",
+          "description": "When the row was inserted.",
+          "$ref": "plan.v1.json#/$defs/timestamp"
+        },
+        "updated_at": {
+          "title": "when the row's contents last changed",
+          "description": "When the row's contents last changed.",
+          "$ref": "plan.v1.json#/$defs/timestamp"
+        }
+      }
+    }
+  }
+}

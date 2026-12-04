@@ -1,9 +1,9 @@
 // Package config finds and merges gad's two config layers: the global one in ~/.config/gad and
-// an optional repo layer in <repo>/.gad, found by walking up from the working directory.
+// an optional repo layer in <repo>/.config/gad, found by walking up from the working directory.
 //
 // Precedence, highest first: a flag (applied by the caller), an env var, the repo layer, the
 // global layer, the built-in default. A relative path resolves against its own layer's root: the
-// global dir, or the repo root (the directory holding .gad/). See config.example.toml.
+// global dir, or the repo root (the directory holding .config/gad/). See config.example.toml.
 package config
 
 import (
@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -25,16 +26,17 @@ import (
 //go:embed config.example.toml
 var Example string
 
-// RepoExample is the starting .gad/config.toml that `gad config init --repo` writes.
+// RepoExample is the starting .config/gad/config.toml that `gad config init --repo` writes.
 //
 //go:embed repo.example.toml
 var RepoExample string
 
 // File names inside a layer.
 const (
-	RepoDir  = ".gad"        // the repo layer's directory, beside the repo's files
+	RepoDir  = ".config/gad" // the repo layer's directory, under the repo root
 	FileName = "config.toml" // the config file in either layer
 	DBName   = "gad.db"      // the default database, in the global dir
+	EnvName  = "env"         // in RepoDir: KEY=VALUE lines for this checkout alone, gitignored (envPort)
 )
 
 // Keys, as `gad config show` names them.
@@ -47,16 +49,18 @@ const (
 	KeyBinaryPath   = "binary.path"
 	KeyTrustedDirs  = "delegation.trusted_dirs"
 	KeyStaleDays    = "plans.stale_after_days"
+	KeyServePort    = "serve.port"
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyStaleDays}
+var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyStaleDays, KeyServePort}
 
 // Sources of a value.
 const (
 	SourceDefault = "default"
 	SourceGlobal  = "global"
 	SourceRepo    = "repo"
+	SourceEnvFile = "repo:.config/gad/env"
 	SourceUnset   = "unset" // a key with no default that no layer set (binary.path)
 )
 
@@ -67,6 +71,7 @@ const (
 	DefaultLogBackups   = 3
 	DefaultActor        = "unknown"
 	DefaultStaleDays    = 14 // plans.stale_after_days: a plan untouched this many days is stale
+	DefaultServePort    = 4321
 )
 
 // LogLevels are the accepted values of log.level, lowest first.
@@ -94,13 +99,16 @@ type file struct {
 	Plans struct {
 		StaleAfterDays *int `toml:"stale_after_days"`
 	} `toml:"plans"`
+	Serve struct {
+		Port *int `toml:"port"`
+	} `toml:"serve"`
 }
 
 // Resolved is the merged config. Paths are absolute, except a DBPath taken from $GAD_DB, which
 // is used as given (relative to the working directory), as it always has been.
 type Resolved struct {
 	GlobalDir string // the global layer's directory, whether or not it exists
-	RepoRoot  string // the directory holding .gad/config.toml; empty when there's no repo layer
+	RepoRoot  string // the directory holding .config/gad/config.toml; empty when there's no repo layer
 	// RepoTrusted is true when RepoRoot is under a delegation.trusted_dirs entry. An untrusted
 	// repo layer is cut down to a db.path inside the repo (untrustedLayer).
 	RepoTrusted bool
@@ -108,6 +116,7 @@ type Resolved struct {
 	// to print as "gad: warning: <text>".
 	Warnings    []string
 	DBPath      string
+	SharedDB    string // the global layer's database, whatever DBPath is
 	LogLevel    string
 	LogMaxBytes int64
 	LogBackups  int // rotated logs kept: gad.log.1 (newest) to gad.log.<LogBackups>
@@ -117,6 +126,8 @@ type Resolved struct {
 	// StaleDays is plans.stale_after_days: `gad plans list` marks a plan stale when its
 	// updated_at is at least this many days old.
 	StaleDays int
+	// ServePort is serve.port, the port `gad serve` listens on without --port.
+	ServePort int
 
 	// Sources names where each key's value came from: a Source* constant or "env:<NAME>".
 	Sources map[string]string
@@ -144,12 +155,13 @@ func Home(getenv func(string) string, home string) (string, error) {
 	return filepath.Join(home, ".config", "gad"), nil
 }
 
-// FindRepo walks up from dir looking for .gad/config.toml and returns the directory holding it.
-// It stops before home, compared by identity (os.SameFile), so ~/.gad is never a repo layer even
-// when HOME is a symlink, and at the filesystem root. A stat error other than "doesn't exist"
-// (such as an unreadable .gad) is returned, so gad never quietly falls back to another
-// layer's database.
-func FindRepo(dir, home string) (string, bool, error) {
+// FindRepo walks up from dir looking for .config/gad/config.toml and returns the directory holding it.
+// It stops before home, compared by identity (os.SameFile), so ~/.config/gad is never a repo layer
+// even when HOME is a symlink, and at the filesystem root. It passes over global, the global
+// layer's directory, which $XDG_CONFIG_HOME can put outside home. A stat error other than "doesn't
+// exist" (such as an unreadable .config/gad) is returned, and so is a .gad/ left from before the
+// layer moved, so gad never quietly falls back to another layer's database or starts an empty one.
+func FindRepo(dir, home, global string) (string, bool, error) {
 	dir = filepath.Clean(dir)
 	var homeInfo os.FileInfo
 	if home != "" {
@@ -161,8 +173,13 @@ func FindRepo(dir, home string) (string, bool, error) {
 				return "", false, nil
 			}
 		}
+		if err := checkMoved(dir); err != nil {
+			return "", false, err
+		}
 		fi, err := os.Stat(filepath.Join(dir, RepoDir, FileName))
 		switch {
+		case err == nil && sameDir(filepath.Join(dir, RepoDir), global):
+			// the global layer, not a repo's
 		case err == nil && fi.Mode().IsRegular():
 			return dir, true, nil
 		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
@@ -176,8 +193,60 @@ func FindRepo(dir, home string) (string, bool, error) {
 	}
 }
 
-// Load finds both layers from cwd and merges them with the env vars GAD_DB, GAD_ACTOR and
-// GAD_LOG_LEVEL. A missing file is no error; a malformed one, or one with an unknown key, is.
+// oldRepoDir is where a repo's layer was until 2026-12-02.
+const oldRepoDir = ".gad"
+
+// checkMoved is an error when dir still has its config or database in .gad/, or when that can't be
+// checked.
+func checkMoved(dir string) error {
+	old, now := filepath.Join(dir, oldRepoDir), filepath.Join(dir, RepoDir)
+	unmoved := false
+	for _, name := range []string{FileName, DBName} {
+		was, err := exists(filepath.Join(old, name))
+		if err != nil {
+			return err
+		}
+		if !was {
+			continue
+		}
+		unmoved = true
+		both, err := exists(filepath.Join(now, name))
+		if err != nil {
+			return err
+		}
+		if both {
+			return fmt.Errorf("%s is now %s, and both have a %s: keep the one you want in %s, and move the other away",
+				old, now, name, now)
+		}
+	}
+	if !unmoved {
+		return nil
+	}
+	return fmt.Errorf("%s is now %s: stop any gad serve, then run (cd %q && mkdir -p %s && mv -n %s/* %s/ && rmdir %s)",
+		old, now, dir, RepoDir, oldRepoDir, RepoDir, oldRepoDir)
+}
+
+// exists reports whether path exists. An error other than "doesn't exist" is returned.
+func exists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func sameDir(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// Load finds both layers from cwd and merges them with the env vars GAD_DB, GAD_ACTOR,
+// GAD_LOG_LEVEL and GAD_API_PORT. A missing file is no error; a malformed one, or one with an
+// unknown key, is.
 func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	home := getenv("HOME")
 	if home == "" {
@@ -190,10 +259,11 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	r := &Resolved{
 		GlobalDir: global, DBPath: filepath.Join(global, DBName), LogLevel: DefaultLogLevel,
 		LogMaxBytes: DefaultLogMaxSizeMB << 20, LogBackups: DefaultLogBackups, Actor: DefaultActor,
-		StaleDays: DefaultStaleDays,
+		StaleDays: DefaultStaleDays, ServePort: DefaultServePort,
 		Sources: map[string]string{
 			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyStaleDays: SourceDefault,
+			KeyServePort: SourceDefault,
 		},
 		TrustedDirs: []string{},
 	}
@@ -211,7 +281,9 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		}
 	}
 
-	root, ok, err := FindRepo(cwd, home)
+	r.SharedDB = r.DBPath
+
+	root, ok, err := FindRepo(cwd, home, global)
 	if err != nil {
 		return nil, err
 	}
@@ -245,6 +317,16 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		if err := r.apply(f, root, SourceRepo, home); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+		// A config.toml moved as it was would have gad start an empty database in the old folder.
+		if old := filepath.Join(root, oldRepoDir); r.Sources[KeyDBPath] == SourceRepo && strings.HasPrefix(r.DBPath, old+string(filepath.Separator)) {
+			return nil, fmt.Errorf("%s: %s is in %s, which is now %s: change it to %q", path, KeyDBPath, old,
+				filepath.Join(root, RepoDir), RepoDir+filepath.ToSlash(strings.TrimPrefix(r.DBPath, old)))
+		}
+		if r.RepoTrusted {
+			if err := r.applyEnvFile(filepath.Join(root, RepoDir, EnvName)); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if v := getenv("GAD_DB"); v != "" {
@@ -259,12 +341,28 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		}
 		r.LogLevel, r.Sources[KeyLogLevel] = v, "env:GAD_LOG_LEVEL"
 	}
+	if v := getenv(envPort); v != "" {
+		if r.ServePort, err = parsePort(v); err != nil {
+			return nil, fmt.Errorf("%s: %w", envPort, err)
+		}
+		r.Sources[KeyServePort] = "env:" + envPort
+	}
 
 	r.Values = map[string]any{
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyStaleDays: r.StaleDays,
+		KeyServePort: r.ServePort,
 	}
 	return r, nil
+}
+
+// BuiltIn returns the checkout that the gad at exe was built in: the one whose repo layer is above it.
+// ok is false for an installed gad; an error means it can't tell.
+func (r *Resolved) BuiltIn(exe, home string) (root string, ok bool, err error) {
+	if exe == "" {
+		return "", false, nil
+	}
+	return FindRepo(filepath.Dir(realPath(exe)), home, r.GlobalDir)
 }
 
 // untrustedLayer cuts an untrusted repo layer down to what it may set: a db.path that resolves
@@ -287,6 +385,7 @@ func untrustedLayer(f *file, root, home string) (*file, []string, error) {
 	for key, set := range map[string]bool{
 		KeyLogLevel: f.Log.Level != nil, KeyLogMaxSizeMB: f.Log.MaxSizeMB != nil, KeyLogBackups: f.Log.Backups != nil,
 		KeyActor: f.Identity.Actor != nil, KeyBinaryPath: f.Binary.Path != nil, KeyStaleDays: f.Plans.StaleAfterDays != nil,
+		KeyServePort: f.Serve.Port != nil,
 	} {
 		if set {
 			ignored = append(ignored, key)
@@ -383,6 +482,12 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 		}
 		r.StaleDays, r.Sources[KeyStaleDays] = *f.Plans.StaleAfterDays, source
 	}
+	if f.Serve.Port != nil {
+		if err := checkPort(*f.Serve.Port); err != nil {
+			return fmt.Errorf("%s: %w", KeyServePort, err)
+		}
+		r.ServePort, r.Sources[KeyServePort] = *f.Serve.Port, source
+	}
 	if f.Delegation.TrustedDirs != nil {
 		dirs := make([]string, 0, len(*f.Delegation.TrustedDirs))
 		for _, d := range *f.Delegation.TrustedDirs {
@@ -396,6 +501,47 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 			dirs = append(dirs, filepath.Clean(p))
 		}
 		r.TrustedDirs, r.Sources[KeyTrustedDirs] = dirs, source
+	}
+	return nil
+}
+
+// envPort sets serve.port, as an env var or as a line in <repo>/.config/gad/env.
+const envPort = "GAD_API_PORT"
+
+// applyEnvFile reads GAD_API_PORT from <repo>/.config/gad/env, the port given to this checkout alone (in
+// gad's own repo, by bin/wt). The file's other lines are for the repo's scripts.
+func (r *Resolved) applyEnvFile(path string) error {
+	b, err := os.ReadFile(path) //nolint:gosec // the .config/gad/env of a repo the user trusts
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for line := range strings.Lines(string(b)) {
+		v, ok := strings.CutPrefix(strings.TrimSpace(line), envPort+"=")
+		if !ok {
+			continue
+		}
+		if r.ServePort, err = parsePort(v); err != nil {
+			return fmt.Errorf("%s: %s: %w", path, envPort, err)
+		}
+		r.Sources[KeyServePort] = SourceEnvFile
+	}
+	return nil
+}
+
+func parsePort(s string) (int, error) {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, fmt.Errorf("%q is not a port", s)
+	}
+	return n, checkPort(n)
+}
+
+func checkPort(n int) error {
+	if n < 1 || n > 65535 {
+		return fmt.Errorf("must be 1 to 65535, not %d", n)
 	}
 	return nil
 }

@@ -168,8 +168,8 @@ func badKind[K ~string](kinds []K, k string) error {
 }
 
 // ignoreSlug checks the slug of a new note, blocker or link, then drops it: gad derives those
-// slugs at every save. It's accepted so that
-// delete output, which carries the slug, restores the row.
+// slugs at every save. It's accepted so that delete output, which carries the slug, restores the
+// row.
 func ignoreSlug(obj object) error {
 	_, _, err := obj.str("slug")
 	return err
@@ -192,12 +192,16 @@ func runListBlockers(env Env, args []string) int {
 	kind := fs.String("kind", "", "only blockers of this kind (task, user, date, external)")
 	open := fs.Bool("open", false, "only open blockers (not cleared; a blocking task not yet ✅ or ⏩; a date not yet reached)")
 	task := fs.String("task", "", "only the blockers the task with this ID holds")
+	allRepos := allReposFlag(fs)
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
 	}
 	if len(pos) > 1 {
 		return usageError(env, "blockers list: want at most one <plan-id>")
+	}
+	if len(pos) == 1 && *allRepos {
+		return usageError(env, "blockers list: --all-repos is for listing across plans; drop it, or the <plan-id>")
 	}
 	if *kind != "" && !plan.BlockerKind(*kind).Valid() {
 		return usageError(env, "blockers list: %v", badKind(plan.BlockerKinds, *kind))
@@ -224,7 +228,7 @@ func runListBlockers(env Env, args []string) int {
 		ids := pos
 		if len(ids) == 0 {
 			var err error
-			if ids, err = tx.PlanIDs(ctx); err != nil {
+			if ids, err = tx.PlanIDs(ctx, env.repoNames(*allRepos)...); err != nil {
 				return err
 			}
 		}
@@ -699,32 +703,11 @@ func (b *blockerBatch) finish(ids []string) (func(io.Writer) error, error) {
 		}
 	}
 	for _, id := range b.order {
-		res, err := b.tx.SaveByID(b.ctx, *b.docs[id])
+		saved, err := b.tx.SaveCleared(b.ctx, *b.docs[id], b.cleared, b.newID)
 		if err != nil {
 			return nil, err
 		}
-		*b.docs[id] = res.Doc
-	}
-	// The Work Log entries go in after the sync, so a task a clear unblocks returns to ⌛ only if
-	// it already had an entry.
-	logged := map[string]bool{}
-	for _, id := range b.cleared {
-		doc, k, err := b.blocker(id)
-		if err != nil {
-			return nil, err
-		}
-		logCleared(doc, doc.Blockers[k], b.newID)
-		logged[doc.Plan.ID] = true
-	}
-	for _, id := range b.order {
-		if !logged[id] {
-			continue
-		}
-		res, err := b.tx.SaveByID(b.ctx, *b.docs[id])
-		if err != nil {
-			return nil, err
-		}
-		*b.docs[id] = res.Doc
+		*b.docs[id] = saved
 	}
 	for _, x := range b.removed {
 		bad, err := b.tx.InvalidBlocked(b.ctx, x.PlanID)
@@ -758,40 +741,6 @@ func (b *blockerBatch) finish(ids []string) (func(io.Writer) error, error) {
 		out[i] = x
 	}
 	return func(w io.Writer) error { return plan.EncodeBlockers(w, out, b.in.list) }, nil
-}
-
-// logCleared adds "- <day>: blocker cleared (<what it waited on>): <outcome>" to the Work Log of
-// the blocker's task: to the task's last log entry, or a new "Task <slug>" one.
-func logCleared(doc *plan.Document, bl plan.Blocker, newID func() string) {
-	slug := taskSlugIn(*doc, bl.TaskID)
-	what := bl.Title
-	switch bl.Kind {
-	case plan.BlockerTask:
-		on := taskSlugIn(*doc, string(bl.BlockingTaskID))
-		if on == "" && bl.BlockingTaskRef != nil {
-			on = *bl.BlockingTaskRef
-		}
-		what = "waits on " + on
-	case plan.BlockerUser:
-		what = "user: " + bl.Title
-	case plan.BlockerDate:
-		what = "until " + *bl.NotBefore
-	}
-	line := fmt.Sprintf("- %s: blocker cleared (%s)", (*bl.ClearedAt)[:10], what)
-	if bl.Outcome != nil && *bl.Outcome != "" {
-		line += ": " + *bl.Outcome
-	}
-	for i := len(doc.Notes) - 1; i >= 0; i-- {
-		if n := &doc.Notes[i]; n.Kind == plan.NoteLog && string(n.TaskID) == bl.TaskID {
-			n.Body = strings.TrimRight(n.Body, "\n") + "\n" + line
-			return
-		}
-	}
-	doc.Notes = append(doc.Notes, plan.Note{
-		ID: newID(), PlanID: doc.Plan.ID, TaskID: plan.NullID(bl.TaskID),
-		Title: "Task " + slug, Kind: plan.NoteLog, Body: line,
-	})
-	doc.SortNotes()
 }
 
 // ---- links -----------------------------------------------------------------------------------

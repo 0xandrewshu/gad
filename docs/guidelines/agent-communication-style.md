@@ -126,6 +126,8 @@ skimming the colored labels gets every decision:
 - **When a decision blocks work or is costly to undo**, add what happens if they don't answer and
   how reversible the choice is.
 - **Number them** so the reader can reply "1: B, 2: wait".
+- **With a plan, write the decision into it before you ask,** as a `**Decision:**` row in its Task List,
+  and give its number in the message. Otherwise the question is lost with the chat.
 - **Ask only what's theirs to decide.** If the code, the docs or a sensible default answers it,
   decide and say what you chose.
 

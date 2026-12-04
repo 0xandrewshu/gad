@@ -1,11 +1,13 @@
 tasks (a plan's tasks):
-  list [<plan>] [--phase p] [--status s] [--kind task|todo|all] [--blocked] [--ready] [--fields]
+  list [<plan>] [--phase p] [--status s] [--kind task|decision|todo|all] [--blocked] [--ready]
+       [--fields]
   get <task>…
-  create [json]            {"phase_id", "title", …}; a to-do is {"kind": "todo", …}
+  create [json]            {"phase_id", "title", …}; a to-do is {"kind": "todo", …};
+                           a question for the user, {"kind": "decision", …}
   update <task> [json]     the fields given; null clears
   delete <task>…           or a list on stdin
   move <task> [json]       {"phase_id": a phase of another plan}; the original is marked ⏩
   next [<plan>] [--dry-run]
                            the task to work on next
-With no <plan>, list and next cover every active plan (--plan-status for others).
+With no <plan>, list and next cover this repo's active plans (see --plan-status, --all-repos).
 details: gad tasks <verb> --help · bulk bodies: gad help bulk

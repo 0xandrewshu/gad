@@ -84,7 +84,8 @@ func (s *Store) Save(ctx context.Context, doc plan.Document) (res SaveResult, er
 type saver struct {
 	q       *db.Queries
 	now     string
-	byID    bool // match rows by ID only: no slug or content matching (SaveByID)
+	newID   plan.IDGen // IDs for an artifact's ties, which the document has none for
+	byID    bool       // match rows by ID only: no slug or content matching (SaveByID)
 	kept    int
 	changed bool
 
@@ -196,6 +197,11 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 		return "", err
 	}
 
+	artifacts, err := sv.matchArtifacts(ctx, planID, doc.Artifacts)
+	if err != nil {
+		return "", err
+	}
+
 	// The ID each incoming phase ends up with, for rewriting tasks' phase_id.
 	phaseID := map[string]string{}
 	for _, p := range doc.Phases {
@@ -207,6 +213,9 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	// frees their slugs. Then tasks, before their phases can cascade to tasks that only moved to
 	// another phase.
 	if err := sv.deleteDroppedRefs(ctx, refs); err != nil {
+		return "", err
+	}
+	if err := sv.deleteDroppedArtifacts(ctx, artifacts); err != nil {
 		return "", err
 	}
 	for id := range noteByID {
@@ -284,7 +293,7 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 		id := taskMatch.storedID(t.ID)
 		taskID[t.ID] = id
 		var pid sql.NullString
-		if t.Kind.Or() == plan.KindTask {
+		if t.Kind.InTaskList() {
 			pid = sql.NullString{String: phaseID[string(t.PhaseID)], Valid: true}
 		}
 		var rk sql.NullString
@@ -338,11 +347,14 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 		return "", err
 	}
 
-	// 4c. Blockers and links, after tasks too; then loops through other plans.
+	// 4c. Blockers, links and artifacts, after tasks too; then loops through other plans.
 	if err := sv.saveBlockers(ctx, planID, doc.Blockers, refs, taskID); err != nil {
 		return "", err
 	}
 	if err := sv.saveLinks(ctx, planID, in.ID, doc.Links, refs, taskID); err != nil {
+		return "", err
+	}
+	if err := sv.saveArtifacts(ctx, planID, doc.Artifacts, artifacts, taskID); err != nil {
 		return "", err
 	}
 	// 4d. Every note's, blocker's and link's slug, from the rows as now stored; before the loop
@@ -451,6 +463,32 @@ func (s *Store) Load(ctx context.Context, slug string) (d plan.Document, err err
 	return d, err
 }
 
+// LoadUpdated is Load, with the updated_at of the plan's tasks and blockers, by ID, from the same
+// moment.
+func (s *Store) LoadUpdated(ctx context.Context, slug string) (d plan.Document, updated map[string]string, err error) {
+	err = s.View(ctx, func(tx *Tx) error { d, updated, err = tx.LoadUpdated(ctx, slug); return err })
+	return d, updated, err
+}
+
+// LoadUpdated is Store.LoadUpdated in this transaction.
+func (t *Tx) LoadUpdated(ctx context.Context, slug string) (plan.Document, map[string]string, error) {
+	d, err := t.Load(ctx, slug)
+	if err != nil {
+		return d, nil, err
+	}
+	updated := map[string]string{}
+	for _, stamps := range []func(context.Context, string) (map[string]Stamps, error){t.TaskStamps, t.BlockerStamps} {
+		m, err := stamps(ctx, d.Plan.ID)
+		if err != nil {
+			return d, nil, err
+		}
+		for id, st := range m {
+			updated[id] = st.UpdatedAt
+		}
+	}
+	return d, updated, nil
+}
+
 // LoadByID reads the plan with the given ID, with phases and tasks in slug order.
 func (s *Store) LoadByID(ctx context.Context, id string) (d plan.Document, err error) {
 	err = s.View(ctx, func(tx *Tx) error { d, err = tx.LoadByID(ctx, id); return err })
@@ -479,7 +517,7 @@ func (s *Store) Delete(ctx context.Context, id string) (d plan.Document, err err
 	return d, err
 }
 
-// loadRow reads the phases, tasks, notes, blockers and links of a plan row fetched with q (Load, LoadByID, Delete).
+// loadRow reads the phases, tasks, notes, blockers, links and artifacts of a plan row fetched with q (Load, LoadByID, Delete).
 func loadRow(ctx context.Context, q *db.Queries, p db.Plan, err error) (plan.Document, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return plan.Document{}, ErrNotFound
@@ -507,12 +545,23 @@ func loadRow(ctx context.Context, q *db.Queries, p db.Plan, err error) (plan.Doc
 	if err != nil {
 		return plan.Document{}, err
 	}
-	d := buildDoc(p, phases, tasks, notes, blockers, links)
+	artifacts, err := q.ListArtifactsByPlan(ctx, p.ID)
+	if err != nil {
+		return plan.Document{}, err
+	}
+	ties, err := q.ListArtifactTasksByPlan(ctx, p.ID)
+	if err != nil {
+		return plan.Document{}, err
+	}
+	d := buildDoc(p, phases, tasks, notes, blockers, links, artifacts, ties)
 	return d, fillRefs(ctx, q, &d)
 }
 
 // buildDoc makes a plan document from its rows, in plan order.
-func buildDoc(p db.Plan, phases []db.Phase, tasks []db.Task, notes []db.Note, blockers []db.Blocker, links []db.Link) plan.Document {
+func buildDoc(
+	p db.Plan, phases []db.Phase, tasks []db.Task, notes []db.Note, blockers []db.Blocker, links []db.Link,
+	artifacts []db.Artifact, ties []db.ArtifactTask,
+) plan.Document {
 	// Rank order first; Sort then groups by phase and kind, keeping it within a group.
 	slices.SortFunc(tasks, func(a, b db.Task) int { return strings.Compare(a.Rank.String, b.Rank.String) })
 	slices.SortFunc(notes, func(a, b db.Note) int { return strings.Compare(a.Rank, b.Rank) })
@@ -538,6 +587,7 @@ func buildDoc(p db.Plan, phases []db.Phase, tasks []db.Task, notes []db.Note, bl
 		})
 	}
 	buildRefs(&d, blockers, links)
+	buildArtifacts(&d, artifacts, ties)
 	d.Sort()
 	return d
 }
@@ -552,17 +602,22 @@ func storedTask(t db.Task) plan.Task {
 	}
 }
 
-// List returns every stored plan's header with its updated_at and task counts, oldest created_at
-// first, plans without a created_at last, ties by slug. Stale is left for the caller, which knows
-// the threshold and the time. Both reads see one snapshot, so the counts match the updated_at.
+// List returns every stored plan's header with its updated_at, task counts and open blockers, oldest
+// created_at first, plans without a created_at last, ties by slug. Stale is left for the caller,
+// which knows the threshold and the time. The reads see one snapshot, so the counts match the
+// updated_at.
 func (s *Store) List(ctx context.Context) ([]plan.StoredPlan, error) {
 	var rows []db.Plan
 	var counts []db.CountTasksByPlanRow
+	var open []db.CountOpenBlockersByPlanRow
 	err := s.View(ctx, func(tx *Tx) (err error) {
 		if rows, err = tx.q.ListPlans(ctx); err != nil {
 			return err
 		}
-		counts, err = tx.q.CountTasksByPlan(ctx)
+		if counts, err = tx.q.CountTasksByPlan(ctx); err != nil {
+			return err
+		}
+		open, err = tx.q.CountOpenBlockersByPlan(ctx)
 		return err
 	})
 	if err != nil {
@@ -575,6 +630,10 @@ func (s *Store) List(ctx context.Context) ([]plan.StoredPlan, error) {
 		}
 		byPlan[c.PlanID].Add(plan.Status(c.Status), int(c.N))
 	}
+	blockers := map[string]int{}
+	for _, o := range open {
+		blockers[o.PlanID] = int(o.N)
+	}
 	out := make([]plan.StoredPlan, 0, len(rows))
 	for _, p := range rows {
 		sp := plan.StoredPlan{
@@ -582,7 +641,8 @@ func (s *Store) List(ctx context.Context) ([]plan.StoredPlan, error) {
 				ID: p.ID, Slug: p.Slug, Title: p.Title,
 				Objective: strPtr(p.Objective), CreatedAt: strPtr(p.CreatedAt), Status: plan.PlanStatus(p.Status),
 			},
-			UpdatedAt: p.UpdatedAt,
+			Repo: strPtr(p.Repo), Branch: strPtr(p.Branch), Worktree: strPtr(p.Worktree),
+			UpdatedAt: p.UpdatedAt, OpenBlockers: blockers[p.ID],
 		}
 		if c := byPlan[p.ID]; c != nil {
 			sp.Counts = *c

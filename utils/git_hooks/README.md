@@ -69,7 +69,7 @@ the others, so one run reports every failure.
 | `make ci`: migrations| pre-push `migrations`                         | `scripts/migration-check.sh`                                                    |
 | `make ci`: tests     | pre-push `go-test-race`                       | `go -C go test -race ./...`                                                           |
 | govulncheck          | none                                          | `go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...`                        |
-| gad plans validate   | none                                          | `make gad && ./gad plans validate plans/[0-9]*-*.md`                                     |
+| gad plans validate   | none                                          | `make gad && bin/gad plans validate plans/[0-9]*-*.md`                                     |
 | Web page             | pre-push `ui-check` (type check only)         | `make ui`                                                                       |
 | Cross-compile        | none                                          | `make ui && utils/release/internal/release-build.sh v0.0.0-ci tmp/dist`                                   |
 | shellcheck           | none                                          | `shellcheck utils/release/cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh`                                |

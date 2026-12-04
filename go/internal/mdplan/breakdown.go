@@ -1,6 +1,7 @@
 package mdplan
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -99,6 +100,47 @@ func splitFields(body string) (fields [4]*string, ok bool) {
 	return fields, true
 }
 
+// CheckField refuses a field value that wouldn't read back from the markdown renderFields writes:
+// splitFields would take a line of it for a label or a heading, and keep the whole entry as text
+// or put part of it in another field. The first line is safe, since it follows the field's label.
+func CheckField(value string) error {
+	fence, opened := "", 0
+	for i, l := range strings.Split(value, "\n") {
+		if run := fenceRun(l); run != "" {
+			switch {
+			case fence == "":
+				fence, opened = run, i+1
+			case run[0] == fence[0] && len(run) >= len(fence) && strings.TrimSpace(strings.TrimLeft(l, " ")[len(run):]) == "":
+				fence = ""
+			}
+			continue
+		}
+		if fence != "" || i == 0 {
+			continue
+		}
+		switch {
+		case fieldLabelRe.MatchString(l), otherLabelRe.MatchString(l):
+			return fmt.Errorf("line %d starts with a bold label (%q), which the plan's markdown would read as "+
+				"another Task Breakdown field; write the label without bold", i+1, clip(l))
+		case headingLineRe.MatchString(l):
+			return fmt.Errorf("line %d is a heading (%q), which would end the task's entry in the plan's "+
+				"markdown; write it as plain text", i+1, clip(l))
+		}
+	}
+	if fence != "" {
+		return fmt.Errorf("the code block opened on line %d is never closed", opened)
+	}
+	return nil
+}
+
+// clip shortens a line for an error message.
+func clip(l string) string {
+	if r := []rune(l); len(r) > 40 {
+		return string(r[:40]) + "…"
+	}
+	return l
+}
+
 // splitBreakdown moves each splittable Breakdown entry into its task's fields, leaving the note
 // with its heading and an empty body. An entry is split only when its heading names exactly one
 // task and no other Breakdown note names that task.
@@ -124,7 +166,7 @@ func splitBreakdown(d *plan.Document) {
 		}
 		for j := range d.Tasks {
 			t := &d.Tasks[j]
-			if plan.NullID(t.ID) != n.TaskID || t.Kind.Or() != plan.KindTask || t.HasFields() {
+			if plan.NullID(t.ID) != n.TaskID || !t.Kind.InTaskList() || t.HasFields() {
 				continue
 			}
 			t.Design, t.RelevantFiles, t.Unknowns, t.Verification = fields[0], fields[1], fields[2], fields[3]

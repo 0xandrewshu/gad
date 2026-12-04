@@ -24,8 +24,8 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   usage error naming its replacement (`plans apply` → `gad sync push`).
 - **Four commands take no verb: `gad help`, `gad schema`, `gad version` and `gad serve`.** The
   first three describe gad itself. `gad serve` runs the web page and its API until interrupted, so it
-  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`. `gad version` (also `gad --version`) prints JSON. `gad schema <name>` (plan, phase, task, note, blocker, link,
-  change, change_item, or all) prints each field's name, type and one-line title, read from the
+  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`) prints JSON. `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
+  comment, change, change_item, or all) prints each field's name, type and one-line title, read from the
   JSON Schemas in `go/schema/` (the `title` of every property; `TestFieldTitles` requires one). Like
   help, its text goes to stderr; `--json` prints the definition as standalone JSON Schema on
   stdout. A new field gets a `title` in its schema, and `gad schema` shows it with no other
@@ -40,9 +40,10 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   | `delete` | one or more IDs, or a bulk body | when there are no IDs | what was deleted, as `get` printed it                             |
 
   The parent's ID is optional where a list across parents is useful. `tasks list` and
-  `tasks next` with no `<plan-id>` cover every active plan (`--plan-status` widens them to
-  completed, shelved or all), plan by plan in `plans list` order; `blockers list` covers every
-  plan.
+  `tasks next` with no `<plan-id>` cover every active plan of the git repo they're run in (`--all-repos` covers
+  every repo's, as it does for `plans list` and `blockers list`; `--plan-status` widens them to
+  completed, shelved or all), plan by plan in `plans list` order; `blockers list` covers plans
+  of every status.
   The output shape doesn't change for `list` (each item already carries `plan_id`, so it still
   pipes into `update` and `delete`); `tasks next` gives one pick per plan,
   `{"plans": [{"plan_id", "slug", "task", "skipped"}]}`, since priority ranks tasks only within a
@@ -56,12 +57,15 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   (or its stored row's plan), and `--task` or `--phase` on a command that names the plan. A
   positional item argument always needs the full form. References resolve against the database
   before the command changes anything (`resolve.go`), so a body that renames a row can't name it
-  by its new slug in the same command. Output always carries IDs.
+  by its new slug in the same command. One field is the exception: `blocks`, on `tasks create`, may
+  name tasks the same body adds, so a task and the decision it waits on go in one call. An
+  artifact's `task_ids` take bare slugs too, even on an update that names no `plan_id`. Output
+  always carries IDs.
 - **Several IDs mean all or none.** `tasks get A B` and `plans delete A B` check every ID before
   doing anything, and a repeated ID is an error.
 - **Flags can come before or after the arguments** (`parseFlags`), and `--` ends the flags.
   Every command takes `--db`, which defaults to `$GAD_DB`, else `db.path` from the config
-  layers (README, "Config, database and logs"), else `~/.config/gad/gad.db`. A command that writes
+  layers (`docs/cli.md`, "Config, database and logs"), else `~/.config/gad/gad.db`. A command that writes
   takes `--dry-run`.
 - **Commands that write print the same thing as a read.** `create` and `update` print the stored
   result, and `delete` prints what was removed. That way the agent never has to run a second
@@ -90,16 +94,18 @@ A `[json]` argument is one of:
     file, and never opens `--db` or `$GAD_DB`: it stores the plans in a fresh in-memory
     database.
   - `plans files [<plan-id>] [--dir plans]` reads the directory: `<dir>/<slug>.md` for its links,
-    and the names of the files in `<dir>`'s subfolders (with no `<plan-id>`, every plan file there and
-    the artifact files they link to). It writes nothing and stores nothing; the
-    database only gives it the plan's slug.
+    and the names of the files in `<dir>`'s subfolders (with no `<plan-id>`, every plan file there, the
+    artifact files they link to, and the first lines of notes and research, for `gad:no-plan`). It
+    writes nothing and stores nothing; the database gives it the plans' slugs and artifacts. `sync push` reads the same files of the
+    directory it pushes from, to warn about the ones that aren't an artifact of any plan.
   - The sync commands: `sync push <dir>/<slug>.md` reads the file and its hidden base,
     `<dir>/.<slug>.gad.base.json`, and writes back the file, the base and the hidden working
     copy, `<dir>/.<slug>.gad.json`; `sync pull <id> [--dir plans]` writes those three. Apart
     from `config init`, they're the only commands that write files, and the only path they take must end in `.md`, so an ID
-    can't be mistaken for one. Each write goes through a temporary file and a rename. It replaces `plans pull` and `plans apply`.
+    can't be mistaken for one. With `--all`, the argument is a directory instead (default `plans`), and
+    the command covers every plan, all or none. Each write goes through a temporary file and a rename. It replaces `plans pull` and `plans apply`.
   - `config init` takes no path. It writes `config.example.toml` (always) and `config.toml` (only
-    when missing) in the global config dir; with `--repo` it writes `<git root>/.gad/config.toml`,
+    when missing) in the global config dir; with `--repo` it writes `<git root>/.config/gad/config.toml`,
     refusing to replace one.
 - **Empty stdin with no other input is a usage error** (exit 2), not "invalid JSON". So
   `gad tasks update < /dev/null` prints the one-line usage error.
@@ -164,6 +170,7 @@ Every JSON input is a single object. Which kind of object it is depends on its k
   | `plans delete <id>…`            | one plan document per plan, one after another | `deleted <slug> (<id>): …` per plan                  |
   | `plans convert`                 | the plan document                         | warnings, with markdown line numbers                     |
   | `sync push`, `sync pull`        | `{"plan_id", "slug", "cache", …}` (`plan-files.v1.json`) | `push`: each conflict, and each deletion, one line |
+  | `sync push --all`, `sync pull --all` | `{"plans": […]}` (`plan-files-all.v1.json`) | as above, and how many files failed |
   | `phases get <id>`, `create`, `update` | `{"phase": {…}}` (`phase.v1.json`)  | `update` with a new slug: the renumbering, as a warning  |
   | `phases list`, several IDs, any bulk phases command | `{"phases": […]}` (`phases.v1.json`); `delete --force` adds `"tasks"` |   |
   | `plans render`                  | **markdown**, the one exception           |                                                          |
@@ -316,5 +323,5 @@ first level or none, and each level names the next.
    exit 3.
 6. Print JSON that matches a schema in `go/schema/`, and make sure it can go back in as input.
 7. Write its help: `go/cli/help/commands/<noun>-<verb>.txt` and a line in
-   `help/nouns/<noun>.txt` (see Help). Add it to the README table, with tests for each error
+   `help/nouns/<noun>.txt` (see Help). Add it to the table in `docs/cli.md`, with tests for each error
    message.

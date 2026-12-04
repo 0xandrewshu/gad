@@ -1,0 +1,15 @@
+usage: gad comments create [json] [--dry-run]
+       gad comments create [body] [--dry-run]    (several comments: gad help bulk)
+
+Post a comment on a task or a blocker, or reply to one. Prints it as get does. gad fills in who
+posted it and where: actor, agent, session, host, repo and directory.
+  body         required: what it says, as markdown
+  task_id      the task it's on; a question is a task
+  blocker_id   the blocker it's on: of kind user, date or external
+  parent_id    the comment it replies to; on its own, the reply is on what that one is on
+  --dry-run    run every check and print the result; save nothing
+
+example:
+  gad comments create '{"task_id": "2026-12-01-demo:1.2", "body": "Option B needs a migration."}'
+
+see also: gad help refs · json-input · session

@@ -70,7 +70,7 @@ func TestPlansList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const extra = `, "updated_at": "2026-12-02T08:00:00.123456Z", "stale": false, "counts": {"todo": 1,
+	const extra = `, "repo": "github.com/acme/shop", "branch": null, "worktree": "~/code/shop", "updated_at": "2026-12-02T08:00:00.123456Z", "stale": false, "open_blockers": 0, "counts": {"todo": 1,
 		"in_progress": 0, "completed": 1, "skipped": 0, "paused": 0, "blocked": 0, "total": 2, "done": 1}`
 	ok := `{"plans": [{"id": "00000000-0000-7000-8000-000000000001",
 		"slug": "a", "title": "A", "objective": null, "created_at": "2026-11-01"` + extra + `}]}`

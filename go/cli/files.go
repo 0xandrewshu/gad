@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,15 +14,17 @@ import (
 	"slices"
 	"strings"
 
+	"gad/internal/mdplan"
 	"gad/internal/store"
 )
 
 // `gad plans files` lists a plan's
 // supporting files: the files in the plans directory's subfolders (research/, tasks/, notes/, …)
-// whose names start with the plan's slug, the conventions' "Plan artifacts". It scans the disk
-// and stores nothing, so nothing goes stale when /plan-complete moves files to the archive
-// (research note ). Paths are
-// relative to the git root holding the directory, so the output is the same in every checkout.
+// whose names start with the plan's slug, the conventions' "Plan artifacts", and whether each is an
+// artifact: linked to a plan with `gad artifacts`. With
+// no plan it also lists the orphans, which a push counts. It scans the disk and stores nothing.
+// Paths are relative to the git root holding the directory, so the output is the same in every
+// checkout.
 
 // artifactFolders are the conventions' artifact folders. A link into one of them counts even
 // when the folder doesn't exist yet; any other subfolder of the plans directory counts too.
@@ -31,7 +34,7 @@ var artifactFolders = []string{"research", "tasks", "logs", "notes", "todos", "m
 type PlanFile struct {
 	Path   string `json:"path"`   // relative to the repo root: plans/research/<slug>-research-x.md
 	Folder string `json:"folder"` // the subfolder: research, tasks, …
-	Linked bool   `json:"linked"` // the plan's markdown links to it
+	Linked bool   `json:"linked"` // it's one of the plan's artifacts
 }
 
 // MissingFile is a link from the plan's markdown into an artifact folder whose file isn't there.
@@ -50,7 +53,7 @@ type PlanFiles struct {
 	Missing  []MissingFile `json:"missing"`
 }
 
-// Orphan is a file in an artifact folder that no plan in the directory accounts for.
+// Orphan is a file in an artifact folder that isn't an artifact of any plan.
 type Orphan struct {
 	Path   string `json:"path"`
 	Folder string `json:"folder"`
@@ -94,7 +97,18 @@ func runPlanFiles(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	out, err := d.planFiles(doc.Plan.Slug, append(stored, d.plans...))
+	linked := map[string]bool{}
+	for _, a := range doc.Artifacts {
+		linked[path.Clean(a.Target)] = true
+	}
+	inFile, err := d.targetsIn(doc.Plan.Slug)
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	for _, t := range inFile {
+		linked[t] = true
+	}
+	out, err := d.planFiles(doc.Plan.Slug, append(stored, d.plans...), linked)
 	if err != nil {
 		return fail(env, "%v", err)
 	}
@@ -108,11 +122,12 @@ func runPlanFiles(env Env, args []string) int {
 
 // allPlanFiles is `plans files` with no <plan-id>: each plan in the directory (a <slug>.md), and
 // the orphans, with a warning on stderr for each orphan and each missing file. The database is
-// optional: it adds the stored plans' slugs (and IDs), so an archived plan's leftovers are named.
+// optional: it adds the stored plans' slugs, IDs and artifacts.
 func allPlanFiles(env Env, dbPath string, d planDir) int {
 	ids := map[string]string{}
 	var stored []string
-	if st, err := openExisting(env, dbPath); err == nil {
+	st, err := openExisting(env, dbPath)
+	if err == nil {
 		defer st.Close() //nolint:errcheck // read-only
 		list, err := st.List(context.Background())
 		if err != nil {
@@ -127,53 +142,171 @@ func allPlanFiles(env Env, dbPath string, d planDir) int {
 	}
 	slugs := append(slices.Clone(d.plans), stored...)
 	out := AllPlanFiles{Dir: d.relDir, Plans: []PlanFiles{}, Orphans: []Orphan{}}
-	accounted := map[string]bool{} // paths of files a plan in the directory links to, directly or through its artifacts
+	linked, err := d.linked(env, st)
+	if err != nil {
+		return fail(env, "%v", err)
+	}
 	for _, slug := range d.plans {
-		pf, err := d.planFiles(slug, slugs)
+		pf, err := d.planFiles(slug, slugs, linked[slug])
 		if err != nil {
 			return fail(env, "%v", err)
 		}
 		pf.PlanID = ids[slug]
 		out.Plans = append(out.Plans, pf)
-		for _, f := range pf.Files {
-			if f.Linked {
-				accounted[f.Path] = true
-			}
-		}
-		// A file linked only from its plan's other artifacts (a script a research note names)
-		// isn't an orphan.
-		for _, f := range pf.Files {
-			if !f.Linked {
-				continue
-			}
-			src, err := os.ReadFile(filepath.Join(d.root, filepath.FromSlash(f.Path))) //nolint:gosec // a file in the directory the user named
-			if err != nil {
-				return fail(env, "%v", err)
-			}
-			for _, l := range artifactLinks(string(src), d.relDir, f.Folder, d.folders) {
-				accounted[d.rel(filepath.Join(d.abs, filepath.FromSlash(l.path)))] = true
-			}
-		}
 		warnMissing(env, pf.Missing)
 	}
-	for _, f := range d.files {
+	orphans, err := d.orphans(linked)
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	for _, f := range orphans {
 		o := Orphan{Path: d.rel(filepath.Join(d.abs, f.folder, f.name)), Folder: f.folder, Plan: owner(f.name, slugs)}
 		switch {
 		case o.Plan == "":
 			o.Reason = "no_plan"
-			warnf(env, "%s: no plan's slug starts its name", o.Path)
+			warnf(env, "%s: not linked to a plan, and no plan's slug starts its name", o.Path)
 		case !slices.Contains(d.plans, o.Plan):
 			o.Reason = "plan_not_in_dir"
-			warnf(env, "%s: its plan %s has no %s (archived? move the file with it)", o.Path, o.Plan, d.rel(d.planPath(o.Plan)))
-		case !accounted[o.Path]:
-			o.Reason = "unlinked"
-			warnf(env, "%s: %s doesn't link to it, nor do its other files", o.Path, d.rel(d.planPath(o.Plan)))
+			warnf(env, "%s: not linked to a plan, and its plan %s has no %s (archived? move the file with it)", o.Path, o.Plan, d.rel(d.planPath(o.Plan)))
 		default:
-			continue
+			o.Reason = "unlinked"
+			warnf(env, "%s: not linked to a plan; it's named after %s", o.Path, o.Plan)
 		}
 		out.Orphans = append(out.Orphans, o)
 	}
 	return output(env, encodeIndented(out))
+}
+
+// linked is the files that are artifacts, by the slug of the plan they're of: as folder/name, relative
+// to the plans directory. It reads the stored plans of this repo, unless st is nil, and the plan files
+// in the directory, which may be from a branch this database hasn't seen.
+func (d planDir) linked(env Env, st *store.Store) (map[string]map[string]bool, error) {
+	out := map[string]map[string]bool{}
+	add := func(slug string, targets []string) {
+		if out[slug] == nil {
+			out[slug] = map[string]bool{}
+		}
+		for _, t := range targets {
+			out[slug][path.Clean(t)] = true
+		}
+	}
+	if st != nil {
+		var repos []string
+		if r := env.repoAt(d.abs); r.Name != "" {
+			repos = []string{r.Name, r.Folder}
+		}
+		stored, err := st.ArtifactTargets(context.Background(), repos)
+		if err != nil {
+			return nil, err
+		}
+		for slug, targets := range stored {
+			add(slug, targets)
+		}
+	}
+	for _, slug := range d.plans {
+		targets, err := d.targetsIn(slug)
+		if err != nil {
+			return nil, err
+		}
+		add(slug, targets)
+	}
+	return out, nil
+}
+
+// targetsIn lists the artifacts in the plan file of slug; none when it isn't there.
+func (d planDir) targetsIn(slug string) ([]string, error) {
+	src, err := os.ReadFile(d.planPath(slug)) //nolint:gosec // a plan file in the directory the user named
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	return mdplan.ArtifactTargets(src), nil
+}
+
+// noPlanMark, in a note's or research file's first five lines, says it belongs to no plan.
+const noPlanMark = "gad:no-plan"
+
+// orphans lists the files in the artifact folders that aren't an artifact of any plan. Only notes and
+// research may belong to none, and say so. The folders' own instructions aren't a
+// plan's files.
+func (d planDir) orphans(linked map[string]map[string]bool) ([]dirEntry, error) {
+	var out []dirEntry
+	for _, f := range d.files {
+		if !slices.Contains(artifactFolders, f.folder) || slices.Contains([]string{"AGENTS.md", "CLAUDE.md", "README.md"}, f.name) {
+			continue
+		}
+		taken := false
+		for _, targets := range linked {
+			taken = taken || targets[f.folder+"/"+f.name]
+		}
+		if taken {
+			continue
+		}
+		if f.folder == "notes" || f.folder == "research" {
+			exempt, err := hasNoPlanMark(filepath.Join(d.abs, f.folder, f.name))
+			if err != nil {
+				return nil, err
+			}
+			if exempt {
+				continue
+			}
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func hasNoPlanMark(p string) (bool, error) {
+	f, err := os.Open(p) //nolint:gosec // a file in the directory the user named
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()                                  //nolint:errcheck // opened for reading
+	head, err := io.ReadAll(io.LimitReader(f, 4096)) // five lines, whatever the file is
+	lines := strings.SplitN(string(head), "\n", 6)
+	return strings.Contains(strings.Join(lines[:min(5, len(lines))], "\n"), noPlanMark), err
+}
+
+// warnOrphans warns after a push to a plan in dir of the files there that no plan links, and says what
+// to do about them. It only reports: a problem finding them never fails the push.
+func warnOrphans(env Env, st *store.Store, dir string) {
+	d, err := readPlanDir(dir)
+	var linked map[string]map[string]bool
+	if err == nil {
+		linked, err = d.linked(env, st)
+	}
+	var files []dirEntry
+	if err == nil {
+		files, err = d.orphans(linked)
+	}
+	if err != nil {
+		warnf(env, "couldn't look for files no plan links: %v", err)
+		return
+	}
+	if len(files) == 0 {
+		return
+	}
+	counts := map[string]int{}
+	for _, f := range files {
+		counts[f.folder]++
+	}
+	var per []string
+	for _, folder := range slices.Sorted(maps.Keys(counts)) {
+		per = append(per, fmt.Sprintf("%s %d", folder, counts[folder]))
+	}
+	what, them, list := fmt.Sprintf("%d files under %s/ aren't", len(files), d.relDir), "Research each one", "gad plans files"
+	if len(files) == 1 {
+		what, them = fmt.Sprintf("1 file under %s/ isn't", d.relDir), "Research it"
+	}
+	if filepath.Clean(dir) != "plans" {
+		list += " --dir " + dir
+	}
+	warnf(env, `%s linked to a plan: %s
+  %s: read it, find the plan and the tasks it belongs to, and link it:
+    gad artifacts create '{"plan_id": "<plan>", "target": "%s/<file>", "title": "…", "task_ids": ["1.1"]}'
+  To list them: %s
+  Only notes and research may stay without a plan. If none fits, write %s in the file's
+  first five lines, and it's no longer counted. Ask the user before you delete a file.`,
+		what, strings.Join(per, ", "), them, files[0].folder, list, noPlanMark)
 }
 
 // warnMissing warns on stderr of each link to a file that isn't there.
@@ -277,8 +410,9 @@ func (d planDir) planPath(slug string) string { return filepath.Join(d.abs, slug
 // planFiles lists the files in d's subfolders that belong to the plan slug, and the links in
 // <dir>/<slug>.md into those folders. A file belongs to the plan whose slug is the longest
 // prefix of its name followed by "-", among slug and slugs, so plan-x's scan leaves out
-// plan-x-2's files. With no plan file, PlanFile is nil and no link is read.
-func (d planDir) planFiles(slug string, slugs []string) (PlanFiles, error) {
+// plan-x-2's files. linked is the plan's artifacts; one that's named after no plan is the plan's too.
+// With no plan file, PlanFile is nil and no link is read.
+func (d planDir) planFiles(slug string, slugs []string, linked map[string]bool) (PlanFiles, error) {
 	out := PlanFiles{Slug: slug, Dir: d.relDir, Files: []PlanFile{}, Missing: []MissingFile{}}
 	slugs = append([]string{slug}, slugs...)
 
@@ -303,11 +437,11 @@ func (d planDir) planFiles(slug string, slugs []string) (PlanFiles, error) {
 	}
 
 	for _, f := range d.files {
-		if owner(f.name, slugs) != slug {
+		isLinked := linked[f.folder+"/"+f.name]
+		if o := owner(f.name, slugs); o != slug && (o != "" || !isLinked) {
 			continue
 		}
-		_, linked := links[f.folder+"/"+f.name]
-		out.Files = append(out.Files, PlanFile{Path: d.rel(filepath.Join(d.abs, f.folder, f.name)), Folder: f.folder, Linked: linked})
+		out.Files = append(out.Files, PlanFile{Path: d.rel(filepath.Join(d.abs, f.folder, f.name)), Folder: f.folder, Linked: isLinked})
 	}
 	for _, l := range linkOrder {
 		p := filepath.Join(d.abs, filepath.FromSlash(l))

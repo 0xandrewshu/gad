@@ -216,7 +216,7 @@ shape (phases, and tasks grouped as closed, in progress and open, with moved and
 and what `gad sync push <plan> --dry-run` would store for it, and make `Ready for next` / `Revise`
 the first choice. Scoping questions left open don't stop it being ready for next. On Revise, edit
 the drafts and ask again. On Ready for next, push the new plan first, then each source (`gad sync
-push <plan>`, or `./gad sync push …` when gad isn't on PATH; if neither runs, ask where the binary
+push <plan>`, or `bin/gad sync push …` when gad isn't on PATH; if neither runs, ask where the binary
 is rather than skip the push), then move the tasks and pull, as "Moving tasks between plans in gad"
 there says. In replacement mode, push only the new plan and never run `gad tasks move`, which would
 mark the old plan's tasks ⏩. Fix what gad reports and push again, and settle conflicts yourself as

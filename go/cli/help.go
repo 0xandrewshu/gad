@@ -27,22 +27,24 @@ type helpGroup struct {
 }
 
 var helpGroups = []helpGroup{
-	{"plans and their markdown files", []string{"plans", "sync"}},
-	{"the parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "changes"}},
-	{"gad itself", []string{"config"}},
+	{"whole plans", []string{"plans", "sync", "changes"}},
+	{"parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "artifacts", "comments"}},
+	{"settings", []string{"config"}},
 }
 
 // nounDescriptions is each noun's line in the top-level help.
 var nounDescriptions = map[string]string{
-	"plans":    "A whole plan: its header, phases, tasks and notes as one document.",
-	"sync":     "Moves a plan between plans/<slug>.md and SQLite; the usual way to edit a plan.",
-	"phases":   "The Task List's phase rows (Phase 1, 2, 2B…), which group its tasks.",
-	"tasks":    "Work items and to-dos, with status and priority; next picks what to do next.",
-	"notes":    "The text of the plan's sections, such as Work Log entries, optionally tied to a task.",
-	"blockers": "What a task waits on; an open blocker marks its task 🚫.",
-	"links":    "Where a plan came from, the plans it relates to, and where a task's work went.",
-	"changes":  "Every write to a plan, with who made it and where (session, agent, host).",
-	"config":   "Its settings (database, actor, log level) from ~/.config/gad and a repo's .gad/.",
+	"plans":     "A whole plan: its header, phases, tasks and notes as one document.",
+	"sync":      "Moves a plan between plans/<slug>.md and the database; the usual way to edit one.",
+	"phases":    "The Task List's phases (1, 2, 2B…), which group its tasks.",
+	"tasks":     "Work items and to-dos, with status and priority; next picks what to do next.",
+	"notes":     "The text of the plan's sections, such as Work Log entries.",
+	"blockers":  "What a task waits on; an open blocker marks its task 🚫.",
+	"links":     "Where a plan came from, related plans, and where a task's work went.",
+	"artifacts": "The plan's files and web pages (notes, mockups, URLs).",
+	"comments":  "What you and agents write on a question or blocker.",
+	"changes":   "Every write to a plan, with who made it and where (session, host).",
+	"config":    "Database, actor, log level and more; init is optional.",
 }
 
 // helpTopics are the shared rules, in the order the top-level help lists them.
@@ -100,7 +102,14 @@ func helpNouns() []string {
 // topHelp is level 1: the nouns by group, each with its description and verbs.
 func topHelp() string {
 	var b strings.Builder
-	b.WriteString("usage: gad <noun> <verb> [flags] [args]\n")
+	b.WriteString(`usage: gad <noun> <verb> [flags] [args]
+
+most used:
+  gad serve                  Show the plans in a web page.
+  gad sync push plans/x.md   Save a plan's edited markdown file to the database.
+  gad tasks next <plan>      Pick the next task.
+  gad tasks update <task> '{"status":"completed"}'   Mark it done.
+`)
 	for _, g := range helpGroups {
 		fmt.Fprintf(&b, "\n%s:\n", g.title)
 		for _, n := range g.nouns {
@@ -109,17 +118,15 @@ func topHelp() string {
 		}
 	}
 	b.WriteString(`
-everyday:
-  gad sync push plans/x.md
-  gad tasks next <plan>
-  gad tasks update <task> '{"status":"completed"}'
+commands with no verb:
+  serve      The plans in a web page.
+  schema     Fields and types: gad schema task, or gad schema all.
+  version    Which gad this is.
 
-more: gad <noun> --help · gad <noun> <verb> --help · gad help <topic>
-fields and types: gad schema <name>, such as gad schema task, or gad schema all
-the plans in a web page: gad serve
-which gad this is: gad version
+more help:
+  gad <noun> --help, gad <noun> <verb> --help
 `)
-	fmt.Fprintf(&b, "topics: %s\n", strings.Join(helpTopics, ", "))
+	fmt.Fprintf(&b, "  gad help <topic>: %s\n", strings.Join(helpTopics, ", "))
 	return b.String()
 }
 

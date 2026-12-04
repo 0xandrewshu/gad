@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -41,7 +42,13 @@ func TestServe(t *testing.T) {
 	defer cmd.Process.Kill() //nolint:errcheck // already stopped, unless the test failed
 	// A server that never answers would hang the reads below.
 	defer time.AfterFunc(30*time.Second, func() { _ = cmd.Process.Kill() }).Stop()
-	line, err := bufio.NewReader(stderr).ReadString('\n')
+	// The first line says what it serves, which ui/dev.js waits for, and the second where.
+	lines := bufio.NewReader(stderr)
+	line, err := lines.ReadString('\n')
+	if err != nil || !regexp.MustCompile(`^\[api\] Serving .* on port \d+\n$`).MatchString(line) {
+		t.Fatalf("first line on stderr: %q, %v", line, err)
+	}
+	line, err = lines.ReadString('\n')
 	if err != nil {
 		t.Fatalf("no address on stderr: %v", err)
 	}
@@ -72,6 +79,25 @@ func TestServe(t *testing.T) {
 	}
 	if err := s.Validate(v); err != nil {
 		t.Errorf("GET /api/plans doesn't match schema/plans.v1.json: %v", err)
+	}
+
+	var list struct {
+		Plans []struct{ Slug, Title string }
+	}
+	if err := json.Unmarshal(got, &list); err != nil || len(list.Plans) != 1 {
+		t.Fatalf("GET /api/plans: %v, %+v", err, list)
+	}
+	one, err := http.Get(url + "/api/plans/" + list.Plans[0].Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer one.Body.Close() //nolint:errcheck // test cleanup after reads
+	var page struct {
+		Title            string
+		Sections, Phases []any
+	}
+	if err := json.NewDecoder(one.Body).Decode(&page); err != nil || page.Title != list.Plans[0].Title || len(page.Sections) == 0 || len(page.Phases) == 0 {
+		t.Errorf("GET /api/plans/%s: %d, %v, %+v", list.Plans[0].Slug, one.StatusCode, err, page)
 	}
 
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {

@@ -7,9 +7,4 @@ export default defineConfig({
     outDir: '../go/api/dist',
     emptyOutDir: true,
   },
-  server: {
-    // `make ui-dev` beside a running `gad serve`, which refuses any Host but its own:
-    // changeOrigin sends that one.
-    proxy: { '/api': { target: 'http://127.0.0.1:4321', changeOrigin: true } },
-  },
 })

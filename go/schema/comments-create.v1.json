@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/comments-create.v1.json",
+  "title": "gad comments create input, version 1",
+  "description": "Body of `gad comments create` with several comments. A single comment is one item object on its own.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "comments"
+  ],
+  "properties": {
+    "comments": {
+      "description": "The items, applied all or nothing. An empty list does nothing.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "description": "One new comment. Required: body, and one of task_id, blocker_id and parent_id. `gad comments delete` output restores deleted ones, IDs and all.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "body"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/id",
+          "description": "Optional; made by gad if left out."
+        },
+        "plan_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/plan_id",
+          "description": "Optional; must be the plan of what it's on."
+        },
+        "task_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/task_id",
+          "description": "The task it's on."
+        },
+        "blocker_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/blocker_id",
+          "description": "The blocker it's on: of kind user, date or external."
+        },
+        "parent_id": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/parent_id",
+          "description": "The comment it replies to. With neither task_id nor blocker_id, the reply is on what that comment is on."
+        },
+        "kind": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/kind",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "verdict": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/verdict",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "body": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/body"
+        },
+        "actor": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/actor",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "agent": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/agent",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "session": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/session",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "host": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/host",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "repo": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/repo",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "cwd": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/cwd",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "started_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/started_at",
+          "description": "Leave it out: gad fills it in. Accepted with an id, so that delete output restores the row."
+        },
+        "created_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/created_at",
+          "description": "Optional; ignored: gad sets it."
+        },
+        "updated_at": {
+          "$ref": "comment.v1.json#/$defs/comment/properties/updated_at",
+          "description": "Optional; ignored: gad sets it."
+        }
+      }
+    }
+  }
+}

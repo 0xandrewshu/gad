@@ -41,10 +41,27 @@ plan this one came from (`plan | origin | <plan>`) or relates to (`plan | relate
 ref>`), and per ⏩ task whose work moved (`1.4 | replaced_by | plan-b:3.2 | moved`, shown in its
 Brief comments as `Moved to plan-b:3.2`); the header's Origin and Related Plans repeat them.
 
+`## Artifacts`, right under the Task List and also kept when empty, has one row per file or web page of the plan (notes, research, mockups, URLs), and the
+tasks it matters to show it as a short link at the end of their Brief comments: `[Note 1](notes/x.md)`.
+In a project that uses gad, add one with `gad artifacts create`, not by hand: it gives the label.
+
+A question for the user is a row of the Task List too: `**Decision:** <the question>`. Write it there
+before you ask it, with the background, each option and its cost, and your recommendation in its
+**Design**, and a `## Blockers` row for each task that needs the answer, including the one you're
+working on. Put it right after the task you're working on
+(after 2.1 it's 2.1B, then 2.1C), unless it belongs somewhere better, such as just before the task
+that needs it. Don't work on a decision or answer it yourself. When the user answers, put the answer in
+its Brief comments and mark it ✅ Completed.
+
 ## Task List
 
 | # | Task | Status | Priority | Brief comments |
 |---|------|--------|----------|----------|
+
+## Artifacts
+
+| Artifact | Title | Tasks |
+|----------|-------|-------|
 
 ## Project Background
 
@@ -57,8 +74,9 @@ Implementation design doc, one entry per task (or per phase). For each, capture:
 
 - **Design**: the approach taken, with decisions and tradeoffs.
 - **Relevant files**: paths an implementer will touch or read.
-- **Unknowns / risks**: open questions and risks. A task this one waits on isn't written here: it
-  goes in the Task List as `Waits on 2.1`, with its row in `## Blockers`.
+- **Unknowns / risks**: risks, and assumptions made. A question for the user isn't written here: it's
+  a `**Decision:**` row. Nor is a task this one waits on: it goes in the Task List as `Waits on 2.1`,
+  with its row in `## Blockers`.
 - **Verification**: how to confirm the task is done (a test, CLI command, or browser check).
 
 ## Work Log

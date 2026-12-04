@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -26,11 +27,12 @@ func runListTasks(env Env, args []string) int {
 	dbPath := dbFlag(env, fs)
 	phase := fs.String("phase", "", "only tasks in the phase with this ID")
 	status := fs.String("status", "", "only tasks with this status")
-	kind := fs.String("kind", "task", "which kind: task (Task List rows), todo (Future to-dos) or all")
+	kind := fs.String("kind", "", "only this kind: task, decision, todo (Future to-dos) or all (default: the Task List, so tasks and decisions)")
 	blocked := fs.Bool("blocked", false, "only 🚫 tasks (status blocked)")
-	ready := fs.Bool("ready", false, "only ⬜ and ⌛ tasks (todo, in_progress)")
+	ready := fs.Bool("ready", false, "only ⬜ and ⌛ tasks (todo, in_progress), without decisions, except one the user sent back")
 	withFields := fs.Bool("fields", false, "include each task's Task Breakdown fields (design, relevant_files, unknowns, verification)")
 	planStatus := planStatusFlag(fs)
+	allRepos := allReposFlag(fs)
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -40,6 +42,9 @@ func runListTasks(env Env, args []string) int {
 	}
 	if len(pos) == 1 && flagSet(fs, "plan-status") {
 		return usageError(env, "tasks list: --plan-status is for listing across plans; drop it, or the <plan-id>")
+	}
+	if len(pos) == 1 && *allRepos {
+		return usageError(env, "tasks list: --all-repos is for listing across plans; drop it, or the <plan-id>")
 	}
 	if len(pos) == 0 && *phase != "" {
 		return usageError(env, "tasks list: --phase needs the phase's <plan-id>")
@@ -53,8 +58,8 @@ func runListTasks(env Env, args []string) int {
 	if *blocked {
 		*status = string(plan.StatusBlocked)
 	}
-	if *kind != "all" && !plan.TaskKind(*kind).Valid() {
-		return usageError(env, "tasks list: unknown kind %q (want task, todo or all)", *kind)
+	if *kind != "" && *kind != "all" && !plan.TaskKind(*kind).Valid() {
+		return usageError(env, "tasks list: unknown kind %q (want task, decision, todo or all)", *kind)
 	}
 	if *status != "" && !plan.Status(*status).Valid() {
 		return usageError(env, "tasks list: %s", badStatus(*status))
@@ -81,8 +86,12 @@ func runListTasks(env Env, args []string) int {
 		stamps map[string]store.Stamps
 	}
 	var plans []planTasks
+	var repos []string
+	if len(pos) == 0 {
+		repos = env.repoNames(*allRepos)
+	}
 	err := st.View(ctx, func(tx *store.Tx) error {
-		docs, err := txPlans(ctx, tx, pos, *planStatus)
+		docs, err := txPlans(ctx, tx, pos, *planStatus, repos)
 		if err != nil {
 			return err
 		}
@@ -104,8 +113,8 @@ func runListTasks(env Env, args []string) int {
 	for _, p := range plans {
 		for _, t := range p.doc.Tasks {
 			if (*phase == "" || string(t.PhaseID) == *phase) && (*status == "" || string(t.Status) == *status) &&
-				(*kind == "all" || string(t.Kind) == *kind) &&
-				(!*ready || t.Status == plan.StatusTodo || t.Status == plan.StatusInProgress) {
+				(*kind == "all" || string(t.Kind) == *kind || (*kind == "" && t.Kind.InTaskList())) &&
+				(!*ready || t.SentBack() || (t.Kind != plan.KindDecision && (t.Status == plan.StatusTodo || t.Status == plan.StatusInProgress))) {
 				if !*withFields {
 					// About 1 KB a task: left out of lists unless asked for (get, next, create and
 					// update always print them).
@@ -127,9 +136,9 @@ func planStatusFlag(fs *flag.FlagSet) *string {
 
 func validPlanStatus(s string) bool { return s == "all" || plan.PlanStatus(s).Valid() }
 
-// txPlans loads the plan named by ids (one ID), or with no ID every plan with status planStatus
-// ("all" for every plan), in `plans list` order.
-func txPlans(ctx context.Context, tx *store.Tx, ids []string, planStatus string) ([]plan.Document, error) {
+// txPlans loads the plan named by ids (one ID), or with no ID every plan of repos (all with
+// none) with status planStatus ("all" for every plan), in `plans list` order.
+func txPlans(ctx context.Context, tx *store.Tx, ids []string, planStatus string, repos []string) ([]plan.Document, error) {
 	if len(ids) == 1 {
 		doc, err := txPlan(ctx, tx, ids[0])
 		if err != nil {
@@ -137,7 +146,7 @@ func txPlans(ctx context.Context, tx *store.Tx, ids []string, planStatus string)
 		}
 		return []plan.Document{doc}, nil
 	}
-	all, err := tx.PlanIDs(ctx)
+	all, err := tx.PlanIDs(ctx, repos...)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +298,7 @@ func applyTaskFields(obj object, doc plan.Document, t *plan.Task) error {
 		if t.Kind.Or() == plan.KindTodo && !plan.ValidTodoSlug(slug) {
 			return fmt.Errorf("a todo's slug %q doesn't look like todo-1", slug)
 		}
-		if t.Kind.Or() == plan.KindTask && !plan.ValidTaskSlug(slug) {
+		if t.Kind.InTaskList() && !plan.ValidTaskSlug(slug) {
 			return fmt.Errorf("slug %q doesn't look like 1.1 or 2B.3", slug)
 		}
 		t.Slug = slug // clashes are checked by batch.finish, once every item has run
@@ -324,7 +333,7 @@ func applyTaskFields(obj object, doc plan.Document, t *plan.Task) error {
 	if c, ok, err := obj.nullable("comments"); err != nil {
 		return err
 	} else if ok {
-		if c != nil && t.Kind.Or() == plan.KindTask && strings.Contains(*c, "\n") {
+		if c != nil && t.Kind.InTaskList() && strings.Contains(*c, "\n") {
 			return errors.New("comments has a line break; a Task List cell is one line")
 		}
 		t.Comments = c
@@ -349,6 +358,9 @@ func applyBreakdownFields(obj object, doc plan.Document, t *plan.Task) error {
 			}
 			if t.Kind.Or() == plan.KindTodo {
 				return fmt.Errorf("a todo has no Task Breakdown fields; %s is for tasks", name)
+			}
+			if err := mdplan.CheckField(*v); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
 			}
 			for _, n := range doc.Notes {
 				if n.Kind == plan.NoteBreakdown && string(n.TaskID) == t.ID && strings.TrimSpace(n.Body) != "" {
@@ -391,11 +403,11 @@ func runCreateTask(env Env, args []string) int {
 	if !in.wrapped {
 		// The single form's checks come before opening the database, as they always have.
 		obj := in.items[0]
-		if err := obj.checkKeys(taskFields...); err != nil {
+		if err := obj.checkKeys(createFields...); err != nil {
 			return fail(env, "%v", in.itemErr(0, err))
 		}
 		kind, err := itemKind(obj)
-		if err == nil && kind == plan.KindTask {
+		if err == nil && kind.InTaskList() {
 			_, _, err = obj.str("phase_id")
 		}
 		if err == nil {
@@ -413,6 +425,12 @@ func runCreateTask(env Env, args []string) int {
 				return nil, in.itemErr(i, err)
 			}
 			ids[i] = id
+		}
+		// After every item, so that one may name a task that a later one adds.
+		for i, id := range ids {
+			if err := b.block(i, id); err != nil {
+				return nil, in.itemErr(i, err)
+			}
 		}
 		if err := b.finish(); err != nil {
 			return nil, err
@@ -584,26 +602,6 @@ func findPhase(doc plan.Document, id string) int {
 		}
 	}
 	return -1
-}
-
-// nextTaskSlug returns <phase>.<n+1>, where n is the highest task number after "<phase>." in the
-// plan (ignoring letter suffixes: 1.2B counts as 2).
-func nextTaskSlug(doc plan.Document, phase string) string {
-	max := 0
-	for _, t := range doc.Tasks {
-		rest, ok := strings.CutPrefix(t.Slug, phase+".")
-		if !ok {
-			continue
-		}
-		end := 0
-		for end < len(rest) && '0' <= rest[end] && rest[end] <= '9' {
-			end++
-		}
-		if n, err := strconv.Atoi(rest[:end]); err == nil && n > max {
-			max = n
-		}
-	}
-	return fmt.Sprintf("%s.%d", phase, max+1)
 }
 
 // nextTodoSlug returns todo-<n+1>, where n is the highest to-do number in the plan.

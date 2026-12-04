@@ -35,7 +35,8 @@ var posTables = map[string]string{
 	"gad notes list": "plan", "gad notes get": "note", "gad notes update": "note", "gad notes delete": "note",
 	"gad blockers list": "plan", "gad blockers get": "blocker", "gad blockers update": "blocker", "gad blockers delete": "blocker",
 	"gad links list": "plan", "gad links get": "link", "gad links update": "link", "gad links delete": "link",
-	"gad changes list": "plan", "gad sync pull": "plan",
+	"gad artifacts list": "plan", "gad artifacts get": "artifact", "gad artifacts update": "artifact", "gad artifacts delete": "artifact",
+	"gad comments list": "plan", "gad changes list": "plan", "gad sync pull": "plan",
 }
 
 // flagTables names the table of each flag that takes an item in the command's plan.
@@ -43,12 +44,13 @@ var flagTables = map[string]string{"task": "task", "phase": "phase"}
 
 // nounTables maps a body's noun to its table, and itemFields its fields that hold references.
 var (
-	nounTables = map[string]string{"plans": "plan", "phases": "phase", "tasks": "task", "notes": "note", "blockers": "blocker", "links": "link"}
+	nounTables = map[string]string{"plans": "plan", "phases": "phase", "tasks": "task", "notes": "note", "blockers": "blocker", "links": "link", "artifacts": "artifact", "comments": "comment"}
 	itemFields = map[string][][2]string{ // field, table
 		"phases":   {},
 		"tasks":    {{"phase_id", "phase"}},
 		"notes":    {{"task_id", "task"}},
 		"blockers": {{"task_id", "task"}, {"blocking_task_id", "task"}},
+		"comments": {{"task_id", "task"}, {"blocker_id", "blocker"}},
 		"links":    {{"from_task_id", "task"}, {"to_task_id", "task"}, {"to_plan_id", "plan"}},
 	}
 )
@@ -56,9 +58,11 @@ var (
 // slugShapes tells, for a positional argument with no plan, a bare slug of the table (refused, with
 // a hint) from anything else (left for the command to report as it always has).
 var slugShapes = map[string]func(string) bool{
-	"phase": plan.ValidPhaseSlug,
-	"task":  func(s string) bool { return plan.ValidTaskSlug(s) || plan.ValidTodoSlug(s) },
-	"note":  plan.ValidDerivedSlug, "blocker": plan.ValidDerivedSlug, "link": plan.ValidDerivedSlug,
+	"phase":    plan.ValidPhaseSlug,
+	"task":     func(s string) bool { return plan.ValidTaskSlug(s) || plan.ValidTodoSlug(s) },
+	"artifact": plan.ValidArtifactSlug,
+	"comment":  func(string) bool { return false }, // named by ID only
+	"note":     plan.ValidDerivedSlug, "blocker": plan.ValidDerivedSlug, "link": plan.ValidDerivedSlug,
 }
 
 // planSlugRe is the shape of a plan slug worth looking up: a file name without .md.
@@ -105,7 +109,7 @@ func looksLikeInput(a string) bool {
 // positional resolves pos in place for the command fs runs, then its --task and --phase flags.
 func (r *resolver) positional(fs *flag.FlagSet, pos []string) error {
 	table, ok := posTables[fs.Name()]
-	if !ok {
+	if !ok || fs.Name() == "gad sync pull" && fs.Lookup("all").Value.String() == "true" { // --all [dir]: no plan is named
 		return nil
 	}
 	if strings.HasSuffix(fs.Name(), " update") || fs.Name() == "gad plans render" {
@@ -389,6 +393,12 @@ func findSlug(d plan.Document, table, slug string) string {
 				return b.ID
 			}
 		}
+	case "artifact":
+		for _, a := range d.Artifacts {
+			if a.Slug == slug {
+				return a.ID
+			}
+		}
 	case "link":
 		for _, l := range d.Links {
 			if l.Slug == slug {
@@ -423,6 +433,8 @@ func (lk *lookup) planOf(table, ref string) (string, error) {
 			id, err = tx.BlockerPlanID(ctx, ref)
 		case "link":
 			id, err = tx.LinkPlanID(ctx, ref)
+		case "artifact":
+			id, err = tx.ArtifactPlanID(ctx, ref)
 		}
 		return err
 	})

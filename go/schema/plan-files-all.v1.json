@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/plan-files-all.v1.json",
+  "title": "gad sync push --all and pull --all output, version 1",
+  "description": "What `gad sync push --all` and `gad sync pull --all` print: for each plan, what the command prints for one. Push lists them by file name, pull oldest first.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plans"],
+  "properties": {
+    "plans": {
+      "type": "array",
+      "items": { "$ref": "plan-files.v1.json" }
+    }
+  }
+}

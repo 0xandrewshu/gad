@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"gad/internal/config"
+	"gad/internal/gitrepo"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -45,6 +46,9 @@ type Env struct {
 	// Executable is the running binary's path, for `gad config show` and its log dir. Nil: unknown.
 	Executable func() (string, error)
 
+	// Repo says which git repo a directory is in (repo.go). Nil: none, so tests don't depend on theirs.
+	Repo func(dir string) gitrepo.Repo
+
 	// Config is the merged global and repo config (internal/config); it gives --db and --actor
 	// their defaults. Nil falls back to $GAD_DB, else ./gad.db, and $GAD_ACTOR, so tests that
 	// build an Env never read the machine's config.
@@ -70,6 +74,7 @@ func DefaultEnv() Env {
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, NewID: plan.NewID,
 		Hostname: os.Hostname, Getwd: os.Getwd, Executable: os.Executable,
 		Stat: func(path string) error { _, err := os.Stat(path); return err },
+		Repo: gitrepo.Find,
 	}
 }
 
@@ -89,6 +94,13 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"validate": runValidatePlans,
 		"files":    runPlanFiles,
 	},
+	"artifacts": {
+		"create": runCreateArtifact,
+		"delete": runDeleteArtifact,
+		"get":    runGetArtifact,
+		"list":   runListArtifacts,
+		"update": runUpdateArtifact,
+	},
 	"blockers": {
 		"create": runCreateBlocker,
 		"delete": runDeleteBlocker,
@@ -98,6 +110,13 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 	},
 	"changes": {
 		"list": runListChanges,
+	},
+	"comments": {
+		"create": runCreateComment,
+		"delete": runDeleteComment,
+		"get":    runGetComment,
+		"list":   runListComments,
+		"update": runUpdateComment,
 	},
 	"links": {
 		"create": runCreateLink,
@@ -294,7 +313,7 @@ func dbFlag(env Env, fs *flag.FlagSet) *string {
 		fs.StringVar(&env.change.Actor, "actor", env.change.Actor, "who is writing, recorded on each change (env GAD_ACTOR; default unknown)")
 		fs.StringVar(&env.change.Session, "session", env.change.Session, "the session writing, recorded on each change (env GAD_SESSION, else CLAUDE_CODE_SESSION_ID; GAD_SESSION=human for a person)")
 	}
-	db := fs.String("db", def, "SQLite database path (env GAD_DB, else db.path in .gad/config.toml or ~/.config/gad/config.toml)")
+	db := fs.String("db", def, "SQLite database path (env GAD_DB, else db.path in .config/gad/config.toml or ~/.config/gad/config.toml)")
 	if env.refs != nil {
 		env.refs.db = db
 	}
@@ -309,16 +328,85 @@ func forceFlag(env Env, fs *flag.FlagSet) {
 	}
 }
 
+// mayUpgrade refuses to let a gad built in a checkout upgrade the shared database: the migration may
+// never be merged, and every other gad would refuse the database from then on. An installed gad may,
+// and so may any gad with another database.
+func mayUpgrade(env Env, path string, from, to int64) error {
+	if env.Config == nil || !sameFile(path, env.Config.SharedDB) {
+		return nil
+	}
+	root, ok, err := env.Config.BuiltIn(env.exe(), env.Getenv("HOME"))
+	if err != nil {
+		return fmt.Errorf("%s is the shared database, and gad can't tell if this is an installed gad, the only one that may upgrade it: %w", path, err)
+	}
+	if !ok {
+		return nil
+	}
+	return fmt.Errorf("%s is the shared database, at version %d, and this gad, built in %s, would upgrade it to %d. "+
+		"Only an installed gad may do that. If this checkout's migrations are in a release, install it (docs/releasing.md) and run "+
+		"GAD_DELEGATED=1 gad plans list. If not, give the checkout its own database: set db.path in its %s/%s",
+		path, from, root, to, config.RepoDir, config.FileName)
+}
+
+// mayCreate refuses to let a gad built in a checkout create the shared database, for the same reason. An
+// empty file counts as missing: SQLite makes one on the way to a database.
+func mayCreate(env Env, path string) error {
+	if env.Config == nil {
+		return nil
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		return nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	shared := env.Config.SharedDB
+	same := abs == filepath.Clean(shared) || sameFile(abs, shared) ||
+		(filepath.Base(abs) == filepath.Base(shared) && sameFile(filepath.Dir(abs), filepath.Dir(shared)))
+	if !same {
+		return nil
+	}
+	root, ok, err := env.Config.BuiltIn(env.exe(), env.Getenv("HOME"))
+	if err != nil {
+		return fmt.Errorf("%s is the shared database, and gad can't tell if this is an installed gad, the only one that may create it: %w", path, err)
+	}
+	if !ok {
+		return nil
+	}
+	return fmt.Errorf("%s is the shared database, which doesn't exist yet, and this gad, built in %s, would create it. "+
+		"Only an installed gad may do that. Run this command with the installed one (docs/releasing.md): GAD_DELEGATED=1 gad ... "+
+		"Or give the checkout its own database: set db.path in its %s/%s",
+		path, root, config.RepoDir, config.FileName)
+}
+
+func sameFile(a, b string) bool {
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
 // openStore opens (creating if needed) the database at path, recording env's actor and command
 // on what it writes, and printing each status the blocked sync moves as a warning.
 func openStore(env Env, path string) (*store.Store, error) {
+	if err := mayCreate(env, path); err != nil {
+		return nil, err
+	}
 	// The default database lives in ~/.config/gad, which may not exist yet.
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create the database's directory: %w", err)
 	}
-	st, err := store.Open(context.Background(), path)
+	st, err := store.OpenIf(context.Background(), path, func(from, to int64) error { return mayUpgrade(env, path, from, to) })
 	if err != nil {
 		return st, err
+	}
+	if b := st.Backup(); b != "" {
+		fmt.Fprintf(env.Stderr, "gad: upgraded %s; a backup from before is at %s\n", path, b) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	if env.change != nil {
 		st.SetChange(*env.change)

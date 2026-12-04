@@ -1,0 +1,9 @@
+comments (what you and agents write to each other on a question or blocker):
+  list <plan> [--task t]   oldest first; parent_id is the comment one replies to
+  get <comment>…
+  create [json]            {"body"}, and task_id, blocker_id or parent_id (a reply)
+  update <comment> [json]  body
+  delete <comment>…        or a list on stdin; its replies go too
+They show on the page of gad serve, not in the plan's markdown. A task's "comments" field is its
+Brief comments, which is something else.
+details: gad comments <verb> --help · bulk bodies: gad help bulk

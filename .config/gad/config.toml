@@ -1,0 +1,20 @@
+# gad repo config for the gad repo itself, for developing gad: another project doesn't need it. It is committed; the rest of .config/gad/ (gad.db,
+# logs/ and env) is not.
+#
+# This layer sits on top of the global ~/.config/gad/config.toml: each key set here replaces the
+# global one, and any key left out comes from the global file. Relative paths are resolved
+# against the repo root. See go/internal/config/config.example.toml for every key.
+
+[binary]
+# The gad on your PATH execs this build (`make gad`) whenever you run gad inside this repo, but
+# only if the global [delegation] trusted_dirs lists this repo or a parent of it. GAD_DELEGATED=1
+# stops it from delegating again. If the file is missing (a fresh clone, or CI), gad warns and runs itself.
+path = "bin/gad"
+
+[db]
+# Plans worked on here go to their own database, apart from the global one that other repos use.
+path = ".config/gad/gad.db"
+
+[log]
+# The repo build logs to .config/gad/logs/ because the binary is in this repo. This key only sets the level.
+level = "debug"

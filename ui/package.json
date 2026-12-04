@@ -6,16 +6,16 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "check": "tsc",
-    "build": "tsc && vite build",
-    "dev": "vite"
+    "check": "tsc && npm test",
+    "test": "node --test --experimental-strip-types --disable-warning=ExperimentalWarning 'src/*.test.js'",
+    "build": "npm run check && vite build"
   },
   "dependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/react": "^19.3.1",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"

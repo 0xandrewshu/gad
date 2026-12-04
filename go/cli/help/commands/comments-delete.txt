@@ -1,0 +1,8 @@
+usage: gad comments delete <comment>… [--dry-run]
+       gad comments delete [body] [--dry-run]    (a comments list on stdin)
+
+Delete comments with their replies: all or none. Prints everything deleted, replies too, which
+gad comments create takes back.
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help bulk · session

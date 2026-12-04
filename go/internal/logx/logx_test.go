@@ -12,7 +12,7 @@ func TestDir(t *testing.T) {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	home := filepath.Join(base, "home")
 	repo := filepath.Join(home, "co", "gad")
-	for _, d := range []string{filepath.Join(repo, ".gad"), filepath.Join(repo, "bin"), filepath.Join(home, "go", "bin"), filepath.Join(home, ".gad")} {
+	for _, d := range []string{filepath.Join(repo, ".config", "gad"), filepath.Join(repo, "bin"), filepath.Join(home, "go", "bin"), filepath.Join(home, ".config", "gad")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -25,10 +25,10 @@ func TestDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	for exe, want := range map[string]string{
-		filepath.Join(repo, "gad"):              filepath.Join(repo, ".gad", "logs"), // the repo's build
-		filepath.Join(repo, "bin", "gad"):       filepath.Join(repo, ".gad", "logs"),
-		filepath.Join(home, "go", "bin", "gad"): "/g/logs",                           // installed; ~/.gad doesn't count
-		link:                                    filepath.Join(repo, ".gad", "logs"), // a symlink to the repo's build
+		filepath.Join(repo, "gad"):              filepath.Join(repo, ".config", "gad", "logs"), // the repo's build
+		filepath.Join(repo, "bin", "gad"):       filepath.Join(repo, ".config", "gad", "logs"),
+		filepath.Join(home, "go", "bin", "gad"): "/g/logs",                                     // installed; ~/.config/gad doesn't count
+		link:                                    filepath.Join(repo, ".config", "gad", "logs"), // a symlink to the repo's build
 		"/usr/local/bin/gad":                    "/g/logs",
 	} {
 		if got := Dir(exe, home, "/g"); got != want {

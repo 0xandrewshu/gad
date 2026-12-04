@@ -16,7 +16,7 @@ import (
 // schemaObject is one object `gad schema` can show: a definition in one of the schema files.
 type schemaObject struct {
 	name string
-	file []byte // schema.PlanV1 or schema.ChangesV1
+	file []byte // schema.PlanV1, schema.CommentV1 or schema.ChangesV1
 	def  string // its name under $defs
 }
 
@@ -27,6 +27,8 @@ var schemaObjects = []schemaObject{
 	{"note", schema.PlanV1, "storedNote"},
 	{"blocker", schema.PlanV1, "storedBlocker"},
 	{"link", schema.PlanV1, "storedLink"},
+	{"artifact", schema.PlanV1, "storedArtifact"},
+	{"comment", schema.CommentV1, "comment"},
 	{"change", schema.ChangesV1, "change"},
 	{"change_item", schema.ChangesV1, "change_item"},
 }

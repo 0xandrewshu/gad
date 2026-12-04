@@ -14,15 +14,20 @@ type List struct {
 }
 
 // StoredPlan is a plan header as `gad plans list` prints it (plan.v1.json#/$defs/storedPlan): its
-// fields, then three read-only ones. UpdatedAt is when the plan or any of its rows last changed
-// (RFC 3339, UTC); Counts counts its Task List rows by status; Stale says UpdatedAt is at least
-// plans.stale_after_days (or --stale-days) old. `plans update` accepts and ignores all three, so
+// fields, then four read-only ones. UpdatedAt is when the plan or any of its rows last changed
+// (RFC 3339, UTC); Counts counts its Task List rows by status; OpenBlockers
+// counts what its tasks wait on now, as `gad blockers list <plan> --open` lists; Stale says UpdatedAt is at least
+// plans.stale_after_days (or --stale-days) old. `plans update` accepts and ignores them all, so
 // an item still goes back in as a header.
 type StoredPlan struct {
 	Plan
-	UpdatedAt string     `json:"updated_at"`
-	Counts    TaskCounts `json:"counts"`
-	Stale     bool       `json:"stale"`
+	Repo         *string    `json:"repo"` // the git repo it was first stored from, with its branch and checkout
+	Branch       *string    `json:"branch"`
+	Worktree     *string    `json:"worktree"`
+	UpdatedAt    string     `json:"updated_at"`
+	Counts       TaskCounts `json:"counts"`
+	OpenBlockers int        `json:"open_blockers"`
+	Stale        bool       `json:"stale"`
 }
 
 // MarkStale sets each plan's Stale: whether its UpdatedAt is at least days × 24 hours before now.
@@ -257,8 +262,8 @@ type NextTask struct {
 	Skipped []SkippedTask `json:"skipped"`
 }
 
-// SkippedTask is a task `tasks next` passed over: reason "paused" (⏸️) or "blocked" (🚫, or an
-// open blocker), with its open blockers.
+// SkippedTask is a task `tasks next` passed over: reason "paused" (⏸️), "blocked" (🚫, or an
+// open blocker) or "decision" (a question waiting on the user), with its open blockers.
 type SkippedTask struct {
 	Task     StoredTask      `json:"task"`
 	Reason   string          `json:"reason"`
@@ -307,4 +312,34 @@ func EncodeNextTask(w io.Writer, n NextTask) error {
 		}
 	}
 	return encodeJSON(w, n)
+}
+
+// StoredArtifact is an artifact as stored (schema/artifact.v1.json): its fields, its row's
+// timestamps, and its label, which is read-only.
+type StoredArtifact struct {
+	Artifact
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+	LabelText string `json:"label"` // Label: "Note 1"
+}
+
+// ArtifactList is the document `gad artifacts list` prints (schema/artifacts.v1.json).
+type ArtifactList struct {
+	Artifacts []StoredArtifact `json:"artifacts"`
+}
+
+// ArtifactDocument is one artifact, as `gad artifacts get`, `create` and `update` print it.
+type ArtifactDocument struct {
+	Artifact StoredArtifact `json:"artifact"`
+}
+
+// EncodeArtifacts writes one artifact as an ArtifactDocument, or several (or list) as an ArtifactList.
+func EncodeArtifacts(w io.Writer, as []StoredArtifact, list bool) error {
+	if !list && len(as) == 1 {
+		return encodeJSON(w, ArtifactDocument{as[0]})
+	}
+	if as == nil {
+		as = []StoredArtifact{}
+	}
+	return encodeJSON(w, ArtifactList{as})
 }

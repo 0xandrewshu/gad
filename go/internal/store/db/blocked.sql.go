@@ -10,6 +10,39 @@ import (
 	"database/sql"
 )
 
+const countOpenBlockersByPlan = `-- name: CountOpenBlockersByPlan :many
+SELECT plan_id, COUNT(*) AS n FROM open_blockers GROUP BY plan_id
+`
+
+type CountOpenBlockersByPlanRow struct {
+	PlanID string
+	N      int64
+}
+
+// `gad plans list`'s open_blockers: how many each plan has; a plan with none has no row.
+func (q *Queries) CountOpenBlockersByPlan(ctx context.Context) ([]CountOpenBlockersByPlanRow, error) {
+	rows, err := q.db.QueryContext(ctx, countOpenBlockersByPlan)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountOpenBlockersByPlanRow{}
+	for rows.Next() {
+		var i CountOpenBlockersByPlanRow
+		if err := rows.Scan(&i.PlanID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBlockedWithoutOpenBlocker = `-- name: ListBlockedWithoutOpenBlocker :many
 SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification FROM tasks t
 WHERE t.plan_id = ? AND t.status = 'blocked'

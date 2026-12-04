@@ -133,3 +133,18 @@ func TestDeriveSlugs(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", strings.Join(got, " "), want)
 	}
 }
+
+func TestTaskSlugAfter(t *testing.T) {
+	doc := Document{}
+	for _, want := range []string{"1.5B", "1.5C", "1.5D"} {
+		if got := TaskSlugAfter(doc, "1.5"); got != want {
+			t.Errorf("after 1.5: %s, want %s", got, want)
+		}
+		doc.Tasks = append(doc.Tasks, Task{Slug: want})
+	}
+	for slug, want := range map[string]string{"1.5B": "1.5E", "2B.1": "2B.1B", "1.5Y": "1.5ZB"} {
+		if got := TaskSlugAfter(doc, slug); got != want || CompareSlugs(slug, got) >= 0 || !ValidTaskSlug(got) {
+			t.Errorf("after %s: %s, want %s", slug, got, want)
+		}
+	}
+}

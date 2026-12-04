@@ -5,6 +5,7 @@ sets GAD_SESSION=human. A Claude Code session must have its transcript at
 command exits 2, saving nothing.
 Each change records the session, $AI_AGENT, the host, $USER and the working directory (home
 as ~), and --actor (else $GAD_ACTOR, else identity.actor from the config, else "unknown").
-Every command takes --db; without it, $GAD_DB, else db.path from the repo's .gad/config.toml, else
-from ~/.config/gad/config.toml, else ~/.config/gad/gad.db (gad config show says which).
+Every command takes --db; without it, $GAD_DB, else db.path from the repo's
+.config/gad/config.toml, else from ~/.config/gad/config.toml, else ~/.config/gad/gad.db (gad
+config show says which).
 Flags may come before or after the arguments; -- ends them.

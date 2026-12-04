@@ -65,6 +65,7 @@ func (d *Document) Sort() {
 		return CompareSlugs(a.Slug, b.Slug)
 	})
 	d.SortNotes()
+	d.SortArtifacts()
 }
 
 // SortNotes groups notes by kind, in NoteKinds order, keeping their order within a kind. It's

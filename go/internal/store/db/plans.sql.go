@@ -11,7 +11,7 @@ import (
 )
 
 const countTasksByPlan = `-- name: CountTasksByPlan :many
-SELECT plan_id, status, COUNT(*) AS n FROM tasks WHERE kind = 'task' GROUP BY plan_id, status
+SELECT plan_id, status, COUNT(*) AS n FROM tasks WHERE kind <> 'todo' GROUP BY plan_id, status
 `
 
 type CountTasksByPlanRow struct {
@@ -20,7 +20,7 @@ type CountTasksByPlanRow struct {
 	N      int64
 }
 
-// `gad plans list`'s counts: Task List rows (kind task, not Future to-dos) per plan and status, in
+// `gad plans list`'s counts: Task List rows (tasks and decisions, not Future to-dos) per plan and status, in
 // one pass over tasks rather than loading each plan. Uses the UNIQUE (plan_id, slug) index's order.
 func (q *Queries) CountTasksByPlan(ctx context.Context) ([]CountTasksByPlanRow, error) {
 	rows, err := q.db.QueryContext(ctx, countTasksByPlan)
@@ -59,7 +59,7 @@ func (q *Queries) DeletePlan(ctx context.Context, id string) (int64, error) {
 }
 
 const getPlanByID = `-- name: GetPlanByID :one
-SELECT id, slug, title, objective, created_at, updated_at, status FROM plans WHERE id = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree FROM plans WHERE id = ?
 `
 
 func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
@@ -73,12 +73,15 @@ func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Status,
+		&i.Repo,
+		&i.Branch,
+		&i.Worktree,
 	)
 	return i, err
 }
 
 const getPlanBySlug = `-- name: GetPlanBySlug :one
-SELECT id, slug, title, objective, created_at, updated_at, status FROM plans WHERE slug = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree FROM plans WHERE slug = ?
 `
 
 func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) {
@@ -92,6 +95,9 @@ func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Status,
+		&i.Repo,
+		&i.Branch,
+		&i.Worktree,
 	)
 	return i, err
 }
@@ -125,7 +131,7 @@ func (q *Queries) InsertPlan(ctx context.Context, arg InsertPlanParams) error {
 }
 
 const listPlans = `-- name: ListPlans :many
-SELECT id, slug, title, objective, created_at, updated_at, status FROM plans ORDER BY created_at IS NULL, created_at, slug
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree FROM plans ORDER BY created_at IS NULL, created_at, slug
 `
 
 // Oldest first by the **Created** date (YYYY-MM-DD sorts correctly as text); plans without one
@@ -147,6 +153,9 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Status,
+			&i.Repo,
+			&i.Branch,
+			&i.Worktree,
 		); err != nil {
 			return nil, err
 		}
@@ -159,6 +168,29 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const setPlanOrigin = `-- name: SetPlanOrigin :exec
+UPDATE plans SET repo = ?, branch = ?, worktree = ? WHERE id = ? AND repo IS NULL
+`
+
+type SetPlanOriginParams struct {
+	Repo     sql.NullString
+	Branch   sql.NullString
+	Worktree sql.NullString
+	ID       string
+}
+
+// Where the plan was first stored: set once, so a plan that has a repo keeps it. updated_at stays, since the
+// plan's contents didn't change.
+func (q *Queries) SetPlanOrigin(ctx context.Context, arg SetPlanOriginParams) error {
+	_, err := q.db.ExecContext(ctx, setPlanOrigin,
+		arg.Repo,
+		arg.Branch,
+		arg.Worktree,
+		arg.ID,
+	)
+	return err
 }
 
 const setPlanStatus = `-- name: SetPlanStatus :exec

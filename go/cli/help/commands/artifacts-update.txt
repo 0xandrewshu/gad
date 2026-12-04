@@ -1,0 +1,12 @@
+usage: gad artifacts update <artifact> [json] [--dir plans] [--dry-run]
+       gad artifacts update [body] [--dry-run]    (several artifacts: gad help bulk)
+
+Change title, target or task_ids (the whole list: [] for the plan as a whole). The kind and the
+label can't change. Prints the artifact as get does.
+  --dir       the plans directory, where a new target is looked for; a missing file only warns
+  --dry-run   run every check and print the result; save nothing
+
+example:
+  gad artifacts update 2026-12-01-demo:note-1 '{"task_ids": ["1.2", "1.3"]}'
+
+see also: gad help json-input · session

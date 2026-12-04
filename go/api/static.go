@@ -5,6 +5,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+
+	"gad/internal/plan"
 )
 
 // dist is ui/'s build output (`make ui`). Only .gitkeep is committed, so that gad builds without
@@ -28,7 +30,13 @@ To build both, in a checkout of the gad repo (this needs Node):
   make ui gad
 `
 
-// uiHandler serves the built web page, or says how to build it when ui has none.
+// pagePolicy lets the page load only what this server sends. A plan's text can't run scripts as it
+// is (mdplan.NewPage); this is the backstop, and it keeps a plan's images from calling other sites.
+const pagePolicy = "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"
+
+// uiHandler serves the built web page, or says how to build it when ui has none. A plan's own
+// address, /plans/{slug}, and a file's, /plans/{slug}/{artifact}, are the same page: its script
+// reads the address.
 func uiHandler(ui fs.FS) http.Handler {
 	if _, err := fs.Stat(ui, "index.html"); err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -37,5 +45,20 @@ func uiHandler(ui fs.FS) http.Handler {
 			_, _ = io.WriteString(w, noUI) // the client went away: nobody is left to tell
 		})
 	}
-	return http.FileServerFS(ui)
+	mux := http.NewServeMux()
+	mux.Handle("/", http.FileServerFS(ui))
+	mux.HandleFunc("/plans/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, ui, "index.html")
+	})
+	mux.HandleFunc("/plans/{slug}/{artifact}", func(w http.ResponseWriter, r *http.Request) {
+		if !plan.ValidArtifactSlug(r.PathValue("artifact")) {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFileFS(w, r, ui, "index.html")
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", pagePolicy)
+		mux.ServeHTTP(w, r)
+	})
 }

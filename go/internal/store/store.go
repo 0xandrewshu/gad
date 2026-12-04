@@ -27,6 +27,8 @@ type Store struct {
 	db    *sql.DB
 	clock func() time.Time // nil means time.Now; tests set it
 
+	backup string // see Backup
+
 	change Change     // who and which command, recorded on each change Update writes
 	ids    plan.IDGen // makes change IDs; nil means plan.NewID
 
@@ -65,26 +67,58 @@ func Migrations() fs.FS {
 }
 
 // NewProvider returns a goose provider for db using the embedded migrations.
-func NewProvider(db *sql.DB) (*goose.Provider, error) {
-	return goose.NewProvider(goose.DialectSQLite3, db, Migrations())
+func NewProvider(db *sql.DB) (*goose.Provider, error) { return newProvider(db, Migrations()) }
+
+func newProvider(db *sql.DB, migrations fs.FS) (*goose.Provider, error) {
+	return goose.NewProvider(goose.DialectSQLite3, db, migrations)
 }
 
-// Open opens (creating if needed) the database at path and applies pending migrations.
-func Open(ctx context.Context, path string) (*Store, error) {
+// checkVersion refuses a database at a later version than this gad's newest migration. goose would
+// leave it alone, and gad would then read and write tables it doesn't know.
+func checkVersion(ctx context.Context, p *goose.Provider, path string) error {
+	have, known, err := p.GetVersions(ctx)
+	if err != nil {
+		return fmt.Errorf("read the version of %s: %w", path, err)
+	}
+	if have > known {
+		return fmt.Errorf("%s is at version %d, but this gad only knows versions up to %d: a newer gad upgraded it, "+
+			"so update this one. (Versions 2 to 7 can also mean a database from before 2026-12-01, when the numbers "+
+			"started over: move that one away and push its plans again.)", path, have, known)
+	}
+	return nil
+}
+
+// Open opens (creating if needed) the database at path and applies pending migrations, after backing
+// up a database that already has a schema (Backup). It refuses one that a newer gad has upgraded.
+func Open(ctx context.Context, path string) (*Store, error) { return OpenIf(ctx, path, nil) }
+
+// OpenIf is Open, except that mayUpgrade is asked before a database is upgraded from one version to
+// another; from is 0 when it has no schema yet. If it returns an error, nothing is migrated and OpenIf returns it.
+func OpenIf(ctx context.Context, path string, mayUpgrade func(from, to int64) error) (*Store, error) {
+	return open(ctx, path, Migrations(), mayUpgrade)
+}
+
+// open is OpenIf with the migrations given, so that tests can add some.
+func open(ctx context.Context, path string, migrations fs.FS, mayUpgrade func(from, to int64) error) (*Store, error) {
 	db, err := sql.Open("sqlite", DSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	p, err := NewProvider(db)
+	p, err := newProvider(db, migrations)
 	if err != nil {
 		db.Close() //nolint:errcheck // already returning the real error
 		return nil, fmt.Errorf("migrations: %w", err)
 	}
-	if _, err := p.Up(ctx); err != nil {
+	if err := checkVersion(ctx, p, path); err != nil {
+		db.Close() //nolint:errcheck // already returning the real error
+		return nil, err
+	}
+	backup, err := upgrade(ctx, db, p, path, mayUpgrade)
+	if err != nil {
 		db.Close() //nolint:errcheck // already returning the real error
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, backup: backup}, nil
 }
 
 // OpenMemory opens a fresh, empty in-memory database with the migrations applied. Nothing it
@@ -130,6 +164,9 @@ func (s *Store) newID() string {
 	}
 	return plan.NewID()
 }
+
+// Backup is the copy of the database that Open made before upgrading it, or "" if it didn't need to.
+func (s *Store) Backup() string { return s.backup }
 
 // DB returns the underlying connection pool.
 func (s *Store) DB() *sql.DB { return s.db }

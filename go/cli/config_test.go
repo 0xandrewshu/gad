@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +48,7 @@ func TestConfigShow(t *testing.T) {
 	base := t.TempDir()
 	global, repo := filepath.Join(base, "g"), filepath.Join(base, "repo")
 	writeCfg(t, filepath.Join(global, "config.toml"), "[log]\nlevel = \"warn\"\n")
-	writeCfg(t, filepath.Join(repo, ".gad", "config.toml"), "[db]\npath = \".gad/gad.db\"\n")
+	writeCfg(t, filepath.Join(repo, ".config", "gad", "config.toml"), "[db]\npath = \".config/gad/gad.db\"\n")
 	env, out, errb := configEnv(t, global, repo, map[string]string{"GAD_ACTOR": "me", "GAD_DELEGATED_FROM": "/usr/bin/gad"})
 	if code := Run(env, []string{"config", "show"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
@@ -54,21 +57,39 @@ func TestConfigShow(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	c := got["config"]
-	if c.RepoRoot != repo || c.DelegatedFrom != "/usr/bin/gad" || c.LogDir != filepath.Join(global, "logs") {
+	c := got["config"].Runtime
+	if c.Mode != "global" || c.Exe != "/usr/local/bin/gad" || c.BuiltIn != "" || c.RepoRoot != repo || c.DelegatedFrom != "/usr/bin/gad" || c.LogDir != filepath.Join(global, "logs") {
 		t.Errorf("show = %+v", c)
 	}
 	for k, want := range map[string]configValue{
-		config.KeyDBPath:       {filepath.Join(repo, ".gad", "gad.db"), "repo"},
+		config.KeyDBPath:       {filepath.Join(repo, ".config", "gad", "gad.db"), "repo"},
 		config.KeyLogLevel:     {"warn", "global"},
 		config.KeyActor:        {"me", "env:GAD_ACTOR"},
 		config.KeyBinaryPath:   {"", "unset"},
 		config.KeyLogMaxSizeMB: {float64(5), "default"},
 		config.KeyStaleDays:    {float64(14), "default"},
+		config.KeyServePort:    {float64(4321), "default"},
 	} {
-		if got := c.Values[k]; got != want {
+		if got := got["config"].Settings[k]; got != want {
 			t.Errorf("%s = %+v, want %+v", k, got, want)
 		}
+	}
+}
+
+// TestConfigShowBuiltIn: a gad in a checkout of its own repo names it, wherever it's run.
+func TestConfigShowBuiltIn(t *testing.T) {
+	root := checkout(t)
+	env, out, errb := configEnv(t, t.TempDir(), t.TempDir(), nil)
+	env.Executable = func() (string, error) { return filepath.Join(root, "bin", "gad"), nil }
+	if code := Run(env, []string{"config", "show"}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	var got map[string]configShow
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if r := got["config"].Runtime; r.Mode != "local" || r.BuiltIn != root || r.RepoRoot != "" {
+		t.Errorf("runtime = %+v, want mode local, built_in %s and no repo_root", r, root)
 	}
 }
 
@@ -108,7 +129,7 @@ func TestConfigInit(t *testing.T) {
 	if code := Run(env, []string{"config", "init", "--repo"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
-	if b, _ := os.ReadFile(filepath.Join(repo, ".gad", "config.toml")); string(b) != config.RepoExample {
+	if b, _ := os.ReadFile(filepath.Join(repo, ".config", "gad", "config.toml")); string(b) != config.RepoExample {
 		t.Error("repo config isn't the repo example")
 	}
 	if code := Run(env, []string{"config", "init", "--repo"}); code != ExitError || !strings.Contains(errb.String(), "already exists") {
@@ -158,5 +179,145 @@ func TestConfigInitSavedButOutputFailed(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(global, "config.toml")); err != nil {
 		t.Fatalf("config.toml not written: %v", err)
+	}
+}
+
+// Only a gad built in a checkout, with the shared database, is refused the upgrade.
+func TestMayUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"repo/.config/gad/config.toml", "repo/bin/gad", "repo/own.db", "installed/gad", "global/gad.db"} {
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := filepath.Join(dir, "global/gad.db")
+	link := filepath.Join(dir, "link.db")
+	if err := os.Symlink(shared, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		exe, db string
+		refused bool
+	}{
+		{"repo/bin/gad", shared, true},
+		{"repo/bin/gad", link, true},
+		{"repo/bin/gad", filepath.Join(dir, "repo/own.db"), false},
+		{"installed/gad", shared, false},
+	} {
+		env := Env{
+			Getenv:     func(string) string { return "" },
+			Executable: func() (string, error) { return filepath.Join(dir, c.exe), nil },
+			Config:     &config.Resolved{GlobalDir: filepath.Join(dir, "global"), SharedDB: shared},
+		}
+		err := mayUpgrade(env, c.db, 1, 2)
+		if (err != nil) != c.refused || (err != nil && !strings.Contains(err.Error(), "Only an installed gad may do that")) {
+			t.Errorf("%s with %s: %v", c.exe, c.db, err)
+		}
+	}
+}
+
+// Only a gad built in a checkout is refused creating the shared database, and only while it's missing.
+func TestMayCreate(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"repo/.config/gad/config.toml", "repo/bin/gad", "installed/gad"} {
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := filepath.Join(dir, "global/gad.db")
+	open := func(exe, db string) error { // db, with the gad at exe
+		env := Env{
+			Stderr:     io.Discard,
+			Getenv:     func(string) string { return "" },
+			Executable: func() (string, error) { return filepath.Join(dir, exe), nil },
+			Config:     &config.Resolved{GlobalDir: filepath.Join(dir, "global"), SharedDB: shared},
+		}
+		st, err := openStore(env, db)
+		if err != nil {
+			return err
+		}
+		return st.Close()
+	}
+	refused := func(when, db string) {
+		t.Helper()
+		if err := open("repo/bin/gad", db); err == nil || !strings.Contains(err.Error(), "Only an installed gad may do that") {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	refused("no directory", shared)
+	t.Chdir(dir)
+	refused("a relative path", "global/gad.db")
+	if _, err := os.Stat(filepath.Dir(shared)); err == nil {
+		t.Error("a refused create made the directory")
+	}
+	if err := os.MkdirAll(filepath.Dir(shared), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(filepath.Dir(shared), link); err != nil {
+		t.Fatal(err)
+	}
+	refused("through a symlink", filepath.Join(link, "gad.db"))
+	if err := os.WriteFile(shared, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("an empty file", shared)
+
+	// A SQLite file with no gad tables yet, as a create that was cut short leaves.
+	empty, err := sql.Open("sqlite", shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := empty.Exec("PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := empty.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refused("a database with no tables", shared)
+
+	if err := open("repo/bin/gad", filepath.Join(dir, "repo/.config/gad/gad.db")); err != nil {
+		t.Errorf("the checkout's own database: %v", err)
+	}
+	if err := open("installed/gad", shared); err != nil {
+		t.Errorf("an installed gad: %v", err)
+	}
+	if err := open("repo/bin/gad", shared); err != nil {
+		t.Errorf("once it exists: %v", err)
+	}
+}
+
+// When gad can't tell where it was built, it leaves the shared database alone, and no other.
+func TestBuiltInUnknown(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"repo/.gad/config.toml", "repo/bin/gad", "global/gad.db"} { // .gad: not moved yet, an error
+		p := filepath.Join(dir, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := filepath.Join(dir, "global/gad.db")
+	env := Env{
+		Getenv:     func(string) string { return "" },
+		Executable: func() (string, error) { return filepath.Join(dir, "repo/bin/gad"), nil },
+		Config:     &config.Resolved{GlobalDir: filepath.Join(dir, "global"), SharedDB: shared},
+	}
+	if mayCreate(env, shared) == nil || mayUpgrade(env, shared, 1, 2) == nil {
+		t.Error("the shared database was allowed")
+	}
+	other := filepath.Join(dir, "repo/own.db")
+	if err := errors.Join(mayCreate(env, other), mayUpgrade(env, other, 1, 2)); err != nil {
+		t.Errorf("another database: %v", err)
 	}
 }

@@ -155,6 +155,12 @@ func validatePlan(ctx context.Context, env Env, st *store.Store, file string) Va
 		return failStep(stepConvert, "%v", err)
 	}
 
+	for _, t := range doc.Tasks {
+		for _, msg := range questionWarnings(doc, t) {
+			r.Warnings = append(r.Warnings, file+": "+msg)
+		}
+	}
+
 	var created store.SaveResult
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		hint := func(id string, _ bool) string {

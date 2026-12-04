@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/artifacts.v1.json",
+  "title": "gad artifacts list, version 1",
+  "description": "Output of `gad artifacts list`: a plan's files and web pages, in label order, after any --kind and --task filters; and of bulk artifacts commands, in input order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifacts"
+  ],
+  "properties": {
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "plan.v1.json#/$defs/storedArtifact"
+      }
+    }
+  }
+}

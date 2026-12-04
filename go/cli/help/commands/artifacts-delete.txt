@@ -1,0 +1,8 @@
+usage: gad artifacts delete <artifact>… [--dry-run]
+       gad artifacts delete [body] [--dry-run]    (an artifacts list on stdin)
+
+Take files or web pages off a plan: all or none. The files themselves stay. Prints what was
+deleted, which gad artifacts create takes back, label and all. Its number isn't given out again.
+  --dry-run   run every check and print the result; save nothing
+
+see also: gad help bulk · session

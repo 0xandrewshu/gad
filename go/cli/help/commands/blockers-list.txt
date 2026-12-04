@@ -1,10 +1,11 @@
-usage: gad blockers list [<plan>] [--kind k] [--open] [--task t]
+usage: gad blockers list [<plan>] [--kind k] [--open] [--task t] [--all-repos]
 
-List a plan's blockers, or every plan's when no plan is given, oldest first.
+List a plan's blockers, oldest first. With no <plan>, those of every plan of the git repo you're in.
   --kind   only this kind: task, user, date, external
   --open   only open blockers: not cleared, a blocking task not yet ✅ or ⏩, a date not yet
            reached
   --task   only the blockers this task holds
+  --all-repos   with no <plan>: every repo's plans
 
 example:
-  gad blockers list --kind user --open          (what waits on you, in every plan)
+  gad blockers list --kind user --open --all-repos   (what waits on you)

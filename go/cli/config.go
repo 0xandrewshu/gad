@@ -14,22 +14,29 @@ import (
 	"gad/internal/logx"
 )
 
-// configShow is what `gad config show` prints.
+// configShow is what `gad config show` prints: the settings a config.toml can hold, and the facts gad
+// works out for itself, which no config file sets.
 type configShow struct {
-	GlobalDir     string                 `json:"global_dir"`
-	GlobalFile    string                 `json:"global_file"`
-	RepoRoot      string                 `json:"repo_root"` // empty: no repo layer
-	RepoFile      string                 `json:"repo_file"`
-	RepoTrusted   bool                   `json:"repo_trusted"` // false: only an in-repo db.path applies
-	Exe           string                 `json:"exe"`
-	DelegatedFrom string                 `json:"delegated_from"` // the gad that handed this command over
-	LogDir        string                 `json:"log_dir"`
-	Values        map[string]configValue `json:"values"`
+	Settings map[string]configValue `json:"settings"`
+	Runtime  configRuntime          `json:"runtime"`
+}
+
+type configRuntime struct {
+	Mode          string `json:"mode"` // local (built in a checkout of gad's repo) or global (installed); empty: can't tell
+	Exe           string `json:"exe"`
+	BuiltIn       string `json:"built_in"`       // the checkout of gad's repo that exe is in; empty: an installed gad
+	DelegatedFrom string `json:"delegated_from"` // the gad that handed this command over
+	GlobalDir     string `json:"global_dir"`
+	GlobalFile    string `json:"global_file"`
+	RepoRoot      string `json:"repo_root"` // empty: no repo layer
+	RepoFile      string `json:"repo_file"`
+	RepoTrusted   bool   `json:"repo_trusted"` // false: only an in-repo db.path applies
+	LogDir        string `json:"log_dir"`
 }
 
 type configValue struct {
 	Value  any    `json:"value"`
-	Source string `json:"source"` // default, global, repo, unset or env:<NAME>
+	Source string `json:"source"` // default, global, repo, repo:.config/gad/env, unset or env:<NAME>
 }
 
 // loadedConfig is env.Config, or a usage error when none was loaded.
@@ -68,16 +75,25 @@ func runConfigShow(env Env, args []string) int {
 	if cfg == nil {
 		return code
 	}
-	out := configShow{
-		GlobalDir: cfg.GlobalDir, GlobalFile: filepath.Join(cfg.GlobalDir, config.FileName),
-		RepoRoot: cfg.RepoRoot, RepoTrusted: cfg.RepoTrusted, Exe: env.exe(), DelegatedFrom: env.Getenv(config.EnvDelegatedFrom),
-		LogDir: env.logDir(cfg), Values: map[string]configValue{},
+	mode := "global"
+	builtIn, err := env.builtIn()
+	if builtIn != "" {
+		mode = "local"
 	}
+	if err != nil {
+		mode = ""                                                                                               // the rest is still worth printing
+		fmt.Fprintf(env.Stderr, "gad: warning: can't tell whether this gad was built in a checkout: %v\n", err) //nolint:errcheck // stderr: nowhere left to report a failed write
+	}
+	out := configShow{Settings: map[string]configValue{}, Runtime: configRuntime{
+		Mode: mode, Exe: env.exe(), BuiltIn: builtIn, DelegatedFrom: env.Getenv(config.EnvDelegatedFrom),
+		GlobalDir: cfg.GlobalDir, GlobalFile: filepath.Join(cfg.GlobalDir, config.FileName),
+		RepoRoot: cfg.RepoRoot, RepoTrusted: cfg.RepoTrusted, LogDir: env.logDir(cfg),
+	}}
 	if cfg.RepoRoot != "" {
-		out.RepoFile = filepath.Join(cfg.RepoRoot, config.RepoDir, config.FileName)
+		out.Runtime.RepoFile = filepath.Join(cfg.RepoRoot, config.RepoDir, config.FileName)
 	}
 	for _, k := range config.Keys {
-		out.Values[k] = configValue{Value: cfg.Values[k], Source: cfg.Sources[k]}
+		out.Settings[k] = configValue{Value: cfg.Values[k], Source: cfg.Sources[k]}
 	}
 	return output(env, func(w io.Writer) error {
 		enc := json.NewEncoder(w)
@@ -88,12 +104,12 @@ func runConfigShow(env Env, args []string) int {
 }
 
 // runConfigInit writes the global config.example.toml (always) and config.toml (only when
-// missing). With --repo it writes .gad/config.toml at the git root, or the working directory
+// missing). With --repo it writes .config/gad/config.toml at the git root, or the working directory
 // outside git, and refuses to replace one.
 func runConfigInit(env Env, args []string) int {
 	flags := newFlagSet(env, "gad config init")
 	dbFlag(env, flags) // accepted, like every command, and ignored: config commands never open the database
-	repo := flags.Bool("repo", false, "write this repo's .gad/config.toml instead of the global config")
+	repo := flags.Bool("repo", false, "write this repo's .config/gad/config.toml instead of the global config")
 	pos, code, done := parseFlags(flags, args)
 	if done {
 		return code

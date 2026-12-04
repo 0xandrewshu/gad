@@ -35,7 +35,7 @@ func roundTrip(t *testing.T, name string, src []byte) {
 		t.Logf("%s: skipped, doesn't convert: %v", name, err)
 		return
 	}
-	r1 := Render(d1)
+	r1 := RenderAt(d1, Version(src))
 	d2, warns, err := Parse(r1, slug, func() string { t.Fatalf("%s: parsing the render made a new ID", name); return "" })
 	if err != nil {
 		t.Errorf("%s: parse of render: %v\n%s", name, err, r1)
@@ -54,7 +54,7 @@ func roundTrip(t *testing.T, name string, src []byte) {
 		t.Errorf("%s: parse(render(d)) != d", name)
 		diffDocs(t, d1, d2)
 	}
-	if r2 := Render(d2); !bytes.Equal(r1, r2) {
+	if r2 := RenderAt(d2, Version(r1)); !bytes.Equal(r1, r2) {
 		t.Errorf("%s: render not stable", name)
 	}
 	lost(t, name, src, r1)

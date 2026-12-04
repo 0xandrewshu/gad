@@ -5,14 +5,14 @@
 # each run. It creates config.toml from it only when config.toml is missing, and leaves an
 # existing config.toml unchanged.
 #
-# A repo can add a layer of its own in <repo>/.gad/config.toml. gad looks for it by walking up
+# A repo can add a layer of its own in <repo>/.config/gad/config.toml. gad looks for it by walking up
 # from the working directory, stopping before $HOME. Each key the repo layer sets replaces the
 # same key from this file; any key it leaves out comes from here. A relative path is resolved
 # against its own layer's root: this directory here, and the repo root (the directory holding
-# .gad/) in a repo layer.
+# .config/gad/) in a repo layer.
 #
 # Precedence, highest first: a flag (--db), then an env var (GAD_DB, GAD_ACTOR,
-# GAD_LOG_LEVEL), then the repo layer, then this file, then the built-in default.
+# GAD_LOG_LEVEL, GAD_API_PORT), then the repo layer, then this file, then the built-in default.
 # `gad config show` prints every resolved value and where it came from.
 #
 # Every key is optional. Each line below that is commented out shows the built-in default.
@@ -23,7 +23,7 @@
 
 [log]
 # Where logs go depends on where the running gad binary is installed, not on any config. A binary
-# inside a repo that has a .gad/ directory writes to <repo>/.gad/logs/gad.log. Any other binary
+# inside a repo that has a .config/gad/ directory writes to <repo>/.config/gad/logs/gad.log. Any other binary
 # writes to logs/gad.log in this directory. Each line is JSON (log/slog).
 # level = "info"        # debug, info, warn or error; env GAD_LOG_LEVEL
 # max_size_mb = 5       # the most gad.log may hold before it's rotated (checked as each command starts)
@@ -50,3 +50,9 @@
 # least this many days old; `gad plans list --stale` lists only those, and --stale-days N
 # overrides this for one run. 0 makes every plan stale.
 # stale_after_days = 14
+
+[serve]
+# The port `gad serve` listens on without --port; env GAD_API_PORT. A trusted repo can also keep
+# GAD_API_PORT=<port> in .config/gad/env (gitignored), to give each worktree its own: it beats
+# both config files.
+# port = 4321

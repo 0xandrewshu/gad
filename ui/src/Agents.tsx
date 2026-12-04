@@ -1,0 +1,210 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { stop, submit } from './api'
+import type { Blockers } from './needs'
+import type { Live } from './live'
+import type { Run } from './plan'
+import { isLive, problemText, sends, statusOf, statusText, toSubmit } from './status'
+import { clock } from './time'
+
+/** How long an agent has worked, and counting. */
+export function Clock({ since }: { since: string }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <span className="clock">{clock(Math.max(0, (Date.now() - Date.parse(since)) / 1000))}</span>
+}
+
+/** Text with `code` in it. */
+export const Coded = ({ text }: { text: string }) => text.split('`').map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s))
+
+/** Stops the agent on one question, or all of them. */
+export async function stopAgents(live: Live, task?: string) {
+  const agent = await stop(live.page.slug, task)
+  // One may have replied just before the stop, and others may have been sent since.
+  await live.reload().catch(() => live.put({ ...live.latest(), agent }))
+}
+
+/** Right after the list of blockers: the agents at work, and the button that sends what was saved to them. */
+export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live['page']) => Blockers }) {
+  const { page } = live
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const { off, where, max, runs } = page.agent
+  const blockers = blockersOf(page)
+  const news = useNews(page, blockers)
+
+  async function send() {
+    setSending(true)
+    setError('')
+    try {
+      // A comment is saved when its box is left, so the click on this button may have started that.
+      if (!(await live.saved())) throw new Error('your last change isn’t saved yet. See the question')
+      const now = live.latest()
+      const questions = toSubmit(now, blockersOf(now)).map((b) => ({ task: b.key, updated_at: b.task.question!.updated_at }))
+      if (questions.length > 0) {
+        const done = await submit(page.slug, questions)
+        await live.reload().catch(() => live.put(done.page)) // an answer may have been saved since
+        if (done.refused.length > 0) setError(done.refused.map((r) => `${r.task} wasn’t sent: ${r.error}.`).join(' '))
+      }
+    } catch (err) {
+      setError(`Not sent: ${(err as Error).message.replace(/\.$/, '')}.`)
+    }
+    setSending(false)
+  }
+  const halt = () => stopAgents(live).catch((err: Error) => setError(`Not stopped: ${err.message}`))
+
+  let body: ReactNode
+  if (off) {
+    body = (
+      <>
+        <p>
+          {off === 'not_installed' && (
+            <>
+              Asking an agent from here needs Claude Code, and <code>claude</code> isn’t on this machine’s PATH.
+            </>
+          )}
+          {off === 'no_checkout' && (
+            <>
+              An agent needs the code this plan is about. Run <code>gad serve</code> in its repo to ask one.
+            </>
+          )}
+          {off === 'other_repo' && (
+            <>
+              This plan is from another repo, <code>{where}</code>. An agent started here would read the wrong code. Run <code>gad serve</code> in that repo to ask one.
+            </>
+          )}
+        </p>
+        <small>The next agent that looks for work on this plan picks up what you sent back.</small>
+      </>
+    )
+  } else {
+    const working = runs.filter((r) => r.state === 'running').length
+    const waiting = runs.filter((r) => r.state === 'waiting').length
+    // These two stop a whole batch, so they aren't only about one question.
+    const whole = runs.find((r) => r.problem === 'not_logged_in' || r.problem === 'usage_limit')
+    body = (
+      <>
+        <div className={working + waiting > 0 ? 'busy' : undefined}>
+          <div role="status">
+            {working + waiting > 0 && (
+              <>
+                <b>{working === 1 ? '1 agent' : `${working} agents`} at work</b>
+                <small>
+                  {waiting} waiting (max {max} at work)
+                </small>
+              </>
+            )}
+          </div>
+          {working + waiting > 0 && (
+            <button type="button" className="text" onClick={halt}>
+              Stop {working + waiting > 1 ? 'all' : 'it'}
+            </button>
+          )}
+        </div>
+        {whole && !runs.some(isLive) && (
+          <p className="failed" role="alert">
+            <Coded text={problemText(whole)} />
+          </p>
+        )}
+        {error && (
+          <p className="failed" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="button" className="btn go" disabled={sending || toSubmit(page, blockers).length === 0} onClick={send}>
+          Submit to agent
+        </button>
+        <small>{sends(page, blockers)}</small>
+      </>
+    )
+  }
+  return (
+    <section className="send" aria-labelledby="agents">
+      <h3 id="agents">Agents</h3>
+      {body}
+      <div className="spoken" role="status">
+        {news}
+      </div>
+    </section>
+  )
+}
+
+/** Says how the questions stand whose agent just ended, for screen readers: the list shows it. */
+function useNews(page: Live['page'], blockers: Blockers) {
+  const live = page.agent.runs.filter(isLive).map((r) => r.task)
+  const before = useRef(live)
+  const [news, setNews] = useState('')
+  useEffect(() => {
+    const ended = before.current.filter((t) => !live.includes(t))
+    before.current = live
+    const now = blockers.you.filter((b) => ended.includes(b.key)).map((b) => `${b.key}: ${statusText(statusOf(page, b))}.`)
+    if (now.length > 0) setNews(now.join(' '))
+  }, [live.join()])
+  return news
+}
+
+/** What an agent is doing with a question, or why it didn't reply, under what the user wrote on it. */
+export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; back: boolean; waiting: boolean }) {
+  const [error, setError] = useState('')
+  const halt = () => stopAgents(live, r.task).catch((err: Error) => setError(`Not stopped: ${err.message}`))
+  const box = (title: string, body: ReactNode, { at, warn }: { at?: ReactNode; warn?: boolean } = {}) => (
+    <div className={warn ? 'agent warn' : 'agent'}>
+      <header>
+        <b>{title}</b>
+        {at && <span>{at}</span>}
+      </header>
+      {body}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  )
+  const stopButton = (label: string) => (
+    <div className="actions">
+      <button type="button" className="btn" onClick={halt}>
+        {label}
+      </button>
+    </div>
+  )
+  const kept = `${back ? 'It’s still sent back, with your comment.' : 'Your answer is saved, and still counts.'} “Submit to agent”, under the list of blockers, sends it again.`
+  switch (r.state) {
+    case 'running':
+      return box(
+        back ? 'An agent is rewriting this question' : 'An agent is reviewing your answer',
+        <>
+          <p>{!back ? 'Your answer already counts. Changing it stops the agent. ' : waiting ? '' : 'Answering it yourself stops the agent. '}You can leave this page, and the agent goes on.</p>
+          {stopButton('Stop')}
+        </>,
+        { at: <Clock since={r.started_at} /> },
+      )
+    case 'waiting':
+      return box(
+        'Waiting for an agent to be free',
+        <>
+          <p>
+            {live.page.agent.max === 2 ? 'Two' : live.page.agent.max} work at a time.{!back && ' Your answer already counts.'}
+          </p>
+          {stopButton('Don’t send this one')}
+        </>,
+      )
+    case 'stopped':
+      return box('You stopped the agent', <p>{kept}</p>)
+    case 'changed':
+      return box(
+        'This question changed while the agent worked',
+        <p>Something else changed it first, so this agent’s reply wasn’t used. What you see above is how the question is now. If it’s still unclear, send it back again.</p>,
+        { warn: true },
+      )
+    case 'failed':
+      return box(
+        back ? 'The question wasn’t rewritten' : 'Your answer wasn’t reviewed',
+        <>
+          <p>
+            <Coded text={problemText(r)} />
+          </p>
+          <p>{kept}</p>
+        </>,
+        { warn: true },
+      )
+  }
+}

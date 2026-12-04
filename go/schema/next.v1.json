@@ -19,7 +19,7 @@
         "properties": {
           "task": {"$ref": "plan.v1.json#/$defs/storedTask"},
           "reason": {
-            "description": "paused: the task is paused. blocked: it's blocked, or has an open blocker.",
+            "description": "paused: the task is paused. blocked: it's blocked, or has an open blocker. decision: it's a question waiting on the user's answer. One that the user sent back, with comments that start with Clarify: or Request changes:, isn't passed over.",
             "type": "string"
           },
           "blockers": {

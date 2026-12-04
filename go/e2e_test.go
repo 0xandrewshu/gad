@@ -28,7 +28,7 @@ func buildGad(t *testing.T) string {
 func runGad(t *testing.T, bin string, stdin []byte, args ...string) []byte {
 	t.Helper()
 	cmd := exec.Command(bin, args...)
-	cmd.Dir = t.TempDir() // outside the checkout, so its .gad/config.toml isn't a repo layer
+	cmd.Dir = t.TempDir() // outside the checkout, so its .config/gad/config.toml isn't a repo layer
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.Env = gadEnv(t) // only --db decides; writes need a session
 	var out, errb bytes.Buffer
@@ -41,13 +41,13 @@ func runGad(t *testing.T, bin string, stdin []byte, args ...string) []byte {
 
 // gadEnv is the environment the built gad runs in. It never reads the machine's global config
 // (~/.config/gad), never delegates to a repo's own build, and logs into a temporary directory.
-// Each gad also runs in a temp working directory (cmd.Dir), so this repo's .gad/config.toml is
+// Each gad also runs in a temp working directory (cmd.Dir), so this repo's .config/gad/config.toml is
 // never a repo layer for it. A command run without --db
-// gets a throwaway database, never the repo's .gad/gad.db.
+// gets a throwaway database, never the repo's .config/gad/gad.db.
 func gadEnv(t *testing.T) []string {
 	t.Helper()
 	dir := t.TempDir()
-	return append(os.Environ(), "GAD_DB="+filepath.Join(dir, "unused.db"), "GAD_SESSION=human", "GAD_ACTOR=", "GAD_LOG_LEVEL=",
+	return append(os.Environ(), "GAD_DB="+filepath.Join(dir, "unused.db"), "GAD_SESSION=human", "GAD_ACTOR=", "GAD_LOG_LEVEL=", "GAD_API_PORT=",
 		"GAD_HOME="+filepath.Join(dir, "home"), "XDG_CONFIG_HOME=", "GAD_DELEGATED=1")
 }
 
@@ -245,7 +245,7 @@ Write, push, change, push.
 	}
 }
 
-var idComment = regexp.MustCompile(` <!-- gad:[a-z0-9:-]+ -->`)
+var idComment = regexp.MustCompile(` <!-- gad:[a-z0-9:-]+( [0-9TZ:.-]+)? -->`)
 
 // TestCLIOnlyPlan builds a plan with commands only, on the built binary: plans create from a title, a phase, tasks
 // with Task Breakdown fields, a Background note, a Work Log entry, a to-do, a blocker and a link.
@@ -286,7 +286,7 @@ func TestCLIOnlyPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	md := regexp.MustCompile(` ?<!-- gad:[a-z0-9:-]+ -->`).ReplaceAllString(string(src), "")
+	md := regexp.MustCompile(` ?<!-- gad:[a-z0-9:-]+( [0-9TZ:.-]+)? -->`).ReplaceAllString(string(src), "")
 
 	// Every H2 of the template, in its order, and nothing else.
 	tmpl, err := os.ReadFile("internal/mdplan/template.md")
@@ -340,7 +340,7 @@ func asStored(doc string) string {
 
 var statusRe = regexp.MustCompile(`(?m)^(    "created_at": (?:"[0-9-]+"|null))\n  },`)
 
-// TestHandover runs the built gad as if installed, in a repo whose .gad/config.toml names its own
+// TestHandover runs the built gad as if installed, in a repo whose .config/gad/config.toml names its own
 // binary (a script) and also has a key this gad doesn't know.
 // Trusted, gad hands over to the script anyway, passing args, exit code and GAD_DELEGATED_FROM.
 // Untrusted, it runs itself, warns, and ignores everything but an in-repo db.path.
@@ -361,8 +361,8 @@ func TestHandover(t *testing.T) {
 		}
 	}
 	write(filepath.Join(repo, "fake"), "#!/bin/sh\necho \"fake: $* from=$GAD_DELEGATED_FROM\"\nexit 7\n", 0o755)
-	write(filepath.Join(repo, ".gad", "config.toml"),
-		"[binary]\npath = \"fake\"\n[db]\npath = \".gad/gad.db\"\n[log]\nlevel = \"debug\"\n[future]\nkey = 1\n", 0o644)
+	write(filepath.Join(repo, ".config", "gad", "config.toml"),
+		"[binary]\npath = \"fake\"\n[db]\npath = \".config/gad/gad.db\"\n[log]\nlevel = \"debug\"\n[future]\nkey = 1\n", 0o644)
 	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestHandover(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "unknown key future") {
 		t.Fatalf("untrusted with an unknown key: exit %d, stderr %q", code, stderr)
 	}
-	write(filepath.Join(repo, ".gad", "config.toml"), "[binary]\npath = \"fake\"\n[db]\npath = \".gad/gad.db\"\n[log]\nlevel = \"debug\"\n", 0o644)
+	write(filepath.Join(repo, ".config", "gad", "config.toml"), "[binary]\npath = \"fake\"\n[db]\npath = \".config/gad/gad.db\"\n[log]\nlevel = \"debug\"\n", 0o644)
 	out, stderr, code = run("")
 	if code != 0 || !strings.Contains(out, `"plans": []`) || !strings.Contains(stderr, "is untrusted") ||
 		!strings.Contains(stderr, "ignores log.level, binary.path") {

@@ -87,7 +87,7 @@ func (np *notesParser) taskFor(kind plan.NoteKind, title, body string) plan.Null
 		return ""
 	}
 	for _, t := range np.d.Tasks {
-		if t.Kind.Or() == plan.KindTask && t.Slug == m[1] {
+		if t.Kind.InTaskList() && t.Slug == m[1] {
 			return plan.NullID(t.ID)
 		}
 	}

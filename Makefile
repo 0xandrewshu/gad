@@ -3,43 +3,51 @@ GOOSE_VERSION := v3.30.2
 GOLANGCI_LINT_VERSION := v2.15.0
 GITLEAKS_VERSION := v8.30.1
 
-# Database for the db targets: $GAD_DB if set, else this repo's .gad/gad.db (db.path in
-# .gad/config.toml). Override with `make db DB=path`.
-DB ?= $(or $(GAD_DB),.gad/gad.db)
+# Database for the db targets: $GAD_DB if set, else this repo's .config/gad/gad.db (db.path in
+# .config/gad/config.toml). Override with `make db DB=path`.
+DB ?= $(or $(GAD_DB),.config/gad/gad.db)
 GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/internal/store/migrations sqlite3 $(DB)
 
 # `make ui gad` must finish the page before gad embeds it, even with -j in MAKEFLAGS.
 .NOTPARALLEL:
 
-.PHONY: gad ui ui-check ui-dev install tools hooks lint generate check-generated sql-check test check ci db db-status db-down db-redo
+.PHONY: gad dev dev-global ui ui-check tools hooks lint generate check-generated sql-check test check ci db db-status db-down db-redo
 
 # The Go module is in go/; `go -C go` runs the go command there.
 
-# Build the CLI to ./gad. Phony so it always runs; Go's build cache keeps it fast.
+# Build the CLI to bin/gad. Phony so it always runs; Go's build cache keeps it fast.
 gad:
-	go -C go build -o ../gad .
+	go -C go build -o ../bin/gad .
+
+# Set up a new worktree or clone with its own database: build gad, then load every plans/*.md it doesn't
+# have (a new database gets them all with `gad sync push --all`). Safe to run again.
+# For only some: `make dev PLAN="plans/a.md plans/b.md"`.
+dev: gad
+	@scripts/dev-setup.sh local $(PLAN)
+
+# The same with the database every checkout shares. PLAN also brings those files up to date with it.
+dev-global: gad
+	@scripts/dev-setup.sh global $(PLAN)
 
 # The web page `gad serve` shows (ui/), built into go/api/dist, which the next `make gad` embeds.
-# Needs Node; gad builds without it, and then serves a page saying how to build this one.
+# Needs Node; gad builds without it, and then serves a page saying how to build this one. To work on
+# the page or gad with live reload, run `bin/gad serve`.
 ui: ui/node_modules
 	cd ui && npm run build
 
-# Type check the web page without building it.
+# The same build, only if it's missing or older than what it's made from: for ui/dev.js. The folders
+# are listed too, since deleting a file changes only its folder's time.
+UI_SOURCES := $(shell find ui/src ui/public) $(addprefix ui/,index.html package.json package-lock.json tsconfig.json vite.config.ts)
+go/api/dist/index.html: $(UI_SOURCES) | ui/node_modules
+	cd ui && npm run build
+
+# Type check and test the web page without building it.
 ui-check: ui/node_modules
 	cd ui && npm run check
-
-# The page with live reload, at the address Vite prints. Needs a `gad serve` running beside it.
-ui-dev: ui/node_modules
-	cd ui && npm run dev
 
 ui/node_modules: ui/package.json ui/package-lock.json
 	cd ui && npm ci
 	@touch $@
-
-# Install this checkout's gad globally, as install.sh does with a release (docs/releasing.md).
-BINDIR ?= $(HOME)/.local/bin
-install:
-	GOBIN="$(BINDIR)" go -C go install .
 
 # Dev tools for generate and the pre-push hook.
 tools:

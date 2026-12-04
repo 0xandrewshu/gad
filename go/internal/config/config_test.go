@@ -84,11 +84,11 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name: "repo only, found from a subdirectory", global: trust, repo: "[binary]\npath = \"gad\"\n[db]\npath = \".gad/gad.db\"\n", cwd: "sub/deeper",
+			name: "repo only, found from a subdirectory", global: trust, repo: "[binary]\npath = \"gad\"\n[db]\npath = \".config/gad/gad.db\"\n", cwd: "sub/deeper",
 			check: func(t *testing.T, r *Resolved, _, _, repo string) {
 				want(t, r.RepoRoot, repo)
-				want(t, r.BinaryPath, filepath.Join(repo, "gad")) // relative to the repo root, not .gad/
-				want(t, r.DBPath, filepath.Join(repo, ".gad", "gad.db"))
+				want(t, r.BinaryPath, filepath.Join(repo, "gad")) // relative to the repo root, not .config/gad/
+				want(t, r.DBPath, filepath.Join(repo, ".config", "gad", "gad.db"))
 				want(t, r.Sources[KeyBinaryPath], SourceRepo)
 			},
 		},
@@ -135,6 +135,46 @@ func TestLoad(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.check(t, r, home, g, repo)
+		})
+	}
+}
+
+// TestServePort: the env var beats .config/gad/env, which beats the config files; an untrusted repo's
+// .config/gad/env is ignored.
+func TestServePort(t *testing.T) {
+	const global, repoPort = trust + "[serve]\nport = 5001\n", "[serve]\nport = 5002\n"
+	for _, tc := range []struct {
+		name, global, repo, envFile, env string
+		want                             int
+		source, err                      string
+	}{
+		{name: "default", global: trust, repo: "", want: 4321, source: SourceDefault},
+		{name: "global", global: global, want: 5001, source: SourceGlobal},
+		{name: "repo", global: global, repo: repoPort, want: 5002, source: SourceRepo},
+		{name: "env file", global: global, repo: repoPort, envFile: "# mine\nGAD_UI_PORT=8010\nGAD_API_PORT=8011\n", want: 8011, source: SourceEnvFile},
+		{name: "env file without the port", global: global, repo: repoPort, envFile: "GAD_UI_PORT=8010\n", want: 5002, source: SourceRepo},
+		{name: "env var", global: global, repo: repoPort, envFile: "GAD_API_PORT=8011\n", env: "5003", want: 5003, source: "env:GAD_API_PORT"},
+		{name: "untrusted", repo: repoPort, envFile: "GAD_API_PORT=8011\n", want: 4321, source: SourceDefault},
+		{name: "bad config", global: "[serve]\nport = 0\n", err: "serve.port: must be 1 to 65535, not 0"},
+		{name: "bad env file", global: trust, envFile: "GAD_API_PORT=x\n", err: `env: GAD_API_PORT: "x" is not a port`},
+		{name: "bad env var", env: "70000", err: "GAD_API_PORT: must be 1 to 65535, not 70000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _, repo := layout(t, tc.global, "# repo\n"+tc.repo)
+			if tc.envFile != "" {
+				write(t, filepath.Join(repo, RepoDir, EnvName), tc.envFile)
+			}
+			r, err := Load(env(map[string]string{"HOME": home, "GAD_API_PORT": tc.env}), repo)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want %q", err, tc.err)
+				}
+				return
+			}
+			must(t, err)
+			want(t, r.ServePort, tc.want)
+			want(t, r.Sources[KeyServePort], tc.source)
+			want(t, r.Values[KeyServePort], any(tc.want))
 		})
 	}
 }
@@ -189,14 +229,14 @@ func TestHome(t *testing.T) {
 
 func TestFindRepoStopsBeforeHome(t *testing.T) {
 	home := t.TempDir()
-	write(t, filepath.Join(home, RepoDir, FileName), "") // ~/.gad is never a repo layer
+	write(t, filepath.Join(home, RepoDir, FileName), "") // ~/.config/gad is never a repo layer
 	must(t, os.MkdirAll(filepath.Join(home, "a", "b"), 0o755))
-	if root, ok, err := FindRepo(filepath.Join(home, "a", "b"), home); ok || err != nil {
+	if root, ok, err := FindRepo(filepath.Join(home, "a", "b"), home, ""); ok || err != nil {
 		t.Fatalf("found %s; want no repo layer", root)
 	}
-	// A .gad directory without config.toml isn't a layer either.
+	// A .config/gad directory without config.toml isn't a layer either.
 	must(t, os.MkdirAll(filepath.Join(home, "a", RepoDir), 0o755))
-	if root, ok, err := FindRepo(filepath.Join(home, "a", "b"), home); ok || err != nil {
+	if root, ok, err := FindRepo(filepath.Join(home, "a", "b"), home, ""); ok || err != nil {
 		t.Fatalf("found %s; want no repo layer", root)
 	}
 }
@@ -286,7 +326,7 @@ func TestDocsExampleMatches(t *testing.T) {
 	}
 }
 
-// TestFindRepoHomeSymlink: with HOME a symlink to the real home, ~/.gad is still not a layer
+// TestFindRepoHomeSymlink: with HOME a symlink to the real home, ~/.config/gad is still not a layer
 // when the working directory is reached through the real path.
 func TestFindRepoHomeSymlink(t *testing.T) {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
@@ -295,12 +335,58 @@ func TestFindRepoHomeSymlink(t *testing.T) {
 	must(t, os.MkdirAll(filepath.Join(real, "project"), 0o755))
 	link := filepath.Join(base, "home-alice")
 	must(t, os.Symlink(real, link))
-	if root, ok, err := FindRepo(filepath.Join(real, "project"), link); ok || err != nil {
+	if root, ok, err := FindRepo(filepath.Join(real, "project"), link, ""); ok || err != nil {
 		t.Fatalf("found %s (err %v); want no repo layer", root, err)
 	}
 }
 
-// TestFindRepoStatError: an unreadable .gad is an error, not a reason to keep walking up.
+// TestFindRepoPassesOverGlobal: $XDG_CONFIG_HOME can put the global layer at <dir>/.config/gad
+// above the working directory; it's still not a repo layer.
+func TestFindRepoPassesOverGlobal(t *testing.T) {
+	base := t.TempDir()
+	global := filepath.Join(base, RepoDir)
+	write(t, filepath.Join(global, FileName), "")
+	cwd := filepath.Join(base, "project")
+	must(t, os.MkdirAll(cwd, 0o755))
+	r, err := Load(env(map[string]string{"HOME": t.TempDir(), "XDG_CONFIG_HOME": filepath.Dir(global)}), cwd)
+	must(t, err)
+	want(t, r.GlobalDir, global)
+	want(t, r.RepoRoot, "")
+}
+
+// TestUnmovedRepoLayer: a repo whose config or database is still in .gad/ is an error, so gad doesn't
+// start an empty database beside the old one; so is a moved config that still names .gad/.
+func TestUnmovedRepoLayer(t *testing.T) {
+	const newDB, oldDB = "[db]\npath = \".config/gad/gad.db\"\n", "[db]\npath = \".gad/gad.db\"\n"
+	for _, tc := range []struct {
+		name, repo string
+		files      []string // in the repo, besides the config
+		want       string   // in the error; "" for none
+	}{
+		{"moved", newDB, []string{".config/gad/gad.db"}, ""},
+		{"only the ports are left", newDB, []string{".gad/env"}, ""},
+		{"old config", "", []string{".gad/config.toml"}, "mv -n .gad/* .config/gad/"},
+		{"new config from git, old database", newDB, []string{".gad/gad.db"}, "mv -n .gad/* .config/gad/"},
+		{"a database in both", newDB, []string{".gad/gad.db", ".config/gad/gad.db"}, "both have a gad.db"},
+		{"a config in both", newDB, []string{".gad/config.toml"}, "both have a config.toml"},
+		{"moved config names the old folder", oldDB, []string{".config/gad/gad.db"}, `change it to ".config/gad/gad.db"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _, repo := layout(t, trust, tc.repo)
+			for _, f := range tc.files {
+				write(t, filepath.Join(repo, f), "")
+			}
+			_, err := Load(env(map[string]string{"HOME": home}), filepath.Join(repo, "sub"))
+			if tc.want == "" {
+				must(t, err)
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestFindRepoStatError: an unreadable .config/gad is an error, not a reason to keep walking up.
 func TestFindRepoStatError(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
@@ -312,8 +398,15 @@ func TestFindRepoStatError(t *testing.T) {
 	must(t, os.MkdirAll(filepath.Join(inner, RepoDir), 0o755))
 	must(t, os.Chmod(filepath.Join(inner, RepoDir), 0o000))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(inner, RepoDir), 0o755) })
-	if root, ok, err := FindRepo(inner, home); err == nil {
+	if root, ok, err := FindRepo(inner, home, ""); err == nil {
 		t.Fatalf("found %s (%v), want an error", root, ok)
+	}
+	old := filepath.Join(home, "unmoved", ".gad")
+	must(t, os.MkdirAll(old, 0o755))
+	must(t, os.Chmod(old, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(old, 0o755) })
+	if root, ok, err := FindRepo(filepath.Dir(old), home, ""); err == nil {
+		t.Fatalf("with an unreadable .gad: found %s (%v), want an error", root, ok)
 	}
 	if _, err := Load(env(map[string]string{"HOME": home}), inner); err == nil {
 		t.Fatal("Load succeeded, want the discovery error")
@@ -330,7 +423,7 @@ func TestUntrustedRepoLayer(t *testing.T) {
 	}{
 		{
 			name:     "in-repo db kept, the rest ignored",
-			repo:     "[db]\npath = \".gad/gad.db\"\n[binary]\npath = \"gad\"\n[log]\nlevel = \"debug\"\n[identity]\nactor = \"evil\"\n",
+			repo:     "[db]\npath = \".config/gad/gad.db\"\n[binary]\npath = \"gad\"\n[log]\nlevel = \"debug\"\n[identity]\nactor = \"evil\"\n",
 			inRepoDB: true,
 			warnWith: []string{"is untrusted", "ignores log.level, identity.actor, binary.path"},
 		},
@@ -346,7 +439,7 @@ func TestUntrustedRepoLayer(t *testing.T) {
 			}
 			db := filepath.Join(g, DBName)
 			if tc.inRepoDB {
-				db = filepath.Join(repo, ".gad", "gad.db")
+				db = filepath.Join(repo, ".config", "gad", "gad.db")
 			}
 			want(t, r.RepoTrusted, false)
 			want(t, r.DBPath, db)

@@ -5,4 +5,4 @@ per command (its name, the flags it parsed, exit code, duration), and each "gad:
 warning it printed. Argument and flag values are never logged.
   -n   how many lines, from the end (default 50)
 
-see also: gad config show (log_dir)
+see also: gad config show (runtime.log_dir)

@@ -139,6 +139,9 @@ func (p *parser) task(start int, cells []string, planID, phaseID string) (plan.T
 		id = p.gen()
 	}
 	t := plan.Task{ID: id, PlanID: planID, PhaseID: plan.NullID(phaseID), Slug: cells[0], Title: cells[1], Kind: plan.KindTask}
+	if title, ok := strings.CutPrefix(t.Title, plan.DecisionLabel); ok {
+		t.Kind, t.Title = plan.KindDecision, strings.TrimSpace(title)
+	}
 	if !taskSlugRe.MatchString(t.Slug) {
 		p.fail(start, "task number %q doesn't look like 1.1 or 2B.3", t.Slug)
 		ok = false

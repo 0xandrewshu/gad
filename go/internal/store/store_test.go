@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"os"
@@ -90,8 +91,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := p.GetDBVersion(ctx); err != nil || v != 1 {
-		t.Fatalf("goose version: got %d, %v; want 1", v, err)
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 4 {
+		t.Fatalf("goose version: got %d, %v; want 4", v, err)
 	}
 
 	// Reopening the same file runs nothing new.
@@ -238,5 +239,34 @@ func TestTaskRowsAndHistory(t *testing.T) {
 	var tid sql.NullString
 	if err := d.QueryRow(`SELECT task_id FROM notes WHERE id = 'n1'`).Scan(&tid); err != nil || tid.Valid {
 		t.Fatalf("note after its task's delete: task_id %v, %v; want NULL", tid, err)
+	}
+}
+
+// A database that a newer gad upgraded is refused, and left as it was.
+func TestOpenRefusesNewer(t *testing.T) {
+	ctx := context.Background()
+	s, path := openTemp(t)
+	if _, err := s.DB().Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (999, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil { // the last close checkpoints the WAL into the file
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Open(ctx, path); err == nil {
+		s.Close() //nolint:errcheck // the test has already failed
+		t.Fatal("opened a database at version 999")
+	} else if !strings.Contains(err.Error(), path+" is at version 999, but this gad only knows versions up to ") {
+		t.Errorf("error %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("the refused database changed")
 	}
 }

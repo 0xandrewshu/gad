@@ -32,3 +32,12 @@ How these work together: `docs/plan-skills.md`.
 | [`plan-review`](plan-review/SKILL.md) | Brief the user on a plan: status, what it touches, risks, and the open questions. |
 | [`update-tasks`](update-tasks/SKILL.md) | Add work the conversation agreed on that the plan doesn't track yet. |
 | [`plans-clean`](plans-clean/SKILL.md) | Sweep stale plans (`/plans-clean plans`) or delete merged, idle branches (`/plans-clean branches`). |
+
+## Answering questions later
+
+Agents file their questions in gad, as tasks of the kind `decision`, and keep working, and the user answers in another
+session.
+
+| Skill | What it does |
+|---|---|
+| [`move-on`](move-on/SKILL.md) | File the questions the agent is waiting on, then start the next unblocked task. |

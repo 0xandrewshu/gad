@@ -1,0 +1,4 @@
+usage: gad comments list <plan> [--task t]
+
+List a plan's comments, oldest first. parent_id is the comment one replies to.
+  --task   only the ones on this task; a question is a task

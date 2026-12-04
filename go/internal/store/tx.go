@@ -20,7 +20,12 @@ type Tx struct {
 	warns []string      // statuses the blocked sync moved (blocked.go), reported once fn succeeds
 	force bool          // --force: save statuses that disagree with the blockers (blocked.go)
 	ids   func() string // new row IDs the store makes itself (a task's Breakdown heading)
+	by    Change        // who the change is recorded as; see As
 }
+
+// As records this transaction's change as made by c, and not by the Store's own Change: an agent that
+// gad serve started isn't the user.
+func (t *Tx) As(c Change) { t.by = c }
 
 // newID makes an ID for a row the store adds itself.
 func (t *Tx) newID() string {
@@ -43,14 +48,14 @@ func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID}
+	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: s.change}
 	if err := t.startHistory(ctx, s.newID); err != nil {
 		return err
 	}
 	if err := fn(t); err != nil {
 		return err
 	}
-	if err := t.recordChange(ctx, s.change, s.newID); err != nil {
+	if err := t.recordChange(ctx, t.by, s.newID); err != nil {
 		return err
 	}
 	if s.beforeCommit != nil {
@@ -118,7 +123,7 @@ func (t *Tx) Save(ctx context.Context, doc plan.Document) (SaveResult, error) {
 	doc.AddHeaderSlots(t.newID)
 	doc.TitleLogEntries()
 	mdplan.AddSectionIntros(&doc, t.newID)
-	sv := &saver{q: t.q, now: t.now, warn: t.warnf}
+	sv := &saver{q: t.q, now: t.now, newID: t.newID, warn: t.warnf}
 	slug, err := sv.save(ctx, doc)
 	if err != nil {
 		return SaveResult{}, err
@@ -156,7 +161,7 @@ func (t *Tx) SaveByID(ctx context.Context, doc plan.Document) (SaveResult, error
 	doc.AddHeaderSlots(t.newID)
 	doc.TitleLogEntries()
 	mdplan.AddSectionIntros(&doc, t.newID)
-	sv := &saver{q: t.q, now: t.now, byID: true, warn: t.warnf}
+	sv := &saver{q: t.q, now: t.now, newID: t.newID, byID: true, warn: t.warnf}
 	slug, err := sv.save(ctx, doc)
 	if err != nil {
 		return SaveResult{}, err
@@ -251,6 +256,17 @@ func (t *Tx) DeletePlans(ctx context.Context, ids []string) ([]plan.Document, er
 // Stamps are a row's created_at and updated_at.
 type Stamps struct{ CreatedAt, UpdatedAt string }
 
+// ErrStale is a row that changed after the caller read it.
+var ErrStale = errors.New("changed since you read it")
+
+// Unchanged is an ErrStale unless updatedAt, as the caller read it, is still the stored one.
+func (s Stamps) Unchanged(updatedAt string) error {
+	if updatedAt != s.UpdatedAt {
+		return fmt.Errorf("%w (updated_at stored %s, got %s)", ErrStale, s.UpdatedAt, updatedAt)
+	}
+	return nil
+}
+
 // TaskStamps returns the timestamps of every task of a plan, by task ID.
 func (t *Tx) TaskStamps(ctx context.Context, planID string) (map[string]Stamps, error) {
 	rows, err := t.q.ListTasksByPlan(ctx, planID)
@@ -315,6 +331,7 @@ func (t *Tx) Delete(ctx context.Context, id string) (plan.Document, error) {
 // unlinkDropped does to the document what deleting the tasks it drops (stored tasks of this plan
 // that it no longer has) would do to the rows, so the rest of the document still validates:
 //   - a note about a dropped task loses its task_id (ON DELETE SET NULL);
+//   - an artifact is no longer tied to a dropped task (ON DELETE CASCADE on the tie);
 //   - blockers held by a dropped task, and links from one, go (ON DELETE CASCADE);
 //   - a blocker waiting on a dropped task becomes an open external one, and a link to one becomes
 //     an orphan, named "<plan-slug>:<task-slug>" (the tasks_before_delete trigger).
@@ -388,6 +405,19 @@ func (t *Tx) unlinkDropped(ctx context.Context, doc *plan.Document) error {
 		}
 		links = append(links, l)
 	}
+	artifacts := slices.Clone(doc.Artifacts)
+	for i := range artifacts {
+		var ids []string
+		for _, id := range artifacts[i].TaskIDs {
+			if _, ok, err := isDropped(plan.NullID(id)); err != nil {
+				return err
+			} else if !ok {
+				ids = append(ids, id)
+			}
+		}
+		artifacts[i].TaskIDs = ids
+	}
+	doc.Artifacts = artifacts
 	if doc.Notes != nil {
 		doc.Notes = notes
 	}

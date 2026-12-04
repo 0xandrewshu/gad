@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/artifact.v1.json",
+  "title": "gad artifact, version 1",
+  "description": "Output of `gad artifacts get`, `gad artifacts create` and `gad artifacts update`: one file or web page, as stored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifact"
+  ],
+  "properties": {
+    "artifact": {
+      "$ref": "plan.v1.json#/$defs/storedArtifact"
+    }
+  }
+}

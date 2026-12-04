@@ -21,7 +21,7 @@ var priorityRank = map[plan.Priority]int{plan.PriorityHigh: 0, plan.PriorityMedi
 
 // runNextTask prints the task to work on next under the plan's rule (the plan template's "How to
 // pick the next task"): the first ⌛ task, else the first ⬜ by priority, in Task List order. It
-// passes over ⏸️ and 🚫 tasks, and any task with an open blocker, and lists them with their open
+// passes over ⏸️ and 🚫 tasks, any task with an open blocker, and decisions, unless the user sent one back, and lists them with their open
 // blockers. It's a write: it first brings 🚫 statuses up to date in every plan, and says
 // so on stderr. A blocker satisfied only because its task was ⏩ skipped is flagged.
 func runNextTask(env Env, args []string) int {
@@ -29,6 +29,7 @@ func runNextTask(env Env, args []string) int {
 	dbPath := dbFlag(env, fs)
 	dryRun := dryRunFlag(fs)
 	planStatus := planStatusFlag(fs)
+	allRepos := allReposFlag(fs)
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -40,10 +41,13 @@ func runNextTask(env Env, args []string) int {
 		return usageError(env, "tasks next: --plan-status %q: want %s or all", *planStatus, joinStatuses())
 	}
 	if len(pos) == 0 {
-		return runNextAll(env, *dbPath, *dryRun, *planStatus)
+		return runNextAll(env, *dbPath, *dryRun, *planStatus, env.repoNames(*allRepos))
 	}
 	if flagSet(fs, "plan-status") {
 		return usageError(env, "tasks next: --plan-status is for picking across plans; drop it, or the <plan-id>")
+	}
+	if *allRepos {
+		return usageError(env, "tasks next: --all-repos is for picking across plans; drop it, or the <plan-id>")
 	}
 	return refsCommand(env, *dbPath, *dryRun, "plan", pos[0], "to see the result: gad tasks next "+pos[0],
 		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
@@ -62,11 +66,11 @@ func runNextTask(env Env, args []string) int {
 		})
 }
 
-// runNextAll is `tasks next` with no <plan-id>: one pick per plan with status planStatus (active
+// runNextAll is `tasks next` with no <plan-id>: one pick per plan of repos with status planStatus (active
 // by default), in `plans list` order, not one pick across them, since priority ranks tasks only
 // within a plan. A plan with nothing picked and nothing passed over
 // is left out. No database yet means no plans.
-func runNextAll(env Env, dbPath string, dryRun bool, planStatus string) int {
+func runNextAll(env Env, dbPath string, dryRun bool, planStatus string, repos []string) int {
 	if st, err := openExisting(env, dbPath); errors.Is(err, errNoDB) {
 		return output(env, func(w io.Writer) error { return plan.EncodeNextAll(w, plan.NextAll{}) })
 	} else if err != nil {
@@ -79,7 +83,7 @@ func runNextAll(env Env, dbPath string, dryRun bool, planStatus string) int {
 			if _, err := tx.Unblock(ctx); err != nil {
 				return nil, err
 			}
-			docs, err := txPlans(ctx, tx, nil, planStatus)
+			docs, err := txPlans(ctx, tx, nil, planStatus, repos)
 			if err != nil {
 				return nil, err
 			}
@@ -120,10 +124,14 @@ func nextTask(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTa
 	var pick *plan.Task
 	for i := range doc.Tasks {
 		t := &doc.Tasks[i]
-		if t.Kind.Or() != plan.KindTask {
+		if !t.Kind.InTaskList() {
 			continue
 		}
 		switch {
+		case t.SentBack() && t.Status != plan.StatusInProgress: // also while it waits: only its answer needs what it waits on
+			if pick == nil || (pick.Status != plan.StatusInProgress && priorityRank[t.Priority] < priorityRank[pick.Priority]) {
+				pick = t
+			}
 		case t.Status == plan.StatusPaused:
 			out.Skipped = append(out.Skipped, plan.SkippedTask{Task: stored(withoutFields(*t), stamps), Reason: "paused", Blockers: openBy[t.ID]})
 		case t.Status == plan.StatusBlocked || (len(openBy[t.ID]) > 0 && (t.Status == plan.StatusTodo || t.Status == plan.StatusInProgress)):
@@ -131,17 +139,26 @@ func nextTask(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTa
 				tx.Warn("%s %s: %s", doc.Plan.Slug, t.Slug, store.InvalidBlockedMsg)
 			}
 			out.Skipped = append(out.Skipped, plan.SkippedTask{Task: stored(withoutFields(*t), stamps), Reason: "blocked", Blockers: openBy[t.ID]})
+		case t.Kind == plan.KindDecision && !t.SentBack() && (t.Status == plan.StatusTodo || t.Status == plan.StatusInProgress):
+			out.Skipped = append(out.Skipped, plan.SkippedTask{Task: stored(withoutFields(*t), stamps), Reason: "decision", Blockers: openBy[t.ID]})
 		case t.Status == plan.StatusInProgress:
 			if pick == nil || pick.Status != plan.StatusInProgress {
 				pick = t
 			}
 		case t.Status == plan.StatusTodo:
-			if pick == nil || (pick.Status == plan.StatusTodo && priorityRank[t.Priority] < priorityRank[pick.Priority]) {
+			if pick == nil || (pick.Status != plan.StatusInProgress && priorityRank[t.Priority] < priorityRank[pick.Priority]) {
 				pick = t
 			}
 		}
 	}
 	if pick != nil {
+		if pick.SentBack() {
+			tx.Warn("%s %s: the user sent this question back, and its comments say why. Rewrite its design so that it answers them, "+
+				"or make the changes they ask for, then empty its comments, which asks it again. Don't answer it yourself.", doc.Plan.Slug, pick.Slug)
+			if pick.Status != plan.StatusTodo && pick.Status != plan.StatusInProgress {
+				tx.Warn("%s %s: it still waits on something else, so leave its status as it is (%s)", doc.Plan.Slug, pick.Slug, pick.Status.Symbol())
+			}
+		}
 		st := stored(*pick, stamps)
 		out.Task = &st
 	}

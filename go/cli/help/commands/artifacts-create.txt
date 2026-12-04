@@ -1,0 +1,17 @@
+usage: gad artifacts create [json] [--dir plans] [--dry-run]
+       gad artifacts create [body] [--dry-run]    (several artifacts: gad help bulk)
+
+Add a file or web page to a plan. Prints it as get does, with its label (Note 1).
+  plan_id, title   required; title says what it is, in one line
+  target           required: a path relative to the plan's file (notes/x.md), or an http(s) URL
+  task_ids         the tasks it matters to ("1.2"); left out, the plan as a whole
+  kind             left out, the folder's (notes/ is note, tasks/ is task_doc), or link for a URL
+                   one of log, mock, note, research, task_doc, todo_doc, link
+  --dir            the plans directory, where a file is looked for; a missing one only warns
+  --dry-run        run every check and print the result; save nothing
+
+example:
+  gad artifacts create '{"plan_id": "2026-12-01-demo", "title": "Page mockup",
+    "target": "https://claude.ai/artifact/…", "kind": "mock", "task_ids": ["1.2"]}'
+
+see also: gad help refs · json-input · session

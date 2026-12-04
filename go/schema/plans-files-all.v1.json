@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gad.local/schema/plans-files-all.v1.json",
   "title": "gad plans files output with no plan ID, version 1",
-  "description": "Every plan in a plans directory with its supporting files, and the files in its artifact folders that no plan there accounts for. Read from the disk; gad stores none of it.",
+  "description": "Every plan in a plans directory with its supporting files, and the files in its artifact folders that aren't an artifact of any plan. Read from the disk; gad stores none of it.",
   "type": "object",
   "additionalProperties": false,
   "required": ["dir", "plans", "orphans"],
@@ -20,7 +20,7 @@
     },
     "orphans": {
       "type": "array",
-      "description": "Files in the artifact folders, by folder then name, that no plan in the directory accounts for. Each is also a warning on stderr.",
+      "description": "Files in the artifact folders (logs, mocks, notes, research, tasks, todos), by folder then name, that aren't an artifact of any plan in the directory or the database. A note or research file with gad:no-plan in its first five lines isn't one. Each is also a warning on stderr.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -38,7 +38,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "no_plan: its name starts with no plan's slug. plan_not_in_dir: its plan has no <slug>.md in the directory (archived, the file left behind). unlinked: neither its plan nor the plan's linked files link to it."
+            "description": "no_plan: its name starts with no plan's slug. plan_not_in_dir: its plan has no <slug>.md in the directory (archived, the file left behind). unlinked: its plan is there, but the file isn't one of its artifacts."
           }
         }
       }

@@ -96,6 +96,31 @@ func TestBlockerAcrossPlansUnblocks(t *testing.T) {
 	}
 }
 
+// TestApprovalWithNothingToLookAt: the warning comes when the user can answer, not while what they approve isn't made.
+func TestApprovalWithNothingToLookAt(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		s, d, warns := blockedFixture(t)
+		d = waits(d, "1.2", "1.1")
+		for i := range d.Tasks {
+			if d.Tasks[i].Slug == "1.2" {
+				design := "Look.\n\n- Approve: go.\n- Request changes: say so."
+				d.Tasks[i].Kind, d.Tasks[i].Design = plan.KindDecision, &design
+				if linked {
+					d.Artifacts = []plan.Artifact{{ID: plan.NewID(), PlanID: d.Plan.ID, Title: "Mock", Kind: plan.ArtifactLink, Target: "https://example.com", TaskIDs: []string{d.Tasks[i].ID}}}
+				}
+			}
+		}
+		d = save(t, s, d).Doc
+		if strings.Contains(strings.Join(*warns, "\n"), "approval") {
+			t.Errorf("while it waits: %q", *warns)
+		}
+		save(t, s, withStatus(d, "1.1", plan.StatusCompleted))
+		if got := strings.Contains(strings.Join(*warns, "\n"), "plan-b:1.2: the question asks for an approval and links nothing"); got == linked {
+			t.Errorf("linked %v: %q", linked, *warns)
+		}
+	}
+}
+
 // TestDateBlockerUnblocksOnWrite: a date blocker whose day has come unblocks on the next write,
 // in any plan, but a read leaves the status as stored.
 func TestDateBlockerUnblocksOnWrite(t *testing.T) {

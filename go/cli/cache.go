@@ -2,14 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"gad/internal/mdplan"
 	"gad/internal/plan"
+	"gad/internal/store"
 )
 
 // Shared by `plans render` and the sync commands (sync.go): the summary of the files a sync writes,
@@ -28,7 +29,7 @@ type Files struct {
 	Cache    string `json:"cache"`
 	Base     string `json:"base"`
 	Markdown string `json:"markdown"`
-	Created  int    `json:"created"` // phases, tasks, notes, blockers and links the apply added
+	Created  int    `json:"created"` // phases, tasks, notes, blockers, links and artifacts the apply added
 	Updated  int    `json:"updated"`
 	Deleted  int    `json:"deleted"`
 	DryRun   bool   `json:"dry_run"`
@@ -47,13 +48,22 @@ func runRenderPlan(env Env, args []string) int {
 		return usageError(env, "plans render: want a <plan-id>, or a plan document inline or on stdin")
 	}
 	var doc plan.Document
+	version := "" // a stored plan's, so the output is the file a pull writes
 	if len(pos) == 1 && pos[0] != "-" && !strings.HasPrefix(strings.TrimSpace(pos[0]), "{") {
 		st, d, code := loadPlan(env, *dbPath, pos[0])
 		if st == nil {
 			return code
 		}
+		err := st.View(context.Background(), func(tx *store.Tx) (err error) {
+			if doc, err = tx.LoadByID(context.Background(), d.Plan.ID); err == nil {
+				version, err = tx.PlanVersion(context.Background(), d.Plan.ID)
+			}
+			return err
+		})
 		st.Close() //nolint:errcheck // only read from: nothing to lose
-		doc = d
+		if err != nil {
+			return fail(env, "%v", err)
+		}
 	} else {
 		data, _, d, code := readDocument(env, pos, 0)
 		if data == nil {
@@ -61,7 +71,7 @@ func runRenderPlan(env Env, args []string) int {
 		}
 		doc = d
 	}
-	return writeSaved(env, bytes.NewBuffer(mdplan.Render(doc)), false, "")
+	return writeSaved(env, bytes.NewBuffer(mdplan.RenderAt(doc, version)), false, "")
 }
 
 // writeFiles writes each file through a temporary file and a rename, in the order given, so a
@@ -97,20 +107,24 @@ func writeFiles(data map[string][]byte, order ...string) error {
 }
 
 func printFiles(env Env, f Files, saved bool) int {
-	out, err := encoded(func(w io.Writer) error {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(f)
-	})
+	return printSynced(env, f, saved, "to see the result: gad plans get "+f.PlanID)
+}
+
+// printAllFiles prints what `sync push --all` and `sync pull --all` did (schema/plan-files-all.v1.json).
+func printAllFiles(env Env, fs []Files, saved bool) int {
+	return printSynced(env, map[string][]Files{"plans": fs}, saved, "to see the result: gad plans list")
+}
+
+func printSynced(env Env, v any, saved bool, hint string) int {
+	out, err := encoded(encodeIndented(v))
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	return writeSaved(env, out, saved, "to see the result: gad plans get "+f.PlanID)
+	return writeSaved(env, out, saved, hint)
 }
 
-// countChanges counts the phases, tasks, notes, blockers and links a push created, changed and
-// deleted.
+// countChanges counts the phases, tasks, notes, blockers, links and artifacts a push created,
+// changed and deleted.
 func countChanges(before *plan.Document, after plan.Document) (created, updated, deleted int) {
 	key := func(d plan.Document) map[string]string {
 		m := map[string]string{}
@@ -128,6 +142,9 @@ func countChanges(before *plan.Document, after plan.Document) (created, updated,
 			add(x.ID, x)
 		}
 		for _, x := range d.Links {
+			add(x.ID, x)
+		}
+		for _, x := range d.Artifacts {
 			add(x.ID, x)
 		}
 		return m

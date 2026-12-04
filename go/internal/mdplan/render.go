@@ -1,6 +1,7 @@
 package mdplan
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 
@@ -8,22 +9,29 @@ import (
 )
 
 // Render writes doc as a markdown plan: the inverse of Parse. Every plan, phase, task, to-do,
-// note, blocker and link carries its ID in an HTML comment, so Parse of the result gets the same
-// IDs back. The "## Blockers" and "## Links" appendices come last, and the summaries drawn from
+// note, blocker, link and artifact carries its ID in an HTML comment, so Parse of the result gets the
+// same IDs back. "## Artifacts" follows the Task List, the "## Blockers" and "## Links" appendices come last, and the summaries drawn from
 // them (Brief comments, the header's Origin and Related Plans) are filled in (appendix.go).
 //
 // Render is stable: Parse(Render(d)) renders to the same bytes. It isn't byte-equal to a
 // hand-written plan the first time: whitespace between blocks is normalized (one blank line, and
 // none between list items), table cells lose their padding, and wrapped to-do text is joined
 // onto one line.
-func Render(doc plan.Document) []byte {
+func Render(doc plan.Document) []byte { return RenderAt(doc, "") }
+
+// RenderAt is Render for a stored plan's file: the title's comment also says which version of the plan
+// this is, its updated_at (see Version).
+func RenderAt(doc plan.Document, version string) []byte { return render(doc, version, true) }
+
+// render is RenderAt, with the "## Artifacts" section or without it.
+func render(doc plan.Document, version string, artifacts bool) []byte {
 	// A task with fields needs a Breakdown heading to render under; one the store didn't add
 	// renders without an ID, and the next convert gives it one.
 	doc.Notes = slices.Clone(doc.Notes)
 	doc.AddBreakdownHeadings(func() string { return "" })
 	doc.AddHeaderSlots(func() string { return "" })
 	r := renderer{doc: doc}
-	parts := []string{"# " + doc.Plan.Title + " " + idComment(idPlan, doc.Plan.ID)}
+	parts := []string{"# " + doc.Plan.Title + " " + planComment(doc.Plan.ID, version)}
 	if doc.Plan.Objective != nil && strings.TrimSpace(*doc.Plan.Objective) != "" {
 		parts = append(parts, *doc.Plan.Objective)
 	}
@@ -32,9 +40,16 @@ func Render(doc plan.Document) []byte {
 	} else if doc.Plan.CreatedAt != nil {
 		parts = append(parts, "- **Created**: "+*doc.Plan.CreatedAt)
 	}
-	parts = append(parts, r.sections()...)
+	parts = append(parts, r.sections(artifacts)...)
 	parts = append(parts, renderAppendices(doc, today()))
 	return []byte(strings.Join(parts, "\n\n") + "\n")
+}
+
+// Unedited reports whether src is doc at version as gad writes it, or as it wrote it before plans had
+// an "## Artifacts" section, for a plan with no artifacts. Files from then aren't edited files.
+func Unedited(src []byte, doc plan.Document, version string) bool {
+	return bytes.Equal(src, RenderAt(doc, version)) ||
+		len(doc.Artifacts) == 0 && bytes.Equal(src, render(doc, version, false))
 }
 
 type renderer struct {
@@ -213,10 +228,15 @@ func EnsureSections(doc *plan.Document, gen plan.IDGen) {
 }
 
 // sections renders every H2.
-func (r renderer) sections() []string {
+// sections writes every H2 but Blockers and Links. Artifacts go right under the Task List, where they're
+// seen: one that's for the whole plan shows in no task's row.
+func (r renderer) sections(artifacts bool) []string {
 	var out []string
 	for _, s := range r.sectionList() {
 		out = append(out, r.renderSection(s))
+		if artifacts && s.kind == plan.NoteTaskList {
+			out = append(out, renderArtifacts(r.doc))
+		}
 	}
 	return out
 }
@@ -336,14 +356,18 @@ func (r renderer) table() string {
 	for _, ph := range r.doc.Phases {
 		b.WriteString("\n|| **Phase " + ph.Slug + ": " + cell(ph.Title) + "** " + idComment(idPhase, ph.ID) + " ||||")
 		for _, t := range r.doc.Tasks {
-			if t.Kind.Or() != plan.KindTask || string(t.PhaseID) != ph.ID {
+			if !t.Kind.InTaskList() || string(t.PhaseID) != ph.ID {
 				continue
 			}
 			comments := ""
 			if c := withSummary(t, r.doc); c != "" {
 				comments = cell(c) + " "
 			}
-			b.WriteString("\n| " + t.Slug + " | " + cell(t.Title) + " | " + statusCell[t.Status] + " | " +
+			title := t.Title
+			if t.Kind == plan.KindDecision {
+				title = plan.DecisionLabel + " " + title
+			}
+			b.WriteString("\n| " + t.Slug + " | " + cell(title) + " | " + statusCell[t.Status] + " | " +
 				priorityCell[t.Priority] + " | " + comments + idComment(idTask, t.ID) + " |")
 		}
 	}

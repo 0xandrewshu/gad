@@ -71,6 +71,9 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/api/plans", http.StatusOK, "application/json", `"plans": []`},
 		{"GET", "/api/nope", http.StatusNotFound, "application/json", `"error"`},
 		{"GET", "/api/", http.StatusNotFound, "application/json", `"error"`},
+		{"GET", "/plans/any-plan", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/plans/a/b", http.StatusNotFound, "text/plain", "404"},
+		{"GET", "/api/plans/nope", http.StatusNotFound, "application/json", `{"error":"no plan \"nope\""}`},
 		{"POST", "/api/plans", http.StatusNotFound, "application/json", `"error"`},
 	} {
 		w := request(h, tc.method, tc.path, "localhost")
@@ -98,9 +101,23 @@ func (brokenStore) List(context.Context) ([]plan.StoredPlan, error) {
 	return nil, errors.New("disk on fire")
 }
 
+func (brokenStore) LoadUpdated(context.Context, string) (plan.Document, map[string]string, error) {
+	return plan.Document{}, nil, errors.New("disk on fire")
+}
+
+func (brokenStore) View(context.Context, func(*store.Tx) error) error {
+	return errors.New("disk on fire")
+}
+
+func (brokenStore) Update(context.Context, func(*store.Tx) error) error {
+	return errors.New("disk on fire")
+}
+
 func TestStoreError(t *testing.T) {
-	w := request(New(Config{Store: brokenStore{}, UI: builtUI}), "GET", "/api/plans", "localhost")
-	if want := `{"error":"disk on fire"}` + "\n"; w.Code != http.StatusInternalServerError || w.Body.String() != want {
-		t.Errorf("%d %q, want 500 %q", w.Code, w.Body, want)
+	for _, path := range []string{"/api/plans", "/api/plans/x"} {
+		w := request(New(Config{Store: brokenStore{}, UI: builtUI}), "GET", path, "localhost")
+		if want := `{"error":"disk on fire"}` + "\n"; w.Code != http.StatusInternalServerError || w.Body.String() != want {
+			t.Errorf("GET %s: %d %q, want 500 %q", path, w.Code, w.Body, want)
+		}
 	}
 }

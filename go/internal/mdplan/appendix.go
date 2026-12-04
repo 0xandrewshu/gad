@@ -13,20 +13,23 @@ import (
 	east "github.com/yuin/goldmark/extension/ast"
 )
 
-// The appendices: a plan's blockers and links are two tables at its end, "## Blockers" and
-// "## Links", one row per row, each row's ID in a comment at the end of its last cell. They are
-// the source. The Brief comments' blocker summary, the ⏩ cells' "Moved to"/"Replaced by" and
-// the header's **Origin** and **Related Plans** values are drawn from them by render, and
-// skipped by parse. Both directions use the functions in this file, so they agree.
+// The appendices: a plan's blockers and links are tables at its end, "## Blockers" and
+// "## Links", and its artifacts one under the Task List, "## Artifacts" (artifacts.go), one row per row, each row's ID in a comment at the
+// end of its last cell. They are the source. The Brief comments' blocker summary and short links,
+// the ⏩ cells' "Moved to"/"Replaced by" and the header's **Origin** and **Related Plans** values
+// are drawn from them by render, and skipped by parse. Both directions use the functions in this file, so they agree.
 
 const (
-	blockersHeading = "Blockers"
-	linksHeading    = "Links"
+	blockersHeading  = "Blockers"
+	linksHeading     = "Links"
+	artifactsHeading = "Artifacts"
 )
 
 var (
-	blockerColumns = []string{"Task", "Waits on", "Kind", "Note", "State"}
-	linkColumns    = []string{"From", "Kind", "To", "Note"}
+	blockerColumns  = []string{"Task", "Waits on", "Kind", "Note", "State"}
+	linkColumns     = []string{"From", "Kind", "To", "Note"}
+	artifactColumns = []string{"Artifact", "Title", "Tasks"}
+	appendixColumns = map[string][]string{blockersHeading: blockerColumns, linksHeading: linkColumns, artifactsHeading: artifactColumns}
 )
 
 // appendixKind reports which appendix an H2 title names, or "".
@@ -36,6 +39,8 @@ func appendixKind(title string) string {
 		return blockersHeading
 	case "links":
 		return linksHeading
+	case "artifacts":
+		return artifactsHeading
 	}
 	return ""
 }
@@ -205,8 +210,12 @@ func stripListed(cell string, items []string) string {
 	return rest
 }
 
-// withSummary is the Brief comments cell: the summary, then the task's comments.
+// withSummary is the Brief comments cell: the summary, the task's comments, then its short links.
 func withSummary(t plan.Task, d plan.Document) string {
+	return joinShortLinks(summaryAndComments(t, d), shortLinks(t, d))
+}
+
+func summaryAndComments(t plan.Task, d plan.Document) string {
 	s := summary(t, d)
 	c := ""
 	if t.Comments != nil {
@@ -301,6 +310,11 @@ func slotHeader(lines []string, d plan.Document, stale func(i int, name, value s
 // slotValue is what render writes after **Origin** or **Related Plans** (name): each link of
 // that kind from the plan, its target then its title in parentheses, or (none).
 func slotValue(name string, d plan.Document) string {
+	return slotRefs(name, d, func(l plan.Link) string { return linkTo(l, d) })
+}
+
+// slotRefs is slotValue with each target written by ref.
+func slotRefs(name string, d plan.Document, ref func(plan.Link) string) string {
 	kind := plan.LinkOrigin
 	if name == "Related Plans" {
 		kind = plan.LinkRelated
@@ -310,11 +324,11 @@ func slotValue(name string, d plan.Document) string {
 		if ln.Kind != kind || ln.FromTaskID != "" {
 			continue
 		}
-		ref := linkTo(ln, d)
+		r := ref(ln)
 		if ln.Title != "" {
-			ref += " (" + ln.Title + ")"
+			r += " (" + ln.Title + ")"
 		}
-		refs = append(refs, ref)
+		refs = append(refs, r)
 	}
 	if len(refs) == 0 {
 		return "(none)"
@@ -340,8 +354,8 @@ func fillHeader(body string, d plan.Document) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderAppendices writes both tables, every row with its ID. A plan with none keeps the header
-// row alone.
+// renderAppendices writes the two tables at the end, every row with its ID. A plan with none keeps the
+// header row alone.
 func renderAppendices(d plan.Document, today string) string {
 	var b strings.Builder
 	b.WriteString("## " + blockersHeading + "\n\n" + tableHead(blockerColumns))
@@ -384,12 +398,13 @@ var (
 	clearedRe   = regexp.MustCompile(`^cleared ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:: (.*))?$`)
 )
 
-// appendices reads the "## Blockers" and "## Links" tables into d, strictly: each cell is
-// checked, and a bad row fails the conversion, naming the row. It reports which were found.
-func (p *parser) appendices(root gast.Node, d *plan.Document) (blockers, links bool) {
+// appendices reads the "## Blockers", "## Links" and "## Artifacts" tables into d, strictly: each
+// cell is checked, and a bad row fails the conversion, naming the row. It reports which were found.
+func (p *parser) appendices(root gast.Node, d *plan.Document) (found map[string]bool) {
+	found = map[string]bool{}
 	taskBySlug := map[string]plan.Task{}
 	for _, t := range d.Tasks {
-		if t.Kind.Or() == plan.KindTask {
+		if t.Kind.InTaskList() {
 			taskBySlug[t.Slug] = t
 		}
 	}
@@ -403,7 +418,7 @@ func (p *parser) appendices(root gast.Node, d *plan.Document) (blockers, links b
 			continue
 		}
 		hStart, _, _ := p.blockSource(h)
-		if (kind == blockersHeading && blockers) || (kind == linksHeading && links) {
+		if found[kind] {
 			p.fail(hStart, "a second ## %s section; a plan has one", kind)
 			continue
 		}
@@ -429,17 +444,16 @@ func (p *parser) appendices(root gast.Node, d *plan.Document) (blockers, links b
 				}
 			}
 		}
+		if table == nil && kind == artifactsHeading {
+			p.fail(hStart, "the ## Artifacts section has no table: gad keeps a plan's files and web pages there. If it's a section of your own, rename it; gad adds its own on push")
+			continue
+		}
 		if table == nil {
 			p.fail(hStart, "the ## %s section has no table; a plan with none keeps the header row alone", kind)
 			continue
 		}
-		cols := blockerColumns
-		if kind == linksHeading {
-			cols = linkColumns
-			links = true
-		} else {
-			blockers = true
-		}
+		cols := appendixColumns[kind]
+		found[kind] = true
 		for r := table.FirstChild(); r != nil; r = r.NextSibling() {
 			if hdr, ok := r.(*east.TableHeader); ok {
 				var got []string
@@ -463,14 +477,17 @@ func (p *parser) appendices(root gast.Node, d *plan.Document) (blockers, links b
 				continue
 			}
 			cells := p.cells(row)
-			if kind == blockersHeading {
+			switch kind {
+			case blockersHeading:
 				p.blockerRow(start, cells, d, taskBySlug)
-			} else {
+			case linksHeading:
 				p.linkRow(start, cells, d, taskBySlug)
+			default:
+				p.artifactRow(start, cells, d, taskBySlug)
 			}
 		}
 	}
-	return blockers, links
+	return found
 }
 
 func (p *parser) blockerRow(start int, cells []string, d *plan.Document, taskBySlug map[string]plan.Task) {

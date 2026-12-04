@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
 )
 
@@ -79,7 +80,7 @@ func editFile(t *testing.T, path, old, new string) {
 	writeFile(t, path, strings.Replace(s, old, new, 1))
 }
 
-var idComment = regexp.MustCompile(` <!-- gad:[a-z0-9:-]+ -->`)
+var idComment = regexp.MustCompile(` <!-- gad:[a-z0-9:-]+( [0-9TZ:.-]+)? -->`)
 
 // rows returns the markdown's Task List and Blockers rows that start with "| <digit>", without ID
 // comments.
@@ -127,7 +128,7 @@ func TestSyncPushCreates(t *testing.T) {
 	}
 	// The file now carries IDs, and converts back to the stored plan.
 	got := readFile(t, md)
-	if !strings.Contains(got, "# Demo <!-- gad:plan:"+f.PlanID+" -->") {
+	if !strings.Contains(got, "# Demo <!-- gad:plan:"+f.PlanID+" 2") {
 		t.Errorf("no plan ID comment:\n%s", got)
 	}
 	if out := mustRun(t, "plans", "get", f.PlanID, "--db", db); !strings.Contains(out, `"title": "Second"`) {
@@ -349,7 +350,8 @@ func TestSyncFilesMatchStore(t *testing.T) {
 		t.Errorf("push: %+v", f)
 	}
 	stored := mustRun(t, "plans", "get", basicID, "--db", db)
-	if readFile(t, f.Cache) != stored || readFile(t, f.Base) != stored {
+	version := regexp.MustCompile(`(?m)^  "version": "[^"]+",\n`) // the base's own line
+	if base := readFile(t, f.Base); readFile(t, f.Cache) != stored || version.ReplaceAllString(base, "") != stored || base == stored {
 		t.Error("working copy or base isn't the stored plan after push")
 	}
 	if got := mustRun(t, "plans", "render", basicID, "--db", db); got != readFile(t, md) {
@@ -487,12 +489,192 @@ func TestSyncPushReviewFixes(t *testing.T) {
 		t.Errorf("no appendices: exit %d: %s", code, stderr)
 	}
 
-	if got := pullDiscard("p", "plans/"); got != "gad sync pull p --discard" {
+	if got := pullDiscard(Env{}, "p", "plans/"); got != "gad sync pull p --discard" {
 		t.Errorf("pullDiscard in plans/: %q", got)
 	}
 }
 
-// TestSyncFreshCheckout: a stored plan's file with no base, as a fresh clone has it. The file retitles
+// dropVersion takes the version off a plan file's title, as gad wrote files before it had them.
+func dropVersion(t *testing.T, md string) {
+	t.Helper()
+	s := readFile(t, md)
+	old := regexp.MustCompile(`(<!-- gad:plan:[0-9a-f-]+) [0-9TZ:.-]+ -->`)
+	if !old.MatchString(s) {
+		t.Fatalf("%s has no version", md)
+	}
+	writeFile(t, md, old.ReplaceAllString(s, "$1 -->"))
+}
+
+// taskRows is each task's number, title and status as stored, by number.
+func taskRows(t *testing.T, planID, db string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, tk := range decodeTasks(t, mustRun(t, "tasks", "list", planID, "--db", db)) {
+		out[tk.Slug] = tk.Title + ", " + string(tk.Status)
+	}
+	return out
+}
+
+// TestSyncOlderFile: git puts back a plan file from before newer work, and
+// the next push keeps that work.
+func TestSyncOlderFile(t *testing.T) {
+	// start stores the plan, then closes 1.1 and adds 1.4 with a push. It returns the file from before.
+	start := func(t *testing.T) (md, db string, f Files, older string) {
+		md, db = syncDir(t)
+		f, _ = pushOK(t, md, db)
+		older = readFile(t, md)
+		editFile(t, md, "| 1.1 | First | ⬜ TODO |", "| 1.1 | First | ✅ Completed |")
+		editFile(t, md, "| 1.2 | Second |", "| 1.4 | Newer | ⬜ TODO | Low | |\n| 1.2 | Second |")
+		pushOK(t, md, db)
+		return md, db, f, older
+	}
+	check := func(t *testing.T, f Files, db, second string) {
+		t.Helper()
+		got := taskRows(t, f.PlanID, db)
+		if got["1.1"] != "First, completed" || got["1.4"] != "Newer, todo" || got["1.2"] != second {
+			t.Errorf("stored: %v", got)
+		}
+	}
+	const close12From, close12To = "| 1.2 | Second | ⬜ TODO |", "| 1.2 | Second | ✅ Completed |"
+
+	t.Run("case 6: pushed as it is", func(t *testing.T) {
+		md, db, f, older := start(t)
+		writeFile(t, md, older)
+		got, stderr := pushOK(t, md, db)
+		if got.Created+got.Updated+got.Deleted != 0 || strings.Contains(stderr, "deleted") {
+			t.Errorf("push: %+v %s", got, stderr)
+		}
+		check(t, f, db, "Second, todo")
+		if s := readFile(t, md); !strings.Contains(s, "| 1.4 | Newer |") || !strings.Contains(s, "| 1.1 | First | ✅ Completed |") {
+			t.Errorf("the file didn't get the newer work:\n%s", s)
+		}
+	})
+	t.Run("cases 7 and 13: edited, then pushed", func(t *testing.T) {
+		md, db, f, older := start(t)
+		writeFile(t, md, older)
+		editFile(t, md, close12From, close12To)
+		if got, _ := pushOK(t, md, db); got.Updated != 1 || got.Created+got.Deleted != 0 {
+			t.Errorf("push: %+v", got)
+		}
+		check(t, f, db, "Second, completed")
+	})
+	t.Run("case 5: no base", func(t *testing.T) {
+		md, db, f, older := start(t)
+		writeFile(t, md, older)
+		_ = os.Remove(f.Base)
+		editFile(t, md, close12From, close12To)
+		pushOK(t, md, db)
+		check(t, f, db, "Second, completed")
+	})
+	t.Run("both changed one field", func(t *testing.T) {
+		md, db, f, older := start(t)
+		writeFile(t, md, older)
+		editFile(t, md, "| 1.1 | First | ⬜ TODO |", "| 1.1 | First | ⏸️ Paused |")
+		if got := runErr(t, "", "sync", "push", md, "--db", db); !strings.Contains(got, `status differs: yours "paused", stored "completed"`) || !strings.Contains(got, "1 conflict(s)") {
+			t.Errorf("push: %s", got)
+		}
+		check(t, f, db, "Second, todo")
+	})
+	t.Run("case 8: a newer file over an old base", func(t *testing.T) {
+		md, db, f, older := start(t)
+		newer := readFile(t, md)
+		other := filepath.Join(t.TempDir(), "plans", filepath.Base(md)) // a second checkout, still at the older file
+		mustRun(t, "sync", "pull", f.PlanID, "--dir", filepath.Dir(other), "--db", db)
+		writeFile(t, other, older)
+		oldBase := strings.Replace(readFile(t, f.Base), `"completed"`, `"todo"`, 1)
+		writeFile(t, filepath.Join(filepath.Dir(other), filepath.Base(f.Base)), regexp.MustCompile(`"version": "[^"]+"`).ReplaceAllString(oldBase, `"version": "2026-01-01T00:00:00.000000Z"`))
+		writeFile(t, other, newer) // git merge brings it
+		if got, _ := pushOK(t, other, db); got.Created+got.Updated+got.Deleted != 0 {
+			t.Errorf("push: %+v", got)
+		}
+		check(t, f, db, "Second, todo")
+	})
+	// Git merged two branches' files, keeping the older title: 1.4's row is in the file and SQLite, but
+	// not in the version the title names.
+	t.Run("merged by git", func(t *testing.T) {
+		md, db, f, older := start(t)
+		title := strings.SplitN(older, "\n", 2)[0]
+		merged := title + "\n" + strings.SplitN(readFile(t, md), "\n", 2)[1]
+		writeFile(t, md, merged)
+		if got, _ := pushOK(t, md, db); got.Created+got.Updated+got.Deleted != 0 {
+			t.Errorf("push: %+v", got)
+		}
+		check(t, f, db, "Second, todo")
+		writeFile(t, md, strings.Replace(merged, "| 1.4 | Newer |", "| 1.4 | Other |", 1))
+		if got := runErr(t, "", "sync", "push", md, "--db", db); !strings.Contains(got, `title differs: yours "Other", stored "Newer"`) {
+			t.Errorf("changed on one side: %s", got)
+		}
+	})
+	t.Run("a version this database doesn't have", func(t *testing.T) {
+		md, db, f, older := start(t)
+		v := regexp.MustCompile(` 20[0-9TZ:.-]+ -->`)
+		writeFile(t, md, v.ReplaceAllString(older, " 2026-01-01T00:00:00.000000Z -->"))
+		got := runErr(t, "", "sync", "push", md, "--db", db)
+		if !strings.Contains(got, `status differs: yours "todo", stored "completed"`) || !strings.Contains(got, "a version this database doesn't have, 2026-01-01") {
+			t.Errorf("older: %s", got)
+		}
+		check(t, f, db, "Second, todo")
+	})
+	t.Run("a file from before versions", func(t *testing.T) {
+		md, db, f, older := start(t)
+		writeFile(t, md, older)
+		dropVersion(t, md)
+		if got := runErr(t, "", "sync", "push", md, "--db", db); !strings.Contains(got, `status differs: yours "todo", stored "completed"`) || !strings.Contains(got, "from before gad wrote a plan's version") {
+			t.Errorf("push: %s", got)
+		}
+		check(t, f, db, "Second, todo")
+	})
+	t.Run("case 4: one number for two new tasks", func(t *testing.T) {
+		md, db, _, older := start(t)
+		writeFile(t, md, older)
+		editFile(t, md, "| 1.2 | Second |", "| 1.4 | Mine | ⬜ TODO | Low | |\n| 1.2 | Second |")
+		if got := runErr(t, "", "sync", "push", md, "--db", db); !strings.Contains(got, "task 1.4 (Mine) is new in your file, but SQLite already has a task 1.4 (Newer); give yours another number") {
+			t.Errorf("push: %s", got)
+		}
+	})
+	t.Run("case 10: the plan is stored, and the file doesn't say so", func(t *testing.T) {
+		md, db, f, _ := start(t)
+		_ = os.Remove(f.Base)
+		writeFile(t, md, syncMD)
+		if got := runErr(t, "", "sync", "push", md, "--db", db); !strings.Contains(got, "already exists ("+f.PlanID+")") || !strings.Contains(got, "gad sync pull "+f.PlanID+" --db "+db+" --dir "+filepath.Dir(md)+" --discard") {
+			t.Errorf("push: %s", got)
+		}
+	})
+}
+
+// TestSyncOlderFileOtherPlan: an older file names a task in another plan by the number it had then. The
+// task has been renumbered since, and another has its number: the blocker still waits on the same task.
+func TestSyncOlderFileOtherPlan(t *testing.T) {
+	md, db := syncDir(t)
+	mustRunIn(t, basicJSON, "plans", "create", "--db", db)
+	editFile(t, md, "|------|----------|------|------|-------|\n", "|------|----------|------|------|-------|\n| 1.1 | basic:1.2 | task | | open |\n")
+	f, _ := pushOK(t, md, db)
+	older := readFile(t, md)
+	blocker := func() string {
+		var d plan.Document
+		if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", f.PlanID, "--db", db)), &d); err != nil || len(d.Blockers) != 1 {
+			t.Fatalf("%v: %+v", err, d.Blockers)
+		}
+		return string(d.Blockers[0].BlockingTaskID)
+	}
+	was := blocker()
+	mustRun(t, "tasks", "update", "basic:1.2", `{"slug": "1.9"}`, "--db", db)
+	mustRun(t, "tasks", "create", `{"phase_id": "basic:1", "slug": "1.2", "title": "Another"}`, "--db", db)
+	mustRun(t, "tasks", "update", "2026-12-01-demo:1.2", `{"priority": "low"}`, "--db", db)
+	pushOK(t, md, db)
+
+	writeFile(t, md, older)
+	pushOK(t, md, db)
+	if got := blocker(); got != was {
+		t.Errorf("the blocker moved from %s to %s", was, got)
+	}
+	if !strings.Contains(readFile(t, md), "| 1.1 | basic:1.9 | task |") {
+		t.Errorf("file:\n%s", readFile(t, md))
+	}
+}
+
+// TestSyncFreshCheckout: a stored plan's file with no base and no version, as a clone has one from before
+// gad wrote versions (with one it's merged: TestSyncOlderFile, case 5). The file retitles
 // 1.1 and adds 1.3 (no ID comment); SQLite retitles 1.1 and raises 1.2's priority. With no
 // base, both differences are conflicts and the addition isn't; --resolve settles them.
 func TestSyncFreshCheckout(t *testing.T) {
@@ -505,6 +687,7 @@ func TestSyncFreshCheckout(t *testing.T) {
 			mustRun(t, "tasks", "update", tasks[1].ID, `{"priority": "high"}`, "--db", db)
 			_ = os.Remove(f.Base) // the fresh clone: the file as committed, no hidden files
 			_ = os.Remove(f.Cache)
+			dropVersion(t, md)
 			editFile(t, md, "| 1.1 | First |", "| 1.1 | SQL schema |")
 			editFile(t, md, "| 1.2 | Second | ⬜ TODO | Medium | <!--", "| 1.3 | Third | ⬜ TODO | Low | |\n| 1.2 | Second | ⬜ TODO | Medium | <!--")
 			before := readFile(t, md)
@@ -586,4 +769,89 @@ func TestSectionIntros(t *testing.T) {
 	if n := len(notesOf(t, mustRun(t, "notes", "list", "bare", "--db", db))); n != len(notes) {
 		t.Errorf("%d notes after the push, want %d", n, len(notes))
 	}
+}
+
+// TestSyncKeepVersion: loading an unedited file into another database leaves the file as it is, and later
+// edits still merge. An edited file gets a new version, flag or not, once its contents are saved.
+func TestSyncKeepVersion(t *testing.T) {
+	md, db := syncDir(t)
+	f, _ := pushOK(t, md, db)
+	committed := readFile(t, md)
+
+	// A new checkout: the file from git, no hidden files, an empty database.
+	for _, p := range []string{f.Base, f.Cache} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db2 := filepath.Join(t.TempDir(), "gad.db")
+	mustRun(t, "sync", "push", md, "--keep-version", "--db", db2)
+	if readFile(t, md) != committed {
+		t.Error("loading changed the file")
+	}
+	pushOK(t, md, db2)
+	if readFile(t, md) != committed {
+		t.Error("pushing it again, unedited, changed the file")
+	}
+
+	// An edit in the file and one in SQLite merge, and the file gets a new version.
+	mustRun(t, "tasks", "update", f.Slug+":1.1", `{"title": "Renamed"}`, "--db", db2)
+	editFile(t, md, "| 1.2 | Second | ⬜ TODO |", "| 1.2 | Second | ✅ Completed |")
+	pushOK(t, md, db2)
+	if got := taskRows(t, f.PlanID, db2); got["1.1"] != "Renamed, todo" || got["1.2"] != "Second, completed" {
+		t.Errorf("merged: %v", got)
+	}
+	if v := mdplan.Version([]byte(readFile(t, md))); v == "" || v == mdplan.Version([]byte(committed)) {
+		t.Errorf("version after an edit: %q", v)
+	}
+
+	// Git puts the loaded file back. Its version isn't in this database's history, so the push stops.
+	writeFile(t, md, committed)
+	if got := runErr(t, "", "sync", "push", md, "--db", db2); !strings.Contains(got, "2 conflict(s)") || !strings.Contains(got, "a version this database doesn't have") {
+		t.Errorf("push of the older file: %s", got)
+	}
+	if got := taskRows(t, f.PlanID, db2); got["1.1"] != "Renamed, todo" || got["1.2"] != "Second, completed" {
+		t.Errorf("after the older file: %v", got)
+	}
+}
+
+// A Task Breakdown field taken out of the file is cleared, or a conflict when gad can't tell whose edit it is.
+func TestSyncClearsField(t *testing.T) {
+	const entry = "**Design**: Old design.\n"
+	start := func(t *testing.T) (md, db string, f Files) {
+		md, db = syncDir(t)
+		editFile(t, md, "## Work Log\n", "## Task Breakdown\n\n### Task 1.1\n\n"+entry+"**Verification**: A test.\n\n## Work Log\n")
+		f, _ = pushOK(t, md, db)
+		return md, db, f
+	}
+	design := func(t *testing.T, f Files, db string) *string {
+		t.Helper()
+		return decodeTask(t, mustRun(t, "tasks", "get", f.Slug+":1.1", "--db", db)).Design
+	}
+	t.Run("with a base", func(t *testing.T) {
+		md, db, f := start(t)
+		if design(t, f, db) == nil {
+			t.Fatal("no design to clear")
+		}
+		editFile(t, md, entry, "")
+		pushOK(t, md, db)
+		if d := design(t, f, db); d != nil {
+			t.Errorf("design is still %q", *d)
+		}
+	})
+	t.Run("in a task both sides added", func(t *testing.T) {
+		md, db := syncDir(t)
+		f, _ := pushOK(t, md, db)
+		title := strings.SplitN(readFile(t, md), "\n", 2)[0] // from before 1.4
+		mustRun(t, "tasks", "create", `{"phase_id": "`+f.Slug+`:1", "slug": "1.4", "title": "Newer", "design": "Old design."}`, "--db", db)
+		pushOK(t, md, db)
+		merged := title + "\n" + strings.SplitN(readFile(t, md), "\n", 2)[1]
+		if !strings.Contains(merged, entry) {
+			t.Fatalf("no design in the file:\n%s", merged)
+		}
+		writeFile(t, md, strings.Replace(merged, entry, "**Verification**: A test.\n", 1))
+		if got := runErr(t, "", "sync", "push", md, "--db", db); !strings.Contains(got, "design differs") {
+			t.Errorf("push: %s", got)
+		}
+	})
 }

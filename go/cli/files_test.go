@@ -46,6 +46,9 @@ func TestPlanFiles(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "gad.db")
 	_, conv, _ := runWithIDs("", plan.NewID, "plans", "convert", filepath.Join(dir, "pa.md"))
 	mustRunIn(t, conv, "plans", "create", "--db", db)
+	// Linked means it's an artifact, not that the plan's text mentions it.
+	mustRunIn(t, `{"artifacts":[{"plan_id":"pa","title":"X","target":"research/pa-research-x.md"},{"plan_id":"pa","title":"Y","target":"notes/pa-notes-y.md"}]}`,
+		"artifacts", "create", "--dir", dir, "--db", db)
 
 	code, out, stderr := runWithIDs("", plan.NewID, "plans", "files", "pa", "--dir", dir, "--db", db)
 	if code != ExitOK || !strings.Contains(stderr, "links to plans/tasks/pa-task-1.1-gone.md, which isn't there") ||
@@ -76,13 +79,13 @@ func TestPlanFiles(t *testing.T) {
 		t.Errorf("missing: %+v", got.Missing)
 	}
 
-	// No plan file: the files are still listed, unlinked, with a warning.
+	// No plan file: the files are still listed, and the stored artifacts still count, with a warning.
 	if err := os.Remove(filepath.Join(dir, "pa.md")); err != nil {
 		t.Fatal(err)
 	}
 	code, out, stderr = runWithIDs("", plan.NewID, "plans", "files", "pa", "--dir", dir, "--db", db)
 	if code != ExitOK || !strings.Contains(stderr, "plans/pa.md isn't there: links not checked") ||
-		!strings.Contains(out, `"plan_file": null`) || strings.Contains(out, `"linked": true`) {
+		!strings.Contains(out, `"plan_file": null`) || strings.Count(out, `"linked": true`) != 2 {
 		t.Errorf("exit %d: %s\n%s", code, out, stderr)
 	}
 
@@ -168,7 +171,9 @@ func TestPlanFilesAll(t *testing.T) {
 	write("pa.md", "# pa\n\nSee `plans/research/pa-research-x.md` and `plans/tasks/pa-task-1.1-gone.md`.\nOpen: plans/notes/pa-notes-TODO\n")
 	write("research/pa-research-x.md", "The script: [x](pa-research-x.py).\n")
 	write("notes/pa-notes-TODO", "linked, no extension")
-	write("research/pa-research-x.py", "print(1)\n")    // linked from the note, not the plan
+	write("research/pa-research-x.py", "print(1)\n") // mentioned by the note, but not an artifact
+	write("notes/free.md", "# Free\n\n<!-- gad:no-plan -->\n")
+	write("notes/README.md", "the folder's own")
 	write("tasks/pa-task-2.1-orphan.md", "not linked")  // unlinked
 	write("notes/zz-notes-y.md", "named after no plan") // no_plan
 	write("research/gone-research-a.md", "left behind") // plan_not_in_dir: gone is stored, its file archived
@@ -199,8 +204,11 @@ func TestPlanFilesAll(t *testing.T) {
 		orphans = append(orphans, o.Path+" "+o.Reason+" "+o.Plan)
 	}
 	want := []string{
+		"plans/notes/pa-notes-TODO unlinked pa",
 		"plans/notes/zz-notes-y.md no_plan ",
 		"plans/research/gone-research-a.md plan_not_in_dir gone",
+		"plans/research/pa-research-x.md unlinked pa",
+		"plans/research/pa-research-x.py unlinked pa",
 		"plans/tasks/pa-task-2.1-orphan.md unlinked pa",
 	}
 	if strings.Join(orphans, "\n") != strings.Join(want, "\n") {
@@ -208,9 +216,9 @@ func TestPlanFilesAll(t *testing.T) {
 	}
 	for _, w := range []string{
 		"gad: warning: plans/pa.md:3: links to plans/tasks/pa-task-1.1-gone.md, which isn't there",
-		"gad: warning: plans/notes/zz-notes-y.md: no plan's slug starts its name",
-		"gad: warning: plans/research/gone-research-a.md: its plan gone has no plans/gone.md (archived? move the file with it)",
-		"gad: warning: plans/tasks/pa-task-2.1-orphan.md: plans/pa.md doesn't link to it, nor do its other files",
+		"gad: warning: plans/notes/zz-notes-y.md: not linked to a plan, and no plan's slug starts its name",
+		"gad: warning: plans/research/gone-research-a.md: not linked to a plan, and its plan gone has no plans/gone.md (archived? move the file with it)",
+		"gad: warning: plans/tasks/pa-task-2.1-orphan.md: not linked to a plan; it's named after pa",
 	} {
 		if !strings.Contains(stderr, w) {
 			t.Errorf("stderr lacks %q:\n%s", w, stderr)
@@ -224,5 +232,64 @@ func TestPlanFilesAll(t *testing.T) {
       "plan": "",
       "reason": "no_plan"`) {
 		t.Errorf("no database: exit %d: %s", code, out)
+	}
+}
+
+// TestPushWarnsOfOrphans: a push counts the files no plan links, by folder, and changes neither what it
+// prints nor its exit code.
+func TestPushWarnsOfOrphans(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "plans")
+	write := func(rel, s string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile("../testdata/plans/basic.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("pa.md", string(src))
+	db := filepath.Join(t.TempDir(), "gad.db")
+	push := func() (out, stderr string) {
+		t.Helper()
+		code, out, stderr := runWithIDs("", plan.NewID, "sync", "push", filepath.Join(dir, "pa.md"), "--db", db)
+		if code != ExitOK {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		return out, stderr
+	}
+	if _, stderr := push(); strings.Contains(stderr, "linked to a plan") {
+		t.Errorf("no files: %s", stderr)
+	}
+	clean, _ := push()
+
+	write("notes/one.md", "x")
+	write("notes/free.md", "# Free\n<!-- gad:no-plan -->\n")
+	write("notes/late.md", "1\n2\n3\n4\n5\ngad:no-plan\n") // after the fifth line: counted
+	write("mocks/m.html", "<!-- gad:no-plan -->")          // only notes and research may have no plan
+	write("research/r.md", "x")
+	// Another branch's plan, not in this database: its file says which files it has.
+	write("pb.md", "# B\n\n## Artifacts\n\n| Artifact | Title | Tasks |\n|---|---|---|\n| [Research 1](research/r.md) | R <!-- gad:artifact:"+plan.NewID()+" --> | |\n")
+	out, stderr := push()
+	if out != clean {
+		t.Errorf("stdout changed:\n%s\nwas:\n%s", out, clean)
+	}
+	if !strings.Contains(stderr, "3 files under plans/ aren't linked to a plan: mocks 1, notes 2\n") ||
+		!strings.Contains(stderr, `"task_ids": ["1.1"]`) {
+		t.Errorf("stderr: %s", stderr)
+	}
+
+	mustRunIn(t, `{"artifacts":[{"plan_id":"pa","title":"1","target":"notes/one.md"},{"plan_id":"pa","title":"2","target":"notes/late.md"}]}`,
+		"artifacts", "create", "--dir", dir, "--db", db)
+	if _, stderr := push(); !strings.Contains(stderr, "1 file under plans/ isn't linked to a plan: mocks 1\n") {
+		t.Errorf("after linking two: %s", stderr)
 	}
 }

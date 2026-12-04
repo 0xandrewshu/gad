@@ -33,7 +33,7 @@ Do it.
 | 1.2 | 1.1 | task | | satisfied |
 | 1.2 | plan-b:2.1 | task | | open |
 | 1.3 | user | user | approve the schema | open |
-| 1.3 | 2026-12-04 | date | | open |
+| 1.3 | 2099-12-04 | date | | open |
 | 1.3 | — | external | vendor quota | open |
 | 1.3 | 1.2 | task | | cleared 2026-11-29: done by hand |
 
@@ -69,7 +69,7 @@ func TestAppendicesParse(t *testing.T) {
 	if b[2].Kind != plan.BlockerUser || b[2].Title != "approve the schema" {
 		t.Errorf("blocker 3 (user): %+v", b[2])
 	}
-	if b[3].Kind != plan.BlockerDate || deref(b[3].NotBefore) != "2026-12-04" {
+	if b[3].Kind != plan.BlockerDate || deref(b[3].NotBefore) != "2099-12-04" {
 		t.Errorf("blocker 4 (date): %+v", b[3])
 	}
 	if b[4].Kind != plan.BlockerExternal || b[4].Title != "vendor quota" {
@@ -191,8 +191,8 @@ func TestStaleSummaryDropped(t *testing.T) {
 func TestListedBlockersTaken(t *testing.T) {
 	const row = "| 1.3 | Third | ⬜ TODO | Medium | 3 blockers |"
 	for _, tc := range []struct{ cell, want string }{
-		{"Waits on vendor quota, user: approve the schema, 2026-12-04", ""},
-		{"3 blockers; Waits on user: approve the schema, 2026-12-04, vendor quota; check it", "check it"},
+		{"Waits on vendor quota, user: approve the schema, 2099-12-04", ""},
+		{"3 blockers; Waits on user: approve the schema, 2099-12-04, vendor quota; check it", "check it"},
 	} {
 		src := strings.Replace(appendixPlan, row, "| 1.3 | Third | ⬜ TODO | Medium | "+tc.cell+" |", 1)
 		d, w := parse(t, src)
@@ -214,10 +214,10 @@ func TestListedBlockersTaken(t *testing.T) {
 		}
 	}
 	// One blocker short: not the summary, so it's kept and flagged.
-	src := strings.Replace(appendixPlan, row, "| 1.3 | Third | ⬜ TODO | Medium | Waits on user: approve the schema, 2026-12-04 |", 1)
+	src := strings.Replace(appendixPlan, row, "| 1.3 | Third | ⬜ TODO | Medium | Waits on user: approve the schema, 2099-12-04 |", 1)
 	d, w := parse(t, src)
 	for _, tk := range d.Tasks {
-		if tk.Slug == "1.3" && comments(tk) != "Waits on user: approve the schema, 2026-12-04" {
+		if tk.Slug == "1.3" && comments(tk) != "Waits on user: approve the schema, 2099-12-04" {
 			t.Errorf("short list: comments = %q", comments(tk))
 		}
 	}

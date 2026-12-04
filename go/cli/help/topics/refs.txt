@@ -3,6 +3,7 @@ References: wherever a command takes an ID it also takes a reference.
   <plan-slug>:<slug>           anything in a plan           gad tasks get 2026-12-01-demo:1.2
   <slug>                       only where the plan is known: body fields beside plan_id,
                                and --task or --phase on a command that names the plan
+An artifact is named by its label's slug: 2026-12-01-demo:note-1.
 gad derives the slugs of notes, blockers and links on every save (log_task_1.2,
 task_1.2_1.1, related_plan_plan-b): create ignores a given one; update takes only the stored one.
 Output always carries IDs.

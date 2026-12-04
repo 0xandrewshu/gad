@@ -30,7 +30,7 @@ import (
 
 // entity describes one list of a plan document.
 type entity struct {
-	list     string   // the document key: phases, tasks, notes, blockers, links
+	list     string   // the document key: phases, tasks, notes, blockers, links, artifacts
 	fields   []string // the fields an edit may change, merged one by one
 	fixed    []string // fields set once: kept from the stored row
 	readOnly []string // fields gad writes on pull and ignores on apply
@@ -53,11 +53,12 @@ var (
 			list: "links", fields: []string{"from_task_id", "to_plan_id", "to_task_id", "title", "kind", "orphan", "to_ref"},
 			fixed: []string{"slug"},
 		},
+		{list: "artifacts", fields: []string{"slug", "title", "target", "task_ids"}, fixed: []string{"kind"}},
 	}
 )
 
 // listNames is every list of a plan document, in document order.
-var listNames = []string{"phases", "tasks", "notes", "blockers", "links"}
+var listNames = []string{"phases", "tasks", "notes", "blockers", "links", "artifacts"}
 
 // item is one object of a list, as raw JSON fields.
 type item map[string]json.RawMessage
@@ -111,7 +112,7 @@ func decodeDoc(data []byte, allowDeleted bool) (doc, error) {
 			if err := json.Unmarshal(raw, &d.Plan); err != nil || d.Plan == nil {
 				return doc{}, errors.New("plan: want an object")
 			}
-		case "phases", "tasks", "notes", "blockers", "links":
+		case "phases", "tasks", "notes", "blockers", "links", "artifacts":
 			var l []item
 			if err := json.Unmarshal(raw, &l); err != nil {
 				return doc{}, fmt.Errorf("%s: want an array of objects", k)
@@ -126,7 +127,7 @@ func decodeDoc(data []byte, allowDeleted bool) (doc, error) {
 			}
 			d.Lists[k] = l
 		default:
-			return doc{}, fmt.Errorf("unknown field %q (want plan, phases, tasks, notes, blockers, links)", k)
+			return doc{}, fmt.Errorf("unknown field %q (want plan, phases, tasks, notes, blockers, links, artifacts)", k)
 		}
 	}
 	if d.Plan == nil {
@@ -149,7 +150,7 @@ func encodeDoc(d plan.Document) doc {
 // side deleted while the other changed it.
 type Conflict struct {
 	Where  string          // tasks[3] (<id>)
-	List   string          // "plan", or the list: phases, tasks, notes, blockers, links
+	List   string          // "plan", or the list: phases, tasks, notes, blockers, links, artifacts
 	ID     string          // the item's ID; "" for the plan
 	Field  string          // "" for a whole-item conflict
 	Yours  json.RawMessage // the cache's value
@@ -281,6 +282,7 @@ func MergeWith(cache []byte, base, stored *plan.Document, newID plan.IDGen, opts
 		return Result{}, &ProblemError{m.problems}
 	}
 	m.resolveRefs(out)
+	m.checkNumbers(out, s)
 	if len(m.problems) > 0 {
 		return Result{}, &ProblemError{m.problems}
 	}
@@ -375,6 +377,41 @@ func (m *merger) mergeFields(w string, c, b, s item, fields []string, exists boo
 	return out
 }
 
+// mergeAdded merges an item that the base doesn't have and both sides do: every difference is a conflict.
+func (m *merger) mergeAdded(w string, c, s item, fields []string) item {
+	was := m.noBase
+	m.noBase = true
+	defer func() { m.noBase = was }()
+	return m.mergeFields(w, c, s, s, fields, true)
+}
+
+// checkNumbers reports a new phase or task whose number SQLite has given to another one.
+func (m *merger) checkNumbers(lists map[string][]item, stored doc) {
+	text := func(raw json.RawMessage) string {
+		var v string
+		_ = json.Unmarshal(raw, &v)
+		return v
+	}
+	for _, l := range []struct{ list, noun string }{{"phases", "phase"}, {"tasks", "task"}} {
+		was, taken := map[string]bool{}, map[string]item{}
+		for _, si := range stored.Lists[l.list] {
+			was[si.id()] = true
+		}
+		for _, it := range lists[l.list] {
+			if was[it.id()] {
+				taken[text(it["slug"])] = it
+			}
+		}
+		for _, it := range lists[l.list] {
+			slug := text(it["slug"])
+			if other, ok := taken[slug]; ok && !was[it.id()] {
+				m.problem("%s %s (%s) is new in your file, but SQLite already has a %s %s (%s); give yours another number and push again",
+					l.noun, slug, text(it["title"]), l.noun, slug, text(other["title"]))
+			}
+		}
+	}
+}
+
 // mergeList merges one list, returning the merged list to save.
 func (m *merger) mergeList(e entity, c, b, s []item) (merged []item) {
 	allowed := slices.Concat([]string{"id", "plan_id"}, e.fields, e.fixed, e.readOnly, []string{"deleted"})
@@ -412,7 +449,14 @@ func (m *merger) mergeList(e entity, c, b, s []item) (merged []item) {
 		si, inStored := sm[id]
 		switch {
 		case id != "" && !inBase && inStored:
-			m.problem("%s: id %s is stored but isn't in the base copy; refresh it with gad sync pull %s --discard, adding --dir if the file isn't in plans/ (losing unpushed edits)", w, id, m.planID)
+			// Both sides gained it since the base: two branches' files merged by git, say. There's no
+			// earlier value to tell whose edit a difference is, so each one is a conflict.
+			n := m.mergeAdded(w, it, si, e.fields)
+			for _, f := range e.fixed {
+				n[f] = si[f]
+			}
+			n["id"], n["plan_id"] = jsonString(id), jsonString(m.planID)
+			merged = append(merged, n)
 		case !inBase && m.noBase && id != "" && !m.fresh[id] && !it.deleted():
 			// The file has the row's ID comment, but SQLite doesn't have the row: deleted there.
 			m.conflicts = append(m.conflicts, conflictAt(Conflict{
@@ -578,6 +622,9 @@ func (m *merger) defaults(list string, n item) {
 		}
 		set("title", `""`)
 		set("slug", `""`)
+	case "artifacts":
+		set("slug", `""`)
+		set("task_ids", "[]")
 	}
 }
 
@@ -705,7 +752,8 @@ func marshalDoc(p item, lists map[string][]item, withDeleted bool) ([]byte, erro
 			"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "not_before",
 			"outcome", "cleared_at", "blocking_task_ref", "blocking_task_status",
 		},
-		"links": {"id", "plan_id", "from_task_id", "to_plan_id", "to_task_id", "slug", "title", "kind", "orphan", "to_ref"},
+		"links":     {"id", "plan_id", "from_task_id", "to_plan_id", "to_task_id", "slug", "title", "kind", "orphan", "to_ref"},
+		"artifacts": {"id", "plan_id", "slug", "title", "kind", "target", "task_ids"},
 	}
 	var b bytes.Buffer
 	writeItem := func(it item, keys []string, ind string) error {

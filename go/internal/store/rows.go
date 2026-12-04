@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"gad/internal/plan"
 	"gad/internal/store/db"
@@ -71,16 +73,32 @@ func (t *Tx) OpenBlockerIDs(ctx context.Context, planID string) (map[string]bool
 }
 
 // PlanIDs returns every stored plan's ID, in `plans list` order.
-func (t *Tx) PlanIDs(ctx context.Context) ([]string, error) {
+func (t *Tx) PlanIDs(ctx context.Context, repos ...string) ([]string, error) {
 	rows, err := t.q.ListPlans(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, len(rows))
-	for i, r := range rows {
-		ids[i] = r.ID
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if InRepo(strPtr(r.Repo), repos) {
+			ids = append(ids, r.ID)
+		}
 	}
 	return ids, nil
+}
+
+// InRepo reports whether a plan first stored in repo belongs to one of repos, a repo's names. No repos
+// means every plan does. So does a plan with no repo: it can't be told to be another's.
+func InRepo(repo *string, repos []string) bool {
+	return repo == nil || len(repos) == 0 || slices.Contains(repos, *repo)
+}
+
+// SetPlanOrigin records the repo, branch and checkout a plan was first stored from, unless it has a repo
+// already. An empty branch is stored as NULL.
+func (t *Tx) SetPlanOrigin(ctx context.Context, planID, repo, branch, worktree string) error {
+	return t.q.SetPlanOrigin(ctx, db.SetPlanOriginParams{
+		Repo: nullStr(nonEmpty(repo)), Branch: nullStr(nonEmpty(branch)), Worktree: nullStr(nonEmpty(worktree)), ID: planID,
+	})
 }
 
 // LinksInto returns the IDs of links from other plans into the plan or its tasks, each with the
@@ -166,4 +184,70 @@ func (t *Tx) PlansWaitingOn(ctx context.Context, taskID string) ([]string, error
 		}
 	}
 	return ids, nil
+}
+
+// SaveCleared is SaveByID for a plan with blockers that the caller has just cleared, given by ID: it
+// also adds each one to its task's Work Log. IDs of other plans' blockers are ignored.
+//
+// The entries go in after the 🚫 sync, so that a task the clear unblocks returns to ⌛ only if it
+// already had an entry.
+func (t *Tx) SaveCleared(ctx context.Context, doc plan.Document, cleared []string, newID plan.IDGen) (plan.Document, error) {
+	res, err := t.SaveByID(ctx, doc)
+	if err != nil {
+		return doc, err
+	}
+	logged := false
+	for _, id := range cleared {
+		for _, bl := range res.Doc.Blockers {
+			if bl.ID == id && bl.ClearedAt != nil {
+				logCleared(&res.Doc, bl, newID)
+				logged = true
+			}
+		}
+	}
+	if logged {
+		res, err = t.SaveByID(ctx, res.Doc)
+	}
+	return res.Doc, err
+}
+
+// logCleared adds "- <day>: blocker cleared (<what it waited on>): <outcome>" to the Work Log of
+// the blocker's task: to the task's last log entry, or a new "Task <slug>" one.
+func logCleared(doc *plan.Document, bl plan.Blocker, newID plan.IDGen) {
+	slugOf := func(id string) string {
+		for _, t := range doc.Tasks {
+			if t.ID == id {
+				return t.Slug
+			}
+		}
+		return ""
+	}
+	what := bl.Title
+	switch bl.Kind {
+	case plan.BlockerTask:
+		on := slugOf(string(bl.BlockingTaskID))
+		if on == "" && bl.BlockingTaskRef != nil {
+			on = *bl.BlockingTaskRef
+		}
+		what = "waits on " + on
+	case plan.BlockerUser:
+		what = "user: " + bl.Title
+	case plan.BlockerDate:
+		what = "until " + *bl.NotBefore
+	}
+	line := fmt.Sprintf("- %s: blocker cleared (%s)", (*bl.ClearedAt)[:10], what)
+	if bl.Outcome != nil && *bl.Outcome != "" {
+		line += ": " + *bl.Outcome
+	}
+	for i := len(doc.Notes) - 1; i >= 0; i-- {
+		if n := &doc.Notes[i]; n.Kind == plan.NoteLog && string(n.TaskID) == bl.TaskID {
+			n.Body = strings.TrimRight(n.Body, "\n") + "\n" + line
+			return
+		}
+	}
+	doc.Notes = append(doc.Notes, plan.Note{
+		ID: newID(), PlanID: doc.Plan.ID, TaskID: plan.NullID(bl.TaskID),
+		Title: "Task " + slugOf(bl.TaskID), Kind: plan.NoteLog, Body: line,
+	})
+	doc.SortNotes()
 }

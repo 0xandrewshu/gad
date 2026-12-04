@@ -10,13 +10,13 @@ import (
 // the plan, checkIDTypes walks its lines outside fenced code and holds every ID comment to the
 // type of the row it's on: the H1 title is the plan; in the Task List, a phase row (empty first
 // cell) is a phase and any other row a task; in Future to-dos, a checklist item is a to-do; a
-// "## Blockers" or "## Links" row is a blocker or a link; every other line is a note's. An
+// "## Blockers", "## Links" or "## Artifacts" row is a blocker, a link or an artifact; every other line is a note's. An
 // untyped comment (T4) or one of the wrong type (T5) fails the conversion, naming the line, so a
 // file that missed the re-render can't silently lose its IDs.
 
 var idTypes = map[string]string{ // type, how an error names its row
 	idPlan: "the title", idPhase: "a phase row", idTask: "a task row", idTodo: "a to-do",
-	idNote: "a note", idBlocker: "a Blockers row", idLink: "a Links row",
+	idNote: "a note", idBlocker: "a Blockers row", idLink: "a Links row", idArtifact: "an Artifacts row",
 }
 
 // phaseRowRe is a Task List row with an empty first cell: a phase.
@@ -61,7 +61,7 @@ func (p *parser) checkIDType(i int, end, want string) {
 			"untyped ID comment <!-- gad:%s -->: write it <!-- gad:%s:%s -->, or re-render the plan from the database (gad sync pull <plan> --discard; see docs/plan-skills.md)",
 			id, want, id)})
 	case idTypes[got] == "":
-		p.errors = append(p.errors, Warning{i + 1, fmt.Sprintf("ID comment type %q isn't one of plan, phase, task, todo, note, blocker, link", got)})
+		p.errors = append(p.errors, Warning{i + 1, fmt.Sprintf("ID comment type %q isn't one of plan, phase, task, todo, note, blocker, link, artifact", got)})
 	case got != want:
 		msg := fmt.Sprintf("%s has a %s ID comment", idTypes[want], got)
 		if (got == idTodo && want == idTask) || (got == idTask && want == idTodo) {
@@ -93,6 +93,8 @@ func lineType(section, l string, lv int) string {
 			return idBlocker
 		case strings.EqualFold(section, linksHeading):
 			return idLink
+		case strings.EqualFold(section, artifactsHeading):
+			return idArtifact
 		}
 	case sectionKind(section) == knownSections["future to-dos"] && todoRe.MatchString(l):
 		return idTodo

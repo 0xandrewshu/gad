@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -10,6 +11,11 @@ import (
 // the end of each save, and the markdown parser sets them the same way, so a converted file is the
 // stored plan; any other incoming slug is a placeholder. DeriveSlugs works from the document
 // alone: a target in another plan is named by its display ref (blocking_task_ref, to_ref).
+//
+// Slugs by position (log-3) clashed with stored ones when a row was inserted mid-section. The ID is
+// a row's identity and the slug only a label, so a renumbered task or a retargeted blocker renames
+// its slugs. One that names another plan's task stays stale after that task is renumbered, until
+// its own plan is saved again.
 
 // slugNote is what a note's slug is made from.
 type slugNote struct {
@@ -198,5 +204,42 @@ func (d *Document) DeriveSlugs() {
 	links := linkSlugs(sl)
 	for i := range d.Links {
 		d.Links[i].Slug = links[d.Links[i].ID]
+	}
+}
+
+// NextTaskSlug returns <phase>.<n+1>, where n is the highest task number after "<phase>." in the
+// plan (ignoring letter suffixes: 1.2B counts as 2).
+func NextTaskSlug(doc Document, phase string) string {
+	max := 0
+	for _, t := range doc.Tasks {
+		rest, ok := strings.CutPrefix(t.Slug, phase+".")
+		if !ok {
+			continue
+		}
+		end := 0
+		for end < len(rest) && '0' <= rest[end] && rest[end] <= '9' {
+			end++
+		}
+		if n, err := strconv.Atoi(rest[:end]); err == nil && n > max {
+			max = n
+		}
+	}
+	return fmt.Sprintf("%s.%d", phase, max+1)
+}
+
+// TaskSlugAfter returns a free number that sorts right after slug: 1.5B after 1.5, and then 1.5C.
+func TaskSlugAfter(doc Document, slug string) string {
+	used := map[string]bool{}
+	for _, t := range doc.Tasks {
+		used[t.Slug] = true
+	}
+	phase, n, _ := strings.Cut(slug, ".")
+	base := phase + "." + strings.TrimRight(n, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	for more := ""; ; more += "Z" {
+		for c := 'B'; c < 'Z'; c++ {
+			if s := base + more + string(c); !used[s] && s > slug {
+				return s
+			}
+		}
 	}
 }

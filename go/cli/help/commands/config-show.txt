@@ -1,9 +1,16 @@
 usage: gad config show
 
-Print every setting's resolved value and where it came from: default, global, repo, or
-env:<NAME>. Also the layers' paths (global_dir, global_file, repo_root, repo_file), whether the
-repo is trusted (repo_trusted; an untrusted repo layer only sets an in-repo db.path), this
-binary's path and log dir, and delegated_from when an installed gad handed the command over.
-Settings: GAD_DB (db.path), GAD_ACTOR (identity.actor), GAD_LOG_LEVEL (log.level).
+Print {"config": {"settings": {...}, "runtime": {...}}}.
+settings: what a config.toml can set, each with its value and source: default, global, repo,
+repo:.config/gad/env, unset or env:<NAME>.
+runtime: what gad works out for itself, which no config file sets directly:
+  mode                  local (a gad built in a checkout of its repo) or global (an installed one)
+  exe, built_in         this binary, and the checkout it's in ("" when global)
+  delegated_from        the installed gad that handed the command over, if one did
+  global_dir, global_file, repo_root, repo_file   where the config files are
+  repo_trusted          false: the repo's config only sets a db.path inside the repo
+  log_dir               where this binary logs
+Env vars: GAD_DB (db.path), GAD_ACTOR (identity.actor), GAD_LOG_LEVEL (log.level),
+GAD_API_PORT (serve.port; also read from a trusted repo's .config/gad/env, below the env var).
 
-see also: README "Config, database and logs"
+see also: docs/cli.md "Config, database and logs"

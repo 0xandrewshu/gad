@@ -71,8 +71,8 @@ func TestHelpLevels(t *testing.T) {
 		want string
 	}{
 		{[]string{"--help"}, "[Verbs: push pull]"},
-		{[]string{"-h"}, "the parts of a plan:"},
-		{[]string{"help"}, "topics: refs, json-input"},
+		{[]string{"-h"}, "parts of a plan:"},
+		{[]string{"help"}, "gad help <topic>: refs, json-input"},
 		{[]string{"tasks", "--help"}, "next [<plan>] [--dry-run]"},
 		{[]string{"help", "tasks"}, "next [<plan>] [--dry-run]"},
 		{[]string{"tasks", "update", "--help"}, "usage: gad tasks update <task>"},

@@ -205,13 +205,13 @@ func draft(d plan.Document) drafted {
 	}
 	inPlan := map[string]bool{}
 	for _, t := range d.Tasks {
-		if t.Kind.Or() == plan.KindTask {
+		if t.Kind.InTaskList() {
 			order = append(order, t)
 			inPlan[t.Slug] = true
 		}
 	}
 	for _, t := range order {
-		if t.Comments == nil {
+		if t.Comments == nil || t.UserWrote() { // an answer stays where it is
 			continue
 		}
 		for _, c := range clauses(*t.Comments) {
