@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -126,5 +127,82 @@ func TestRotateKeepsBackups(t *testing.T) {
 	}
 	if got := read(FileName + ".1"); got != strings.Repeat("third", 10) {
 		t.Errorf("gad.log.1 changed: %q", got) // 0 backups touches no rotated file
+	}
+}
+
+// TestRotatesWhileOpen: a logger that stays open, as a server's does, rotates its own log, also when many
+// requests write at once. No line is lost while there are backups enough.
+func TestRotatesWhileOpen(t *testing.T) {
+	dir := t.TempDir()
+	log, c, err := Open(dir, 2000, 50, "info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck // test cleanup
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			for range 20 {
+				log.Info("request")
+			}
+		})
+	}
+	wg.Wait()
+	files, err := filepath.Glob(filepath.Join(dir, FileName+"*"))
+	if err != nil || len(files) < 3 {
+		t.Fatalf("files %v, %v; want several", files, err)
+	}
+	lines := 0
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil || len(b) > 2200 {
+			t.Errorf("%s has %d bytes, %v; want at most one line over 2000", f, len(b), err)
+		}
+		lines += strings.Count(string(b), "\n")
+	}
+	if lines != 200 {
+		t.Errorf("%d lines, want 200", lines)
+	}
+}
+
+// TestFollowsAnotherRotation: when another gad rotates the log, or someone deletes it, an open logger goes on in
+// the new gad.log. When there can't be one, it goes on in the file it has.
+func TestFollowsAnotherRotation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "logs")
+	path := filepath.Join(dir, FileName)
+	has := func(file, msg string) {
+		t.Helper()
+		if b, err := os.ReadFile(file); err != nil || strings.Count(string(b), "\n") != 1 || !strings.Contains(string(b), msg) {
+			t.Errorf("%s = %q, %v; want only %q", file, b, err, msg)
+		}
+	}
+	log, c, err := Open(dir, 1000, 3, "info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck // test cleanup
+	log.Info("before")
+	_, other, err := Open(dir, 10, 3, "info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = other.Close()
+	log.Info("after")
+	has(path+".1", "before")
+	has(path, "after")
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	log.Info("deleted")
+	has(path, "deleted")
+
+	moved := dir + "-moved"
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	log.Info("no directory")
+	if b, err := os.ReadFile(filepath.Join(moved, FileName)); err != nil || !strings.Contains(string(b), "no directory") {
+		t.Errorf("the old file has %q, %v", b, err)
 	}
 }

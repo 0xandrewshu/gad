@@ -68,11 +68,12 @@ the others, so one run reports every failure.
 | `make ci`: sqlc      | pre-push `sqlc-diff`                          | `make check-generated`                                                          |
 | `make ci`: migrations| pre-push `migrations`                         | `scripts/migration-check.sh`                                                    |
 | `make ci`: tests     | pre-push `go-test-race`                       | `go -C go test -race ./...`                                                           |
+| gad daemon under systemd | none                                    | `GAD_TEST_DAEMON=1 go -C go test -count=1 -run TestDaemonService .` (adds and removes a service; launchd on a Mac) |
 | govulncheck          | none                                          | `go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...`                        |
 | gad plans validate   | none                                          | `make gad && bin/gad plans validate plans/[0-9]*-*.md`                                     |
 | Web page             | pre-push `ui-check` (type check only)         | `make ui`                                                                       |
 | Cross-compile        | none                                          | `make ui && utils/release/internal/release-build.sh v0.0.0-ci tmp/dist`                                   |
-| shellcheck           | none                                          | `shellcheck utils/release/cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh`                                |
+| shellcheck           | none                                          | `shellcheck bin/release_cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh`                                |
 
 `make ci` runs all of its rows in one go. govulncheck fails only on a vulnerability in code gad
 calls; an accepted one goes in the step's `ALLOWED` list with a reason. Its scan uses the Go

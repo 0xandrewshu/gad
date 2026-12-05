@@ -1,4 +1,4 @@
-// Package logx opens gad's log: JSON lines (log/slog) in gad.log, rotated by size at startup.
+// Package logx opens gad's log: JSON lines (log/slog) in gad.log, rotated by size.
 //
 // Where the log goes depends on where the running binary lives, not on any config
 // . A binary inside a repo that has a .config/gad/
@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // FileName is the current log; rotated ones are FileName + ".1" (newest), ".2" and so on.
@@ -44,8 +45,8 @@ func Dir(exe, home, global string) string {
 	return filepath.Join(global, "logs")
 }
 
-// Open opens dir/gad.log for appending, creating dir (0700) and the file (0600). First, if the
-// log is over maxBytes, it rotates: gad.log.<backups> is deleted, each gad.log.N moves to
+// Open opens dir/gad.log for appending, creating dir (0700) and the file (0600). When the log is over
+// maxBytes, now or at a later write, it rotates: gad.log.<backups> is deleted, each gad.log.N moves to
 // gad.log.N+1, and gad.log becomes gad.log.1. With backups 0 the full log is just deleted.
 // Close the returned closer when done.
 func Open(dir string, maxBytes int64, backups int, level string) (*slog.Logger, io.Closer, error) {
@@ -56,19 +57,62 @@ func Open(dir string, maxBytes int64, backups int, level string) (*slog.Logger, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, nil, err
 	}
-	path := filepath.Join(dir, FileName)
-	if fi, err := os.Stat(path); err == nil && fi.Size() > maxBytes {
-		if err := rotate(path, backups); err != nil {
-			return nil, nil, fmt.Errorf("rotate %s: %w", path, err)
+	l := &file{path: filepath.Join(dir, FileName), maxBytes: maxBytes, backups: backups}
+	if err := l.follow(); err != nil {
+		return nil, nil, err
+	}
+	return slog.New(slog.NewJSONHandler(l, &slog.HandlerOptions{Level: lvl})), l, nil
+}
+
+// file is gad.log, for as long as gad runs: a server can outlast many rotations, its own and other gads'.
+type file struct {
+	path     string
+	maxBytes int64
+	backups  int
+
+	mu sync.Mutex
+	f  *os.File
+}
+
+// Write appends a line. One that can't go in a new file goes in the old one: a log never stops gad.
+func (l *file) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_ = l.follow()
+	return l.f.Write(b)
+}
+
+func (l *file) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.f.Close()
+}
+
+// follow rotates the log if it's full, and opens the file that's at path if that isn't the open one. On an
+// error the open one stays.
+func (l *file) follow() error {
+	at, err := os.Stat(l.path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err == nil && at.Size() > l.maxBytes {
+		if err := rotate(l.path, l.backups); err != nil {
+			return fmt.Errorf("rotate %s: %w", l.path, err)
 		}
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, err
+	} else if err == nil && l.f != nil {
+		if open, err := l.f.Stat(); err == nil && os.SameFile(open, at) {
+			return nil
+		}
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // path is gad's own log dir
+	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // path is gad's own log dir
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	return slog.New(slog.NewJSONHandler(f, &slog.HandlerOptions{Level: lvl})), f, nil
+	if l.f != nil {
+		_ = l.f.Close()
+	}
+	l.f = f
+	return nil
 }
 
 // rotate shifts path to path.1, path.1 to path.2 and so on, keeping backups rotated files.

@@ -1,0 +1,4 @@
+usage: gad daemon stop
+
+Stop the daemon and remove its service, so it doesn't start at login any more. Prints what gad
+daemon status does. Exits 0 when there's no daemon. The plans stay as they are.

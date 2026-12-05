@@ -12,12 +12,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"gad/internal/config"
 	"gad/internal/gitrepo"
 	"gad/internal/plan"
+	"gad/internal/service"
 	"gad/internal/store"
 )
 
@@ -45,9 +47,13 @@ type Env struct {
 	Stat     func(path string) error // checks a session's transcript exists
 	// Executable is the running binary's path, for `gad config show` and its log dir. Nil: unknown.
 	Executable func() (string, error)
+	started    os.FileInfo // its file when gad started, before an update could replace it. Nil: unknown
 
 	// Repo says which git repo a directory is in (repo.go). Nil: none, so tests don't depend on theirs.
 	Repo func(dir string) gitrepo.Repo
+
+	// Services is what keeps the daemon running (daemon.go). Nil: nothing, so tests never touch the machine's.
+	Services func() (*service.Manager, error)
 
 	// Config is the merged global and repo config (internal/config); it gives --db and --actor
 	// their defaults. Nil falls back to $GAD_DB, else ./gad.db, and $GAD_ACTOR, so tests that
@@ -70,11 +76,20 @@ type Env struct {
 
 // DefaultEnv uses the process's streams and environment.
 func DefaultEnv() Env {
+	var started os.FileInfo
+	if exe, err := os.Executable(); err == nil {
+		started, _ = os.Stat(exe) //nolint:errcheck // nil then
+	}
 	return Env{
-		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, NewID: plan.NewID,
+		started: started,
+		Stdin:   os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, NewID: plan.NewID,
 		Hostname: os.Hostname, Getwd: os.Getwd, Executable: os.Executable,
 		Stat: func(path string) error { _, err := os.Stat(path); return err },
 		Repo: gitrepo.Find,
+		Services: func() (*service.Manager, error) {
+			home, _ := os.UserHomeDir() //nolint:errcheck // New reports a missing home
+			return service.New(runtime.GOOS, home, os.Getuid(), os.Getenv, service.Exec)
+		},
 	}
 }
 
@@ -144,6 +159,11 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"logs": runConfigLogs,
 		"show": runConfigShow,
 	},
+	"daemon": {
+		"start":  runDaemonStart,
+		"status": runDaemonStatus,
+		"stop":   runDaemonStop,
+	},
 	"sync": {
 		"pull": runSyncPull,
 		"push": runSyncPush,
@@ -183,6 +203,9 @@ func dispatch(env Env, args []string) int {
 	}
 	if isVersionArg(args[0]) {
 		return runVersion(env, args[1:])
+	}
+	if args[0] == "update" {
+		return runUpdate(env, args[1:])
 	}
 	noun := args[0]
 	verbs, ok := commands[noun]

@@ -320,6 +320,9 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 func writeRefusal(w http.ResponseWriter, err error, page Page) {
 	var r refusal
 	switch {
+	case errors.Is(err, store.ErrUpgraded):
+		writeError(w, http.StatusServiceUnavailable, "A newer gad has upgraded the database, so this gad serve can't save to it. "+
+			"If it doesn't restart by itself within 5 minutes, restart it")
 	case !errors.As(err, &r):
 		writeError(w, http.StatusInternalServerError, err.Error())
 	case r.status == http.StatusConflict:

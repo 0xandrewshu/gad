@@ -55,6 +55,8 @@ func commandName(args []string) string {
 		return "serve"
 	case isVersionArg(args[0]):
 		return "version"
+	case args[0] == "update":
+		return "update"
 	case len(args) < 2 || isHelpArg(args[1]):
 		if _, ok := commands[args[0]]; ok {
 			return args[0] // a noun alone, or its --help, prints the noun's help

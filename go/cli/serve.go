@@ -17,6 +17,7 @@ import (
 	"gad/api"
 	"gad/internal/agent"
 	"gad/internal/config"
+	"gad/internal/gitrepo"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -65,6 +66,12 @@ func runServe(env Env, args []string) int {
 
 	// Before the database, so a second `gad serve` fails without touching it.
 	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
+	if errors.Is(err, syscall.EADDRINUSE) && !flagSet(fs, "port") && env.daemonHas(*port) {
+		if beside := listenAfter(*port); beside != nil {
+			ln, err = beside, nil
+			tagged(env, tagAPI, "The gad daemon has port %d, so this one is on %d", *port, ln.Addr().(*net.TCPAddr).Port)
+		}
+	}
 	if errors.Is(err, syscall.EADDRINUSE) {
 		return fail(env, "serve: port %d is in use; give another with --port", *port)
 	}
@@ -72,9 +79,48 @@ func runServe(env Env, args []string) int {
 		return fail(env, "serve: %v", err)
 	}
 	defer ln.Close() //nolint:errcheck // Serve closes it; this is for the returns before that
-	st, err := openStore(env, *dbPath)
+	addr := ln.Addr().(*net.TCPAddr)
+	code, restart := env.serve(ln, files, *dbPath, days)
+	if restart == "" {
+		return code
+	}
+	// Everything is closed by now, so the new gad can have it.
+	if env.Logger != nil {
+		env.Logger.Info("restarting", "exe", restart)
+	}
+	return fail(env, "serve: can't restart: %v", become(restart, os.Args, addr.Port))
+}
+
+// daemonHas reports whether the gad daemon runs on port. Its page sends people to a gad serve in a plan's repo, so
+// that one has to work beside it.
+func (env Env) daemonHas(port int) bool {
+	m, err := env.services()
 	if err != nil {
-		return fail(env, "serve: %v", err)
+		return false
+	}
+	s, err := m.State(context.Background())
+	if err != nil || s.PID == 0 || s.Port != port {
+		return false
+	}
+	_, pid := served(context.Background(), port)
+	return pid == s.PID
+}
+
+// listenAfter takes the first free port of the 10 after port, or returns nil.
+func listenAfter(port int) net.Listener {
+	for p := port + 1; p <= min(port+10, 65535); p++ {
+		if ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p))); err == nil {
+			return ln
+		}
+	}
+	return nil
+}
+
+// serve answers on ln until interrupted. When gad was updated meanwhile, it returns the gad to restart as.
+func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) (code int, restart string) {
+	st, err := openStore(env, dbPath)
+	if err != nil {
+		return fail(env, "serve: %v", err), ""
 	}
 	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
 	by := env.userChange()
@@ -88,18 +134,32 @@ func runServe(env Env, args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	srv := &http.Server{
-		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Log: env.Logger}),
+		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), Log: env.Logger}),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	updated := make(chan string, 1)
+	if _, exe, err := env.installed(); err == nil && env.started != nil {
+		f := follow{
+			exe: exe, started: env.started, agents: agents, every: lookEvery, drainFor: drainFor,
+			try: func(ctx context.Context) error { return tryGad(ctx, exe, dbPath) },
+			say: func(format string, a ...any) { tagged(env, tagAPI, format, a...) },
+		}
+		go func() {
+			if f.wait(ctx) {
+				updated <- exe
+			}
+		}()
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(ln) }()
 	// ui/dev.js reads the first line, to know that gad is up.
-	tagged(env, tagAPI, "Serving %s on port %d", *dbPath, ln.Addr().(*net.TCPAddr).Port)
+	tagged(env, tagAPI, "Serving %s on port %d", dbPath, ln.Addr().(*net.TCPAddr).Port)
 	tagged(env, tagUI, "Open http://%s (Ctrl-C to stop)", ln.Addr())
 
 	select {
 	case err := <-failed:
-		return fail(env, "serve: %v", err)
+		return fail(env, "serve: %v", err), ""
+	case restart = <-updated:
 	case <-ctx.Done():
 	}
 	stop() // a second Ctrl-C kills gad at once
@@ -109,10 +169,11 @@ func runServe(env Env, args []string) int {
 	if err := srv.Shutdown(ctx); err != nil {
 		_ = srv.Close() // gave up waiting; exiting closes the connections anyway
 	}
-	return ExitOK
+	return ExitOK, restart
 }
 
 // servedFiles is the checkout whose files the page shows: the one dir is in, or the one gad runs in.
+// Outside a git repo there's none, unless dir is given: the folder gad happens to run in has no plan's files.
 // A plans directory that isn't there is fine: the page then says its files aren't in this checkout.
 func servedFiles(env Env, dir string) (api.Files, error) {
 	given := dir != ""
@@ -128,6 +189,9 @@ func servedFiles(env Env, dir string) (api.Files, error) {
 	}
 	root := gitRoot(abs)
 	if !given {
+		if !exists(filepath.Join(root, ".git")) { // gitRoot found no repo
+			return api.Files{Plans: "plans"}, nil
+		}
 		abs = filepath.Join(root, "plans")
 	}
 	rel, err := filepath.Rel(root, abs)
@@ -142,16 +206,25 @@ func servedFiles(env Env, dir string) (api.Files, error) {
 	return f, nil
 }
 
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 // agents are the ones that the page can start. They read the checkout whose files it shows, and only for
-// that repo's plans, also with --dir.
+// that repo's plans, also with --dir. When the repo isn't known there are none: no Repos would mean every plan.
 func (env Env) agents(files api.Files) *api.Agents {
-	repo := env.repoAt(files.Root)
+	var repo gitrepo.Repo
+	if files.Root != "" {
+		repo = env.repoAt(files.Root)
+	}
 	by := env.userChange()
 	by.Actor, by.Agent, by.Session = "agent", "claude-code", ""
 	by.Cwd = tildeHome(files.Root, env.Getenv("HOME"))
-	c := api.AgentConfig{Runner: agent.Claude{}, Dir: files.Root, Change: by, Log: env.Logger}
+	c := api.AgentConfig{Runner: agent.Claude{}, Change: by, Log: env.Logger}
 	postedBy(env, &by, &c.By)
 	if repo.Name != "" {
+		c.Dir = files.Root
 		c.Repos = []string{repo.Name, repo.Folder}
 		c.By.Repo = &repo.Name
 	}

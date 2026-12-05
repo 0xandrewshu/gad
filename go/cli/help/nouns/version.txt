@@ -1,4 +1,8 @@
 version (which gad this is):
-  gad version                  prints {"version", "exe"}; gad --version does the same
-A release prints its tag (v0.1.0); a build from source prints the commit it was built from. In a
-repo with its own gad (binary.path), that build answers; GAD_DELEGATED=1 asks the installed one.
+  gad version                  prints these lines, not JSON; gad --version does the same:
+    New version available: 0.2.0        only if the last check found one; gad update installs it
+    Current binary: /Users/me/.local/bin/gad
+    Current version: 0.1.0
+It never asks GitHub; gad update --check does. A build from source prints the commit it was built
+from. In a repo with its own gad (binary.path), that build answers; GAD_DELEGATED=1 asks the
+installed one.

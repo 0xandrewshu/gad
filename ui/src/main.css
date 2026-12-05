@@ -40,6 +40,20 @@ button {
   cursor: pointer;
 }
 
+.updated {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  margin: 0;
+  padding: 0.5rem 2rem;
+  color: var(--you);
+  background: var(--you-bg);
+}
+.updated button {
+  padding: 0;
+  text-decoration: underline;
+}
+
 /* Text: the list of plans, and a plan's markdown. */
 
 .page {

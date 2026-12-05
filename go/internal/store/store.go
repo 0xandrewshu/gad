@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"gad/internal/plan"
 
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/database"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
@@ -25,6 +27,7 @@ var migrationFS embed.FS
 // Store is an open plan database.
 type Store struct {
 	db    *sql.DB
+	known int64            // the newest version of the database that this gad knows; 0: not checked
 	clock func() time.Time // nil means time.Now; tests set it
 
 	backup string // see Backup
@@ -88,6 +91,29 @@ func checkVersion(ctx context.Context, p *goose.Provider, path string) error {
 	return nil
 }
 
+// ErrUpgraded is returned instead of a change, when a newer gad has upgraded the database since this one opened it.
+var ErrUpgraded = errors.New("a newer gad has upgraded the database, so this one can't change it anymore")
+
+// checkStill is checkVersion for a store that's been open for a while, as gad serve's is. In a write transaction
+// nobody can upgrade the database after it.
+func (s *Store) checkStill(ctx context.Context, tx *sql.Tx) error {
+	if s.known == 0 {
+		return nil
+	}
+	versions, err := database.NewStore(database.DialectSQLite3, goose.DefaultTablename)
+	if err != nil {
+		return err
+	}
+	have, err := versions.GetLatestVersion(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("read the database's version: %w", err)
+	}
+	if have > s.known {
+		return ErrUpgraded
+	}
+	return nil
+}
+
 // Open opens (creating if needed) the database at path and applies pending migrations, after backing
 // up a database that already has a schema (Backup). It refuses one that a newer gad has upgraded.
 func Open(ctx context.Context, path string) (*Store, error) { return OpenIf(ctx, path, nil) }
@@ -118,7 +144,12 @@ func open(ctx context.Context, path string, migrations fs.FS, mayUpgrade func(fr
 		db.Close() //nolint:errcheck // already returning the real error
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
-	return &Store{db: db, backup: backup}, nil
+	_, known, err := p.GetVersions(ctx)
+	if err != nil {
+		db.Close() //nolint:errcheck // already returning the real error
+		return nil, fmt.Errorf("read the version of %s: %w", path, err)
+	}
+	return &Store{db: db, known: known, backup: backup}, nil
 }
 
 // OpenMemory opens a fresh, empty in-memory database with the migrations applied. Nothing it

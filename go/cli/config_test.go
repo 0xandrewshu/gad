@@ -69,6 +69,8 @@ func TestConfigShow(t *testing.T) {
 		config.KeyLogMaxSizeMB: {float64(5), "default"},
 		config.KeyStaleDays:    {float64(14), "default"},
 		config.KeyServePort:    {float64(4321), "default"},
+		config.KeyUpdateAuto:   {true, "default"},
+		config.KeyUpdateHours:  {float64(24), "default"},
 	} {
 		if got := got["config"].Settings[k]; got != want {
 			t.Errorf("%s = %+v, want %+v", k, got, want)

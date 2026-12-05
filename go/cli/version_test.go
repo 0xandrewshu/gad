@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -10,12 +10,26 @@ import (
 func TestVersion(t *testing.T) {
 	old := version
 	t.Cleanup(func() { version = old })
-	version = "v1.2.3"
-	for _, arg := range []string{"version", "--version"} {
-		code, stdout, stderr := run(t, nil, arg)
-		var got struct{ Version string }
-		if err := json.Unmarshal([]byte(stdout), &got); err != nil || code != ExitOK || got.Version != "v1.2.3" {
-			t.Errorf("gad %s: exit %d, stdout %q, stderr %q", arg, code, stdout, stderr)
+	for _, tc := range []struct{ name, version, state, want string }{
+		{"never checked", "v0.1.0", "", "Current binary: /opt/gad\nCurrent version: 0.1.0\n"},
+		{"a newer release", "v0.1.0", `{"latest": "v0.2.0"}`, "New version available: 0.2.0\nCurrent binary: /opt/gad\nCurrent version: 0.1.0\n"},
+		{"the latest release", "v0.2.0", `{"latest": "v0.2.0"}`, "Current binary: /opt/gad\nCurrent version: 0.2.0\n"},
+		{"a broken update.json", "v0.1.0", `{"latest"`, "Current binary: /opt/gad\nCurrent version: 0.1.0\n"},
+		{"a build from source", "v0.0.0-20261202184900-58bd92c4928c", `{"latest": "v0.2.0"}`, "Current binary: /opt/gad\nCurrent version: v0.0.0-20261202184900-58bd92c4928c\n"},
+	} {
+		for _, arg := range []string{"version", "--version"} {
+			t.Run(tc.name+", "+arg, func(t *testing.T) {
+				version = tc.version
+				global := t.TempDir()
+				if tc.state != "" {
+					writeCfg(t, filepath.Join(global, "update.json"), tc.state)
+				}
+				env, out, errb := configEnv(t, global, t.TempDir(), nil)
+				env.Executable = func() (string, error) { return "/opt/gad", nil }
+				if code := Run(env, []string{arg}); code != ExitOK || out.String() != tc.want || errb.String() != "" {
+					t.Errorf("exit %d, stdout %q, stderr %q; want %q", code, out, errb, tc.want)
+				}
+			})
 		}
 	}
 	version = ""

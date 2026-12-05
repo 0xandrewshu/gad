@@ -44,12 +44,16 @@ For Linux and macOS, on x86-64 or ARM. There's no Windows build: on Windows, use
 `gad daemon`. Installing and updating need github.com and raw.githubusercontent.com.
 
 Log in once with `gh auth login`. Then this installs the latest release to
-`~/.local/bin/gad`; run it again to update:
+`~/.local/bin/gad`:
 
 ```sh
 echo "Authorization: Bearer $(gh auth token)" | curl -fsSL -H @- \
   https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
 ```
+
+From then on gad updates itself: about once a day it looks for a new release in the background and
+installs it. `gad update` does it right away, and `auto = false` under `[update]` in
+`~/.config/gad/config.toml` turns it off ([Updates](docs/cli.md#updates)).
 
 For the skills, copy the folders in `.claude/skills/` to `~/.claude/skills/`, or to a project's own
 `.claude/skills/`. [docs/plan-skills.md](docs/plan-skills.md) says which ones need each other.
@@ -104,6 +108,7 @@ rewrite the questions you found unclear, and look for problems with your answers
 
 ```sh
 gad serve                             # every plan, at http://127.0.0.1:4321
+gad daemon start                      # the same page, always on in the background
 gad tasks list --status in_progress   # what's being worked on in this repo
 gad plans list --stale                # this repo's plans nobody has touched in two weeks
 ```
@@ -125,7 +130,8 @@ your edits with any made in the database, and stops if the two conflict.
 
 `gad serve` is for one person on one computer. It has no login: it listens only on 127.0.0.1, but
 anyone with an account on that computer can read your plans, answer their questions, and have Claude
-Code read the checkout you run it in, while it runs. Other web sites can't: it refuses what they send. Don't put it behind a proxy or tunnel that
+Code read the checkout you run it in, while it runs. `gad daemon start` keeps it running all the time you're logged in,
+without the part that starts Claude Code. Other web sites can't: it refuses what they send. Don't put it behind a proxy or tunnel that
 others can reach.
 
 ## Development

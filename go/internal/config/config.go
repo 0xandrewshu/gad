@@ -50,10 +50,12 @@ const (
 	KeyTrustedDirs  = "delegation.trusted_dirs"
 	KeyStaleDays    = "plans.stale_after_days"
 	KeyServePort    = "serve.port"
+	KeyUpdateAuto   = "update.auto"
+	KeyUpdateHours  = "update.check_hours"
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyStaleDays, KeyServePort}
+var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyStaleDays, KeyServePort, KeyUpdateAuto, KeyUpdateHours}
 
 // Sources of a value.
 const (
@@ -72,6 +74,8 @@ const (
 	DefaultActor        = "unknown"
 	DefaultStaleDays    = 14 // plans.stale_after_days: a plan untouched this many days is stale
 	DefaultServePort    = 4321
+	DefaultUpdateAuto   = true // an installed gad installs new releases by itself
+	DefaultUpdateHours  = 24
 )
 
 // LogLevels are the accepted values of log.level, lowest first.
@@ -102,6 +106,13 @@ type file struct {
 	Serve struct {
 		Port *int `toml:"port"`
 	} `toml:"serve"`
+	Update updateTable `toml:"update"`
+}
+
+// updateTable is [update], which only the global config may have.
+type updateTable struct {
+	Auto       *bool `toml:"auto"`
+	CheckHours *int  `toml:"check_hours"`
 }
 
 // Resolved is the merged config. Paths are absolute, except a DBPath taken from $GAD_DB, which
@@ -128,6 +139,8 @@ type Resolved struct {
 	StaleDays int
 	// ServePort is serve.port, the port `gad serve` listens on without --port.
 	ServePort int
+	// Update is [update]: whether and how often gad looks for a new release by itself.
+	Update Update
 
 	// Sources names where each key's value came from: a Source* constant or "env:<NAME>".
 	Sources map[string]string
@@ -244,10 +257,9 @@ func sameDir(a, b string) bool {
 	return err == nil && os.SameFile(ai, bi)
 }
 
-// Load finds both layers from cwd and merges them with the env vars GAD_DB, GAD_ACTOR,
-// GAD_LOG_LEVEL and GAD_API_PORT. A missing file is no error; a malformed one, or one with an
-// unknown key, is.
-func Load(getenv func(string) string, cwd string) (*Resolved, error) {
+// Defaults is the config with no file read and no env var applied but those that say where the global
+// layer is. `gad update` runs with it when Load fails, such as on a key that only a newer gad knows.
+func Defaults(getenv func(string) string) (*Resolved, error) {
 	home := getenv("HOME")
 	if home == "" {
 		home, _ = os.UserHomeDir() //nolint:errcheck // Home reports a missing home
@@ -256,17 +268,33 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Resolved{
-		GlobalDir: global, DBPath: filepath.Join(global, DBName), LogLevel: DefaultLogLevel,
+	db := filepath.Join(global, DBName)
+	return &Resolved{
+		GlobalDir: global, DBPath: db, SharedDB: db, LogLevel: DefaultLogLevel,
 		LogMaxBytes: DefaultLogMaxSizeMB << 20, LogBackups: DefaultLogBackups, Actor: DefaultActor,
 		StaleDays: DefaultStaleDays, ServePort: DefaultServePort,
 		Sources: map[string]string{
 			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyStaleDays: SourceDefault,
-			KeyServePort: SourceDefault,
+			KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault,
 		},
-		TrustedDirs: []string{},
+		TrustedDirs: []string{}, Update: defaultUpdate,
+	}, nil
+}
+
+// Load finds both layers from cwd and merges them with the env vars GAD_DB, GAD_ACTOR,
+// GAD_LOG_LEVEL and GAD_API_PORT. A missing file is no error; a malformed one, or one with an
+// unknown key, is.
+func Load(getenv func(string) string, cwd string) (*Resolved, error) {
+	home := getenv("HOME")
+	if home == "" {
+		home, _ = os.UserHomeDir() //nolint:errcheck // Home reports a missing home
 	}
+	r, err := Defaults(getenv)
+	if err != nil {
+		return nil, err
+	}
+	global := r.GlobalDir
 
 	g, err := readFile(filepath.Join(global, FileName))
 	if err != nil {
@@ -299,6 +327,9 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		}
 		if f.Delegation.TrustedDirs != nil {
 			return nil, fmt.Errorf("%s: [delegation] is read from the global config only: a repo can't trust itself", path)
+		}
+		if f.Update != (updateTable{}) {
+			return nil, fmt.Errorf("%s: [update] is read from the global config only: a repo doesn't decide which gad is installed", path)
 		}
 		r.RepoTrusted = r.Trusted(root)
 		if !r.RepoTrusted {
@@ -351,7 +382,7 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	r.Values = map[string]any{
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyStaleDays: r.StaleDays,
-		KeyServePort: r.ServePort,
+		KeyServePort: r.ServePort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
 	}
 	return r, nil
 }
@@ -487,6 +518,15 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 			return fmt.Errorf("%s: %w", KeyServePort, err)
 		}
 		r.ServePort, r.Sources[KeyServePort] = *f.Serve.Port, source
+	}
+	if err := r.Update.apply(f.Update); err != nil {
+		return err
+	}
+	if f.Update.Auto != nil {
+		r.Sources[KeyUpdateAuto] = source
+	}
+	if f.Update.CheckHours != nil {
+		r.Sources[KeyUpdateHours] = source
 	}
 	if f.Delegation.TrustedDirs != nil {
 		dirs := make([]string, 0, len(*f.Delegation.TrustedDirs))

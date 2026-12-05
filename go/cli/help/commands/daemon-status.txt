@@ -1,0 +1,13 @@
+usage: gad daemon status
+
+Print {"daemon": {...}}:
+  installed   true: it starts at login
+  running     true: its page answers
+  url         the page's address; "" when it isn't installed
+  version     the gad that runs; "" when none does
+  pid         its process; 0 when there's none
+  db          the database it shows
+  log         its log
+  service     the file that launchd or systemd runs it from
+installed but not running: it crashes or its port is taken, and it's tried again every few
+seconds. See its log, or run gad daemon start to find out why.

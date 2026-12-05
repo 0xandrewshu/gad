@@ -1,10 +1,13 @@
 package cli
 
 import (
-	"encoding/json"
+	"fmt"
 	"io"
 	"runtime/debug"
+	"strings"
 	"time"
+
+	"gad/internal/release"
 )
 
 // version is set by release builds (utils/release/internal/release-build.sh) and the setup action (utils/release/external/action.yml)
@@ -50,7 +53,8 @@ func infoVersion(info *debug.BuildInfo) string {
 // isVersionArg reports whether a asks for the version: gad version, or the usual --version.
 func isVersionArg(a string) bool { return a == "version" || a == "--version" || a == "-version" }
 
-// runVersion is `gad version`: which gad this is and where it's installed.
+// runVersion is `gad version`: which gad this is, where it's installed, and a newer release if the last check
+// found one. It's for people, so it prints lines and not JSON. It never asks GitHub.
 func runVersion(env Env, args []string) int {
 	env.cmd = "version"
 	if wantsHelp(args) {
@@ -60,14 +64,24 @@ func runVersion(env Env, args []string) int {
 	if len(args) > 0 {
 		return usageError(env, "version: takes no arguments")
 	}
-	out := struct {
-		Version string `json:"version"`
-		Exe     string `json:"exe"`
-	}{buildVersion(), env.exe()}
+	current := buildVersion()
+	v, released := release.ParseVersion(current)
 	return output(env, func(w io.Writer) error {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(out)
+		if released {
+			current = plainVersion(v)
+			if env.Config != nil {
+				if newer, ok := release.LoadState(env.Config.GlobalDir).Newer(v); ok {
+					if _, err := fmt.Fprintf(w, "New version available: %s\n", plainVersion(newer)); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		// release.Client.Install reads the last line of the gad it downloaded.
+		_, err := fmt.Fprintf(w, "Current binary: %s\nCurrent version: %s\n", env.exe(), current)
+		return err
 	})
 }
+
+// plainVersion is v as `gad version` prints it: 0.2.0.
+func plainVersion(v release.Version) string { return strings.TrimPrefix(v.String(), "v") }

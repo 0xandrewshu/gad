@@ -1,0 +1,299 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"gad/internal/config"
+	"gad/internal/logx"
+	"gad/internal/service"
+)
+
+// gad daemon keeps gad serve running in the background, for the database that repos share
+
+const (
+	// comeUp is how long the daemon may take to show its page. It may first have to upgrade the database.
+	comeUp = 30 * time.Second
+	// settle is how long it may take to have a process at all. One that's gone after that has failed, and the
+	// service manager is waiting to try again.
+	settle = 2 * time.Second
+)
+
+// IsDaemon reports whether args are a gad daemon command, which is about the installed gad and the shared
+// database, whatever repo it's run in.
+func IsDaemon(args []string) bool { return len(args) > 0 && args[0] == "daemon" }
+
+// DaemonConfig is the config the daemon will have: no repo's, and nothing that's only set in this shell. Stopping
+// the daemon needs none, so a config that can't be read is only a warning then.
+func DaemonConfig(getenv func(string) string, args []string) (cfg *config.Resolved, warning string, err error) {
+	cfg, err = config.Load(func(k string) string {
+		if k == "GAD_DB" || k == "GAD_API_PORT" {
+			return ""
+		}
+		return getenv(k)
+	}, "/")
+	if err != nil && len(args) > 1 && args[1] == "stop" {
+		warning = fmt.Sprintf("config: %v. Stopping the daemon without it", err)
+		cfg, err = config.Defaults(getenv)
+	}
+	return cfg, warning, err
+}
+
+// daemonStatus is what every gad daemon command prints.
+type daemonStatus struct {
+	Installed bool   `json:"installed"` // it starts at login
+	Running   bool   `json:"running"`   // its page answers
+	URL       string `json:"url"`       // "" when it isn't installed
+	Version   string `json:"version"`   // the gad that runs; "" when none does
+	PID       int    `json:"pid"`
+	DB        string `json:"db"`
+	Log       string `json:"log"`
+	Service   string `json:"service"` // the service manager's file
+}
+
+func localURL(port int) string {
+	return "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+// served is the version and process of the gad serve on port, or "" when there's none.
+func served(ctx context.Context, port int) (version string, pid int) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, localURL(port)+"/api/version", nil)
+	if err != nil {
+		return "", 0
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", 0
+	}
+	defer resp.Body.Close() //nolint:errcheck // only read
+	var v struct {
+		Version string `json:"version"`
+		PID     int    `json:"pid"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<10)).Decode(&v) != nil {
+		return "", 0
+	}
+	return v.Version, v.PID
+}
+
+func (env Env) services() (*service.Manager, error) {
+	if env.Services == nil {
+		return nil, service.ErrUnavailable
+	}
+	return env.Services()
+}
+
+func (env Env) daemonStatus(ctx context.Context, m *service.Manager) (daemonStatus, error) {
+	s, err := m.State(ctx)
+	d := daemonStatus{
+		Installed: s.Installed, PID: s.PID, Service: s.File,
+		DB: env.Config.SharedDB, Log: filepath.Join(env.Config.GlobalDir, "logs", logx.FileName),
+	}
+	if s.Installed {
+		d.URL = localURL(s.Port)
+	}
+	if s.PID != 0 && s.Port != 0 {
+		// Another gad serve may have taken the port, while the daemon is still trying to.
+		if v, pid := served(ctx, s.Port); pid == s.PID {
+			d.Version, d.Running = v, true
+		}
+	}
+	return d, err
+}
+
+func printDaemon(env Env, d daemonStatus) int {
+	return output(env, func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		return enc.Encode(map[string]daemonStatus{"daemon": d})
+	})
+}
+
+// daemonCommand parses what start, stop and status have in common. A nil manager means: return code.
+func daemonCommand(env Env, verb string, args []string, port *int) (m *service.Manager, code int) {
+	name := "daemon " + verb
+	fs := newFlagSet(env, "gad "+name)
+	if port != nil && env.Config != nil {
+		fs.IntVar(port, "port", env.Config.ServePort, "the port to listen on (default: serve.port from the global config, else 4321)")
+	}
+	pos, code, done := parseFlags(fs, args)
+	if done {
+		return nil, code
+	}
+	if len(pos) > 0 {
+		return nil, usageError(env, "%s: takes no arguments", name)
+	}
+	if cfg, code := loadedConfig(env, name); cfg == nil {
+		return nil, code
+	}
+	if port != nil && (*port < 1 || *port > 65535) {
+		return nil, usageError(env, "%s: --port %d: want 1 to 65535", name, *port)
+	}
+	m, err := env.services()
+	if err != nil {
+		return nil, daemonFail(env, name, err)
+	}
+	return m, ExitOK
+}
+
+func daemonFail(env Env, name string, err error) int {
+	if errors.Is(err, service.ErrUnavailable) {
+		return fail(env, "%s: %v. gad serve works without one, in a terminal that stays open", name, err)
+	}
+	return fail(env, "%s: %v", name, err)
+}
+
+// runDaemonStart has the service manager run gad serve, now and at each login, and waits for its page. It
+// replaces a daemon that's there.
+func runDaemonStart(env Env, args []string) int {
+	var port int
+	m, code := daemonCommand(env, "start", args, &port)
+	if m == nil {
+		return code
+	}
+	_, exe, err := env.installed()
+	if err != nil { // its own words are about updating
+		return fail(env, "daemon start: the daemon has to be an installed release, and this gad (%s, %s) isn't one. "+
+			"Use the gad on your PATH, or install one: docs/releasing.md", env.exe(), buildVersion())
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	unlock, err := m.Lock()
+	if err != nil {
+		return daemonFail(env, "daemon start", err)
+	}
+	defer unlock()
+	was, err := m.State(ctx)
+	if err != nil {
+		return daemonFail(env, "daemon start", err)
+	}
+	if was.PID == 0 || was.Port != port { // else it's the daemon that has the port
+		if err := portFree(ctx, port); err != nil {
+			return fail(env, "daemon start: %v", err)
+		}
+	}
+	// Only launchd needs this file. It starts empty, so what's in it is about this start.
+	logs := filepath.Join(env.Config.GlobalDir, "logs")
+	errLog := filepath.Join(logs, "daemon.err")
+	if err := os.MkdirAll(logs, 0o700); err != nil {
+		return fail(env, "daemon start: %v", err)
+	}
+	if err := os.Remove(errLog); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fail(env, "daemon start: %v", err)
+	}
+	if err := m.Install(ctx, service.Spec{Exe: exe, Port: port, Home: env.Config.GlobalDir, ErrLog: errLog}); err != nil {
+		return daemonFail(env, "daemon start", err)
+	}
+	d, err := env.awaitDaemon(ctx, m)
+	if err != nil {
+		// Left there, the service manager would go on trying, now and at each login.
+		if _, undo := m.Remove(context.WithoutCancel(ctx)); undo != nil {
+			return fail(env, "daemon start: %v. It couldn't be removed either: %v", err, undo)
+		}
+		return fail(env, "daemon start: %v, so it's removed again. See %s%s", err, d.Log, orErrLog(errLog))
+	}
+	if cwd, err := env.Getwd(); err == nil {
+		if here, err := config.Load(env.Getenv, cwd); err == nil && here.DBPath != d.DB {
+			fmt.Fprintf(env.Stderr, "The daemon shows the shared database, %s. Here, gad uses another one, %s: to see that, run gad serve\n", d.DB, here.DBPath) //nolint:errcheck // stderr: nowhere left to report a failed write
+		}
+	}
+	return printDaemon(env, d)
+}
+
+func orErrLog(path string) string {
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+		return " and " + path
+	}
+	return ""
+}
+
+// portFree says who has port, if someone does.
+func portFree(ctx context.Context, port int) error {
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err == nil {
+		return ln.Close()
+	}
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		return err
+	}
+	if v, _ := served(ctx, port); v != "" {
+		return fmt.Errorf("a gad serve is already running on port %d: stop it first, or give another port with --port", port)
+	}
+	return fmt.Errorf("port %d is in use; give another with --port", port)
+}
+
+// awaitDaemon waits until the daemon that was just installed shows its page.
+func (env Env) awaitDaemon(ctx context.Context, m *service.Manager) (daemonStatus, error) {
+	begin := time.Now()
+	for {
+		d, err := env.daemonStatus(ctx, m)
+		switch took := time.Since(begin); {
+		case err != nil:
+			return d, err
+		case d.Running:
+			return d, nil
+		case took > settle && d.PID == 0:
+			return d, errors.New("gad serve stopped right after it started")
+		case took > comeUp:
+			return d, fmt.Errorf("its page didn't answer within %s", comeUp)
+		}
+		select {
+		case <-ctx.Done():
+			return d, errors.New("interrupted")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// runDaemonStop stops the daemon and removes its service. It's fine when there's none.
+func runDaemonStop(env Env, args []string) int {
+	m, code := daemonCommand(env, "stop", args, nil)
+	if m == nil {
+		return code
+	}
+	unlock, err := m.Lock()
+	if err != nil {
+		return daemonFail(env, "daemon stop", err)
+	}
+	defer unlock()
+	ctx := context.Background()
+	was, err := m.Remove(ctx)
+	if err != nil {
+		return daemonFail(env, "daemon stop", err)
+	}
+	if !was {
+		fmt.Fprintln(env.Stderr, "There was no daemon to stop") //nolint:errcheck // stderr: nowhere left to report a failed write
+	}
+	d, err := env.daemonStatus(ctx, m)
+	if err != nil {
+		return daemonFail(env, "daemon stop", err)
+	}
+	return printDaemon(env, d)
+}
+
+// runDaemonStatus prints whether there's a daemon, and where.
+func runDaemonStatus(env Env, args []string) int {
+	m, code := daemonCommand(env, "status", args, nil)
+	if m == nil {
+		return code
+	}
+	d, err := env.daemonStatus(context.Background(), m)
+	if err != nil {
+		return daemonFail(env, "daemon status", err)
+	}
+	return printDaemon(env, d)
+}

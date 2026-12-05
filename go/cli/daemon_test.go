@@ -1,0 +1,302 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"gad/internal/service"
+)
+
+// daemonFixture is a machine with a fake launchd, whose gad serve is only its /api/version.
+type daemonFixture struct {
+	t         *testing.T
+	global    string
+	exe       string
+	plist     string
+	env       map[string]string
+	servePID  int  // the process that answers on the daemon's port; launchd's is 42
+	broken    bool // gad serve stops as soon as it starts
+	badConfig bool
+	srv       *http.Server
+	starts    int
+}
+
+func newDaemonFixture(t *testing.T) *daemonFixture {
+	t.Helper()
+	old := version
+	t.Cleanup(func() { version = old })
+	version = "v0.4.0"
+	home := t.TempDir()
+	f := &daemonFixture{
+		t: t, global: filepath.Join(home, "gad"), exe: filepath.Join(t.TempDir(), "gad"), servePID: 42, env: map[string]string{},
+		plist: filepath.Join(home, "Library", "LaunchAgents", "dev.gad.daemon.plist"),
+	}
+	t.Cleanup(f.end)
+	return f
+}
+
+func (f *daemonFixture) end() {
+	if f.srv != nil {
+		_ = f.srv.Close()
+		f.srv = nil
+	}
+}
+
+func (f *daemonFixture) launchctl(_ context.Context, name string, args ...string) (string, int, error) {
+	switch {
+	case name != "launchctl":
+		f.t.Errorf("ran %s %v", name, args)
+	case args[0] == "print" && f.srv == nil:
+		if _, err := os.Stat(f.plist); err == nil && f.broken {
+			return "x = {\n\tstate = spawn scheduled\n}\n", 0, nil
+		}
+		return "Could not find service", 113, nil
+	case args[0] == "print":
+		return "x = {\n\tpath = " + f.plist + "\n\tpid = 42\n}\n", 0, nil
+	case args[0] == "bootout":
+		f.end()
+		f.broken = false
+	case args[0] == "bootstrap":
+		f.starts++
+		if f.broken {
+			return "", 0, nil
+		}
+		b, err := os.ReadFile(f.plist)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		f.srv = serveVersion(f.t, f.servePID, regexp.MustCompile(`--port=(\d+)`).FindStringSubmatch(string(b))[1])
+	}
+	return "", 0, nil
+}
+
+func serveVersion(t *testing.T, pid int, port string) *http.Server {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { //nolint:gosec // a test's own server
+		_, _ = w.Write([]byte(`{"version":"v0.4.0","pid":` + strconv.Itoa(pid) + `}`))
+	})}
+	go srv.Serve(ln) //nolint:errcheck // ends with Close
+	return srv
+}
+
+func (f *daemonFixture) run(args ...string) (code int, d daemonStatus, stdout, stderr string) {
+	f.t.Helper()
+	getenv := func(k string) string {
+		if k == "GAD_HOME" {
+			return f.global
+		}
+		return f.env[k]
+	}
+	cfg, warning, err := DaemonConfig(getenv, append([]string{"daemon"}, args...))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if (warning != "") != f.badConfig {
+		f.t.Errorf("%v: warning %q", args, warning)
+	}
+	var out, errb bytes.Buffer
+	env := Env{
+		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, Getenv: getenv, Config: cfg, Getwd: os.Getwd,
+		Executable: func() (string, error) { return f.exe, nil },
+		Services: func() (*service.Manager, error) {
+			return service.New("darwin", filepath.Dir(f.global), 501, getenv, f.launchctl)
+		},
+	}
+	code = Run(env, append([]string{"daemon"}, args...))
+	if out.Len() > 0 {
+		var doc struct{ Daemon daemonStatus }
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			f.t.Fatalf("%v: %s", err, &out)
+		}
+		d = doc.Daemon
+	}
+	return code, d, out.String(), errb.String()
+}
+
+func freePort(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close() //nolint:errcheck // only its number is wanted
+	return strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+}
+
+func TestDaemon(t *testing.T) {
+	f := newDaemonFixture(t)
+	t.Chdir(t.TempDir())
+	f.env["GAD_DB"], f.env["GAD_API_PORT"] = "/elsewhere/gad.db", "1" // of this shell, not the daemon's
+	off := daemonStatus{DB: filepath.Join(f.global, "gad.db"), Log: filepath.Join(f.global, "logs", "gad.log"), Service: f.plist}
+	if code, d, _, stderr := f.run("status"); code != ExitOK || d != off {
+		t.Errorf("status before: exit %d, %+v, %s", code, d, stderr)
+	}
+	if code, d, _, stderr := f.run("stop"); code != ExitOK || d != off || !strings.Contains(stderr, "There was no daemon") {
+		t.Errorf("stop before: exit %d, %+v, %s", code, d, stderr)
+	}
+
+	on := off
+	on.Installed, on.Running, on.Version, on.PID = true, true, "v0.4.0", 42
+	port := freePort(t)
+	on.URL = "http://127.0.0.1:" + port
+	code, d, _, stderr := f.run("start", "--port", port)
+	if code != ExitOK || d != on || !strings.Contains(stderr, "gad uses another one, /elsewhere/gad.db") {
+		t.Fatalf("start: exit %d, %+v, %s", code, d, stderr)
+	}
+	delete(f.env, "GAD_DB")
+	if code, d, _, stderr := f.run("start", "--port", port); code != ExitOK || d != on || f.starts != 2 || stderr != "" {
+		t.Errorf("start again: exit %d, %+v, %d starts, %s", code, d, f.starts, stderr)
+	}
+	port = freePort(t)
+	on.URL = "http://127.0.0.1:" + port
+	if code, d, _, stderr := f.run("start", "--port", port); code != ExitOK || d != on {
+		t.Errorf("another port: exit %d, %+v, %s", code, d, stderr)
+	}
+	if code, d, _, stderr := f.run("status"); code != ExitOK || d != on {
+		t.Errorf("status: exit %d, %+v, %s", code, d, stderr)
+	}
+	if code, d, _, stderr := f.run("stop"); code != ExitOK || d != off || stderr != "" {
+		t.Errorf("stop: exit %d, %+v, %s", code, d, stderr)
+	}
+}
+
+// TestDaemonOtherServer: a gad serve that took the daemon's port isn't the daemon.
+func TestDaemonOtherServer(t *testing.T) {
+	f := newDaemonFixture(t)
+	t.Chdir(t.TempDir())
+	port := freePort(t)
+	if code, _, _, stderr := f.run("start", "--port", port); code != ExitOK {
+		t.Fatal(stderr)
+	}
+	_ = f.srv.Close()
+	f.srv = serveVersion(t, 7, port)
+	if code, d, _, stderr := f.run("status"); code != ExitOK || d.Running || d.Version != "" || !d.Installed {
+		t.Errorf("exit %d, %+v, %s", code, d, stderr)
+	}
+}
+
+// TestDaemonStopBadConfig: the daemon can be stopped with a config that gad can't read, and not started.
+func TestDaemonStopBadConfig(t *testing.T) {
+	f := newDaemonFixture(t)
+	t.Chdir(t.TempDir())
+	if code, _, _, stderr := f.run("start", "--port", freePort(t)); code != ExitOK {
+		t.Fatal(stderr)
+	}
+	writeCfg(t, filepath.Join(f.global, "config.toml"), "nonsense")
+	f.badConfig = true
+	if code, d, _, stderr := f.run("stop"); code != ExitOK || d.Installed || f.srv != nil {
+		t.Errorf("exit %d, %+v, %s", code, d, stderr)
+	}
+	if _, _, err := DaemonConfig(func(k string) string { return map[string]string{"GAD_HOME": f.global}[k] }, []string{"daemon", "start"}); err == nil {
+		t.Error("start took the config")
+	}
+}
+
+// TestDaemonRefused: what can't work leaves no service behind.
+func TestDaemonRefused(t *testing.T) {
+	f := newDaemonFixture(t)
+	t.Chdir(t.TempDir())
+	fails := func(want string, exit int, args ...string) {
+		t.Helper()
+		code, _, stdout, stderr := f.run(args...)
+		if code != exit || stdout != "" || !strings.Contains(stderr, want) {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want exit %d and %q", args, code, stdout, stderr, exit, want)
+		}
+		if _, err := os.Stat(f.plist); !os.IsNotExist(err) {
+			t.Errorf("%v: left a service: %v", args, err)
+		}
+	}
+	fails("--port 0: want 1 to 65535", ExitUsage, "start", "--port", "0")
+	fails("takes no arguments", ExitUsage, "status", "x")
+
+	port := freePort(t)
+	srv := serveVersion(t, 7, port)
+	fails("a gad serve is already running on port "+port, ExitError, "start", "--port", port)
+	_ = srv.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	taken := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	fails("port "+taken+" is in use", ExitError, "start", "--port", taken)
+	_ = ln.Close()
+	if f.starts != 0 {
+		t.Errorf("%d starts", f.starts)
+	}
+
+	f.broken = true
+	fails("stopped right after it started, so it's removed again. See "+filepath.Join(f.global, "logs", "gad.log"), ExitError, "start", "--port", port)
+	version = ""
+	fails("the daemon has to be an installed release", ExitError, "start", "--port", port)
+
+	// Tests and unknown systems have no service manager.
+	code, _, stderr := run(t, nil, "daemon", "status")
+	if code != ExitError || !strings.Contains(stderr, "no config loaded") {
+		t.Errorf("no config: exit %d, %s", code, stderr)
+	}
+}
+
+// TestServeBesideDaemon: gad serve takes the next free port when the daemon has the default one, but not when it
+// was told which port, or when something else has it.
+func TestServeBesideDaemon(t *testing.T) {
+	f := newDaemonFixture(t)
+	t.Chdir(t.TempDir())
+	port := freePort(t)
+	if code, _, _, stderr := f.run("start", "--port", port); code != ExitOK {
+		t.Fatal(stderr)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The database is a directory, so each serve ends once it has a port.
+	serve := func(services bool, args ...string) string {
+		t.Helper()
+		env, _, errb := configEnv(t, f.global, t.TempDir(), map[string]string{"GAD_API_PORT": port, "GAD_DB": t.TempDir()})
+		if services {
+			env.Services = func() (*service.Manager, error) {
+				return service.New("darwin", filepath.Dir(f.global), 501, func(string) string { return "" }, f.launchctl)
+			}
+		}
+		if code := Run(env, append([]string{"serve"}, args...)); code != ExitError {
+			t.Errorf("exit %d", code)
+		}
+		return errb.String()
+	}
+	inUse := "port " + port + " is in use; give another with --port"
+	m := regexp.MustCompile(`The gad daemon has port ` + port + `, so this one is on (\d+)`).FindStringSubmatch(serve(true))
+	if m == nil {
+		t.Fatal("it didn't move")
+	}
+	if at, err := strconv.Atoi(m[1]); err != nil || at <= n || at > n+10 {
+		t.Errorf("moved from %d to %s", n, m[1])
+	}
+	if got := serve(true, "--port", port); !strings.Contains(got, inUse) {
+		t.Errorf("--port: %s", got)
+	}
+	if got := serve(false); !strings.Contains(got, inUse) {
+		t.Errorf("no daemon: %s", got)
+	}
+}

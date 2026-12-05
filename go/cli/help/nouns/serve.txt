@@ -4,12 +4,12 @@ Serves http://127.0.0.1:4321 until Ctrl-C: the list of plans, each plan at /plan
 GET /api/plans, the JSON that gad plans list prints. One server shows one database: the one
 gad config show reports, or --db. The port is --port, else serve.port there (4321 unless set).
 A plan's files (gad help artifacts) are read from --dir, by default plans/ in the git repo you run
-it in; gad stores only where they are, so other checkouts' files don't show. For archived plans,
-give the archive: --dir ../old-plans
-A plan's Blockers tab saves your answers. "Submit to agent" there has Claude Code, reading only this
-checkout, rewrite a question you found unclear or review an answer. That counts toward your Claude
-plan's limits (docs/cli.md). There's no login, but
-changes sent by other web sites are refused. If the port is taken it exits 1; it never picks another
-by itself (--port 0 asks for any free one). The address goes to stderr.
+it in, so other checkouts' files don't show. For archived plans, give the archive:
+--dir ../old-plans. Outside a git repo, files need --dir, and agents a --dir in a repo.
+A plan's Blockers tab saves your answers. "Submit to agent" there has Claude Code, reading only
+this checkout, rewrite an unclear question or review an answer, within your Claude plan's limits
+(docs/cli.md). There's no login, but changes from other sites are refused. If the port is taken it
+exits 1, but beside the gad daemon it takes the next one. Address: on stderr.
+It restarts within 5 minutes of an update.
 A gad built in its repo's checkout follows code changes (dev mode), without --port 0;
 GAD_SERVE_PLAIN=1 turns that off.

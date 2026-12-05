@@ -29,29 +29,30 @@ type helpGroup struct {
 var helpGroups = []helpGroup{
 	{"whole plans", []string{"plans", "sync", "changes"}},
 	{"parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "artifacts", "comments"}},
-	{"settings", []string{"config"}},
+	{"gad itself", []string{"config", "daemon"}},
 }
 
 // nounDescriptions is each noun's line in the top-level help.
 var nounDescriptions = map[string]string{
-	"plans":     "A whole plan: its header, phases, tasks and notes as one document.",
+	"plans":     "A whole plan, as one document.",
 	"sync":      "Moves a plan between plans/<slug>.md and the database; the usual way to edit one.",
 	"phases":    "The Task List's phases (1, 2, 2B…), which group its tasks.",
-	"tasks":     "Work items and to-dos, with status and priority; next picks what to do next.",
+	"tasks":     "Work items and to-dos; next picks what to do next.",
 	"notes":     "The text of the plan's sections, such as Work Log entries.",
 	"blockers":  "What a task waits on; an open blocker marks its task 🚫.",
-	"links":     "Where a plan came from, related plans, and where a task's work went.",
-	"artifacts": "The plan's files and web pages (notes, mockups, URLs).",
+	"links":     "A plan's origin and related plans; where a task's work went.",
+	"artifacts": "The plan's files and web pages.",
 	"comments":  "What you and agents write on a question or blocker.",
-	"changes":   "Every write to a plan, with who made it and where (session, host).",
+	"changes":   "Every write to a plan, with who made it and where.",
 	"config":    "Database, actor, log level and more; init is optional.",
+	"daemon":    "Keeps gad serve running in the background.",
 }
 
 // helpTopics are the shared rules, in the order the top-level help lists them.
 var helpTopics = []string{"refs", "json-input", "bulk", "session", "concurrency", "exit-codes"}
 
 // verbless are the commands that take no verb, each with a help/nouns file: not in commands.
-var verbless = []string{"schema", "serve", "version"}
+var verbless = []string{"schema", "serve", "update", "version"}
 
 // retiredCommands are registered only to name their replacement; help doesn't list them.
 var retiredCommands = map[string]string{
@@ -63,7 +64,7 @@ var retiredCommands = map[string]string{
 // ownVerbOrder gives their order.
 var crudVerbs = []string{"list", "get", "create", "update", "delete"}
 
-var ownVerbOrder = map[string][]string{"sync": {"push", "pull"}, "config": {"show", "init", "logs"}}
+var ownVerbOrder = map[string][]string{"sync": {"push", "pull"}, "config": {"show", "init", "logs"}, "daemon": {"start", "stop", "status"}}
 
 // nounVerbs lists a noun's verbs for help: CRUD verbs first, then its own, without retired ones.
 func nounVerbs(noun string) []string {
@@ -106,7 +107,7 @@ func topHelp() string {
 
 most used:
   gad serve                  Show the plans in a web page.
-  gad sync push plans/x.md   Save a plan's edited markdown file to the database.
+  gad sync push plans/x.md   Save a plan's edited file to the database.
   gad tasks next <plan>      Pick the next task.
   gad tasks update <task> '{"status":"completed"}'   Mark it done.
 `)
@@ -120,8 +121,9 @@ most used:
 	b.WriteString(`
 commands with no verb:
   serve      The plans in a web page.
-  schema     Fields and types: gad schema task, or gad schema all.
+  schema     Field types: gad schema all.
   version    Which gad this is.
+  update     Install the latest gad.
 
 more help:
   gad <noun> --help, gad <noun> <verb> --help

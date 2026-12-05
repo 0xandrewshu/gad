@@ -17,14 +17,15 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
 - **`gad <noun> <verb> [flags] [args]`.** Nouns are plural (`plans`, `tasks`). Each noun has the
   five CRUD verbs `list`, `get`, `create`, `update` and `delete`. A noun may add its own verbs,
   as `plans convert` does. Register a command in `commands` in `cli.go` and write its help (see Help, below).
-  Two nouns aren't things gad stores. `config` (`show`, `init`, `logs`) reads and sets up gad's own
-  config files. The other is `sync`, whose `push` and `pull` move a plan between its
+  Three nouns aren't things gad stores. `daemon` (`start`, `stop`, `status`) keeps `gad serve` running, is about the
+  installed gad and the shared database whatever repo it's run in, and prints one status document. `config` (`show`, `init`, `logs`) reads and sets up gad's own
+  config files. The third is `sync`, whose `push` and `pull` move a plan between its
   markdown file and SQLite. It keeps that workflow apart from the `plans` CRUD verbs, and has no
   CRUD verbs of its own. A retired command stays registered as a
   usage error naming its replacement (`plans apply` → `gad sync push`).
-- **Four commands take no verb: `gad help`, `gad schema`, `gad version` and `gad serve`.** The
-  first three describe gad itself. `gad serve` runs the web page and its API until interrupted, so it
-  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`) prints JSON. `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
+- **Five commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update` and `gad serve`.** The
+  first three describe gad itself. `gad update` replaces the installed gad, and opens no database. `gad serve` runs the web page and its API until interrupted, so it
+  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`) prints plain lines on stdout, the one exception to JSON there, since it's for people. `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
   comment, change, change_item, or all) prints each field's name, type and one-line title, read from the
   JSON Schemas in `go/schema/` (the `title` of every property; `TestFieldTitles` requires one). Like
   help, its text goes to stderr; `--json` prints the definition as standalone JSON Schema on
@@ -101,7 +102,7 @@ A `[json]` argument is one of:
   - The sync commands: `sync push <dir>/<slug>.md` reads the file and its hidden base,
     `<dir>/.<slug>.gad.base.json`, and writes back the file, the base and the hidden working
     copy, `<dir>/.<slug>.gad.json`; `sync pull <id> [--dir plans]` writes those three. Apart
-    from `config init`, they're the only commands that write files, and the only path they take must end in `.md`, so an ID
+    from `config init` and `gad update`, they're the only commands that write files, and the only path they take must end in `.md`, so an ID
     can't be mistaken for one. With `--all`, the argument is a directory instead (default `plans`), and
     the command covers every plan, all or none. Each write goes through a temporary file and a rename. It replaces `plans pull` and `plans apply`.
   - `config init` takes no path. It writes `config.example.toml` (always) and `config.toml` (only

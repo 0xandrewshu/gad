@@ -20,8 +20,25 @@ func main() {
 	signal.Ignore(syscall.SIGPIPE)
 	env := cli.DefaultEnv()
 	cwd, err := os.Getwd()
+	cli.AutoUpdate(env, os.Args[1:])
 	var warnings []string
-	if err == nil {
+	switch {
+	case err != nil:
+	case cli.IsUpdate(os.Args[1:]):
+		// No handover: it's the installed gad that gets updated, not the repo's own build. And a config
+		// this gad can't read may be what the update is for.
+		env.Config, err = config.Load(os.Getenv, cwd)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("config: %v. Updating without it", err))
+			env.Config, err = config.Defaults(os.Getenv)
+		}
+	case cli.IsDaemon(os.Args[1:]):
+		// No handover either: the daemon is the installed gad, with the database that repos share.
+		var warning string
+		if env.Config, warning, err = cli.DaemonConfig(os.Getenv, os.Args[1:]); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	default:
 		// Hand over before the strict load: the repo's own build may know config keys this gad
 		// doesn't (config.Handover reads just binary.path and trusted_dirs, leniently).
 		warnings = append(warnings, delegate(config.Handover(os.Getenv, cwd))...)

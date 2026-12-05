@@ -49,6 +49,7 @@ type Agents struct {
 
 	mu      sync.Mutex
 	running int
+	drained bool // see Drain
 	queue   []*run
 	runs    map[runKey]*run // the last run for each question, until it's done or the question is answered
 }
@@ -95,6 +96,36 @@ func (a *Agents) Close() {
 	a.wg.Wait()
 }
 
+// errDrained is what a run is told that Drain keeps from starting.
+const errDrained = "gad is about to restart as a new version. Submit it again after that"
+
+// Drain lets the runs that are working finish, and starts no others until Resume. The waiting ones fail: what the
+// user wrote stays, to be sent again.
+func (a *Agents) Drain() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.drained = true
+	for _, r := range a.queue {
+		r.state, r.problem, r.detail = runFailed, agent.Failed, errDrained
+		r.cancel()
+	}
+	a.queue = nil
+}
+
+// Resume undoes Drain.
+func (a *Agents) Resume() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.drained = false
+}
+
+// Running is how many runs are working.
+func (a *Agents) Running() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.running
+}
+
 func (r *run) live() bool { return r.state == runWaiting || r.state == runRunning }
 
 // start queues a run for a question, unless it has one under way. One for the question as it was before it
@@ -115,6 +146,11 @@ func (a *Agents) start(key runKey, stamp string, do func(context.Context, string
 	r := &run{key: key, stamp: stamp, state: runWaiting, do: do}
 	r.ctx, r.cancel = context.WithCancel(a.ctx)
 	a.runs[key] = r
+	if a.drained {
+		r.state, r.problem, r.detail = runFailed, agent.Failed, errDrained
+		r.cancel()
+		return
+	}
 	a.queue = append(a.queue, r)
 	a.next()
 }
@@ -240,10 +276,10 @@ func (a *Agents) page(doc plan.Document, origin plan.StoredPlan) PageAgent {
 
 func (a *Agents) off(origin plan.StoredPlan) (why, where string) {
 	switch {
+	case a != nil && a.Dir == "": // first: the daemon has no checkout, nor a PATH that Claude Code is on
+		return "no_checkout", ""
 	case a == nil || !a.Runner.Installed():
 		return "not_installed", ""
-	case a.Dir == "":
-		return "no_checkout", ""
 	case !store.InRepo(origin.Repo, a.Repos): // it would read the wrong code
 		if origin.Worktree != nil {
 			return "other_repo", *origin.Worktree

@@ -2,11 +2,14 @@
 
 gad ships as GitHub releases on `0xandrewshu/gad`. Every install needs
 GitHub access to read the release. What users fetch is in `utils/release/external/`, so moving a file there breaks
-their commands; `utils/release/internal/` and `utils/release/cli.sh` are ours to change.
+their commands; `utils/release/internal/` and `bin/release_cli.sh` are ours to change.
+To release from a fork, change the repository named in `go/internal/release/release.go`, `utils/release/external/install.sh`,
+`utils/release/external/action.yml` and `.github/ISSUE_TEMPLATE/config.yml`. Installing and updating need github.com and
+raw.githubusercontent.com.
 
 | File                            | Does                                                                       |
 |---------------------------------|----------------------------------------------------------------------------|
-| `utils/release/cli.sh`          | Cuts a release: tags `main`, pushes the tag and watches the workflow       |
+| `bin/release_cli.sh`            | Cuts a release: tags `main` and pushes the tag, which starts the workflow  |
 | `utils/release/external/install.sh` | Downloads a release, checks its SHA-256 and installs it                    |
 | `utils/release/external/action.yml` | The same for a GitHub Actions job, built from source                       |
 | `utils/release/internal/release-build.sh` | Builds the archives: linux and darwin, amd64 and arm64                     |
@@ -25,15 +28,16 @@ Without `gh`, export a fine-grained token with read access to this repo's conten
 and use `Bearer $GH_TOKEN` in the command. The header goes to curl on stdin (`-H @-`) so that other
 users of the machine can't read the token from the process list.
 
-It installs to `~/.local/bin/gad` without sudo and says so if that isn't on your PATH. Run it again
-to update. Settings go after the pipe:
+It installs to `~/.local/bin/gad` without sudo and says so if that isn't on your PATH. From then on gad
+updates itself, and `gad update` does it by hand (`docs/cli.md`, "Updates"). v0.1.0 and v0.2.0 can't yet:
+run the command again to update those. Settings go after the pipe:
 
 ```sh
 … | GAD_VERSION=v0.1.0 sh                     # a given release, not the latest
 … | GAD_INSTALL_DIR="$HOME/bin" sh            # somewhere else
 ```
 
-`gad version` prints which gad you have. Inside this repo, the repo's own `bin/gad` answers
+`gad version` prints which gad you have, and a newer release if the last check found one. Inside this repo, the repo's own `bin/gad` answers
 (`docs/local_gad.md`); `GAD_DELEGATED=1 gad version` asks the installed one.
 
 The installed gad always comes from a release, never from a checkout, `main` included: it's the only one that
@@ -60,14 +64,23 @@ A step that writes plans needs a session, such as `GAD_SESSION: human` in its `e
 
 ## Cut a release
 
+**A release reaches every machine by itself,** within about a day, unless `update.auto` is false there. A new
+gad also upgrades the shared database at its first command, and older gads then refuse it. To take one
+back, fix `main` and cut the next version: going back with `gad update --version` is for one machine.
+
+The updater relies on the archives' names, `checksums.txt` and the line `Current version:` of `gad version`
+(`go/internal/release/`). Change them only in a way that the gads already installed understand.
+
 ```sh
-utils/release/cli.sh           # suggests the next minor version, or v0.1.0 for the first release
-utils/release/cli.sh v0.1.1    # a given version, higher than the last
+bin/release_cli.sh           # suggests the next minor version, or v0.1.0 for the first release
+bin/release_cli.sh v0.1.1    # a given version, higher than the last
+bin/release_cli.sh --wait    # also watches the release until it's published
 ```
 
 It tags the tip of `origin/main`, whatever you have checked out, and needs `gh` logged in. It stops
 if the Check workflow hasn't passed on that commit, and asks before it pushes the tag, which is what
-publishes the release. Then it watches the release workflow and lists what was published.
+publishes the release. It returns once the tag is pushed, so a failure in the release workflow shows
+only on GitHub. With `--wait` it watches the workflow, fails if that does, and lists what was published.
 
 By hand, it's:
 

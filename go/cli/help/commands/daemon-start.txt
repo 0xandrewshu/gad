@@ -1,0 +1,14 @@
+usage: gad daemon start [--port 4321]
+
+Have launchd (Mac) or systemd (Linux) run gad serve in the background: now, at each login, and
+again after a crash. Waits for its page, then prints what gad daemon status does.
+  --port   the port to listen on, on 127.0.0.1 only (default: serve.port in the global config,
+           else 4321)
+Run it again to restart the daemon, or to move it to another port.
+If the port is taken, it exits 1 and changes nothing: a daemon that's running goes on. If the page
+doesn't answer within 30 seconds, it exits 1 and leaves no daemon, not even the one from before.
+A gad built in a checkout can't be the daemon: install a release.
+On Linux the daemon stops when you log out, unless you turn lingering on: loginctl enable-linger
+
+example:
+  gad daemon start

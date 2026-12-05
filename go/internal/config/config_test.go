@@ -192,6 +192,10 @@ func TestLoadErrors(t *testing.T) {
 		{name: "bad size", global: "[log]\nmax_size_mb = 0\n", want: "at least 1"},
 		{name: "negative backups", global: trust, repo: "[log]\nmax_backups = -1\n", want: "must be 0 to 100"},
 		{name: "negative stale days", global: "[plans]\nstale_after_days = -1\n", want: "plans.stale_after_days: must be 0 or more"},
+		{name: "update.auto isn't a boolean", global: "[update]\nauto = \"install\"\n", want: "update.auto"},
+		{name: "update.check_hours is 0", global: "[update]\ncheck_hours = 0\n", want: "update.check_hours: must be 1 to 8760, not 0"},
+		{name: "a repo sets [update]", global: trust, repo: "[update]\nauto = false\n", want: "[update] is read from the global config only"},
+		{name: "an untrusted repo sets [update]", repo: "[update]\nauto = true\n", want: "[update] is read from the global config only"},
 		{name: "bad env level", vars: "loud", want: "GAD_LOG_LEVEL"},
 	}
 	for _, tc := range tests {
@@ -305,7 +309,7 @@ func TestRepoExampleParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range Keys {
-		if k == KeyTrustedDirs {
+		if k == KeyTrustedDirs || k == KeyUpdateAuto || k == KeyUpdateHours {
 			continue // global only
 		}
 		if name := k[strings.LastIndex(k, ".")+1:]; !strings.Contains(RepoExample, "# "+name+" = ") {

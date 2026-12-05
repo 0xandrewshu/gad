@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ type Config struct {
 	Files     Files            // the checkout to read plans' files from
 	Agents    *Agents          // the agents the page can start; nil starts none
 	User      plan.Comment     // who the page's comments are from, and where: only the fields that say that
+	Version   string           // this gad's, so that an open page can tell when it's another one
 	Log       *slog.Logger     // gets a line for each request; nil logs none
 }
 
@@ -54,6 +56,9 @@ func New(c Config) http.Handler {
 		c.User.Actor = "user"
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+versionPath, func(w http.ResponseWriter, _ *http.Request) {
+		writeValue(w, http.StatusOK, map[string]any{"version": c.Version, "pid": os.Getpid()}) // pid: gad daemon checks that it's the service's
+	})
 	mux.HandleFunc("GET /api/plans", c.listPlans)
 	mux.HandleFunc("GET /api/plans/{slug}", c.getPlan)
 	mux.HandleFunc("GET /api/plans/{slug}/artifacts/{artifact}", c.getArtifact)
@@ -71,10 +76,20 @@ func New(c Config) http.Handler {
 	mux.Handle("/", uiHandler(c.UI))
 	h := localOnly(sameSite(mux))
 	if c.Log != nil {
-		h = logRequests(c.Log, h) // outermost, so refused requests are logged too
+		quiet, logs := h, logRequests(c.Log, h) // outermost, so refused requests are logged too
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == versionPath {
+				quiet.ServeHTTP(w, r)
+				return
+			}
+			logs.ServeHTTP(w, r)
+		})
 	}
 	return h
 }
+
+// versionPath is asked every few seconds by each open page, so it isn't logged.
+const versionPath = "/api/version"
 
 // sameSite refuses a write that another website's page sends. The server has no login, and a browser
 // lets any site post to localhost. A browser says where a request is from; a program such as curl

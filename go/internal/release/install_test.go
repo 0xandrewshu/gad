@@ -1,159 +1,159 @@
-// Package release tests install.sh against a fake GitHub.
 package release
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
+	"context"
+	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
-// fakeReleases serves one release, v1.2.3, the way GitHub does: JSON and assets
-// need the token, and a download redirects to another host, which must not get the token.
-func fakeReleases(t *testing.T, script string, corrupt bool) *httptest.Server {
+// Two ways a gad can print that it's v1.2.3, and other things it can do.
+const (
+	gadJSON  = "#!/bin/sh\nprintf '{\\n  \"version\": \"v1.2.3\",\\n  \"exe\": \"x\"\\n}\\n'\n"
+	gadLines = "#!/bin/sh\nprintf 'New version available: 9.9.9\\nCurrent binary: x\\nCurrent version: 1.2.3\\n'\n"
+)
+
+// oldGad puts a gad in a new directory.
+func oldGad(t *testing.T) string {
 	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	if err := tw.WriteHeader(&tar.Header{Name: "gad", Mode: 0o755, Size: int64(len(script))}); err != nil {
+	exe := filepath.Join(t.TempDir(), "gad")
+	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tw.Write([]byte(script)); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	archive := fmt.Sprintf("gad_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
-	sums := fmt.Sprintf("%x  %s\n", sha256.Sum256(buf.Bytes()), archive)
-	if corrupt {
-		sums = strings.Repeat("0", 64) + "  " + archive + "\n"
-	}
-	files := map[string][]byte{"11": []byte(sums), "12": buf.Bytes()}
-
-	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
-			t.Error("the token was sent to the storage host")
-		}
-		_, _ = w.Write(files[strings.TrimPrefix(r.URL.Path, "/")])
-	}))
-	t.Cleanup(storage.Close)
-	// A different host name, so curl treats the redirect as cross-host.
-	storageURL := strings.Replace(storage.URL, "127.0.0.1", "localhost", 1)
-
-	const base = "/repos/0xandrewshu/gad/releases"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-token" {
-			http.NotFound(w, r)
-			return
-		}
-		if id, ok := strings.CutPrefix(r.URL.Path, base+"/assets/"); ok {
-			if r.Header.Get("Accept") != "application/octet-stream" {
-				t.Errorf("asset %s asked for as %q", id, r.Header.Get("Accept"))
-			}
-			http.Redirect(w, r, storageURL+"/"+id, http.StatusFound)
-			return
-		}
-		if r.URL.Path != base+"/latest" && r.URL.Path != base+"/tags/v1.2.3" {
-			http.NotFound(w, r)
-			return
-		}
-		asset := func(id, name string) string {
-			return fmt.Sprintf(`{"url": "https://api.github.com%s/assets/%s", "id": %s, "name": %q, "uploader": {"url": "https://api.github.com/users/x"}}`, base, id, id, name)
-		}
-		body := fmt.Sprintf(`{"url": "https://api.github.com%s/1", "tag_name": "v1.2.3", "name": "v1.2.3", "assets": [%s, %s], "body": "x, \"name\": \"%s\""}`,
-			base, asset("11", "checksums.txt"), asset("12", archive), archive)
-		if r.URL.Path != base+"/latest" { // GitHub answers pretty-printed or compact
-			var b bytes.Buffer
-			if err := json.Indent(&b, []byte(body), "", "  "); err != nil {
-				t.Error(err)
-			}
-			body = b.String()
-		}
-		_, _ = w.Write([]byte(body))
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+	return exe
 }
 
-// runInstall pipes install.sh to sh, as the documented command does.
-func runInstall(t *testing.T, srv *httptest.Server, dir string, env ...string) (string, error) {
+func install(t *testing.T, script string, corrupt bool, exe string) error {
 	t.Helper()
-	script, err := os.Open("../../../utils/release/external/install.sh")
+	c := client(t, fakeReleases(t, script, corrupt), "", map[string]string{"GH_TOKEN": "test-token"})
+	t.Setenv("PATH", "/usr/bin:/bin") // for the script
+	r, err := c.Latest(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer script.Close() //nolint:errcheck // only read
-	cmd := exec.Command("sh")
-	cmd.Stdin = script
-	cmd.Env = append([]string{
-		"PATH=/usr/bin:/bin", "HOME=" + dir, "GITHUB_API_URL=" + srv.URL, "GH_TOKEN=test-token",
-	}, env...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return c.Install(context.Background(), r, exe)
 }
 
-func TestInstall(t *testing.T) {
-	const gad = "#!/bin/sh\necho new\n"
-	srv := fakeReleases(t, gad, false)
-	for _, env := range [][]string{nil, {"GAD_VERSION=v1.2.3"}, {"GAD_VERSION=1.2.3"}} {
-		home := t.TempDir()
-		bin := filepath.Join(home, ".local", "bin")
-		out, err := runInstall(t, srv, home, env...)
-		if err != nil || !strings.Contains(out, "Installed gad v1.2.3 to "+bin+"/gad") || !strings.Contains(out, "isn't on your PATH") {
-			t.Fatalf("%v: %v\n%s", env, err, out)
-		}
-		if got, err := exec.Command(filepath.Join(bin, "gad")).Output(); err != nil || string(got) != "new\n" {
-			t.Errorf("%v: installed gad printed %q, %v", env, got, err)
-		}
-		// Again, over the first: nothing but gad is left in the directory.
-		if out, err := runInstall(t, srv, home, append(env, "PATH="+bin+":/usr/bin:/bin")...); err != nil || strings.Contains(out, "PATH") {
-			t.Errorf("%v: reinstall: %v\n%s", env, err, out)
-		}
-		if files, _ := os.ReadDir(bin); len(files) != 1 {
-			t.Errorf("%v: %s holds %v, want only gad", env, bin, files)
-		}
+// only fails the test unless dir holds just gad, with the content want.
+func only(t *testing.T, dir, want string) {
+	t.Helper()
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Errorf("%s holds %v (%v), want only gad", dir, files, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "gad")); string(got) != want {
+		t.Errorf("gad is %q, want %q", got, want)
 	}
 }
 
-// TestInstallFails: whatever goes wrong, the gad already installed stays as it was.
-func TestInstallFails(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		corrupt bool
-		env     string
-		want    string
-	}{
-		{"checksum", true, "", "checksum mismatch"},
-		{"bad token", false, "GH_TOKEN=wrong", "gh auth login"},
-		{"no such version", false, "GAD_VERSION=v9.9.9", "can't read release v9.9.9"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			old := filepath.Join(dir, "gad")
-			if err := os.WriteFile(old, []byte("old"), 0o755); err != nil {
+func TestInstallInPlace(t *testing.T) {
+	for name, script := range map[string]string{"prints JSON": gadJSON, "prints lines": gadLines} {
+		t.Run(name, func(t *testing.T) {
+			exe := oldGad(t)
+			if err := install(t, script, false, exe); err != nil {
 				t.Fatal(err)
 			}
-			out, err := runInstall(t, fakeReleases(t, "new", tc.corrupt), dir, "GAD_INSTALL_DIR="+dir, tc.env)
-			if err == nil || !strings.Contains(out, tc.want) {
-				t.Errorf("err %v, want %q in:\n%s", err, tc.want, out)
-			}
-			if got, _ := os.ReadFile(old); string(got) != "old" {
-				t.Errorf("the old gad was replaced by %q", got)
+			only(t, filepath.Dir(exe), script)
+			if fi, err := os.Stat(exe); err != nil || fi.Mode().Perm() != 0o755 {
+				t.Errorf("gad's mode is %v, %v", fi.Mode(), err)
 			}
 		})
 	}
+}
+
+func TestInstallThroughLink(t *testing.T) {
+	exe := oldGad(t)
+	link := filepath.Join(t.TempDir(), "gad")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(t, gadJSON, false, link); err != nil {
+		t.Fatal(err)
+	}
+	only(t, filepath.Dir(exe), gadJSON)
+	if to, err := os.Readlink(link); err != nil || to != exe {
+		t.Errorf("the link is now %q, %v", to, err)
+	}
+}
+
+// TestInstallKeepsOld: whatever is wrong with the new gad, the old one stays, with nothing beside it.
+func TestInstallKeepsOld(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		corrupt      bool
+		want         string
+	}{
+		{"checksum", gadJSON, true, "checksum mismatch"},
+		{"doesn't start", "#!/bin/sh\necho broken >&2\nexit 1\n", false, "doesn't run: exit status 1: broken"},
+		{"not a program", "\x00\x01", false, "doesn't run"},
+		{"another version", strings.ReplaceAll(gadJSON, "1.2.3", "1.2.2"), false, "says it's v1.2.2, not v1.2.3"},
+		{"prints something else", "#!/bin/sh\necho hello\n", false, "doesn't run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exe := oldGad(t)
+			if err := install(t, tc.script, tc.corrupt, exe); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("got %v, want %q", err, tc.want)
+			}
+			only(t, filepath.Dir(exe), "old")
+		})
+	}
+}
+
+func TestInstallReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	exe := oldGad(t)
+	dir := filepath.Dir(exe)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := install(t, gadJSON, false, exe); err == nil || !strings.Contains(err.Error(), "can't write to") {
+		t.Errorf("got %v", err)
+	}
+	only(t, dir, "old")
+}
+
+func TestInstallRemovesLeftovers(t *testing.T) {
+	exe := oldGad(t)
+	old := filepath.Join(filepath.Dir(exe), ".gad-update-123")
+	if err := os.WriteFile(old, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(old, time.Time{}, time.Now().Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(t, gadJSON, false, exe); err != nil {
+		t.Fatal(err)
+	}
+	only(t, filepath.Dir(exe), gadJSON)
+}
+
+// TestLock: neither another global directory nor a link to gad gets around the lock.
+func TestLock(t *testing.T) {
+	exe, dir := oldGad(t), filepath.Join(t.TempDir(), "new")
+	link := filepath.Join(t.TempDir(), "gad")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := Lock(dir, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []struct{ dir, exe string }{{dir, exe}, {dir, oldGad(t)}, {t.TempDir(), exe}, {t.TempDir(), link}} {
+		if _, err := Lock(other.dir, other.exe); !errors.Is(err, ErrLocked) {
+			t.Errorf("a second lock, on %v: %v", other, err)
+		}
+	}
+	only(t, filepath.Dir(exe), "old")
+	unlock()
+	again, err := Lock(dir, exe)
+	if err != nil {
+		t.Fatalf("after unlocking: %v", err)
+	}
+	again()
 }

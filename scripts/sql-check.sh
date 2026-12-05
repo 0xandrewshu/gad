@@ -8,7 +8,7 @@
 #   3. No SQL keyword in a fmt.Sprintf/Sprint or string concatenation in non-test Go code.
 #
 # Allowed exceptions: the goose migration runner (a library, not our code) and the PRAGMA setup,
-# which is a DSN parameter in go/internal/store/store.go, not a query.
+# which is a DSN parameter in go/internal/store/store.go, not a query. syscall.Exec runs a program, not SQL.
 #
 # Usage: scripts/sql-check.sh [dir]   (default: go/, the Go module)
 set -euo pipefail
@@ -23,7 +23,7 @@ go_files() { find . -name '*.go' ! -name '*_test.go' ! -path './.git/*' "$@"; }
 # 1. Calls outside the generated package.
 while IFS= read -r hit; do
   report "database call outside go/internal/store/db: $hit"
-done < <(go_files ! -path '*/internal/store/db/*' -print0 | xargs -0 grep -nE "$calls" || true)
+done < <(go_files ! -path '*/internal/store/db/*' -print0 | xargs -0 grep -nE "$calls" | grep -v 'syscall\.Exec(' || true)
 
 # 2. Generated calls must pass a constant: ctx, then an identifier, then "," or ")".
 while IFS= read -r hit; do

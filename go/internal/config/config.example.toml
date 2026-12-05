@@ -26,7 +26,7 @@
 # inside a repo that has a .config/gad/ directory writes to <repo>/.config/gad/logs/gad.log. Any other binary
 # writes to logs/gad.log in this directory. Each line is JSON (log/slog).
 # level = "info"        # debug, info, warn or error; env GAD_LOG_LEVEL
-# max_size_mb = 5       # the most gad.log may hold before it's rotated (checked as each command starts)
+# max_size_mb = 5       # the most gad.log may hold before it's rotated (checked at each line)
 # max_backups = 3       # rotated logs kept: gad.log.1 (newest) to gad.log.3; the oldest is deleted.
 #                       # 0 keeps none: a full log is deleted. At most 100.
 
@@ -56,3 +56,13 @@
 # GAD_API_PORT=<port> in .config/gad/env (gitignored), to give each worktree its own: it beats
 # both config files.
 # port = 4321
+
+# An installed gad updates itself: at most once in check_hours, a command looks for a new release in the
+# background and installs it, and the next command uses it. `gad update` does it right away, also with
+# auto = false. A build in a checkout is never replaced, and nothing is checked when $CI is set. Only this
+# global file is read for these keys.
+# The [update] line is commented out too, since a gad from before v0.3.0 refuses to run with one. Before
+# you add it, update every gad on this machine, builds in checkouts included.
+# [update]
+# auto = true
+# check_hours = 24      # 1 to 8760

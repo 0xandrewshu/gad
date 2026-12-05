@@ -7,6 +7,7 @@ import { useLive } from './live'
 import { blockersOf } from './needs'
 import { PlanTab } from './PlanTab'
 import type { Page } from './plan'
+import { setUnsaved } from './Updated'
 
 export function PlanPage({ slug }: { slug: string }) {
   const { data, error } = useGet<Page>(`/api/plans/${encodeURIComponent(slug)}`)
@@ -54,6 +55,7 @@ function Plan({ page, setPage }: { page: Page; setPage: (p: Page) => void }) {
   const [drafts, setDrafts] = useState<Drafts>({})
   const live = useLive(page, setPage)
   useForgetSent(page, drafts, setDrafts)
+  useEffect(() => setUnsaved(Object.values(drafts).some(Boolean)), [drafts])
   const blockers = blockersOf(page)
   const any = blockers.you.length + blockers.later.length + blockers.outside.length > 0
   const [, key] = any ? (anchor.match(/^blockers(?:-(.+))?$/) ?? []) : []

@@ -100,6 +100,8 @@ trusted_dirs = ["~/code/apps"]
 ### The binary: `bin/gad`
 
 - **Built by `make gad`**, gitignored, and rebuilt whenever you want your changes live.
+- **It never updates itself.** `gad update` in this repo updates the installed gad, and so does the
+  automatic update, which the installed gad starts before it hands the command over.
 - **If it's missing** (a fresh clone, or a worktree before its first `make gad`), the installed
   gad warns and runs itself against the repo's config and database. An old installed gad might
   not understand a schema that a newer `bin/gad` migrated. Run `make gad` before relying on it.
@@ -262,5 +264,6 @@ GAD_CORPUS=/dir1:/dir2 go -C go test ./internal/mdplan -run RoundTripCorpus   # 
 | `gad: config: …: unknown key …`                            | a typo in a config file; the message names the file and lists the allowed keys      |
 | `… is at version N, but this gad only knows versions up to M` | a newer gad upgraded the database: update this gad, or run `make gad` if it's this repo's build |
 | `… is the shared database … Only an installed gad may do that` | the shared database doesn't exist yet (run the command with the installed gad, `GAD_DELEGATED=1 gad …`), or this checkout's build has a migration it doesn't. If it's in a release, install that (`docs/releasing.md`), then `GAD_DELEGATED=1 gad plans list`; if not, give the checkout its own database |
+| `unknown key update` from a build in a checkout            | it's from before `[update]` existed: rebase the branch and run `make gad`, or take `[update]` out of `~/.config/gad/config.toml` (its defaults need no section) |
 | Changes to the code don't show up                          | the handover runs `bin/gad` as last built: run `make gad`                            |
 | `config show` gives `delegated_from: ""`                   | you ran `bin/gad` directly, or the installed gad didn't hand over (see its warning)   |

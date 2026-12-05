@@ -48,6 +48,9 @@ func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.checkStill(ctx, tx); err != nil {
+		return err
+	}
 	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: s.change}
 	if err := t.startHistory(ctx, s.newID); err != nil {
 		return err
@@ -88,6 +91,9 @@ func (s *Store) DryRun(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.checkStill(ctx, tx); err != nil {
+		return err
+	}
 	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID}
 	if err := fn(t); err != nil {
 		return err

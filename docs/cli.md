@@ -32,6 +32,7 @@ SQLite.
 | `gad sync pull <plan-id> [--dir plans]`              | Writes the plan's markdown file from SQLite                     |
 | `gad sync pull --all [dir]`                          | Writes the file of every active plan of the repo you're in, all or none |
 | `gad serve [--port N]`                               | Shows the plans in a web page, at http://127.0.0.1:4321, until Ctrl-C |
+| `gad daemon start` / `stop` / `status`               | Keeps `gad serve` running in the background, also after a login ("Running it in the background", below) |
 | `gad phases list <plan-id>`                          | Lists a plan's phases, in Task List order                       |
 | `gad phases get` / `create` / `update` / `delete`    | As for tasks; a new slug renumbers the phase's tasks; `delete --force` takes its tasks too |
 | `gad notes list <plan-id> [--kind k] [--task id]`    | Lists a plan's notes (every section's text), in plan order      |
@@ -566,7 +567,7 @@ The keys: `db.path`, `log.level`, `log.max_size_mb`, `log.max_backups`, `identit
 `plans.stale_after_days` (when `gad plans list` calls a plan stale; default 14), `serve.port` (what
 `gad serve` listens on; default 4321; a trusted repo's gitignored `.config/gad/env` can also set it,
 as `GAD_API_PORT=<port>`, for one checkout alone), `delegation.trusted_dirs` (global only) and
-`binary.path` (repo only). Every one is described in `docs/config.example.toml` (a copy of
+`binary.path` (repo only), and `update.auto` and `update.check_hours` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
 `go/internal/config/config.example.toml`, which a test keeps in step) and
 `go/internal/config/repo.example.toml`. An unknown key, or a malformed file, stops every command
 with exit 1.
@@ -633,21 +634,61 @@ prints on stderr. The start and end lines name the command (or `unknown`), the f
 (never their values) and the exit code. The copied `gad:` lines are the warnings and errors as
 printed, cut to 500 characters, so they can quote input, such as a reference that wasn't found. The
 log goes where the running binary lives: a binary inside a repo with a `.config/gad/` logs to
-`<repo>/.config/gad/logs/gad.log`, and any other binary to `~/.config/gad/logs/gad.log`. When a
-command starts and the log is over `log.max_size_mb` (default 5), it's rotated: `gad.log` becomes
+`<repo>/.config/gad/logs/gad.log`, and any other binary to `~/.config/gad/logs/gad.log`. When
+the log is over `log.max_size_mb` (default 5), the next command or line rotates it: `gad.log` becomes
 `gad.log.1`, older ones shift up one, and anything past `log.max_backups` (default 3) is deleted.
 With `max_backups = 0` a full log is just deleted.
 
 `gad serve` also writes a `request` line for each HTTP request: `method`, `url` (with its query
 string), `proto`, `host`, `remote_addr`, `status`, `bytes` (of the response body), `duration_ms`,
 `user_agent` and `referer`. It never logs a body or a cookie. A 5xx is logged at `error` and the rest
-at `info`, so `log.level = "warn"` leaves out all but the failures. A running server keeps the file it
-opened: if another command rotates the log, its lines go on in `gad.log.1` until it's restarted.
+at `info`, so `log.level = "warn"` leaves out all but the failures. A running server rotates the log too, and
+follows along when another command does.
 
 ```sh
 gad config logs -n 20 | jq -c '{time, msg, cmd, exit}'
 gad config logs -n 200 | jq -c 'select(.msg == "request") | {time, method, url, status, duration_ms}'
 ```
+
+## Updates
+
+An installed gad updates itself from its GitHub releases. At most once in `update.check_hours` (default 24), a
+command starts a check in the background and goes on without waiting for it. A newer release is
+downloaded, compared with its checksum, run once and put in place of the old one. The next command is the new
+gad, and says so once on stderr: `updated gad to v0.3.0 (was v0.2.0)`.
+
+```sh
+gad update                   # install the latest release now
+gad update --check           # only look
+gad update --version 0.2.0   # install that one, also an older one
+gad version                  # which gad this is, and a newer release if the last check found one
+```
+
+`gad update` prints `{"from", "to", "exe", "updated"}`, and what it does on stderr. `gad version` prints
+lines for a person, not JSON.
+
+- **To turn it off,** set `auto = false` under `[update]` in `~/.config/gad/config.toml`. `gad update` still works.
+  First update every gad on the machine, builds in checkouts included: one from before v0.3.0 refuses to run
+  with an `[update]` section.
+- **It never checks by itself** when `$CI` is set, in a build from source, in a gad inside a checkout, or when it
+  can't write to gad's directory or the global one.
+- **In a repo with its own gad** (`binary.path`), it's still the installed gad that's updated, by `gad update` too.
+- **After a failure,** such as no network or no token, it tries again an hour later, and says nothing. The reason is in
+  `gad config logs` and in `update.json`.
+- **After going back** to an older release, automatic updates pass over the ones up to the newest known then, and go
+  on with the next. `gad update` installs the latest all the same. An older gad refuses a database that a newer one
+  has upgraded: "The database", above, says how to go back.
+- **The token** is `$GH_TOKEN`, else `$GITHUB_TOKEN`, else the one `gh` has stored. One that can't read gad's
+  releases is passed over.
+- **A running `gad serve`** restarts by itself as the new gad, within 5 minutes and on the same address. Agents that are
+  working finish first. Waiting ones don't start: submit them again after the restart. An open page loads again, or
+  offers to while it has something you haven't saved. If the new gad can't start or can't open the database, the old one
+  goes on and says why on stderr. The first command of a new gad upgrades the database, so until the restart an older
+  server may refuse to save. A server from before v0.3.0 doesn't restart: do that by hand.
+- **The checksum** comes from the same release as the archive. It catches a broken download, and not someone
+  else publishing a release.
+- **Its files** are in the global directory: `update.json` (the last check, the latest release, the last error and
+  the release that's held back), `update.lock`, and `update.notice` until the next command has shown it.
 
 ## Web page
 
@@ -661,7 +702,7 @@ and a reload.
 A task's files and web pages show as short links under its Brief comments. A web page opens in a new
 tab, and a file on a page of its own, `/plans/<slug>/<label>`. gad stores only where a file is, so it
 reads it from `--dir`, by default `plans/` in the git repo you run it in, and otherwise says where to
-look. For archived plans, give the archive (`--dir ../old-plans`). It serves nothing but the artifacts
+look. Outside a git repo, it shows no files unless you give `--dir`, and starts no agents. For archived plans, give the archive (`--dir ../old-plans`). It serves nothing but the artifacts
 of stored plans, nothing outside that repo. An HTML mock's scripts run, but cut off from gad, as if the mock were on
 another site: they can't read the plans, and the mock loads nothing from the internet.
 
@@ -713,6 +754,34 @@ answer since, nothing is saved, and the page shows how it is now.
 Each answer is in `gad changes list`, with the actor `user` and the command `serve`. The markdown file gets
 it at the next `gad sync push` or `pull`. There's no login: gad answers only on 127.0.0.1, and refuses
 changes sent by other web sites.
+
+#### Running it in the background
+
+```sh
+gad daemon start     # now and at each login; prints the page's address
+gad daemon status    # whether it runs, its address, version and log
+gad daemon stop      # stop it, and don't start it at login any more
+```
+
+The daemon is an ordinary `gad serve` that launchd (Mac) or systemd (Linux) starts, and starts again after a
+crash. It answers on 127.0.0.1 only.
+
+- **It shows the database that repos share,** `~/.config/gad/gad.db`, whatever folder you start it from. For a repo
+  with a database of its own, run `gad serve` there.
+- **It has no checkout,** so it shows no plan's files and starts no agents. You can read plans and answer questions, and
+  an agent picks up your answers when it next looks for work. For files and "Submit to agent", run `gad serve` in the
+  plan's repo. While the daemon has the default port, that one takes the next free port and says which.
+- **The port** is `--port`, else `serve.port` in the global config, else 4321. Run `gad daemon start` again to change
+  it, or to restart the daemon. If the port is taken, `start` fails and changes nothing.
+- **It has to be an installed release,** and restarts after an update like any `gad serve`. It doesn't look for updates
+  itself: your other gad commands do that.
+- **Its log** is `~/.config/gad/logs/gad.log`. What it prints before that's open is in `daemon.err` beside it on a Mac,
+  and in `journalctl --user -u gad` on Linux.
+- **On Linux it stops when you log out,** unless you run `loginctl enable-linger`.
+- **In WSL** it needs systemd, which `/etc/wsl.conf` turns on (`[boot]`, `systemd=true`). it's the same unit as on any
+  other Linux.
+
+#### Building the page
 
 A gad built from source has the page only if it was built first, which needs Node 22.12 or later:
 

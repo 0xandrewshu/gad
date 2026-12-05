@@ -468,6 +468,9 @@ func TestAgentsOff(t *testing.T) {
 	f.runner.none = false
 	f.agents.Dir = ""
 	off("no_checkout", "")
+	f.runner.none = true
+	off("no_checkout", "")
+	f.runner.none = false
 	f.agents.Dir = t.TempDir()
 	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
 		return tx.SetPlanOrigin(context.Background(), f.docID(), "github.com/acme/other", "main", "~/code/other")
@@ -570,5 +573,39 @@ func TestClarifyWaiting(t *testing.T) {
 	f.wait("")
 	if got := f.task("1.4"); got.Status != plan.StatusBlocked || got.CommentsHTML != "" || got.Question.BackgroundHTML != "<p>Look at it, please.</p>" || len(got.WaitsOn) != 1 {
 		t.Errorf("%s %+v", got.Status, got.Question)
+	}
+}
+
+// TestAgentsDrain: before a restart, what's running finishes and is saved, and nothing else starts.
+func TestAgentsDrain(t *testing.T) {
+	f := newAgentFixture(t)
+	f.clarify("1.1", "1.6", "1.7", "1.8")
+	f.send("1.1", "1.6", "1.7")
+	f.agents.Drain()
+	f.send("1.8")
+	if got := f.states(); !strings.Contains(got, "1.1 running") || !strings.Contains(got, "1.6 running") || !strings.Contains(got, "1.7 failed") || !strings.Contains(got, "1.8 failed") {
+		t.Errorf("drained: %s", got)
+	}
+	if n := f.agents.Running(); n != 2 {
+		t.Errorf("%d running, want 2", n)
+	}
+	f.agents.Resume()
+	f.send("1.8")
+	if got := f.states(); !strings.Contains(got, "1.8 waiting") {
+		t.Errorf("resumed: %s", got)
+	}
+}
+
+// TestUpgradedMeanwhile: a server whose database a newer gad has upgraded saves nothing, and says why.
+func TestUpgradedMeanwhile(t *testing.T) {
+	f := newAgentFixture(t)
+	if _, err := f.st.DB().Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (999, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.answer("1.1", "clarify", "What's it?"); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "A newer gad has upgraded the database") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	if got := f.task("1.1"); got.Question.Submit != "" {
+		t.Errorf("saved it all the same: %+v", got.Question)
 	}
 }

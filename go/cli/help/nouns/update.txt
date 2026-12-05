@@ -1,0 +1,9 @@
+update (install the latest gad):
+  gad update                   install the latest release, unless this is it
+  gad update --check           only look; install nothing
+  gad update --version 0.2.0   install that release, also an older one
+Replaces the installed gad, also from inside a repo with its own gad (binary.path). Prints
+{"from", "to", "exe", "updated"}; to is the release it found. Needs a token that can read
+gad's releases: $GH_TOKEN, $GITHUB_TOKEN, or gh auth login. A build from source isn't
+replaced. An older gad refuses a database that a newer one has upgraded. Its backup from
+before that is beside it, as <database>.bak-v<version>-<time>.

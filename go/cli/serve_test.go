@@ -84,6 +84,42 @@ func TestServedFiles(t *testing.T) {
 	}
 }
 
+// TestServeOutsideRepo: no plan's files are read from the folder gad runs in, and no agent is started there. A
+// --dir that isn't in a repo has files but no agents.
+func TestServeOutsideRepo(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "plans"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	env := Env{Getenv: func(string) string { return "" }, Repo: func(d string) gitrepo.Repo {
+		if d == "" {
+			t.Error("asked which repo no folder is in")
+		}
+		return gitrepo.Repo{}
+	}}
+	for arg, root := range map[string]string{"": "", "plans": filepath.Join(dir, "plans")} {
+		f, err := servedFiles(env, arg)
+		if err != nil || f.Root != root || len(f.Repos) != 0 {
+			t.Errorf("--dir %q: %+v, %v; want root %q", arg, f, err, root)
+		}
+		a := env.agents(f)
+		if a.Dir != "" || len(a.Repos) != 0 {
+			t.Errorf("--dir %q: agents in %q for %v, want none", arg, a.Dir, a.Repos)
+		}
+		a.Close()
+	}
+	env.Repo = func(string) gitrepo.Repo { return gitrepo.Repo{Name: "github.com/acme/shop", Folder: "shop"} }
+	a := env.agents(api.Files{Root: dir})
+	defer a.Close()
+	if a.Dir != dir || strings.Join(a.Repos, " ") != "github.com/acme/shop shop" {
+		t.Errorf("in a repo: agents in %q for %v", a.Dir, a.Repos)
+	}
+}
+
 // servedPost sends body to the API on db, as `gad serve` would run it, and fails unless it's saved.
 func servedPost(t *testing.T, db, path, body string) {
 	t.Helper()

@@ -1,0 +1,9 @@
+daemon (keeps gad serve running in the background, on this machine only):
+  start [--port 4321]   start it now and at each login, and print its address; again: restart it
+  stop                  stop it, and don't start it at login any more
+  status                whether it runs, its address, version and log
+It shows the database that repos share (~/.config/gad/gad.db), whatever repo you run this in. It
+has no checkout, so its page shows no plan's files and starts no agents: for those, run gad serve
+in the plan's repo. It follows gad's updates by itself.
+Needs an installed gad, and launchd (Mac) or systemd (Linux, WSL); elsewhere run gad serve yourself.
+details: gad daemon <verb> --help

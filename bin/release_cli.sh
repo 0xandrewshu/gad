@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Cuts a gad release: tags the tip of origin/main, pushes the tag once you confirm, and watches
-# release.yml build and publish it. See docs/releasing.md.
+# Cuts a gad release: tags the tip of origin/main and pushes the tag once you confirm, which starts
+# release.yml. It returns then; with --wait it watches release.yml build and publish the release.
+# See docs/releasing.md.
 #
 # It never touches your working tree, branches or local tags, so it runs from any checkout. Needs
 # `gh`, logged in.
 #
-# Usage: utils/release/cli.sh [vX.Y.Z]     (asks for the version if you leave it out)
+# Usage: bin/release_cli.sh [--wait] [vX.Y.Z]     (asks for the version if you leave it out)
 set -euo pipefail
 
 # As release.yml checks it: no -rc or other suffix.
@@ -34,13 +35,24 @@ release_run() {
     --json databaseId --jq '.[].databaseId'
 }
 
+usage() {
+  echo "usage: bin/release_cli.sh [--wait] [vX.Y.Z]" >&2
+  exit 2
+}
+
 main() {
-  local sha tags latest suggested version ci reply run=''
-  if (($# > 1)) || [[ ${1:-} == -* ]]; then
-    echo "usage: utils/release/cli.sh [vX.Y.Z]" >&2
-    exit 2
-  fi
-  cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+  local sha tags latest suggested version='' ci reply run='' wait=false arg
+  for arg in "$@"; do
+    case $arg in
+      --wait) wait=true ;;
+      -* | '') usage ;;
+      *)
+        [[ -z $version ]] || usage
+        version=$arg
+        ;;
+    esac
+  done
+  cd "$(dirname "${BASH_SOURCE[0]}")/.."
   command -v gh >/dev/null || die "needs the GitHub CLI, gh"
   # Every gh call below uses the repo the tag is pushed to, not gh's default, which can differ.
   GH_REPO=$(git remote get-url --push origin)
@@ -55,7 +67,6 @@ main() {
   if [[ -n $latest ]]; then suggested=$(next_minor "$latest"); else suggested=v0.1.0; fi
 
   echo "Latest release tag: ${latest:-none}"
-  version=${1:-}
   if [[ -z $version ]]; then
     read -r -p "New version [$suggested]: " version || die "no version given"
     version=${version:-$suggested}
@@ -93,6 +104,12 @@ main() {
   git push --no-follow-tags origin "$sha:refs/tags/$version" ||
     die "the push failed. Check whether the tag got there: git ls-remote --tags origin $version"
 
+  if ! $wait; then
+    echo "Pushed $version. The release workflow builds and publishes it; check on it with
+  gh run list -R $GH_REPO --workflow release.yml --branch $version"
+    return
+  fi
+
   echo "Waiting for the release workflow to start..."
   for _ in {1..24}; do
     run=$(release_run "$version" "$sha") || run=''
@@ -101,14 +118,14 @@ main() {
   done
   if [[ -z $run ]]; then
     die "$version is pushed, but no release run started in 2 minutes. Look again with
-  gh run list --workflow release.yml
+  gh run list -R $GH_REPO --workflow release.yml
 If there's still none, GitHub may have dropped the push. Push the tag again, at the same commit:
   git push origin :refs/tags/$version
   git push --no-follow-tags origin $sha:refs/tags/$version"
   fi
 
   gh run watch "$run" --exit-status --interval 10 ||
-    die "the release run failed, or watching it did: gh run view $run --log-failed"
+    die "the release run failed, or watching it did: gh run view -R $GH_REPO $run --log-failed"
   echo
   gh release view "$version" --json url,assets --jq '.url, (.assets[].name | "  " + .)'
 }
