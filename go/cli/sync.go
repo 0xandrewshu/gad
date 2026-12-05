@@ -205,7 +205,7 @@ func runSyncPush(env Env, args []string) int {
 		return code
 	}
 	if !*keepVersion { // loading a database pushes every plan, and would say it each time
-		warnOrphans(env, st, dir)
+		warnUnlinked(env, st, dir, out)
 	}
 	return code
 }
@@ -259,7 +259,7 @@ func (p *push) holdBlockers(ctx context.Context, tx *store.Tx, doc plan.Document
 				continue
 			}
 		}
-		wait[b.ID], p.heldStatus[b.TaskID] = true, ""
+		wait[b.ID], p.heldStatus[string(b.TaskID)] = true, ""
 	}
 	if len(wait) == 0 {
 		return doc, nil
@@ -275,12 +275,12 @@ func (p *push) holdBlockers(ctx context.Context, tx *store.Tx, doc plan.Document
 	}
 	blockers, kept := []plan.Blocker{}, map[string]bool{}
 	for _, b := range doc.Blockers {
-		if _, ok := p.heldStatus[b.TaskID]; ok && (wait[b.ID] || !stored[b.ID]) {
+		if _, ok := p.heldStatus[string(b.TaskID)]; ok && (wait[b.ID] || !stored[b.ID]) {
 			p.held = append(p.held, b)
 			continue
 		}
 		blockers = append(blockers, b)
-		kept[b.TaskID] = true
+		kept[string(b.TaskID)] = true
 	}
 	doc.Blockers, doc.Tasks = blockers, slices.Clone(doc.Tasks)
 	for i, t := range doc.Tasks {
@@ -414,7 +414,7 @@ func (p *push) save(ctx context.Context, tx *store.Tx, env Env, resolve cache.Re
 			return err
 		}
 		p.saved = r.Doc
-		return setOrigin(ctx, tx, env, p.saved.Plan.ID, filepath.Dir(p.path))
+		return storedNew(ctx, tx, env, p.saved.Plan.ID, filepath.Dir(p.path))
 	}
 	stored, err := tx.LoadByID(ctx, p.planID) // again: with --all, an earlier file may have changed it
 	if err != nil {
@@ -433,41 +433,82 @@ func (p *push) save(ctx context.Context, tx *store.Tx, env Env, resolve cache.Re
 	if unsaid && p.noBase == "" && len(base.Artifacts) > 0 {
 		return fmt.Errorf("%s: its ## Artifacts section is gone, and the plan had %d; put the section back (to take them all off the plan, keep only its header row)", p.path, len(base.Artifacts))
 	}
+	var old *plan.Document
+	if unsaid { // an older file, with no base to compare it with: it says nothing about its artifacts
+		old = &base
+	}
+	all := pushingAll{later: later}
+	if later != nil {
+		all.hold = func(d plan.Document) (plan.Document, error) { return p.holdBlockers(ctx, tx, d, later) }
+	}
+	m, err := mergeMarkdown(ctx, tx, env, p.path, doc, base, stored, old, opts, all)
+	p.res, p.gone = m.res, m.gone
+	if err != nil {
+		return err
+	}
+	p.saved = m.saved
+	return setOrigin(ctx, tx, env, p.saved.Plan.ID, filepath.Dir(p.path)) // a plan stored before gad recorded it
+}
+
+// pushingAll is what push --all tells mergeMarkdown: the plans not saved yet, and what takes out the blockers that
+// have to wait for them (holdBlockers). The zero value for one plan.
+type pushingAll struct {
+	later map[string]bool
+	hold  func(plan.Document) (plan.Document, error)
+}
+
+// merged is what saving a plan's markdown did.
+type merged struct {
+	res   cache.Result
+	gone  []goneRow // the rows that it deletes
+	saved plan.Document
+}
+
+// mergeMarkdown merges doc, a plan read from markdown that was written from base, into the stored plan, and saves it. It
+// returns errConflicts, with the conflicts in res, when both changed the same thing and opts settles nothing. With
+// artifactsOf, doc's markdown says nothing about artifacts, and it has that plan's.
+func mergeMarkdown(ctx context.Context, tx *store.Tx, env Env, name string, doc *plan.Document, base, stored plan.Document, artifactsOf *plan.Document, opts cache.Options, all pushingAll) (m merged, err error) {
 	if err := adoptIDs(doc, base); err != nil {
-		return err
+		return m, err
 	}
-	if unsaid { // an older file, with no base to compare it with: it says nothing about them
-		doc.Artifacts = artifactsOfTasksIn(*doc, base.Artifacts)
+	if artifactsOf != nil {
+		doc.Artifacts = artifactsOfTasksIn(*doc, artifactsOf.Artifacts)
 	}
-	if err := resolveBlockerRefs(ctx, tx, doc, base, later); err != nil {
-		return err
+	if err := resolveBlockerRefs(ctx, tx, doc, base, all.later); err != nil {
+		return m, err
+	}
+	if err := adoptWaits(ctx, tx, doc, base, stored); err != nil {
+		return m, err
 	}
 	var draft []byte
-	if draft, p.gone, err = draftFor(*doc, base); err != nil {
-		return err
+	if draft, m.gone, err = draftFor(*doc, base); err != nil {
+		return m, err
 	}
-	if p.res, err = cache.MergeWith(draft, &base, &stored, env.newID, opts); err != nil {
-		return fmt.Errorf("%s: %w", p.path, err)
+	if m.res, err = cache.MergeWith(draft, &base, &stored, env.newID, opts); err != nil {
+		return m, fmt.Errorf("%s: %w", name, err)
 	}
-	if len(p.res.Conflicts) > 0 && resolve == cache.ResolveNone {
-		return errConflicts
+	if len(m.res.Conflicts) > 0 && opts.Resolve == cache.ResolveNone {
+		return m, errConflicts
 	}
-	mdplan.EnsureSections(&p.res.Doc, env.newID)
-	if err := checkSlugFree(ctx, tx, p.res.Doc.Plan.ID, p.res.Doc.Plan.Slug); err != nil {
-		return fmt.Errorf("%s: %w", p.path, err)
+	mdplan.EnsureSections(&m.res.Doc, env.newID)
+	if err := checkSlugFree(ctx, tx, m.res.Doc.Plan.ID, m.res.Doc.Plan.Slug); err != nil {
+		return m, fmt.Errorf("%s: %w", name, err)
 	}
-	merged := p.res.Doc
-	if hold {
-		if merged, err = p.holdBlockers(ctx, tx, merged, later); err != nil {
-			return err
+	if err := startPushed(ctx, tx, *doc, base, m.res.Doc); err != nil { // before the save, which could bring back an older start
+		return m, fmt.Errorf("%s: %w", name, err)
+	}
+	save := m.res.Doc
+	if all.hold != nil {
+		if save, err = all.hold(save); err != nil {
+			return m, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	r, err := tx.SaveByID(ctx, merged)
+	r, err := tx.SaveByID(ctx, save)
 	if err != nil {
-		return fmt.Errorf("%s: %w", p.path, err)
+		return m, fmt.Errorf("%s: %w", name, err)
 	}
-	p.saved = r.Doc
-	return setOrigin(ctx, tx, env, p.saved.Plan.ID, filepath.Dir(p.path)) // a plan stored before gad recorded it
+	m.saved = r.Doc
+	return m, nil
 }
 
 // fail prints why the file wasn't pushed.
@@ -546,17 +587,17 @@ func (p *push) write(env Env, keepVersion bool) bool {
 	return err == nil
 }
 
-// warnNewQuestions warns about each decision of saved that's new or asks something else than before.
+// warnNewQuestions warns about each question of saved that's new or asks something else than before.
 func warnNewQuestions(tx *store.Tx, before *plan.Document, saved plan.Document) {
-	asked := map[string]plan.Task{}
+	asked := map[string]plan.Blocker{}
 	if before != nil {
-		for _, t := range before.Tasks {
-			asked[t.ID] = t
+		for _, b := range before.Blockers {
+			asked[b.ID] = b
 		}
 	}
-	for _, t := range saved.Tasks {
-		if was, ok := asked[t.ID]; !ok || was.Kind != t.Kind || !eqStr(was.Design, t.Design) {
-			warnQuestion(tx, saved, t)
+	for _, b := range saved.Blockers {
+		if was, ok := asked[b.ID]; !ok || was.Kind != b.Kind || !eqStr(was.Body, b.Body) {
+			warnQuestion(tx, saved, b)
 		}
 	}
 }
@@ -598,7 +639,7 @@ func runSyncPull(env Env, args []string) int {
 	}
 	p := ps[0]
 	if status := p.doc.Plan.Status; status != plan.PlanActive && status != "" && !flagSet(fs, "dir") {
-		// An archived plan's file is archived; don't bring it back into
+		// A closed plan's file is archived; don't bring it back into
 		// plans/ by accident.
 		return fail(env, "plan %s is %s: its file isn't written to %s. To write it anyway, name the directory: gad sync pull %s --dir <dir>",
 			p.doc.Plan.Slug, status, *dir, pos[0])
@@ -612,11 +653,11 @@ func runSyncPull(env Env, args []string) int {
 	return printFiles(env, p.files, false)
 }
 
-// pullAll is `sync pull --all`. Completed and shelved plans are left out, even with a directory: their
-// files are archived.
+// pullAll is `sync pull --all`. Completed and archived plans are left out, even with a directory: their
+// files were moved.
 func pullAll(env Env, dbPath, dir string, discard bool) int {
 	var ps []*pull
-	archived := 0
+	closed := 0
 	// No database yet means no plans; don't create an empty one just to say so.
 	st, err := openExisting(env, dbPath)
 	if err == nil {
@@ -631,7 +672,7 @@ func pullAll(env Env, dbPath, dir string, discard bool) int {
 			switch {
 			case !store.InRepo(p.Repo, repos):
 			case p.Status != plan.PlanActive && p.Status != "":
-				archived++
+				closed++
 			default:
 				ids = append(ids, p.ID)
 			}
@@ -639,10 +680,10 @@ func pullAll(env Env, dbPath, dir string, discard bool) int {
 		if ps, err = loadPulls(st, ids); err != nil {
 			return fail(env, "%v", err)
 		}
-		ps = slices.DeleteFunc(ps, func(p *pull) bool { // completed or shelved since the list was read
+		ps = slices.DeleteFunc(ps, func(p *pull) bool { // completed or archived since the list was read
 			done := p.doc.Plan.Status != plan.PlanActive && p.doc.Plan.Status != ""
 			if done {
-				archived++
+				closed++
 			}
 			return done
 		})
@@ -652,8 +693,8 @@ func pullAll(env Env, dbPath, dir string, discard bool) int {
 	if len(ps) == 0 {
 		fmt.Fprintf(env.Stderr, "gad: no active plans to pull from %s\n", dbPath) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
-	if archived > 0 {
-		fmt.Fprintf(env.Stderr, "gad: left out %d completed or shelved; to write one: gad sync pull <plan> --dir <dir>\n", archived) //nolint:errcheck // stderr: nowhere left to report a failed write
+	if closed > 0 {
+		fmt.Fprintf(env.Stderr, "gad: left out %d completed or archived; to write one: gad sync pull <plan> --dir <dir>\n", closed) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	refused := 0
 	for _, p := range ps {
@@ -761,7 +802,7 @@ func warnOldFiles(env Env, dir, slug string) {
 //
 // When nothing says what that was, it returns the stored plan as its file would read, and why: then
 // every difference is a conflict, since gad can't tell whose it is. Comparing with the file as it would
-// read leaves out what markdown can't hold (a cleared time, say).
+// read leaves out what markdown can't hold (a resolved time, say).
 func mergeBase(ctx context.Context, tx *store.Tx, src []byte, hidden *baseCopy, stored plan.Document, newID plan.IDGen) (base plan.Document, noBase string, err error) {
 	version := mdplan.Version(src)
 	switch {
@@ -886,7 +927,7 @@ func artifactsOfTasksIn(doc plan.Document, as []plan.Artifact) []plan.Artifact {
 
 // resolveBlockerRefs gives each task blocker that waits on a task in another plan that task's ID.
 // Markdown holds only its "<plan-slug>:<task-slug>", and the merge compares IDs: without this, a
-// stored blocker read back from its own file looks like its blocking task was cleared. A
+// stored blocker read back from its own file looks like its blocking task was resolved. A
 // reference as the base wrote it is still the base's task, even if that task was renumbered
 // since. One that names no stored task is left for the store, which says what to do with it, and one in a
 // plan in later for holdBlockers.
@@ -924,6 +965,44 @@ func resolveBlockerRefs(ctx context.Context, tx *store.Tx, doc *plan.Document, b
 	return nil
 }
 
+// adoptWaits gives the file's waits, which the markdown has no ID for, the ID of the same wait in the base or in
+// SQLite: the one with the same two ends. It first finds what each waits on in another plan.
+func adoptWaits(ctx context.Context, tx *store.Tx, doc *plan.Document, base, stored plan.Document) error {
+	known := map[[2]string]string{}
+	for _, d := range []plan.Document{stored, base} {
+		for _, w := range d.Waits {
+			known[[2]string{w.Waiting(), w.On()}] = w.ID
+		}
+	}
+	for i := range doc.Waits {
+		w := &doc.Waits[i]
+		if w.On() == "" && w.BlockingRef != nil {
+			for _, d := range []plan.Document{base, stored} { // as the base wrote it, also if it was renumbered since
+				for _, o := range d.Waits {
+					if w.On() == "" && o.Waiting() == w.Waiting() && eqStr(o.BlockingRef, w.BlockingRef) {
+						w.BlockingTaskID, w.BlockingBlockerID = o.BlockingTaskID, o.BlockingBlockerID
+					}
+				}
+			}
+		}
+		if w.On() == "" && w.BlockingRef != nil {
+			planSlug, slug, _ := plan.SplitTaskRef(*w.BlockingRef)
+			on, err := tx.Load(ctx, planSlug)
+			if errors.Is(err, store.ErrNotFound) {
+				continue // the store says so
+			}
+			if err != nil {
+				return err
+			}
+			w.BlockingTaskID, w.BlockingBlockerID = plan.NullID(findSlug(on, "task", slug)), plan.NullID(findSlug(on, "blocker", slug))
+		}
+		if id, ok := known[[2]string{w.Waiting(), w.On()}]; ok {
+			w.ID = id
+		}
+	}
+	return nil
+}
+
 // rewriteIDs replaces each old ID in doc with its new one, everywhere it appears: the row's own
 // id and every reference to it. IDs are UUIDs, so replacing the quoted string in the JSON is exact.
 func rewriteIDs(doc *plan.Document, swap map[string]string) error {
@@ -946,6 +1025,23 @@ func rewriteIDs(doc *plan.Document, swap map[string]string) error {
 // goneRow is a row a push deletes: its ID, and how stderr names it.
 type goneRow struct{ id, name string }
 
+// waitText says what a wait is, for a message: "wait of 3.1 on B2".
+func waitText(d plan.Document, w plan.Wait) string {
+	name := func(id string) string {
+		for _, b := range d.Blockers {
+			if b.ID == id {
+				return b.Slug
+			}
+		}
+		return taskSlugIn(d, id)
+	}
+	on := name(w.On())
+	if on == "" && w.BlockingRef != nil {
+		on = *w.BlockingRef
+	}
+	return fmt.Sprintf("wait of %s on %s", name(w.Waiting()), on)
+}
+
 // draftFor is the working copy for a push: the parsed markdown as a plan document, plus each row
 // of the base the markdown no longer has, marked "deleted": true, which the merge needs (it
 // refuses a row that's just missing). It also returns each deletion.
@@ -966,7 +1062,7 @@ func draftFor(doc plan.Document, base plan.Document) ([]byte, []goneRow, error) 
 				return err
 			}
 		}
-		if list == "tasks" {
+		if list == "tasks" || list == "blockers" {
 			// The document leaves out an empty Task Breakdown field, which the merge reads as unchanged.
 			// The file holds every field, so one it doesn't have is null.
 			for i, raw := range items {
@@ -974,7 +1070,11 @@ func draftFor(doc plan.Document, base plan.Document) ([]byte, []goneRow, error) 
 				if err := json.Unmarshal(raw, &t); err != nil {
 					return err
 				}
-				for _, f := range []string{"design", "relevant_files", "unknowns", "verification"} {
+				fields := []string{"design", "relevant_files", "unknowns", "verification"}
+				if list == "blockers" {
+					fields = []string{"body", "relevant_files"}
+				}
+				for _, f := range fields {
 					if t[f] == nil {
 						t[f] = json.RawMessage("null")
 					}
@@ -1007,6 +1107,9 @@ func draftFor(doc plan.Document, base plan.Document) ([]byte, []goneRow, error) 
 	}
 	for _, b := range doc.Blockers {
 		have[b.ID] = true
+	}
+	for _, w := range doc.Waits {
+		have[w.ID] = true
 	}
 	for _, l := range doc.Links {
 		have[l.ID] = true
@@ -1041,6 +1144,10 @@ func draftFor(doc plan.Document, base plan.Document) ([]byte, []goneRow, error) 
 		{
 			"blockers", ids(len(base.Blockers), func(i int) string { return base.Blockers[i].ID }),
 			func(i int) string { return fmt.Sprintf("blocker %s", base.Blockers[i].Slug) },
+		},
+		{
+			"waits", ids(len(base.Waits), func(i int) string { return base.Waits[i].ID }),
+			func(i int) string { return waitText(base, base.Waits[i]) },
 		},
 		{
 			"links", ids(len(base.Links), func(i int) string { return base.Links[i].ID }),

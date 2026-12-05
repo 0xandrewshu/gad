@@ -27,6 +27,11 @@ func setOrigin(ctx context.Context, tx *store.Tx, env Env, planID, dir string) e
 	if r.Name == "" {
 		return nil
 	}
+	if m, err := env.manifestAt(dir); err != nil {
+		return err
+	} else if m != nil { // a plans repo: its plans are the code repo's
+		return tx.SetPlanOrigin(ctx, planID, m.Repo, "", "")
+	}
 	return tx.SetPlanOrigin(ctx, planID, r.Name, r.Branch, tildeHome(r.Worktree, env.Getenv("HOME")))
 }
 
@@ -44,6 +49,9 @@ func (env Env) repoNames(all bool) []string {
 	r := env.repoAt(".")
 	if r.Name == "" {
 		return nil
+	}
+	if m, err := env.manifestAt("."); err == nil && m != nil {
+		return []string{m.Repo}
 	}
 	return []string{r.Name, r.Folder}
 }

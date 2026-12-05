@@ -31,16 +31,16 @@ func TestReviewFine(t *testing.T) {
 	}
 	f.send("1.1")
 	r := f.run(0)
-	for _, want := range []string{"<answer>\nB: Really drop it? But keep a copy.\n</answer>", "- Decision 1.6: Keep it? (answered: A: Keep it)", "- Decision 1.7: Keep it? (open)", "Task 1.3: Build it (todo)"} {
+	for _, want := range []string{"<answer>\nB: Really drop it? But keep a copy.\n</answer>", "- Question 1.6: Keep it? (answered: A: Keep it)", "- Question 1.7: Keep it? (open)", "Task 1.3: Build it (todo)"} {
 		if !strings.Contains(r.req.Prompt, want) {
 			t.Errorf("the prompt has no %q", want)
 		}
 	}
-	tasks := len(f.doc().Tasks)
+	tasks := len(f.doc().Blockers)
 	r.reply(review("fine"))
 	f.wait("")
 	got := f.task("1.1")
-	if got.Status != before.Status || got.CommentsHTML != before.CommentsHTML || got.Question.UpdatedAt != before.Question.UpdatedAt || got.Question.Submit != "" || len(f.doc().Tasks) != tasks {
+	if got.Status != before.Status || got.CommentsHTML != before.CommentsHTML || got.Question.UpdatedAt != before.Question.UpdatedAt || got.Question.Submit != "" || len(f.doc().Blockers) != tasks {
 		t.Errorf("%+v", got)
 	}
 	all, short := f.comments()
@@ -57,7 +57,7 @@ func TestReviewFine(t *testing.T) {
 	}
 }
 
-// TestReviewRaises: new questions come right after the reviewed one, and hold up what hasn't started.
+// TestReviewRaises: new questions get numbers of their own, and hold up what hasn't started.
 func TestReviewRaises(t *testing.T) {
 	f := newAgentFixture(t)
 	f.answer("1.1", "B", "")
@@ -65,8 +65,8 @@ func TestReviewRaises(t *testing.T) {
 	f.run(0).reply(review("concern", question("Decision: Which\n  copy?", raised, "1.3", "1.3", "1.4"), question("And when?", raised)))
 	f.wait("")
 
-	q := f.task("1.1B")
-	if q.Title != "Decision: Which copy?" || q.Kind != plan.KindDecision || q.Status != plan.StatusTodo || q.Priority != plan.PriorityHigh || len(q.Question.Options) != 2 || !slices.Equal(q.Question.Holds, []string{"1.3"}) {
+	q := f.task("B2")
+	if q.Title != "Which copy?" || q.Kind != "question" || q.Status != plan.StatusTodo || len(q.Question.Options) != 2 || !slices.Equal(q.Question.Holds, []string{"1.3"}) {
 		t.Errorf("%+v %+v", q, q.Question)
 	}
 	if c := q.Question.Replies; len(c) != 1 || c[0].Kind != plan.CommentRaised || !slices.Equal(c[0].Questions, []string{"1.1"}) {
@@ -75,7 +75,7 @@ func TestReviewRaises(t *testing.T) {
 	if got := f.task("1.3"); got.Status != plan.StatusBlocked {
 		t.Errorf("1.3 is %s", got.Status)
 	}
-	if got := f.task("1.1C"); got.Title != "Decision: And when?" || len(got.Question.Holds) != 0 {
+	if got := f.task("B3"); got.Title != "And when?" || len(got.Question.Holds) != 0 {
 		t.Errorf("%+v", got)
 	}
 	got := f.task("1.1")
@@ -83,18 +83,18 @@ func TestReviewRaises(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	rev := got.Question.Replies[0].Replies[0]
-	if rev.Verdict != "concern" || !slices.Equal(rev.Questions, []string{"1.1B", "1.1C"}) || rev.BodyHTML != "<p>See <code>a.go</code>.</p>" {
+	if rev.Verdict != "concern" || !slices.Equal(rev.Questions, []string{"B2", "B3"}) || rev.BodyHTML != "<p>See <code>a.go</code>.</p>" {
 		t.Errorf("%+v", rev)
 	}
 	var numbers []string
 	for _, p := range pageTasks(f.page()) {
 		numbers = append(numbers, p.Slug)
 	}
-	if s := strings.Join(numbers[:4], " "); s != "1.1 1.1B 1.1C 1.2" {
+	if s := strings.Join(numbers, " "); s != "1.3 1.5 1.1 1.2 1.4 1.6 1.7 1.8 1.9 B2 B3" {
 		t.Errorf("order: %s", s)
 	}
 	// Answering the new question frees what it held up.
-	f.answer("1.1B", "B", "")
+	f.answer("B2", "B", "")
 	if got := f.task("1.3"); got.Status != plan.StatusTodo {
 		t.Errorf("1.3 is %s", got.Status)
 	}
@@ -133,8 +133,8 @@ func TestBadReview(t *testing.T) {
 	}{
 		{"verdict", "its verdict", review("bad")},
 		{"no reply", "no reply", map[string]any{"verdict": "fine", "reply": "", "questions": []string{}}},
-		{"a question the plan has", "which is Decision 1.2", review("concern", question("cut the Release", raised))},
-		{"twice the same", "which is Decision 1.1B", review("concern", question("Why?", raised), question("Why?", raised))},
+		{"a question the plan has", "which is question 1.2", review("concern", question("which Version?", raised))},
+		{"twice the same", "twice", review("concern", question("Why?", raised), question("Why?", raised))},
 		{"no title", "no title", review("concern", question(" ", raised))},
 		{"no options", "has no options", review("concern", question("Why?", "Say it."))},
 		{"a heading", "is a heading", review("concern", question("Why?", "x\n## y\n"+raised))},
@@ -144,14 +144,14 @@ func TestBadReview(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentFixture(t)
 			f.answer("1.1", "B", "")
-			n := len(f.doc().Tasks)
+			n := len(f.doc().Blockers)
 			f.send("1.1")
 			f.run(0).reply(tc.out)
 			f.wait("1.1 failed bad_reply")
 			if d := f.agents.page(f.doc(), plan.StoredPlan{}).Runs[0].Detail; !strings.Contains(d, tc.detail) {
 				t.Errorf("detail %q", d)
 			}
-			if _, short := f.comments(); short != "answer: B: Really drop it?" || len(f.doc().Tasks) != n || f.task("1.1").Question.Submit != "review" {
+			if _, short := f.comments(); short != "answer: B: Really drop it?" || len(f.doc().Blockers) != n || f.task("1.1").Question.Submit != "review" {
 				t.Errorf("comments: %s", short)
 			}
 		})
@@ -176,7 +176,7 @@ func TestReviewMeanwhile(t *testing.T) {
 	f.answer("1.1", "B", "")
 	f.send("1.1")
 	r := f.run(0)
-	f.edit("1.1", func(t *plan.Task) { s := "A: Keep `it`"; t.Comments = &s })
+	f.ask("1.1", func(b *plan.Blocker) { s := "A: Keep `it`"; b.Outcome = &s })
 	r.reply(review("concern", question("Why?", raised)))
 	f.wait("1.1 changed")
 	if _, short := f.comments(); strings.Contains(short, "review") {
@@ -187,7 +187,7 @@ func TestReviewMeanwhile(t *testing.T) {
 // TestNotReviewed: old answers, and ones that nothing needs anymore.
 func TestNotReviewed(t *testing.T) {
 	f := newAgentFixture(t)
-	f.edit("1.1", func(t *plan.Task) { s := "B"; t.Status, t.Comments = plan.StatusCompleted, &s })
+	f.ask("1.1", func(b *plan.Blocker) { s, at := "B", "2026-12-04T09:00:00Z"; b.ResolvedAt, b.Outcome = &at, &s })
 	if got := f.task("1.1").Question.Submit; got != "" {
 		t.Errorf("saved by a push: %q", got)
 	}

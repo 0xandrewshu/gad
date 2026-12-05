@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/workspaces.v1.json",
+  "title": "gad workspaces list, version 1",
+  "description": "Output of `gad workspaces list`: the workspaces of the repo it's run in (--all-repos: of every repo), last used first; and of `gad workspaces get` with several, in argument order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["workspaces"],
+  "properties": {
+    "workspaces": {"type": "array", "items": {"$ref": "workspace.v1.json#/$defs/workspace"}}
+  }
+}

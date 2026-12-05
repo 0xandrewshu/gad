@@ -403,20 +403,22 @@ func TestSyncTwoCheckouts(t *testing.T) {
 	}
 }
 
-// TestSyncBlockersAndLinks: blockers and links written as rows of the appendix tables.
+// TestSyncBlockersAndLinks: blockers and links written as rows of the appendix tables. One of the old kind user
+// becomes an action under the table.
 func TestSyncBlockersAndLinks(t *testing.T) {
 	db, md := synced(t)
 	editFile(t, md, "|------|----------|------|------|-------|\n", "|------|----------|------|------|-------|\n| 1.2 | user | user | approve the schema | open |\n")
 	editFile(t, md, "|------|------|----|------|\n", "|------|------|----|------|\n| plan | related | PR #9 | the API change |\n")
 	f, stderr := pushOK(t, md, db)
-	if f.Created != 2 || !strings.Contains(stderr, "gad: warning: basic:1.2: ⌛ → 🚫: it has an open blocker (user_1.2_1: user: approve the schema)") {
+	if f.Created != 2 || !strings.Contains(stderr, "gad: warning: basic:1.2: ⌛ → 🚫: it has an open blocker (B1: user: approve the schema)") {
 		t.Errorf("push: %+v\n%s", f, stderr)
 	}
 	got := readFile(t, md)
 	for _, want := range []string{
-		"| 1.2 | Review it | 🚫 Blocked | Medium | Waits on user: approve the schema <!-- gad:",
+		"| 1.2 | Review it | 🚫 Blocked | Medium | Waits on B1 <!-- gad:",
 		"- **Related Plans**: PR #9 (the API change)",
-		"| 1.2 | user | user | approve the schema | open <!-- gad:",
+		"### B1 — approve the schema <!-- gad:blocker:",
+		"**Kind**: user_action\n**State**: open\n**Holds up**: 1.2\n",
 		"| plan | related | PR #9 | the API change <!-- gad:",
 	} {
 		if !strings.Contains(got, want) {
@@ -424,14 +426,62 @@ func TestSyncBlockersAndLinks(t *testing.T) {
 		}
 	}
 
-	// Clear the blocker in the file: 1.2 has no Work Log entry, so it goes to ⬜.
-	editFile(t, md, "| approve the schema | open <!-- gad:", "| approve the schema | cleared 2026-11-30: approved <!-- gad:")
+	// Resolve the blocker in the file: 1.2 has no Work Log entry, so it goes to ⬜.
+	editFile(t, md, "**State**: open", "**State**: resolved 2026-11-30: approved")
 	_, stderr = pushOK(t, md, db)
 	if !strings.Contains(stderr, "basic:1.2: 🚫 → ⬜: its blockers have closed") {
-		t.Errorf("clear: %s", stderr)
+		t.Errorf("resolve: %s", stderr)
 	}
 	if f, _ := pushOK(t, md, db); f.Created+f.Updated+f.Deleted != 0 {
-		t.Errorf("push after clearing: %+v", f)
+		t.Errorf("push after resolving: %+v", f)
+	}
+}
+
+// TestSyncActions: an action written in the file, with its steps, files and waits, is saved, edited and read back; a
+// push right after a pull changes nothing.
+func TestSyncActions(t *testing.T) {
+	db, md := synced(t)
+	editFile(t, md, "\n## Links", "\n### Merge the branch\n\n**Kind**: user_action\n**Holds up**: 1.2, 2B.1\n**Waits on**: 1.1\n\n1. Look at it.\n2. Merge it.\n\n"+
+		"**Relevant files**: `main.go`\n\n### Deploy it\n\n**Kind**: user_action\n**Waits on**: 1.2\n\n## Links")
+	_, stderr := pushOK(t, md, db)
+	if strings.Contains(stderr, "isn't kept") {
+		t.Errorf("push: %s", stderr)
+	}
+	got := readFile(t, md)
+	for _, want := range []string{
+		"### B1 — Merge the branch <!-- gad:blocker:",
+		"**Kind**: user_action\n**State**: open\n**Holds up**: 1.2, 2B.1\n**Waits on**: 1.1\n\n1. Look at it.\n2. Merge it.\n\n**Relevant files**: `main.go`\n",
+		"### B2 — Deploy it <!-- gad:blocker:",
+		"| Waits on B1 <!-- gad:",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("file lacks %q:\n%s", want, got)
+		}
+	}
+	if f, _ := pushOK(t, md, db); f.Created+f.Updated+f.Deleted != 0 {
+		t.Errorf("push again: %+v", f)
+	}
+	if again := readFile(t, md); again != got {
+		t.Errorf("the file changed:\n%s", again)
+	}
+
+	// A command changes the steps while the file changes what waits: both are kept.
+	mustRun(t, "blockers", "update", "basic:B1", `{"body": "Just merge it."}`, "--db", db)
+	mustRun(t, "blockers", "update", "basic:B2", `{"waits_on": ["B1"]}`, "--db", db)
+	editFile(t, md, "**Holds up**: 1.2, 2B.1", "**Holds up**: 2B.1")
+	pushOK(t, md, db)
+	got = readFile(t, md)
+	for _, want := range []string{"**Holds up**: 2B.1\n**Waits on**: 1.1\n\nJust merge it.\n\n**Relevant files**", "**Waits on**: B1\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("file lacks %q:\n%s", want, got)
+		}
+	}
+
+	// Taking the section out while something waits on it is refused.
+	i, j := strings.Index(got, "### B1 — "), strings.Index(got, "### B2 — ")
+	writeFile(t, md, strings.Replace(got[:i]+got[j:], "**Waits on**: B1\n", "", 1))
+	if code, _, stderr := runWith("", "sync", "push", md, "--db", db); code != ExitError || !strings.Contains(stderr, "blocker B1 can't be deleted: basic:2B.1, basic:B2 wait on it") {
+		t.Errorf("exit %d: %s", code, stderr)
 	}
 }
 
@@ -815,7 +865,7 @@ func TestSyncKeepVersion(t *testing.T) {
 	}
 }
 
-// A Task Breakdown field taken out of the file is cleared, or a conflict when gad can't tell whose edit it is.
+// A Task Breakdown field taken out of the file is emptied, or a conflict when gad can't tell whose edit it is.
 func TestSyncClearsField(t *testing.T) {
 	const entry = "**Design**: Old design.\n"
 	start := func(t *testing.T) (md, db string, f Files) {

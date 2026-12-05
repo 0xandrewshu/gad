@@ -26,9 +26,11 @@ import (
 // Store is what the API reads and writes. *store.Store is one.
 type Store interface {
 	List(ctx context.Context) ([]plan.StoredPlan, error)
+	Version(ctx context.Context) (string, error)
 	LoadUpdated(ctx context.Context, slug string) (plan.Document, map[string]string, error)
 	View(ctx context.Context, fn func(*store.Tx) error) error
 	Update(ctx context.Context, fn func(*store.Tx) error) error
+	DryRun(ctx context.Context, fn func(*store.Tx) error) error // as Update, then rolled back
 }
 
 // Config is what a server needs.
@@ -42,6 +44,8 @@ type Config struct {
 	User      plan.Comment     // who the page's comments are from, and where: only the fields that say that
 	Version   string           // this gad's, so that an open page can tell when it's another one
 	Log       *slog.Logger     // gets a line for each request; nil logs none
+	// CopyProblem is why the copy in the plans repo isn't complete, "" when it is; nil when there's no plans repo.
+	CopyProblem func(context.Context) string
 }
 
 // New returns the handler for the API and the web page.
@@ -56,17 +60,25 @@ func New(c Config) http.Handler {
 		c.User.Actor = "user"
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+versionPath, func(w http.ResponseWriter, _ *http.Request) {
-		writeValue(w, http.StatusOK, map[string]any{"version": c.Version, "pid": os.Getpid()}) // pid: gad daemon checks that it's the service's
-	})
+	mux.HandleFunc("GET "+versionPath, c.getVersion)
+	mux.HandleFunc("GET /api/activity", c.getActivity)
+	mux.HandleFunc("POST /api/undo", c.undo)
+	mux.HandleFunc("POST /api/undo/ask", c.askUndo)
+	mux.HandleFunc("GET /api/requests", c.listRequests)
+	mux.HandleFunc("POST /api/requests", c.createRequest)
+	mux.HandleFunc("GET /api/requests/{number}", c.getRequest)
+	mux.HandleFunc("POST /api/requests/{number}/cancel", c.requestAction(cancelRequest))
+	mux.HandleFunc("POST /api/requests/{number}/retry", c.requestAction(retryRequest))
+	mux.HandleFunc("POST /api/requests/{number}/issues/{id}/answer", c.answerIssue)
+	mux.HandleFunc("POST /api/requests/{number}/submit", c.submitRequest)
 	mux.HandleFunc("GET /api/plans", c.listPlans)
 	mux.HandleFunc("GET /api/plans/{slug}", c.getPlan)
 	mux.HandleFunc("GET /api/plans/{slug}/artifacts/{artifact}", c.getArtifact)
 	mux.HandleFunc("GET /api/plans/{slug}/artifacts/{artifact}/raw", c.rawArtifact)
-	mux.HandleFunc("POST /api/plans/{slug}/tasks/{number}/answer", c.answerDecision)
-	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/outcome", c.clearBlocker)
+	mux.HandleFunc("POST /api/plans/{slug}/questions/{number}/answer", c.answerQuestion)
+	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/outcome", c.resolveBlocker)
 	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/request", c.requestAgent)
-	mux.HandleFunc("GET /api/plans/{slug}/agent", c.getAgents)
+	mux.HandleFunc(agentsPattern, c.getAgents)
 	mux.HandleFunc("POST /api/plans/{slug}/agent", c.startAgents)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent", c.stopAgents)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent/{number}", c.stopAgents)
@@ -76,20 +88,10 @@ func New(c Config) http.Handler {
 	mux.Handle("/", uiHandler(c.UI))
 	h := localOnly(sameSite(mux))
 	if c.Log != nil {
-		quiet, logs := h, logRequests(c.Log, h) // outermost, so refused requests are logged too
-		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == versionPath {
-				quiet.ServeHTTP(w, r)
-				return
-			}
-			logs.ServeHTTP(w, r)
-		})
+		h = logRequests(c.Log, h) // outermost, so refused requests are logged too; it leaves out the page's checks (versionPath)
 	}
 	return h
 }
-
-// versionPath is asked every few seconds by each open page, so it isn't logged.
-const versionPath = "/api/version"
 
 // sameSite refuses a write that another website's page sends. The server has no login, and a browser
 // lets any site post to localhost. A browser says where a request is from; a program such as curl
@@ -118,21 +120,131 @@ func localOnly(next http.Handler) http.Handler {
 	})
 }
 
+// versionPath is what an open page asks for every 2 seconds, and the gad daemon to know that gad serve is up.
+const versionPath = "/api/version"
+
+// agentsPattern is the route a plan's page asks every few seconds while agents work on it.
+const agentsPattern = "GET /api/plans/{slug}/agent"
+
+// getVersion is GET /api/version: {"version": "…", "pid": …, "changes": "…", "copy": "…"}. version is this gad's, and an
+// open page loads again when it's another; pid lets the gad daemon check that the server is its own. changes differs
+// after any change to the plans, and the page then loads its data again. copy is what's wrong with the copy in the
+// plans repo.
+func (c Config) getVersion(w http.ResponseWriter, r *http.Request) {
+	v, err := c.Store.Version(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := map[string]any{"version": c.Version, "pid": os.Getpid(), "changes": v, "copy": ""}
+	if c.CopyProblem != nil {
+		out["copy"] = c.CopyProblem(r.Context())
+	}
+	writeValue(w, http.StatusOK, out)
+}
+
 // listPlans is GET /api/plans: the document `gad plans list` prints.
 func (c Config) listPlans(w http.ResponseWriter, r *http.Request) {
 	plans, err := c.Store.List(r.Context())
 	if err == nil {
 		err = plan.MarkStale(plans, c.Now(), c.StaleDays)
 	}
-	var body bytes.Buffer
+	var out []ListedPlan
 	if err == nil {
-		err = plan.EncodeList(&body, plan.List{Plans: plans})
+		out, err = c.listed(r.Context(), plans)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, &body)
+	writeValue(w, http.StatusOK, map[string][]ListedPlan{"plans": out})
+}
+
+// agentWindow is how recent an agent's save must be for the Plans page to say that an agent is working on the plan.
+const agentWindow = 15 * time.Minute
+
+// ListedPlan is a plan as GET /api/plans lists it: as gad plans list does, with what the Plans page shows besides
+// . copy_of is in the header.
+type ListedPlan struct {
+	plan.StoredPlan
+	Workspaces   []ListedWorkspace `json:"workspaces"`    // where agents started or finished its tasks, the latest first
+	Yours        []ListedYours     `json:"yours"`         // its open questions and actions that wait on the user now
+	AgentWorking bool              `json:"agent_working"` // an agent saved to it in the last 15 minutes
+	AgentAt      *string           `json:"agent_at"`      // when, if so
+	Request      *ListedReq        `json:"request"`       // its open request, if any
+}
+
+// ListedReq is a plan's open request, for its tag on the Plans page.
+type ListedReq struct {
+	Slug   string `json:"slug"`
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+}
+
+// ListedWorkspace is a workspace that worked on a plan.
+type ListedWorkspace struct {
+	Slug      string  `json:"slug"`
+	Host      string  `json:"host"`
+	Directory string  `json:"directory"`
+	Branch    *string `json:"branch"`
+	LastAt    string  `json:"last_at"` // when it last worked on the plan
+}
+
+// ListedYours is an open question or action for the user.
+type ListedYours struct {
+	Number string           `json:"number"` // B1
+	Kind   plan.BlockerKind `json:"kind"`
+	Title  string           `json:"title"`
+}
+
+// listed adds what the Plans page shows to each plan.
+func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPlan, error) {
+	var states map[string]*store.PlanState
+	var workspaces []store.Workspace
+	open := map[string]*ListedReq{}
+	err := c.Store.View(ctx, func(tx *store.Tx) (err error) {
+		if states, err = tx.PlanStates(ctx, c.Now(), agentWindow); err != nil {
+			return err
+		}
+		if workspaces, err = tx.Workspaces(ctx); err != nil {
+			return err
+		}
+		reqs, err := tx.Requests(ctx)
+		for _, r := range reqs {
+			if store.OpenRequest(r.Status) {
+				for _, p := range r.Plans {
+					open[p.PlanID] = &ListedReq{r.Slug, r.Kind, r.Status}
+				}
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]store.Workspace{}
+	for _, w := range workspaces {
+		byID[w.ID] = w
+	}
+	out := make([]ListedPlan, 0, len(plans))
+	for _, p := range plans {
+		l := ListedPlan{StoredPlan: p, Workspaces: []ListedWorkspace{}, Yours: []ListedYours{}, Request: open[p.ID]}
+		if s := states[p.ID]; s != nil {
+			for _, pw := range s.Workspaces {
+				if w, ok := byID[pw.ID]; ok {
+					l.Workspaces = append(l.Workspaces, ListedWorkspace{w.Slug, w.Host, w.Directory, w.Branch, pw.LastAt})
+				}
+			}
+			for _, y := range s.Yours {
+				l.Yours = append(l.Yours, ListedYours{y.Slug, plan.BlockerKind(y.Kind), y.Title})
+			}
+			if s.AgentAt != "" {
+				l.AgentWorking, l.AgentAt = true, &s.AgentAt
+			}
+		}
+		out = append(out, l)
+	}
+	return out, nil
 }
 
 // getPlan is GET /api/plans/{slug}: the plan rendered for the web page (mdplan.Page).
@@ -145,7 +257,15 @@ func (c Config) getPlan(w http.ResponseWriter, r *http.Request) {
 			var doc plan.Document
 			var p mdplan.Page
 			doc, p, err = c.loadPage(r.Context(), tx, slug, origin)
-			page = Page{p, c.Agents.page(doc, origin)}
+			if err != nil {
+				return err
+			}
+			started, err := c.Agents.startedOn(r.Context(), tx, doc)
+			if err != nil {
+				return err
+			}
+			next, err := nextPlan(r.Context(), tx, doc)
+			page = Page{p, c.Agents.page(doc, origin), started, next}
 			return err
 		})
 	}
@@ -160,10 +280,13 @@ func (c Config) getPlan(w http.ResponseWriter, r *http.Request) {
 	writeValue(w, http.StatusOK, page)
 }
 
-// Page is a plan as the web page gets it: the plan, and the agents the page has started on it.
+// Page is a plan as the web page gets it: the plan, the agents the page has started on it, what other agents have, and
+// where the plan goes on when it's closed.
 type Page struct {
 	mdplan.Page
-	Agent PageAgent `json:"agent"`
+	Agent   PageAgent     `json:"agent"`
+	Started []PageStarted `json:"started"`
+	Next    *PageNext     `json:"next"` // null for an active plan, and when nothing replaced it
 }
 
 // origin is a stored plan's header, which has the repo, branch and checkout it was first stored from. It's
@@ -190,7 +313,32 @@ func (c Config) loadPage(ctx context.Context, tx *store.Tx, slug string, origin 
 		return doc, mdplan.Page{}, err
 	}
 	page, err := mdplan.NewPage(doc, updated, comments, func(a plan.Artifact) bool { return c.Files.has(origin, a) })
+	if err == nil {
+		err = nameOutside(ctx, tx, &page)
+	}
+	if err == nil {
+		err = workedIn(ctx, tx, doc, &page)
+	}
 	return doc, page, err
+}
+
+// workedIn says on each finished task, and each in progress, where that happened.
+func workedIn(ctx context.Context, tx *store.Tx, doc plan.Document, page *mdplan.Page) error {
+	stamps, err := tx.TaskStamps(ctx, doc.Plan.ID)
+	if err != nil {
+		return err
+	}
+	bySlug := map[string]*plan.WorkedIn{}
+	for _, t := range doc.Tasks {
+		bySlug[t.Slug] = stamps[t.ID].WorkedIn
+	}
+	for i := range page.Phases {
+		for j := range page.Phases[i].Tasks {
+			t := &page.Phases[i].Tasks[j]
+			t.WorkedIn = bySlug[t.Slug]
+		}
+	}
+	return nil
 }
 
 // writeError sends {"error": msg}.

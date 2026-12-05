@@ -2,13 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gad.local/schema/next.v1.json",
   "title": "gad tasks next, version 1",
-  "description": "Output of `gad tasks next`: the task to work on next under the plan's rule (the first in-progress task, else the first todo task by priority, in Task List order), or null when none is ready; and the open tasks it passed over, in Task List order, each with its open blockers. The task picked carries its Task Breakdown fields (design, relevant_files, unknowns, verification) when it has them; the tasks passed over leave them out.",
+  "description": "Output of `gad tasks next`: the task to work on next under the plan's rule (the first in-progress task, else the first todo task by priority, in Task List order), or null when none is ready; the question to rework before it, if the user sent one back (task is null then); and the open tasks it passed over, in Task List order, each with its open blockers. The task picked carries its Task Breakdown fields (design, relevant_files, unknowns, verification) when it has them; the tasks passed over leave them out.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["task", "skipped"],
+  "required": ["task", "question", "skipped"],
   "properties": {
     "task": {
       "oneOf": [{"$ref": "plan.v1.json#/$defs/storedTask"}, {"type": "null"}]
+    },
+    "question": {
+      "description": "A question that the user sent back: its outcome starts with Clarify: or Request changes:, and says what they want. Rewrite its body or make the changes, then set its outcome to null, which asks it again.",
+      "oneOf": [{"$ref": "plan.v1.json#/$defs/storedBlocker"}, {"type": "null"}]
     },
     "skipped": {
       "type": "array",
@@ -19,13 +23,26 @@
         "properties": {
           "task": {"$ref": "plan.v1.json#/$defs/storedTask"},
           "reason": {
-            "description": "paused: the task is paused. blocked: it's blocked, or has an open blocker. decision: it's a question waiting on the user's answer. One that the user sent back, with comments that start with Clarify: or Request changes:, isn't passed over.",
+            "description": "paused: the task is paused. blocked: it's blocked, or has an open blocker. started: another session started on it and hasn't finished; run says which.",
             "type": "string"
           },
           "blockers": {
             "description": "Its open blockers; empty for a paused task with none, or a blocked task with none (which gad warns about).",
             "type": "array",
             "items": {"$ref": "plan.v1.json#/$defs/storedBlocker"}
+          },
+          "run": {
+            "description": "Only for reason started: the other session's start. Over 5 minutes after it, the user can be asked if this session should take it over (gad runs start --take-over).",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["session", "started_at"],
+            "properties": {
+              "session": {"type": "string"},
+              "directory": {"description": "The checkout it runs in (home as ~).", "type": "string"},
+              "branch": {"type": "string"},
+              "started_at": {"type": "string", "format": "date-time"},
+              "last_write_at": {"description": "When that session last wrote to the plan.", "type": "string", "format": "date-time"}
+            }
           }
         }
       }

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -27,6 +29,9 @@ type Files struct {
 	Root  string   // the repo's root; nothing outside it is served. "" for no checkout
 	Plans string   // the plans directory, relative to Root, with forward slashes
 	Repos []string // what the repo is called; none when it isn't known
+	// Copy is the repo's plans repo, which every checkout shares: a file that isn't in the checkout is read
+	// there. "" when there's none.
+	Copy string
 }
 
 // maxFile is the biggest file shown.
@@ -45,12 +50,37 @@ func (f Files) open(p plan.StoredPlan, a plan.Artifact) (*os.File, error) {
 	if !store.InRepo(p.Repo, f.Repos) {
 		return nil, os.ErrNotExist
 	}
-	root, err := os.OpenRoot(f.Root)
+	file, err := openIn(f.Root, f.path(a))
+	// Not a hidden one, such as .git/config.
+	if errors.Is(err, os.ErrNotExist) && f.Copy != "" && !strings.HasPrefix(a.Target, ".") && !strings.Contains(a.Target, "/.") {
+		if err = noLinks(f.Copy, a.Target); err == nil { // a link in the copy could lead to .git, which os.Root allows
+			file, err = openIn(f.Copy, a.Target)
+		}
+	}
+	return file, err
+}
+
+// noLinks refuses a path under dir that is a link, or is in a folder that is one.
+func noLinks(dir, name string) error {
+	for p := name; p != "." && p != "/"; p = path.Dir(p) {
+		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p)))
+		if err != nil {
+			return err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return errors.New("it's a link in the plans repo, which gad doesn't follow")
+		}
+	}
+	return nil
+}
+
+// openIn opens the file name under dir. os.Root refuses a path that leaves dir, through a symlink too.
+func openIn(dir, name string) (*os.File, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close() //nolint:errcheck // opened for reading
-	name := f.path(a)
+	defer root.Close()           //nolint:errcheck // opened for reading
 	info, err := root.Stat(name) // before opening it: opening a pipe would wait for a writer
 	if err != nil {
 		return nil, err

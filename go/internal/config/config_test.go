@@ -192,6 +192,7 @@ func TestLoadErrors(t *testing.T) {
 		{name: "bad size", global: "[log]\nmax_size_mb = 0\n", want: "at least 1"},
 		{name: "negative backups", global: trust, repo: "[log]\nmax_backups = -1\n", want: "must be 0 to 100"},
 		{name: "negative stale days", global: "[plans]\nstale_after_days = -1\n", want: "plans.stale_after_days: must be 0 or more"},
+		{name: "plans repo in global", global: "[plans]\nrepo = \"p\"\n", want: "plans.repo belongs in a repo's"},
 		{name: "update.auto isn't a boolean", global: "[update]\nauto = \"install\"\n", want: "update.auto"},
 		{name: "update.check_hours is 0", global: "[update]\ncheck_hours = 0\n", want: "update.check_hours: must be 1 to 8760, not 0"},
 		{name: "a repo sets [update]", global: trust, repo: "[update]\nauto = false\n", want: "[update] is read from the global config only"},
@@ -285,7 +286,7 @@ func TestExampleParses(t *testing.T) {
 	}
 	// Every key appears in it, commented out.
 	for _, k := range Keys {
-		if k == KeyBinaryPath {
+		if k == KeyBinaryPath || k == KeyPlansRepo {
 			continue // repo-only
 		}
 		name := k[strings.LastIndex(k, ".")+1:]

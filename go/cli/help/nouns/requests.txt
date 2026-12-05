@@ -1,0 +1,8 @@
+requests (ask an agent to close, archive, combine or spin off plans, as the Plans page does):
+  list   [<plan>] [--open]          requests by number
+  get    <number>                   one request, with its plans and tasks
+  create <json>                     ask; queued for an agent to check
+  cancel <number>                   take back one that isn't finished
+gad serve has an agent check each one for issues and propose the changes, and gad makes them.
+A plan has at most one open request. Requests outlive their plans, and have no history of their own.
+details: gad requests <verb> --help

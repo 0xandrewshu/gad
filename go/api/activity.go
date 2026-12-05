@@ -1,0 +1,230 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+
+	"gad/internal/activity"
+	"gad/internal/store"
+)
+
+// activityPage is how many entries GET /api/activity sends at once.
+const activityPage = 100
+
+// Activity is GET /api/activity: a page of what was done to the plans, newest first.
+type Activity struct {
+	Entries []ActivityEntry `json:"entries"`
+	Next    string          `json:"next,omitempty"` // the `after` of the next page, left out on the last one
+}
+
+// ActivityEntry is what one session did to one plan within a short time.
+type ActivityEntry struct {
+	ID       string            `json:"id"`
+	Kind     activity.Kind     `json:"kind"`
+	Sentence []activity.Part   `json:"sentence"`
+	Details  []activity.Detail `json:"details"`
+	More     int               `json:"more,omitempty"` // details left out
+	Plan     ActivityPlan      `json:"plan"`
+	Start    string            `json:"start"`
+	End      string            `json:"end"`
+	Changes  []ActivityChange  `json:"changes"` // newest first
+	Undone   string            `json:"undone,omitempty"`
+	Request  string            `json:"request,omitempty"`    // the number of the request its last change was made for, such as an undo
+	UndoAsk  string            `json:"undo_asked,omitempty"` // an open request that asks an agent to undo it
+
+	// Who made it, and where its last change was made. Each is left out when it isn't known.
+	ByUser    bool   `json:"by_user"`
+	Actor     string `json:"actor"`
+	Agent     string `json:"agent,omitempty"`
+	Session   string `json:"session,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Directory string `json:"directory,omitempty"`
+	Repo      string `json:"repo,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Commit    string `json:"commit,omitempty"`
+}
+
+// ActivityPlan is the plan an entry is about.
+type ActivityPlan struct {
+	Slug    string `json:"slug"`
+	Title   string `json:"title"`
+	Repo    string `json:"repo,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
+// ActivityChange is one gad command of an entry.
+type ActivityChange struct {
+	ID      string `json:"id"`
+	Command string `json:"command"`
+	At      string `json:"at"`
+}
+
+// getActivity is GET /api/activity?plan=&repo=&who=user|agent&kind=&after=.
+func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
+	f := store.ActivityFilter{Plan: r.FormValue("plan"), Repo: r.FormValue("repo")}
+	switch who := r.FormValue("who"); who {
+	case "":
+	case "user", "agent":
+		user := who == "user"
+		f.User = &user
+	default:
+		writeError(w, http.StatusBadRequest, "who: want user or agent")
+		return
+	}
+	kind := activity.Kind(r.FormValue("kind"))
+	if kind != "" && !kind.Valid() {
+		writeError(w, http.StatusBadRequest, "kind: want plan, answer, task or file")
+		return
+	}
+	page := Activity{Entries: []ActivityEntry{}}
+	err := c.Store.View(r.Context(), func(tx *store.Tx) error {
+		a, err := tx.Activity(r.Context())
+		if err != nil {
+			return err
+		}
+		groups, err := a.Groups(r.Context(), f)
+		if err != nil {
+			return err
+		}
+		places, err := tx.WorkspacePlaces(r.Context())
+		if err != nil {
+			return err
+		}
+		requests, err := tx.Requests(r.Context())
+		if err != nil {
+			return err
+		}
+		numbers := map[string]string{}
+		for _, q := range requests {
+			numbers[q.ID] = q.Slug
+		}
+		asked, err := tx.UndoAsked(r.Context())
+		if err != nil {
+			return err
+		}
+		groups = groups[firstAfter(groups, r.FormValue("after")):]
+		if rows := kind.Rows(); rows != nil {
+			if groups, err = a.Wrote(r.Context(), groups, rows...); err != nil {
+				return err
+			}
+		}
+		for _, g := range groups {
+			d, err := describe(r.Context(), a, g)
+			if err != nil {
+				return err
+			}
+			if kind != "" && d.Kind != kind {
+				continue
+			}
+			if len(page.Entries) == activityPage {
+				page.Next = page.Entries[activityPage-1].ID
+				break
+			}
+			e, err := entry(r.Context(), a, g, d, places)
+			if id := g.Changes[0].RequestID; id != nil {
+				e.Request = numbers[*id]
+			}
+			for _, c := range g.Changes {
+				if n := asked[c.ID]; n != "" {
+					e.UndoAsk = n
+				}
+			}
+			if err != nil {
+				return err
+			}
+			page.Entries = append(page.Entries, e)
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeValue(w, http.StatusOK, page)
+}
+
+// entryID is an entry's newest change and its plan, since one change can touch several plans.
+func entryID(g store.ActivityGroup) string { return g.Changes[0].ID + "." + g.PlanID }
+
+// firstAfter is the index of the entry after the one with this ID. That entry has another ID if its session
+// has changed the plan again since, and then it's the first one older than it was.
+func firstAfter(groups []store.ActivityGroup, id string) int {
+	if id == "" {
+		return 0
+	}
+	if i := slices.IndexFunc(groups, func(g store.ActivityGroup) bool { return entryID(g) == id }); i >= 0 {
+		return i + 1
+	}
+	change, _, _ := strings.Cut(id, ".")
+	if i := slices.IndexFunc(groups, func(g store.ActivityGroup) bool { return g.Changes[0].ID < change }); i >= 0 {
+		return i
+	}
+	return len(groups)
+}
+
+func describe(ctx context.Context, a *store.Activity, g store.ActivityGroup) (activity.Description, error) {
+	rows, err := a.Rows(ctx, g)
+	if err != nil {
+		return activity.Description{}, err
+	}
+	names := a.Names(ctx, g.PlanID)
+	d, err := activity.Describe(rows, names)
+	if err != nil {
+		return d, err
+	}
+	switch g.Changes[0].Command {
+	case store.CommandBaseline:
+		p, err := a.Plan(ctx, g.PlanID)
+		return d.Baseline(p.Title), err
+	case store.CommandUndo:
+		undid := a.Undid(g.PlanID, g.Changes[0].ID)
+		was, err := a.Rows(ctx, undid)
+		if err != nil || len(was) == 0 {
+			return d, err
+		}
+		of, err := activity.Describe(was, names)
+		return d.Undid(of, undid.Changes[0].Command == store.CommandUndo), err
+	}
+	return d, nil
+}
+
+func entry(ctx context.Context, a *store.Activity, g store.ActivityGroup, d activity.Description, places map[string]store.Place) (ActivityEntry, error) {
+	p, err := a.Plan(ctx, g.PlanID)
+	if err != nil {
+		return ActivityEntry{}, err
+	}
+	last := g.Changes[0]
+	e := ActivityEntry{
+		ID: entryID(g), Kind: d.Kind, Sentence: d.Sentence, Details: d.Details, More: d.More,
+		Plan:  ActivityPlan{Slug: p.Slug, Title: p.Title, Repo: p.Repo, Deleted: p.Deleted},
+		Start: g.Changes[len(g.Changes)-1].CreatedAt, End: last.CreatedAt,
+		ByUser: last.ByUser(), Actor: last.Actor,
+		Agent: deref(last.Agent), Session: deref(last.Session), Host: deref(last.Host), Directory: deref(last.Cwd), Commit: deref(last.CommitHash),
+	}
+	if e.Details == nil {
+		e.Details = []activity.Detail{}
+	}
+	if pl, ok := places[deref(last.WorkspaceID)]; ok {
+		e.Repo, e.Branch, e.Directory = pl.Repo, pl.Branch, pl.Directory
+	}
+	for _, ch := range g.Changes {
+		e.Changes = append(e.Changes, ActivityChange{ID: ch.ID, Command: ch.Command, At: ch.CreatedAt})
+	}
+	switch g.Undone {
+	case 0:
+	case len(g.Changes):
+		e.Undone = "all"
+	default:
+		e.Undone = "some"
+	}
+	return e, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

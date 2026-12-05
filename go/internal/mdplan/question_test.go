@@ -19,11 +19,11 @@ func questionPage(t *testing.T, design string) *PageQuestion {
 		"## Work Log\n", "### Task 1.1B — Keep it?\n\n**Design**: "+design+"\n**Relevant files**: `a.go`\n\n## Work Log\n",
 		"| 1.2 | user | user | say yes | open |", "| 1.2 | 1.1B | task | | open |",
 	).Replace(pagePlan)
-	q := pageOf(t, src).Phases[0].Tasks[1].Question
-	if q == nil {
-		t.Fatal("no question")
+	q := pageOf(t, src).Questions
+	if len(q) != 1 || q[0].Question == nil {
+		t.Fatalf("questions: %+v", q)
 	}
-	return q
+	return q[0].Question
 }
 
 func (q PageQuestion) shape() string {
@@ -98,9 +98,9 @@ func TestQuestionSeeAlso(t *testing.T) {
 	}
 }
 
-// TestQuestionRepoPlans: every word of every real decision's Design is in one of its parts.
+// TestQuestionRepoPlans: every word of every real question's text is in one of its parts.
 func TestQuestionRepoPlans(t *testing.T) {
-	files, _ := filepath.Glob("../../testdata/plans/repo/20*.md")
+	files := repoPlans(t)
 	words := regexp.MustCompile(`[\p{L}\p{N}]+`)
 	n := 0
 	for _, f := range files {
@@ -118,46 +118,44 @@ func TestQuestionRepoPlans(t *testing.T) {
 			t.Fatal(err)
 		}
 		designs := map[string]*string{}
-		for _, task := range doc.Tasks {
-			designs[task.Slug] = task.Design
+		for _, b := range doc.Blockers {
+			designs[b.Slug] = b.Body
 		}
-		for _, ph := range p.Phases {
-			for _, task := range ph.Tasks {
-				q := task.Question
-				if q == nil || designs[task.Slug] == nil {
-					continue
+		for _, task := range p.Questions {
+			q := task.Question
+			if q == nil || designs[task.Slug] == nil {
+				continue
+			}
+			n++
+			sent := q.BackgroundHTML + " " + q.MoreHTML + " " + q.Recommended + " " + q.RecommendationHTML + " " + q.UndoHTML + " " + q.ExampleHTML
+			for _, o := range q.Options {
+				sent += " " + o.Key + " " + o.NameHTML + " " + o.DetailHTML + " " + o.CostHTML + " " + o.ThenHTML
+			}
+			for _, o := range q.Options {
+				if o.ThenHTML != "" {
+					sent += " " + o.Key // the option is named again in the example's list
 				}
-				n++
-				sent := q.BackgroundHTML + " " + q.MoreHTML + " " + q.Recommended + " " + q.RecommendationHTML + " " + q.UndoHTML + " " + q.ExampleHTML
-				for _, o := range q.Options {
-					sent += " " + o.Key + " " + o.NameHTML + " " + o.DetailHTML + " " + o.CostHTML + " " + o.ThenHTML
-				}
-				for _, o := range q.Options {
-					if o.ThenHTML != "" {
-						sent += " " + o.Key // the option is named again in the example's list
-					}
-				}
-				for _, s := range q.SeeAlso {
-					sent += " " + s.Title
-				}
-				have := map[string]int{"Cost": len(q.Options), "Recommendation": 1, "Can": 1, "it": 1, "be": 1, "undone": 1, "Example": 1, "See": 1, "also": 1}
-				for _, w := range words.FindAllString(plainText(sent), -1) {
-					have[w]++
-				}
-				whole, err := fieldHTML(designs[task.Slug], nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, w := range words.FindAllString(plainText(whole), -1) {
-					if have[w]--; have[w] < 0 {
-						t.Errorf("%s %s: %q is missing", filepath.Base(f), task.Slug, w)
-					}
+			}
+			for _, s := range q.SeeAlso {
+				sent += " " + s.Title
+			}
+			have := map[string]int{"Cost": len(q.Options), "Recommendation": 1, "Can": 1, "it": 1, "be": 1, "undone": 1, "Example": 1, "See": 1, "also": 1}
+			for _, w := range words.FindAllString(plainText(sent), -1) {
+				have[w]++
+			}
+			whole, err := fieldHTML(designs[task.Slug], nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range words.FindAllString(plainText(whole), -1) {
+				if have[w]--; have[w] < 0 {
+					t.Errorf("%s %s: %q is missing", filepath.Base(f), task.Slug, w)
 				}
 			}
 		}
 	}
 	if n == 0 {
-		t.Error("no decisions found")
+		t.Error("no questions found")
 	}
 }
 
@@ -168,6 +166,6 @@ func TestQuestionRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	if QuestionRules == "" || !strings.Contains(string(b), QuestionRules) {
-		t.Error("question_rules.md isn't the Design rule of plan-conventions.md (Decisions) anymore: copy it again")
+		t.Error("question_rules.md isn't the Body rule of plan-conventions.md (Questions and actions) anymore: copy it again")
 	}
 }

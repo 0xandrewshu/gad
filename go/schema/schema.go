@@ -58,10 +58,30 @@ var PlanFilesV1 []byte
 //go:embed plan-files-all.v1.json
 var PlanFilesAllV1 []byte
 
+// SyncCopyV1 is schema/sync-copy.v1.json, the output of `gad sync copy`.
+//
+//go:embed sync-copy.v1.json
+var SyncCopyV1 []byte
+
 // ChangesV1 is schema/changes.v1.json, the output of `gad changes list`.
 //
 //go:embed changes.v1.json
 var ChangesV1 []byte
+
+// PlanReplaceV1 is schema/plan-replace.v1.json, the output of `gad plans replace`.
+//
+//go:embed plan-replace.v1.json
+var PlanReplaceV1 []byte
+
+// SearchV1 is schema/search.v1.json, the output of `gad plans search`.
+//
+//go:embed search.v1.json
+var SearchV1 []byte
+
+// UndoV1 is schema/undo.v1.json, the output of `gad changes undo`.
+//
+//go:embed undo.v1.json
+var UndoV1 []byte
 
 // PhaseV1 and PhasesV1 are the outputs of `gad phases get` (one phase) and `gad phases list` (and
 // the bulk phases commands); PhasesCreateV1, PhasesUpdateV1 and PhasesDeleteV1 are the bulk input
@@ -156,6 +176,39 @@ var ArtifactsUpdateV1 []byte
 //go:embed artifacts-delete.v1.json
 var ArtifactsDeleteV1 []byte
 
+// WorkspaceV1 and WorkspacesV1 are the outputs of `gad workspaces get` and `gad workspaces list`.
+//
+//go:embed workspace.v1.json
+var WorkspaceV1 []byte
+
+//go:embed workspaces.v1.json
+var WorkspacesV1 []byte
+
+// RunV1 and RunsV1 are the outputs of `gad runs start` and `gad runs list`.
+//
+//go:embed run.v1.json
+var RunV1 []byte
+
+//go:embed runs.v1.json
+var RunsV1 []byte
+
+// RequestV1 and RequestsV1 are the outputs of `gad requests get`, `create` and `cancel`, and of `gad requests list`.
+// RequestV1's $defs/create is the input of create.
+//
+//go:embed request.v1.json
+var RequestV1 []byte
+
+//go:embed requests.v1.json
+var RequestsV1 []byte
+
+// BackupsV1 is the output of `gad backups list`; RestoreV1, of `gad backups restore`.
+//
+//go:embed backups.v1.json
+var BackupsV1 []byte
+
+//go:embed restore.v1.json
+var RestoreV1 []byte
+
 // CommentV1 and CommentsV1 are the outputs of `gad comments get` and `gad comments list` (and the bulk
 // comments commands); CommentsCreateV1, CommentsUpdateV1 and CommentsDeleteV1 are the bulk input bodies.
 // A comment isn't part of a plan document, so its definition is in CommentV1.
@@ -197,6 +250,19 @@ var NextV1 []byte
 //go:embed next-all.v1.json
 var NextAllV1 []byte
 
+// TasksStartV1 and TasksFinishV1 are the outputs of `gad tasks start` and `gad tasks finish`.
+//
+//go:embed tasks-start.v1.json
+var TasksStartV1 []byte
+
+//go:embed tasks-finish.v1.json
+var TasksFinishV1 []byte
+
+// TasksCheckV1 is the output of `gad tasks check`.
+//
+//go:embed tasks-check.v1.json
+var TasksCheckV1 []byte
+
 // Base is the URL the schemas' $id and relative $refs resolve against.
 const Base = "https://gad.local/schema/"
 
@@ -210,7 +276,7 @@ func Compile(name string) (*jsonschema.Schema, error) {
 		"plan.v1.json": PlanV1, "plans.v1.json": PlansV1, "task.v1.json": TaskV1, "tasks.v1.json": TasksV1,
 		"tasks-create.v1.json": TasksCreateV1, "tasks-update.v1.json": TasksUpdateV1, "tasks-delete.v1.json": TasksDeleteV1,
 		"tasks-move.v1.json": TasksMoveV1, "plans-files.v1.json": PlansFilesV1, "plans-files-all.v1.json": PlansFilesAllV1,
-		"plan-files.v1.json": PlanFilesV1, "plan-files-all.v1.json": PlanFilesAllV1, "changes.v1.json": ChangesV1, "plans-validate.v1.json": PlansValidateV1,
+		"plan-files.v1.json": PlanFilesV1, "plan-files-all.v1.json": PlanFilesAllV1, "sync-copy.v1.json": SyncCopyV1, "changes.v1.json": ChangesV1, "undo.v1.json": UndoV1, "plan-replace.v1.json": PlanReplaceV1, "search.v1.json": SearchV1, "plans-validate.v1.json": PlansValidateV1,
 		"phase.v1.json": PhaseV1, "phases.v1.json": PhasesV1, "phases-create.v1.json": PhasesCreateV1,
 		"phases-update.v1.json": PhasesUpdateV1, "phases-delete.v1.json": PhasesDeleteV1,
 		"note.v1.json": NoteV1, "notes.v1.json": NotesV1, "notes-create.v1.json": NotesCreateV1,
@@ -221,8 +287,12 @@ func Compile(name string) (*jsonschema.Schema, error) {
 		"links-update.v1.json": LinksUpdateV1, "links-delete.v1.json": LinksDeleteV1,
 		"artifact.v1.json": ArtifactV1, "artifacts.v1.json": ArtifactsV1, "artifacts-create.v1.json": ArtifactsCreateV1,
 		"artifacts-update.v1.json": ArtifactsUpdateV1, "artifacts-delete.v1.json": ArtifactsDeleteV1,
+		"workspace.v1.json": WorkspaceV1, "workspaces.v1.json": WorkspacesV1,
+		"run.v1.json": RunV1, "runs.v1.json": RunsV1, "request.v1.json": RequestV1, "requests.v1.json": RequestsV1,
+		"backups.v1.json": BackupsV1, "restore.v1.json": RestoreV1,
 		"comment.v1.json": CommentV1, "comments.v1.json": CommentsV1, "comments-create.v1.json": CommentsCreateV1,
 		"comments-update.v1.json": CommentsUpdateV1, "comments-delete.v1.json": CommentsDeleteV1,
+		"tasks-start.v1.json": TasksStartV1, "tasks-finish.v1.json": TasksFinishV1, "tasks-check.v1.json": TasksCheckV1,
 		"next.v1.json": NextV1, "next-all.v1.json": NextAllV1,
 	} {
 		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))

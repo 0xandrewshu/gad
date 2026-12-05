@@ -58,7 +58,14 @@ func runConvertPlan(env Env, args []string) int {
 // <file>:<line>: <message>. On failure it returns the exit code: ExitFix for a plan without its
 // appendices (stderr has the drafted tables), else ExitError.
 func parseMarkdown(env Env, name string, src []byte, slug, retry string) (plan.Document, int) {
-	doc, warnings, err := mdplan.Parse(src, slug, env.newID)
+	return readMarkdown(env, name, src, slug, retry, mdplan.Parse)
+}
+
+// readMarkdown is parseMarkdown with another reader of plans.
+func readMarkdown(env Env, name string, src []byte, slug, retry string,
+	parse func([]byte, string, plan.IDGen) (plan.Document, []mdplan.Warning, error),
+) (plan.Document, int) {
+	doc, warnings, err := parse(src, slug, env.newID)
 	for _, w := range warnings {
 		fmt.Fprintf(env.Stderr, "%s:%d: warning: %s\n", name, w.Line, w.Message) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}

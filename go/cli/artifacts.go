@@ -85,6 +85,8 @@ func storedArtifacts(ctx context.Context, tx *store.Tx, doc plan.Document) ([]pl
 func runGetArtifact(env Env, args []string) int {
 	fs := newFlagSet(env, "gad artifacts get")
 	dbPath := dbFlag(env, fs)
+	withText := fs.Bool("text", false, "with the file's text and file_version, read from the plans repo, else from --dir")
+	dir := fs.String("dir", "plans", "the plans directory")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -117,7 +119,20 @@ func runGetArtifact(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	return output(env, func(w io.Writer) error { return plan.EncodeArtifacts(w, out, in.list) })
+	if !*withText {
+		return output(env, func(w io.Writer) error { return plan.EncodeArtifacts(w, out, in.list) })
+	}
+	files := env.noteFiles(*dbPath, *dir)
+	texts := make([]artifactText, len(out))
+	for i, a := range out {
+		if texts[i], err = files.withText(a); err != nil {
+			return fail(env, "%s: %v", a.Target, err)
+		}
+	}
+	if !in.list && len(texts) == 1 {
+		return output(env, encodeIndented(map[string]artifactText{"artifact": texts[0]}))
+	}
+	return output(env, encodeIndented(map[string][]artifactText{"artifacts": texts}))
 }
 
 const artifactDirUsage = "the plans directory, to check that a new target's file is there"
@@ -154,7 +169,11 @@ func runCreateArtifact(env Env, args []string) int {
 				}
 				ids[i] = id
 			}
-			return b.finish(ids)
+			enc, err := b.finish(ids)
+			if err == nil && !*dryRun {
+				err = env.noteFiles(*dbPath, *dir).write(ctx, tx, b.writes)
+			}
+			return enc, err
 		})
 }
 
@@ -180,7 +199,11 @@ func runUpdateArtifact(env Env, args []string) int {
 					return nil, in.itemErr(i, err)
 				}
 			}
-			return b.finish(in.ids)
+			enc, err := b.finish(in.ids)
+			if err == nil && !*dryRun {
+				err = env.noteFiles(*dbPath, *dir).write(ctx, tx, b.writes)
+			}
+			return enc, err
 		})
 }
 
@@ -222,6 +245,8 @@ type artifactBatch struct {
 	in    bulkInput
 	dir   string         // the plans directory new targets are looked for in
 	items map[string]int // artifact ID -> the item that set its target or slug, to blame for a clash
+	// writes are the texts that items give their files, written once every item has passed its checks.
+	writes []fileWrite
 }
 
 func newArtifactBatch(ctx context.Context, tx *store.Tx, env Env, in bulkInput, dir string) *artifactBatch {
@@ -291,7 +316,11 @@ func (b *artifactBatch) backstop(i int, op string) error {
 
 func (b *artifactBatch) create(i int) (string, error) {
 	obj := b.in.items[i]
-	if err := obj.checkKeys(artifactFields...); err != nil {
+	if err := obj.checkKeys(append(artifactFields, "text", "file_version")...); err != nil {
+		return "", err
+	}
+	text, base, hasText, err := takeText(obj, false)
+	if err != nil {
 		return "", err
 	}
 	for _, f := range []string{"plan_id", "title", "target"} {
@@ -336,7 +365,11 @@ func (b *artifactBatch) create(i int) (string, error) {
 	if err := b.apply(obj, doc, &a); err != nil {
 		return "", err
 	}
-	if err := b.checkFile(a.Target); err != nil {
+	if hasText {
+		if err := b.addWrite(a.Target, text, base); err != nil {
+			return "", err
+		}
+	} else if err := b.checkFile(a.Target); err != nil {
 		return "", err
 	}
 	if err := kindFor(obj, &a); err != nil {
@@ -351,6 +384,18 @@ func (b *artifactBatch) create(i int) (string, error) {
 	doc.Artifacts = append(doc.Artifacts, a)
 	b.items[a.ID] = i
 	return a.ID, nil
+}
+
+// addWrite has the file written with the text once the batch has passed its checks.
+func (b *artifactBatch) addWrite(target string, text []byte, base string) error {
+	if plan.IsURL(target) {
+		return errors.New("text is for a file, and the target is a web page")
+	}
+	if slices.ContainsFunc(b.writes, func(w fileWrite) bool { return w.target == target }) {
+		return fmt.Errorf("%s gets text from two items", target)
+	}
+	b.writes = append(b.writes, fileWrite{target, text, base})
+	return nil
 }
 
 // kindFor sets a new artifact's kind: the one given, or the one its target says.
@@ -395,7 +440,11 @@ func (b *artifactBatch) checkFile(target string) error {
 
 func (b *artifactBatch) update(i int) error {
 	obj := b.in.items[i]
-	if err := obj.checkKeys(artifactFields...); err != nil {
+	if err := obj.checkKeys(append(artifactFields, "text", "file_version")...); err != nil {
+		return err
+	}
+	text, base, hasText, err := takeText(obj, true)
+	if err != nil {
 		return err
 	}
 	id, err := b.lookupID(i)
@@ -431,10 +480,16 @@ func (b *artifactBatch) update(i int) error {
 	if err := b.apply(obj, doc, a); err != nil {
 		return err
 	}
-	if a.Target != was {
+	if hasText {
+		if err := b.addWrite(a.Target, text, base); err != nil {
+			return err
+		}
+	} else if a.Target != was {
 		if err := b.checkFile(a.Target); err != nil {
 			return err
 		}
+	}
+	if a.Target != was {
 		b.items[id] = i
 	}
 	return b.backstop(i, opUpdate)

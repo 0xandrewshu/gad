@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"testing"
 	"time"
@@ -66,19 +67,41 @@ func TestServe(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/plans: %d, %v\n%s", resp.StatusCode, err, got)
 	}
-	if want := runGad(t, bin, nil, "plans", "list", "--db", db); string(got) != string(want) {
+	// The terminal shows each request.
+	line, err = lines.ReadString('\n')
+	if err != nil || !regexp.MustCompile(`^\[api\] Request received: time=\d\d:\d\d:\d\d request_id=\w+ method=GET url=/api/plans remote_addr=127\.0\.0\.1:\d+ status=200 bytes=\d+ duration_ms=\d+\n$`).MatchString(line) {
+		t.Errorf("the request's line: %q, %v", line, err)
+	}
+	// It's what gad plans list prints, with what the Plans page shows besides.
+	var listed, cli struct{ Plans []map[string]any }
+	if err := json.Unmarshal(got, &listed); err != nil {
+		t.Fatal(err)
+	}
+	want := runGad(t, bin, nil, "plans", "list", "--db", db)
+	if err := json.Unmarshal(want, &cli); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range listed.Plans {
+		for _, k := range []string{"workspaces", "yours", "agent_working", "agent_at", "request"} {
+			if _, ok := p[k]; !ok {
+				t.Errorf("GET /api/plans has no %s", k)
+			}
+			delete(p, k)
+		}
+	}
+	if !reflect.DeepEqual(listed, cli) {
 		t.Errorf("GET /api/plans:\n%s\ngad plans list:\n%s", got, want)
 	}
 	s, err := schema.Compile("plans.v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := jsonschema.UnmarshalJSON(bytes.NewReader(got))
+	cliValue, err := jsonschema.UnmarshalJSON(bytes.NewReader(want))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Validate(v); err != nil {
-		t.Errorf("GET /api/plans doesn't match schema/plans.v1.json: %v", err)
+	if err := s.Validate(cliValue); err != nil {
+		t.Errorf("gad plans list doesn't match schema/plans.v1.json: %v", err)
 	}
 
 	var list struct {

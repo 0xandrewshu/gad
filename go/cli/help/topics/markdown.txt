@@ -1,0 +1,27 @@
+Plans are written as markdown on stdin, a whole one or one part, with no file:
+  gad plans create < plan.md                    a new plan, with the sections a plan file has
+  gad tasks create <plan>:<phase> < task.md     new tasks: ### <title>, then labels
+  gad tasks update < task.md                    tasks, as gad tasks get --markdown prints them
+  gad notes create <plan> < text.md             text for the end of a section: ## Work Log, then it
+  gad notes update < text.md                    a section or note, see plans render --section
+  gad plans replace <plan> '{"old", "new"}'     a few words
+
+To find what to read: gad plans search [<plan>] "<text>"
+
+A task:
+  ### Task 2.1 — Cache the results <!-- gad:task:<id> <version> -->
+
+  **Status**: TODO
+  **Priority**: High
+  **Waits on**: 1.2, B1, other-plan:3.1, 2026-12-10, "the vendor's reply"
+  **Brief comments**: one line
+  **Design**: …
+  **Relevant files**: …
+  **Unknowns / risks**: …
+  **Verification**: …
+
+A line that's left out stays as it was. An empty one (**Design**:) clears the field.
+Keep the comment on the first line: it says which version you read, so what others changed since
+is kept. If you both changed the same field or note, nothing is saved, and the error has the part
+as it is now. Change that one, and send it back.
+In a new plan, write a wait once: "Waits on 1.1, B1" in Brief comments is enough.

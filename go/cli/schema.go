@@ -31,6 +31,9 @@ var schemaObjects = []schemaObject{
 	{"comment", schema.CommentV1, "comment"},
 	{"change", schema.ChangesV1, "change"},
 	{"change_item", schema.ChangesV1, "change_item"},
+	{"workspace", schema.WorkspaceV1, "workspace"},
+	{"run", schema.RunV1, "run"},
+	{"request", schema.RequestV1, "request"},
 }
 
 func schemaNames() []string {

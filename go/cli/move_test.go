@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,8 +133,8 @@ func TestTasksMoveBlockers(t *testing.T) {
 	blocker := func(body string) plan.StoredBlocker {
 		return blockerOf(t, mustRun(t, "blockers", "create", body, "--db", db))
 	}
-	open := blocker(`{"task_id": "pa:2B.1", "kind": "user", "title": "approve it"}`)
-	done := blocker(`{"task_id": "pa:2B.1", "kind": "user", "title": "old", "outcome": "done"}`)
+	open := blocker(`{"holds": ["pa:2B.1"], "kind": "user_action", "title": "approve it"}`)
+	done := blocker(`{"holds": ["pa:2B.1"], "kind": "user_action", "title": "old", "outcome": "done"}`)
 	inSrc := blocker(`{"task_id": "pa:1.2", "kind": "task", "blocking_task_id": "pa:2B.1"}`)
 	inC := blocker(`{"task_id": "pc:2B.1", "kind": "task", "blocking_task_id": "pa:2B.1"}`)
 
@@ -157,23 +158,16 @@ func TestTasksMoveBlockers(t *testing.T) {
 	get := func(id string) plan.StoredBlocker {
 		return blockerOf(t, mustRun(t, "blockers", "get", id, "--db", db))
 	}
-	// The original's open blocker is cleared, its cleared one untouched; the copy has the open one.
-	if b := get(open.ID); b.ClearedAt == nil || b.Outcome == nil || *b.Outcome != "moved to pb:1.3" {
+	// The open action stays where it is and holds up the copy; the resolved one is untouched.
+	if b := get(open.ID); b.ResolvedAt != nil || !slices.Equal(b.Holds, []string{cp.ID}) {
 		t.Errorf("original's open blocker: %+v", b)
 	}
 	if b := get(done.ID); b.Outcome == nil || *b.Outcome != "done" {
-		t.Errorf("original's cleared blocker: %+v", b)
-	}
-	var bl plan.BlockerList
-	if err := json.Unmarshal([]byte(mustRun(t, "blockers", "list", "pb", "--db", db)), &bl); err != nil {
-		t.Fatal(err)
-	}
-	if len(bl.Blockers) != 1 || bl.Blockers[0].TaskID != cp.ID || bl.Blockers[0].Title != "approve it" || bl.Blockers[0].ClearedAt != nil {
-		t.Errorf("pb's blockers: %+v", bl.Blockers)
+		t.Errorf("original's resolved blocker: %+v", b)
 	}
 	// Blockers waiting on the original, in its plan and in a third, wait on the copy.
 	for _, b := range []plan.StoredBlocker{inSrc, inC} {
-		if got := get(b.ID); string(got.BlockingTaskID) != cp.ID || got.ClearedAt != nil {
+		if got := get(b.ID); string(got.BlockingTaskID) != cp.ID || got.ResolvedAt != nil {
 			t.Errorf("blocker %s: waits on %s, want the copy %s", got.Slug, got.BlockingTaskID, cp.ID)
 		}
 	}

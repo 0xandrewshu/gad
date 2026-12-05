@@ -55,16 +55,16 @@ const (
 	VerdictConcern = "concern"
 )
 
-// AnswerComment finds the comment that holds what t's Brief comments say now: the user's answer, or why
+// AnswerComment finds the comment that holds what question q's outcome says now: the user's answer, or why
 // they sent it back. cs are the plan's, oldest first. There's none when it was saved some other way, such as
 // by a push, and then an older answer of theirs isn't taken for it.
-func AnswerComment(cs []Comment, t Task) (Comment, bool) {
-	if !t.UserWrote() {
+func AnswerComment(cs []Comment, q Blocker) (Comment, bool) {
+	if !q.UserWrote() {
 		return Comment{}, false
 	}
 	for _, c := range slices.Backward(cs) {
-		if string(c.TaskID) == t.ID && c.ParentID == "" && (c.Kind == CommentAnswer || c.Kind == CommentSendBack) {
-			return c, c.Body == *t.Comments && (c.Kind == CommentSendBack) == t.SentBack()
+		if string(c.BlockerID) == q.ID && c.ParentID == "" && (c.Kind == CommentAnswer || c.Kind == CommentSendBack) {
+			return c, c.Body == *q.Outcome && (c.Kind == CommentSendBack) == q.SentBack()
 		}
 	}
 	return Comment{}, false

@@ -20,7 +20,7 @@ func readInput(env Env, arg string) (data []byte, name string, err error) {
 		data, err = io.ReadAll(env.Stdin)
 		return data, "<stdin>", err
 	case strings.HasSuffix(arg, ".md"):
-		return nil, arg, fmt.Errorf("%s: gad takes JSON, not markdown. To store a markdown plan, or save its edits:\n  gad sync push %s", arg, arg)
+		return nil, arg, fmt.Errorf("%s: gad takes JSON or markdown on stdin, not a file: < %s (gad help markdown). To store a plan's file, or save its edits:\n  gad sync push %s", arg, arg, arg)
 	default:
 		return nil, arg, fmt.Errorf("%q isn't JSON: give JSON inline (starting with \"{\") or on stdin, e.g. < %s", arg, arg)
 	}
@@ -98,6 +98,18 @@ func (o object) nullable(key string) (v *string, ok bool, err error) {
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return nil, true, fmt.Errorf("%s: want a string or null", key)
+	}
+	return v, true, nil
+}
+
+// list returns the list of strings at key; ok is false when the key isn't there. null is an error, as for str.
+func (o object) list(key string) (v []string, ok bool, err error) {
+	raw, ok := o[key]
+	if !ok {
+		return nil, false, nil
+	}
+	if err := json.Unmarshal(raw, &v); err != nil || v == nil {
+		return nil, true, fmt.Errorf("%s: want a list of strings", key)
 	}
 	return v, true, nil
 }

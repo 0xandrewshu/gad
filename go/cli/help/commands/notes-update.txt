@@ -1,8 +1,9 @@
 usage: gad notes update <note> [json] [--dry-run]
        gad notes update [body] [--dry-run]        (several notes: gad help bulk)
+       gad notes update < text.md                 (markdown: gad help markdown)
 
 Change the fields given: task_id (null clears), title, kind (moves the note, last in the new
 section), body. id, plan_id and created_at can't change. Prints the note as get does.
   --dry-run   run every check and print the result; save nothing
 
-see also: gad help json-input · session
+see also: gad help markdown · json-input · session

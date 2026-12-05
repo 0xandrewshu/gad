@@ -8,13 +8,14 @@ or `plans/AGENTS.md`), they win where they differ.
 ## Filename and sections
 
 A plan lives directly in the project's plans directory (`plans/` by default) as
-`YYYY-MM-DD-feature-name.md`, dated when the plan was created.
+`YYYY-MM-DD-feature-name.md`, dated when the plan was created. In a project that uses gad it has no file
+("Plans in gad"): that name, without `.md`, is its slug in gad.
 
 A plan has these sections: an objective and header (**Created**, **Origin**, **Related Plans**),
 **Task Update Workflow**, **Task List**, **Artifacts** (the plan's files and web pages),
 **Project Background**, **Task Breakdown**, **Work Log**,
-**Additional Notes**, **Future to-dos**, and last the two appendix tables, **Blockers** (what each
-task waits on) and **Links** (origin, related plans, where a skipped task's work went). The
+**Additional Notes**, **Future to-dos**, and last the two appendices, **Blockers** (what each
+task waits on, and the questions and actions for the user) and **Links** (origin, related plans, where a skipped task's work went). The
 appendices keep their header rows when empty; gad refuses a plan without them.
 
 Every plan **embeds its own maintenance rules** (the `## Task Update Workflow` and
@@ -49,12 +50,12 @@ it.
   - **Low**: optional, meaning the plan's main objective doesn't need it.
   - **Medium**: every other task.
 - **Choosing the next task.**
-  1. Finish a ⌛ In Progress task first, unless it's waiting on something.
+  1. Finish a ⌛ In Progress task first, unless it's waiting on something or another agent has it.
   2. Then take the open tasks by priority: High first, from any phase, then Medium, then Low.
      Within a priority, take the one highest in the Task List.
   3. Skip a task that's ⏸️ Paused or 🚫 Blocked, or that's waiting on something: another open task,
-     the user, a review or a date. Its Brief comments say what (`Waits on 6.4`, `Waits on user:
-     review`, `Waits on 2026-11-24`), and each has an open row in `## Blockers`.
+     the user, a review or a date. Its Brief comments say what (`Waits on 6.4`, `Waits on B1`,
+     `Waits on 2026-11-24`), and each is open in `## Blockers`.
 - **Placement.**
   - In a new plan, the High tasks go in Phase 1.
   - In a plan under way, a new task goes in a new phase at the end, unless an open task, merge or
@@ -77,21 +78,48 @@ it.
   no label fits, so add the task to Phase 2A and order it with `Waits on` (and its `## Blockers`
   row).
 
-## Decisions
+## Starting and finishing, in a project that uses gad
 
-A **decision** is a question for the user: a choice, an approval, or something only they can do. It's a
-row of the Task List, so it has a number, other tasks can wait on it, and it's still there when the
-conversation is gone. **Write it into the plan before you ask it.** `/plan-create` and `/move-on` follow these rules
+Several agents may work on one plan. The rules are in what these commands print, so follow that:
+
+```sh
+gad tasks next <plan>                     # what to work on
+gad tasks start <plan>:2.1                # before any work: puts it in progress, prints the task and the steps
+gad tasks finish <plan>:2.1 --log "…"     # once it's checked and committed: completes it, prints the next task
+gad runs start <plan>:B1                  # before you rework a question that the user sent back
+```
+
+- **A start is refused, and says to leave it:** another agent started at most 5 minutes ago. Take what `gad tasks next <plan>`
+  gives, which passes over what others have.
+- **It's refused, and says to ask:** another agent started longer ago and hasn't finished. It may have stopped, or still be at
+  work. Stop, tell the user who has it, where and since when, and ask if you should take it over. Pass `--take-over`
+  only once they said so.
+- **You're told to continue a task that another session started** (a handoff, or the user names it): that's the user
+  saying so, so pass `--take-over`.
+- **There's nothing to unassign.** It's finished when the task is no longer ⌛, or the question has changed.
+
+## Questions and actions
+
+What only the user can settle is a blocker of its own, with a number (B1, B2) that never changes. It's an entry
+under `## Blockers`, not a row of the Task List. So tasks can wait on it, and it's still there when the
+conversation is gone. There are two kinds:
+
+- A **question** (kind `user_question`) is a choice or an approval. The user answers it.
+- An **action** (kind `user_action`) is something only they can do, such as a merge, a release or a login. The
+  user does it, and says how it went.
+
+**Write it into the plan before you ask it.** `/plan-create` and `/move-on` follow these rules
 when they write one.
 
 - **What to file.** Every choice you're asking the user to make, and every action of theirs that an open
   task waits on. Not small gaps (those get a default, noted in the Work Log), and not routine offers
-  such as "shall I commit?". Never file a question twice: if the plan has it, improve that row.
-- **Title.** The question itself, on one line: `**Decision:** Keep the old URLs?`
-- **Design.** The whole question, for a reader who can't see the conversation, in the format below, not
+  such as "shall I commit?". Never file one twice: if the plan has it, improve that entry.
+- **Title.** The question itself, on one line: `Keep the old URLs?` For an action, what to do: `Cut the
+  release and install it`.
+- **Body.** The whole question, for a reader who can't see the conversation, in the format below, not
   squeezed into one line. No secrets or private data, since the plan is stored in gad and shown on its page. No headings, and no line
-  that starts with a bold label (`**Options:**`): gad would take it for another Task Breakdown field, so
-  `gad tasks create` and `update` refuse it.
+  that starts with a bold label (`**Options:**`): write the labels plain, as below. gad refuses a heading or a
+  `**Relevant files**:` line in a body, since the entry's text would end there.
 
   ```markdown
   <Background, in a few sentences. Name every task and term in full.>
@@ -114,83 +142,83 @@ when they write one.
   Keep the labels as they are, each starting its own line: the Blockers tab of `gad serve` shows each part
   in its own place, with the options to pick from. `Example:` and `See also:` are optional. Use the first
   when the options are hard to picture, and the second when the plan has background the question relies on
-  (`See also: Project Background`). `gad` warns when an open decision isn't in this format, and saves it
-  anyway: fix the Design when you see that.
+  (`See also: Project Background`). `gad` warns when an open question isn't in this format, and saves it
+  anyway: fix the body when you see that.
 
   For an approval, name the file to review; the options are
   `- Approve: <what happens then>` and `- Request changes: <what happens then>`. For an
-  action, say why it needs the user and give the exact steps, with no recommendation. What to look at goes
-  in **Relevant files**, or is an artifact of the decision: `gad` warns when an approval that can be answered
+  action, say why it needs the user and give the exact steps, with no options or recommendation. What to look at goes
+  in **Relevant files**, or is an artifact of the question: `gad` warns when an approval that can be answered
   has neither.
-- **Priority.** High, as research is: its answer affects other tasks.
 - **What it holds up.** Every task that can't be done, or might have to be redone, without the answer, and
-  no others. That includes the task you're working on: it gets a `## Blockers` row and shows as 🚫 until
-  the answer comes. Other tasks that only wait on that task don't need a row of their own.
-- **Brief comments.** Empty until the question is answered. What waits on what goes in `## Blockers`, not
-  here or in the waiting task's comments.
-- **Placement.** This replaces the placement rule above for decisions.
-  - **Right after the task you're working on**, in its phase: after 2.1 it's 2.1B, then 2.1C and 2.1D.
-    After a lettered task, use the next free letter (after 2.1B, 2.1C), or add one if that's taken
-    (2.1BB).
-  - **Somewhere better, when there is one.** If it only holds up tasks in a later phase, put it just
-    before the first of them: before 3.2 it's 3.1B, and before 3.1 it's 3.0. With no task in progress, put
-    it just before the first task it holds up.
-  - In a new plan nothing is numbered yet, so it takes the next ordinary number, just before the first
-    task it holds up.
-- **Answer.** The user's answer goes in Brief comments, on one line and in words, not just a letter. Add
-  nothing they didn't say. Then mark the decision ✅, which frees the tasks it held up. Never answer one
-  yourself, and don't go ahead on a guess, even when it's easy to undo.
-- **Sent back.** Comments that start with `Clarify:` or `Request changes:` aren't an answer. The user wants
-  the question rewritten, or the thing under review changed, first. The decision stays ⬜, what it holds up
-  stays 🚫, and `gad tasks next` offers it as work. Do what the comments ask: for `Clarify:`, rewrite the
-  Design so that it answers what they asked, for someone who hasn't seen the code. For `Request changes:`,
-  make the changes. Then say in the Work Log what changed, and empty the comments, which puts the question
-  back to the user. Don't mark it ✅. One that's 🚫 can be sent back too: rework it now, and leave it 🚫. The user can also have `gad serve` rewrite a `Clarify:` one, so read it
-  again just before you save, and leave it alone if its comments are empty by then.
-- **From a review.** An agent that `gad serve` started may file a decision right after one that the user
-  answered (1.5B after 1.5), about something the answer left open. Treat it like any other.
+  no others. That includes the task you're working on: it shows as 🚫 until the answer comes. Other tasks
+  that only wait on that task aren't named.
+- **What it waits on.** Only what has to be done before the user can answer or act, such as the mockup they
+  approve: tasks, or other questions and actions. Until then it isn't their turn. Leave it out otherwise.
+- **Number.** gad gives it, so leave it out of a new entry. Without gad, use the plan's next free B number. Some
+  older questions have a task's number (1.2), and keep it.
+- **Answer.** The user's answer goes in its **State**, on one line and in words, not just a letter: `resolved
+  2026-12-04: A: Keep them, as redirects`. In gad that's its `outcome`. Add nothing they didn't say. That frees
+  the tasks it held up. Never answer one yourself, and don't go ahead on a guess, even when it's easy to undo.
+- **Not needed anymore.** gad refuses to delete one that something waits on. Resolve it with `Dropped: <why>`,
+  and only when the plan has changed so that nobody needs the answer.
+- **Sent back.** An outcome that starts with `Clarify:` or `Request changes:` isn't an answer. The user wants
+  the question rewritten, or the thing under review changed, first. The question stays open (`open: Clarify: …`),
+  what it holds up stays 🚫, and `gad tasks next` gives it to you in `question`. Run `gad runs start <plan>:B1`
+  first, and leave the question alone if that's refused ("Starting and finishing"). Then do what the outcome asks: for
+  `Clarify:`, rewrite the body so that it answers what they asked, for someone who hasn't seen the code. For
+  `Request changes:`, make the changes. Then say in the Work Log what changed, and empty the outcome, which puts
+  the question back to the user. Don't resolve it. One that still waits on something can be sent back too. The user
+  can also have `gad serve` rewrite a `Clarify:` one, so read it again just before you save, and leave it alone if
+  its outcome is empty by then.
+- **From a review.** An agent that `gad serve` started may file a question about something that an answer
+  left open. Treat it like any other.
 
-In markdown, a decision is a row, its Task Breakdown entry, and a `## Blockers` row for each task it holds
-up:
+In markdown, each is an entry after the table in `## Blockers`:
 
 ```markdown
-| 2.1B | **Decision:** Keep the old URLs? | ⬜ TODO | High | |
+### Keep the old URLs?
 
-### Task 2.1B — Keep the old URLs?
+**Kind**: user_question
+**State**: open
+**Holds up**: 2.2, 2.3
 
-**Design**: The pages move to new addresses in Task 2.2 (move the pages). …
+The pages move to new addresses in Task 2.2 (move the pages). …
 
-| 2.2 | 2.1B | task | | open |
+**Relevant files**: `src/routes.ts`
 ```
 
-In a project that uses gad, a plan that's already stored can take all of it in one call. Push the file
-first (`gad sync push <file>`), and pull the plan after (`gad sync pull <plan>`):
+A `**Waits on**: 2.1` line goes after **Holds up**. gad gives the entry its number, and the tasks it holds up
+show `Waits on B1` in their Brief comments. The table has no row for it, except in another plan, whose task waits on
+it as `plan-a:B1`.
+
+In a project that uses gad, add one to a stored plan with:
 
 ```sh
-jq -n --arg phase "2026-12-01-demo:2" --arg title "Keep the old URLs?" --rawfile design "<file>" \
-  '{tasks: [{kind: "decision", phase_id: $phase, slug: "2.1B", title: $title, priority: "high",
-             design: $design, relevant_files: "src/routes.ts", blocks: ["2.2", "2.3"]}]}' |
-  gad tasks create
+jq -n --arg title "Keep the old URLs?" --rawfile body "<file>" \
+  '{kind: "user_question", title: $title, body: $body, relevant_files: "`src/routes.ts`",
+    holds: ["2026-12-01-demo:2.2", "2026-12-01-demo:2.3"]}' |
+  gad blockers create
 ```
 
-More questions, and any new tasks they hold up, go in the same call as more items in `tasks`. `blocks` can
-name a task that the same call adds, by its `slug`. To answer one:
+An action is the same with `kind: "user_action"`. Several go in one call as `{"blockers": [<item>, …]}`. A new task
+that one holds up is created first. To answer one, or say that an action is done:
 
 ```sh
-jq -n --arg answer "Keep them, as redirects" '{status: "completed", comments: $answer}' |
-  gad tasks update 2026-12-01-demo:2.1B
+jq -n --arg answer "A: Keep them, as redirects" '{outcome: $answer}' |
+  gad blockers update 2026-12-01-demo:B1
 ```
 
 To put one back to the user after they sent it back, once it's reworked, send the `updated_at` from when you last
-read it (the output of `gad tasks next`, `get` and `update` has it):
+read it. gad refuses it without (the output of `gad tasks next`, and of `gad blockers get` and `update`, has it):
 
 ```sh
-jq -n --rawfile design "<file>" --arg at "<updated_at>" '{design: $design, comments: null, updated_at: $at}' |
-  gad tasks update 2026-12-01-demo:2.1B
+jq -n --rawfile body "<file>" --arg at "<updated_at>" '{body: $body, outcome: null, updated_at: $at}' |
+  gad blockers update 2026-12-01-demo:B1
 ```
 
-It fails, changing nothing, if the user wrote or answered something in the meantime. Then read the decision
-again: rework it for the new comment, or leave it if it's answered now.
+It fails, changing nothing, if the user wrote or answered something in the meantime. Then read the question
+again: rework it for the new outcome, or leave it if it's answered now.
 
 ## Stopping for the user
 
@@ -201,92 +229,90 @@ choice with no approved mockup, real spend, a push, merge or deploy, production 
 infrastructure change, and anything destructive or hard to reverse. Small gaps in a task's spec
 get a sensible default, noted in the Work Log.
 
-## Plans in gad: draft, ready for next, push
+## Plans in gad
 
 In a project that uses gad (a `gad` binary on PATH or in the repo, a `gad.db`, or a
-`.config/gad/config.toml`), SQLite is the
-plan's source of truth and the markdown file is the agent's scratchpad. A lifecycle skill
-(`/plan-create`, `/update-tasks`, `/plan-spinoff`, `/plan-consolidate`, `/plan-complete`) drafts its
-changes in the plan's markdown and stores them in gad only once the user says the draft is ready for
-next. Use `bin/gad` when gad isn't on PATH. If neither runs, ask the user where the binary is (or to
-build it, for example with `make gad`); don't skip the push. Use the database gad picks from where
-it runs (`gad config show` names it): don't pass `--db` or set `GAD_DB` to another checkout's
-database, and don't ask which one to use, unless the project's AGENTS.md or CLAUDE.md says so.
+`.config/gad/config.toml`), the plan is in gad's database. Write it there, not in a file: there's no file to edit, push or
+commit. Use `bin/gad` when gad isn't on PATH. If neither runs, ask the user where the binary is (or to build it,
+for example with `make gad`); don't write a file instead. Use the database gad picks from where it runs (`gad config
+show` names it): don't pass `--db` or set `GAD_DB` to another checkout's database, and don't ask which one to use,
+unless the project's AGENTS.md or CLAUDE.md says so. Without gad, skip this section: the skills write and commit the plan's file.
 
-1. **Draft in markdown.** Write and edit the plan file as the skill describes. Don't push and
-   don't commit it yet. Until then, the draft is an uncommitted file, which
-   `/plans-clean` treats as active.
-2. **Ask if it's ready for next.** Run `gad sync push <plan> --dry-run` and show the user:
-   - **Shape**: the phases, and the tasks grouped as closed (✅ ⏩), in progress (⌛ ⏸️ 🚫) and open
-     (⬜), with what this run added, changed or removed marked, plus the open questions.
-   - **What gad will change**: the dry run's created, updated and deleted counts, each row it
-     will delete, and any conflict it reports (with how you'll settle it, as in step 4).
-   - **Your choices**: Ready for next, or Revise (say what to change).
+**Reading.** `gad plans list` names the plans. Read one whole with `gad plans render <plan>`, or only a part:
+`--section "Work Log"`, `gad tasks get <task> --markdown`, `gad plans search <plan> "<text>"`.
 
-   "Ready for next" means the draft's shape is right: its closed, in-progress and open items. Open
-   questions and unresolved tasks don't stop it being ready for next; they're stored as they are. On
-   Revise, edit the draft and ask again. When one skill run drafts several plans (a spinoff and its
-   sources, a consolidation, a /plan-create run by another skill), ask once for all of them.
-3. **Push when it's ready for next.** Run `gad sync push <plan>` for each file, then commit the
-   files as gad rewrote them (with an ID comment on each row; their hidden `.<slug>.gad.json` and
-   `.<slug>.gad.base.json` are gitignored). Fix what push reports and push again: warnings name
-   lines whose text gad ignores, and exit 4 means `## Blockers` or `## Links` is missing (stderr has
-   a draft of both).
-4. **Reconcile conflicts yourself.** A conflict (exit 1, nothing saved) is a field the draft and
-   SQLite both changed since the base. Settle each one:
-   - **Keep the draft's value** when the change is part of what the user marked ready for next (a
-     task this run added, renamed, reprioritized, moved, skipped or closed).
-   - **Keep SQLite's value** when the draft's difference isn't part of that change: a
-     stale value carried in the file, an incidental edit, or, in a file with no base, a row or
-     field the run didn't touch. Edit the file to SQLite's value (stderr shows both).
-   - **Ask the user** only when both sides changed the same field on purpose to different values
-     (another session moved the task while this run reworked it). Name both values and say which
-     you recommend.
+**Writing.** Send markdown on stdin, from a heredoc with a quoted marker (`<<'EOF'`) so that the shell leaves it alone, or from a scratch file
+outside the repo. `gad help markdown` has the format, and every command takes `--dry-run`.
 
-   Then run `gad sync push <plan> --resolve=file --dry-run`, check that it saves what you chose,
-   and push with `--resolve=file`. Report each conflict and the value you kept. SQLite's losing
-   values stay in its change history (`gad changes list <plan>`).
+| To                            | Run                                                                           |
+|-------------------------------|-------------------------------------------------------------------------------|
+| Store a new plan              | `gad plans create --slug YYYY-MM-DD-<name> < plan.md`                         |
+| Add a phase                   | `gad phases create '{"plan_id": "<plan>", "title": "…"}'`                     |
+| Add tasks to it               | `gad tasks create <plan>:<phase> < tasks.md`                                  |
+| Change tasks                  | `gad tasks get <task>… --markdown`, edit, `gad tasks update < tasks.md`       |
+| Add to a section              | `gad notes create <plan> < text.md`, with the section's heading first         |
+| Change a section              | `gad plans render <plan> --section "<title>"`, edit, `gad notes update < section.md` |
+| Change a few words            | `gad plans replace <plan> '{"old": "…", "new": "…"}'`                         |
+| File a question or an action  | `gad blockers create` ("Questions and actions")                               |
 
-   Known limitation: pushing a plan file whose title has no version (one last pushed by an older gad) from
-   a fresh clone or a new worktree, or one from another database, is noisy: every difference from SQLite
-   (tasks another session moved, log entries it added) is a conflict, even when this run changed
-   one row. Expect the list, settle it by the rules above,
-   and report it; it's not a sign that something went wrong.
+- **A new plan starts with a question.** It's stored at once, so that the user can read it on the page of `gad serve`,
+  and it isn't started before they say so. Put this entry in its `## Blockers`, under the table:
 
-Work on a plan already marked ready for next doesn't wait to be asked: the Task Update Workflow's
-status changes and Work Log entries push right away (`gad sync push <plan>` after each update), and
-a conflict there is settled as in step 4. Without gad, skip all of this: the skills commit the plan
-file as they write it.
+  ```markdown
+  ### Is this plan ready to start?
+
+  **Kind**: user_question
+  **State**: open
+  **Holds up**: <each task that waits on no other task, including one that waits only on a question or an action, so that answering those doesn't start it before the approval>
+
+  <The goal, the phases, and what's worth a look, in a few sentences.>
+
+  - Approve: agents start on <the first task, with its name>.
+  - Request changes: say what. An agent changes the plan and asks you again.
+
+  **Relevant files**: this plan
+  ```
+
+  Leave it out when the user already told you to do the work as well. When they approve in the conversation, save that as the
+  answer (`Approve`). When they ask for changes there, make them in gad, and leave the question open.
+- **A plan that's under way is changed at once,** without asking first: statuses, log entries, new tasks, and what the user agreed
+  to. Redesign a task in the live plan, where every agent reads it. Never make a copy of a plan to try something, unless the user asks for one.
+- **Others write to it too.** What you send back is compared with the version you read, so what others changed stays. If you both
+  changed the same thing, nothing is saved, and the error has the text as it is now. Make your change in that, and send it again. Ask
+  the user only when both changes were made on purpose and can't both stand.
+- **A change that turns out wrong** can be taken back, and later work stays: `gad changes undo <change-id>`, or `--of-session <id>` for a whole
+  session's. Undo another session's only when the user asks.
+- **Supporting files** (research, long designs, logs) are still files, linked with `gad artifacts create` ("Plan artifacts").
+
+**When the plan also has a file** (`<plans dir>/<plan>.md`, in a project that still commits them), gad's version counts, and the file is a copy
+for git. Don't edit it. After you changed the plan, write it again with `gad sync pull <plan>`, and commit it with your work. If the
+pull says that the file has edits gad doesn't have, someone edited it: store those with `gad sync push <file>`. A conflict there is a
+field that both changed; stderr shows both values. Keep gad's, unless the edit in the file is newer and on purpose, put the one to keep in the file, push with
+`--resolve=file`, and report what you kept.
 
 ## Moving tasks between plans in gad
 
 In a project that uses gad, `gad tasks move` moves an existing task to another plan. Don't copy its
-row by hand. In one change it copies the task's title, status, priority and four Task Breakdown
+text by hand. In one change it copies the task's title, status, priority and four Task Breakdown
 fields into the target phase, marks the original ⏩ with a `replaced_by` link (rendered `Moved to
 <plan>:<n>`), carries its open blockers, makes every blocker that waited on the original wait on the
 copy, and adds a Work Log entry to both plans. It refuses ✅ and ⏩ tasks. The order is:
 
-1. **Draft** the new plan with its phases, context and new tasks, but **without rows for the moved
-   tasks** (a phase may be empty), and the sources' Related Plans
-   (a `## Links` row) and Work Log edits. Leave the
-   sources' moved rows as they are. New tasks take numbers the moved ones won't use.
-2. **Ask if it's ready for next**, as above, with a table of the moves beside the dry runs: source
-   ID, short name, new ID, status and what it waits on.
-3. **Push** the new plan, then each source.
-4. **Move**, in one body, giving each copy's number. Check it with `--dry-run` first:
+1. **Store the new plan** with its phases, context and new tasks, but **without the moved ones** (a phase may be
+   empty). New tasks take numbers the moved ones won't use.
+2. **Move**, in one body, giving each copy's number. Check it with `--dry-run` first:
    ```bash
    gad tasks move <<'JSON'
    {"tasks": [{"id": "<source-slug>:3.2", "phase_id": "<new-slug>:1", "slug": "1.1"},
               {"id": "<source-slug>:3.4", "phase_id": "<new-slug>:1", "slug": "1.2"}]}
    JSON
    ```
-5. **Pull** every plan it changed: the new plan, the sources, and any other plan stderr names as
-   having repointed blockers (`gad sync pull <plan>`).
-6. **Finish in markdown and push again**: the copy's Brief comment is only `Moved from
-   <plan>:<n>`, so add back what the original's said that still matters; copy a free-text Task
+3. **Finish the copies** (`gad tasks get … --markdown`, then `gad tasks update`): the copy's Brief comment is only
+   `Moved from <plan>:<n>`, so add back what the original's said that still matters; copy a free-text Task
    Breakdown entry, which stays with the original (the move warns); update task numbers inside the
-   copied text; add blockers between new and moved tasks; and link the files and web pages the moved
-   tasks need to the new plan ("Linking files and web pages in gad", below). Then commit.
+   copied text; add waits between new and moved tasks; and link the files and web pages the moved
+   tasks need to the new plan ("Linking files and web pages in gad", below).
+4. **Add the new plan's question** ("Is this plan ready to start?"), if it has one, last: it holds up moved tasks too.
 
 ## Work Log discipline
 
@@ -294,7 +320,7 @@ copy, and adds a Work Log entry to both plans. It refuses ✅ and ⏩ tasks. The
 - **A fix that fails and gets reverted goes in as a named non-fix** ("Tried X: reverted, does not
   work, do not retry"), not silently discarded. Repeating a fix that already failed is the
   clearest sign of an agent not tracking its own history.
-- **When resuming a plan, re-read the Task List and Work Log in full before acting.** A prior
+- **When resuming a plan, re-read the Task List and the Work Log entries of the tasks you build on before acting.** A prior
   session may have removed, merged or renumbered tasks.
 
 ## Plan artifacts
@@ -313,7 +339,8 @@ that belongs in it, move the detail to the matching folder under the plans direc
 | `plans/mocks/`    | Task Breakdown (UI) | HTML mockups of UI changes                                  | `-mock-<topic>`                                                    |
 
 **A mockup of a UI change is a standalone HTML page** in `plans/mocks/`: one page per surface, with static sample
-data, openable in a browser. Link it from the task it's for.
+data, openable in a browser. In a project that uses gad, save it to the plan with `gad artifacts create`, naming the
+tasks it's for (below): a path in a task's text isn't enough. Without gad, link it from those tasks.
 
 ### Naming
 
@@ -342,24 +369,27 @@ This makes everything for one plan findable with `ls plans/*/2026-11-03-search-a
 
 In a project that uses gad, link each file to the plan as soon as you write it, and each web page that
 matters to it too (a Claude artifact, a design, a PR). Name the tasks it matters to, or leave `task_ids`
-out when it's for the whole plan. Push the plan first, so gad has the tasks you name:
+out when it's for the whole plan:
 
 ```bash
 gad artifacts create '{"plan_id": "<plan>", "title": "What two worktrees do", "target": "notes/<file>", "task_ids": ["1.1", "1.2"]}'
 gad artifacts create '{"plan_id": "<plan>", "title": "Dropdown mockup", "target": "mocks/<file>.html", "kind": "mock", "task_ids": ["2.1"]}'
-gad sync pull <plan>
 ```
 
-- **gad gives the label** (Note 1, Mock 2). The pull adds a row to `## Artifacts` and the short links to
-  the end of those tasks' Brief comments. Don't type either by hand. To change a title, target or tasks,
-  edit the row and push, or use `gad artifacts update`.
-- **The target is relative to the plan's file** (`notes/x.md`, not `plans/notes/x.md`), so it still works
+- **Its text can go with it**: `"text": "…"` in `gad artifacts create`. Where the repo has a plans repo, gad writes the
+  file there and commits it, so every worktree can read it (`gad artifacts get <plan>:note-1 --text`). To change it,
+  send the new `"text"` to `gad artifacts update` with the `"file_version"` that `get --text` printed. If someone
+  changed it since, the update is refused: read it again and make your change in that.
+- **gad gives the label** (Note 1, Mock 2), and shows a short link to it at the end of those tasks' Brief comments. Don't
+  type either by hand. To change a title, target or tasks, use `gad artifacts update`.
+- **The target is relative to the plans directory** (`notes/x.md`, not `plans/notes/x.md`), so it still works
   in the archive if the file keeps its folder.
-- **When you rename a file**, change its row's target too. When tasks move to another plan, link the files
+- **When you rename a file**, change its artifact's target too. When tasks move to another plan, link the files
   they need to that plan as well: a file can belong to several.
-- **A push warns about files no plan links.** Research each one: read it, find its plan and tasks, and link
+- **`gad plans files` lists the files no plan links.** Research each one: read it, find its plan and tasks, and link
   it. Only notes and research may belong to no plan. If none fits, put `gad:no-plan` in the file's first
   five lines (`<!-- gad:no-plan -->`). Ask the user before you delete one.
+- **A mockup that's only in the plan's text isn't linked.** Link each one, with its tasks.
 
 ### Discipline
 
@@ -379,7 +409,7 @@ gad sync pull <plan>
 
 ## Plan size
 
-Keep a plan under about 100 KB, so an agent can read it whole. Some projects enforce a limit like
+Keep a plan under about 100 KB, so an agent can read it whole (`gad plans render <plan> | wc -c`). Some projects enforce a limit like
 this with a pre-commit check; never get around one with `--no-verify` or by moving the plan to Git
 LFS. Moving long Work Log entries or task designs into `plans/logs/` and `plans/tasks/` helps, but
 a plan that keeps growing needs a replacement made with `/plan-spinoff replace`.

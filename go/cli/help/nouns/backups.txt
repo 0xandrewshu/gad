@@ -1,0 +1,7 @@
+backups (copies of the database, beside it):
+  list             newest first
+  restore <name>   put one back in place of everything in the database
+gad makes one before each day's first write and keeps 14, and one before each upgrade or restore
+and keeps 5. They're on the same disk, so they don't help when the disk breaks.
+to take back single changes instead: gad changes undo
+details: gad backups <verb> --help

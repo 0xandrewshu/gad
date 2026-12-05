@@ -1,0 +1,12 @@
+usage: gad requests get <number>
+
+Print one request, by its number (or ID): what it asks, its status, the plans it's about and the
+tasks a spin-off moves, and what the last check proposed.
+status is queued, checking or waiting (an issue waits for the user's answer) while it's open, then
+done, checked (done, for a request that only checks), failed (see error) or cancelled.
+Prints {"request": {…}}.
+
+example:
+  gad requests get 12
+
+see also: gad requests list --help · gad schema request

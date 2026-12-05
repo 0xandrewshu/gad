@@ -1,0 +1,19 @@
+usage: gad tasks check <task> [--no-github]
+
+Say whether a finished task's code reached main, as this checkout sees it. Changes nothing: a
+finished task stays finished. Prints {"task", "worked_in", "reached", "main", "branches", "pr",
+"looked_at"}, where reached is one of:
+  main           main has its commit, or a commit with its changes (a squashed PR), or GitHub has
+                 a PR of its branch that merged after it was finished
+  this_branch    the branch checked out has it, and main doesn't
+  other_branch   only other branches have it (branches)
+  unknown        gad can't tell: the task has no commit, or no branch here has it
+Nothing is fetched: run git fetch first for news of main. That the code arrived doesn't mean
+that it works. GitHub is asked through gh; main is origin/main, origin/master, main or
+master.
+  --no-github   ask only git, not GitHub (gh)
+
+example:
+  gad tasks check 2026-12-01-demo:1.2
+
+see also: gad tasks finish --help

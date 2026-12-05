@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/search.v1.json",
+  "title": "gad plans search output, version 1",
+  "description": "What `gad plans search` prints: each line that has the text, and what it's a line of, in the order of the plan's file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["matches", "total"],
+  "properties": {
+    "matches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["entity", "id", "ref", "title", "field", "line"],
+        "properties": {
+          "entity": { "description": "The noun that gets and changes it.", "enum": ["plan", "phase", "task", "note", "blocker", "link", "artifact"] },
+          "id": { "$ref": "plan.v1.json#/$defs/uuidv7" },
+          "ref": { "description": "<plan-slug>:<slug>, or a plan's slug.", "type": "string", "minLength": 1 },
+          "title": { "type": "string" },
+          "field": { "description": "The JSON field that the line is in.", "type": "string", "minLength": 1 },
+          "line": { "description": "The line, or the part of a long one around the text.", "type": "string" }
+        }
+      }
+    },
+    "total": { "description": "How many lines have the text, also those past --limit.", "type": "integer", "minimum": 0 }
+  }
+}

@@ -1,0 +1,20 @@
+usage: gad requests create <json> [--dry-run]
+
+Ask an agent to close, archive, combine or spin off plans. The request is queued: an agent checks
+it for issues and proposes the changes, and gad makes them. Give a JSON object, inline or on stdin:
+  kind        close, archive, combine or spin_off (required)
+  plans       the plans, by slug or ID: one, or two or more of one repo to combine (required)
+  tasks       spin_off only: the tasks to move, by number ("3.2") or ID (required for it)
+  title       what it asks, in one line (default: made from the kind and the plans)
+  body        what to tell the agent that checks it, as markdown
+  check_only  true to only check, and say what would change
+  new_title   combine or spin_off: the new plan's title (default: the agent names it)
+Refused for a plan that isn't active, or that has an open request already.
+  --dry-run   run every check and print the result; save nothing
+Prints {"request": {…}}.
+
+example:
+  gad requests create '{"kind": "close", "plans": ["2026-12-01-demo"]}'
+  gad requests create '{"kind": "spin_off", "plans": ["2026-12-01-demo"], "tasks": ["3.2", "3.3"]}'
+
+see also: gad requests cancel --help · gad schema request

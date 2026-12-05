@@ -1,13 +1,16 @@
-plans (a whole plan as one document; edit one through gad sync, not here):
+plans (a whole plan as one document):
   list [--status s] [--stale]               headers, task counts and staleness, oldest first
   get <plan> [--as-of <change>]             the plan as JSON; --as-of: as it was after a change
-  create [json]                             {"title", …} from the template, or a whole document
+  create [json]                             {"title", …} from the template, a document, or markdown
+  copy <plan> <new-slug>                    a copy to try something in
+  replace <plan> [json] [--all]             a few words of its text
   update <plan> [json]                      a whole document, or just header fields; the only
-                                            way to change status (active, completed, shelved)
-  delete <plan>…                            with its phases, tasks and the rest; all or none
+                                            way to change status (active, completed, archived)
+  delete <plan>…                            with its phases, tasks and the rest
   convert [--slug s] [file.md]              a markdown plan as JSON on stdout
-  render <plan> | [json]                    a stored plan, or a document, as markdown
-  validate <file.md>…                       check that markdown plans round-trip; writes nothing
-  files [<plan>] [--dir plans]              supporting files and broken links, from the disk; with
-                                            no plan, orphaned files too
+  render <plan> [--section s] | [json]      a plan, or one section, as markdown
+  search [<plan>] "<text>"                  the lines with a text
+  validate <file.md>…                       check that markdown plans round-trip
+  files [<plan>] [--dir plans]              supporting files and broken links; with no plan,
+                                            orphans too
 details: gad plans <verb> --help

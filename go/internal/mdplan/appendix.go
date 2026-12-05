@@ -76,7 +76,7 @@ func waitsOn(b plan.Blocker, d plan.Document) string {
 			return *b.BlockingTaskRef
 		}
 		return string(b.BlockingTaskID)
-	case plan.BlockerUser:
+	case plan.BlockerQuestion, plan.BlockerAction:
 		return "user"
 	case plan.BlockerDate:
 		if b.NotBefore != nil {
@@ -87,17 +87,21 @@ func waitsOn(b plan.Blocker, d plan.Document) string {
 }
 
 // state is a blocker's State cell. open and satisfied are worked out for people and not read
-// back; only "cleared <date>: <outcome>" is data. A blocking task in another plan is judged by
+// back; only "resolved <date>: <outcome>" is data. A blocking task in another plan is judged by
 // blocking_task_status, which gad fills on load; without it (a document made by convert), open.
 func state(b plan.Blocker, d plan.Document, today string) string {
-	if b.ClearedAt != nil {
-		s := "cleared " + (*b.ClearedAt)[:min(10, len(*b.ClearedAt))]
+	if b.ResolvedAt != nil {
+		s := "resolved " + (*b.ResolvedAt)[:min(10, len(*b.ResolvedAt))]
 		if b.Outcome != nil && *b.Outcome != "" {
 			s += ": " + *b.Outcome
 		}
 		return s
 	}
 	switch b.Kind {
+	case plan.BlockerQuestion:
+		if b.SentBack() {
+			return "open: " + *b.Outcome
+		}
 	case plan.BlockerTask:
 		if t, ok := taskByID(d, string(b.BlockingTaskID)); ok && (t.Status == plan.StatusCompleted || t.Status == plan.StatusSkipped) {
 			return "satisfied"
@@ -131,7 +135,7 @@ func linkTo(l plan.Link, d plan.Document) string {
 }
 
 // summary is what the Task List's Brief comments cell shows in front of the task's own comments:
-// its uncleared blockers (one or two named, "Waits on 2.1, user: approve the schema"; three or
+// its unresolved blockers (one or two named, "Waits on 2.1, user: approve the schema"; three or
 // more counted, "3 blockers", naming other plans, "3 blockers, incl. plan-b"), then where its
 // work went ("Moved to plan-b:3.2", "Replaced by 4.1"). Parts are joined with "; ".
 func summary(t plan.Task, d plan.Document) string {
@@ -161,17 +165,19 @@ func summary(t plan.Task, d plan.Document) string {
 	return strings.Join(parts, "; ")
 }
 
-// blockerItems lists a task's uncleared blockers as the summary names them ("2.1",
+// blockerItems lists a task's unresolved blockers as the summary names them ("2.1",
 // "plan-b:1.1", "user: approve the schema"), in table order, and the other plans they name.
 func blockerItems(t plan.Task, d plan.Document) (items, plans []string) {
 	for _, b := range d.Blockers {
-		if b.TaskID != t.ID || b.ClearedAt != nil {
+		if b.ResolvedAt != nil || !slices.Contains(d.Holds(b), t.ID) {
 			continue
 		}
 		var item string
 		switch b.Kind {
-		case plan.BlockerUser:
-			item = "user: " + b.Title
+		case plan.BlockerQuestion, plan.BlockerAction:
+			if item = b.Slug; item == "" { // from a file written before it had a number
+				item = "user: " + b.Title
+			}
 		case plan.BlockerExternal:
 			item = b.Title
 		default:
@@ -180,6 +186,15 @@ func blockerItems(t plan.Task, d plan.Document) (items, plans []string) {
 		items = append(items, item)
 		if b.Kind == plan.BlockerTask && b.BlockingTaskRef != nil {
 			if p, _, _ := plan.SplitTaskRef(*b.BlockingTaskRef); !slices.Contains(plans, p) {
+				plans = append(plans, p)
+			}
+		}
+	}
+	for _, w := range d.Waits {
+		if string(w.TaskID) == t.ID && outside(w, d) && waitOpen(w, d) {
+			name := waitName(w, d)
+			items = append(items, name)
+			if p, _, ok := plan.SplitTaskRef(name); ok && !slices.Contains(plans, p) {
 				plans = append(plans, p)
 			}
 		}
@@ -201,14 +216,32 @@ func stripListed(cell string, items []string) string {
 		return cell
 	}
 	want := strings.Split(strings.Join(items, ", "), ", ")
-	got := strings.Split(listed, ", ")
 	slices.Sort(want)
-	slices.Sort(got)
-	if !slices.Equal(want, got) {
+	same := func(got []string) bool { slices.Sort(got); return slices.Equal(want, got) }
+	if same(strings.Split(listed, ", ")) {
+		return rest
+	}
+	// "2.3 and 3.1", and words after the list: "2.3 and 3.1, only for the size".
+	m := listedRe.FindString(listed)
+	if m == "" || !same(strings.Split(listAndRe.ReplaceAllString(m, ", "), ", ")) {
 		return cell
 	}
-	return rest
+	more := strings.TrimLeft(listed[len(m):], ", ")
+	if more != "" && rest != "" {
+		more += "; "
+	}
+	return more + rest
 }
+
+// listedRe is the tasks, questions and days that a "Waits on" list starts with, and listAndRe what joins them in words.
+var (
+	listedRe  = regexp.MustCompile(`^` + waitRefPat + `(?:(?:, and | and |, )` + waitRefPat + `)*(?:\b|$)`)
+	listAndRe = regexp.MustCompile(`, and | and `)
+	// moreListedRe is what goes on with a list after its first items.
+	moreListedRe = regexp.MustCompile(`^(?:, and | and |, )` + waitRefPat + `(?:[ ,;.:]|$)`)
+)
+
+const waitRefPat = `(?:(?:[a-z0-9][a-z0-9._-]*:)?(?:[0-9]+[A-Z]*\.[0-9]+[A-Z]*|B[1-9][0-9]*)|[0-9]{4}-[0-9]{2}-[0-9]{2})`
 
 // withSummary is the Brief comments cell: the summary, the task's comments, then its short links.
 func withSummary(t plan.Task, d plan.Document) string {
@@ -246,14 +279,17 @@ func stripSummary(cell, s string) string {
 	if rest != "" && !strings.ContainsAny(rest[:1], " ;,.:") {
 		return cell // "Waits on 2.1" is not the start of "Waits on 2.10"
 	}
+	if moreListedRe.MatchString(rest) {
+		return cell // a longer list than the summary's
+	}
 	if r, ok := strings.CutPrefix(rest, "; "); ok {
 		return r
 	}
-	return strings.TrimLeft(rest, " ") // keeps ", which is skipped" as withSummary joins it
+	return strings.TrimLeft(rest, ", ") // "Waits on 2.1, only for the size"
 }
 
 var staleRe = func() *regexp.Regexp {
-	item := `(?:[a-z0-9][a-z0-9._-]*:)?[0-9]+[A-Z]*\.[0-9]+[A-Z]*|[0-9]{4}-[0-9]{2}-[0-9]{2}`
+	item := `(?:[a-z0-9][a-z0-9._-]*:)?(?:[0-9]+[A-Z]*\.[0-9]+[A-Z]*|B[1-9][0-9]*)|[0-9]{4}-[0-9]{2}-[0-9]{2}`
 	return regexp.MustCompile(`^(?:[0-9]+ blockers(?:, incl\. [a-z0-9._-]+(?:, [a-z0-9._-]+)*)?` +
 		`|Waits on (?:` + item + `)(?:, (?:` + item + `))?` +
 		`|(?:Moved to|Replaced by) (?:` + item + `))(?:; |$)`)
@@ -360,8 +396,20 @@ func renderAppendices(d plan.Document, today string) string {
 	var b strings.Builder
 	b.WriteString("## " + blockersHeading + "\n\n" + tableHead(blockerColumns))
 	for _, bl := range d.Blockers {
-		t, _ := taskByID(d, bl.TaskID)
-		b.WriteString(row(t.Slug, cell(waitsOn(bl, d)), string(bl.Kind), cell(bl.Title), cell(state(bl, d, today))+" "+idComment(idBlocker, bl.ID)))
+		if !bl.Kind.OnUser() {
+			t, _ := taskByID(d, string(bl.TaskID))
+			b.WriteString(row(t.Slug, cell(waitsOn(bl, d)), string(bl.Kind), cell(bl.Title), cell(state(bl, d, today))+" "+idComment(idBlocker, bl.ID)))
+		}
+	}
+	for _, w := range d.Waits {
+		if outside(w, d) {
+			b.WriteString(outsideRow(w, d))
+		}
+	}
+	for _, bl := range d.Blockers {
+		if bl.Kind.OnUser() {
+			b.WriteString("\n\n" + userBlocker(bl, d, today))
+		}
 	}
 	b.WriteString("\n\n## " + linksHeading + "\n\n" + tableHead(linkColumns))
 	for _, l := range d.Links {
@@ -395,12 +443,12 @@ var (
 	// plan-b 1.1, which is an error naming the new form.
 	xplanTaskRe = regexp.MustCompile(`^([^\s:]+):([0-9]+[A-Z]*\.[0-9]+[A-Z]*)$`)
 	oldXplanRe  = regexp.MustCompile(`^([^\s:]+) ([0-9]+[A-Z]*\.[0-9]+[A-Z]*)$`)
-	clearedRe   = regexp.MustCompile(`^cleared ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:: (.*))?$`)
+	resolvedRe  = regexp.MustCompile(`^(?:resolved|cleared) ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:: (.*))?$`)
 )
 
 // appendices reads the "## Blockers", "## Links" and "## Artifacts" tables into d, strictly: each
 // cell is checked, and a bad row fails the conversion, naming the row. It reports which were found.
-func (p *parser) appendices(root gast.Node, d *plan.Document) (found map[string]bool) {
+func (p *parser) appendices(root gast.Node, lines []string, fence []bool, d *plan.Document) (found map[string]bool) {
 	found = map[string]bool{}
 	taskBySlug := map[string]plan.Task{}
 	for _, t := range d.Tasks {
@@ -424,7 +472,7 @@ func (p *parser) appendices(root gast.Node, d *plan.Document) (found map[string]
 		}
 		var table *east.Table
 		for m := h.NextSibling(); m != nil; m = m.NextSibling() {
-			if mh, ok := m.(*gast.Heading); ok && mh.Level <= 2 {
+			if mh, ok := m.(*gast.Heading); ok && (mh.Level <= 2 || kind == blockersHeading && mh.Level == 3) {
 				break
 			}
 			if t, ok := m.(*east.Table); ok {
@@ -435,7 +483,7 @@ func (p *parser) appendices(root gast.Node, d *plan.Document) (found map[string]
 		// A second table would be skipped, its rows lost: refuse it.
 		if table != nil {
 			for m := table.NextSibling(); m != nil; m = m.NextSibling() {
-				if mh, ok := m.(*gast.Heading); ok && mh.Level <= 2 {
+				if mh, ok := m.(*gast.Heading); ok && (mh.Level <= 2 || kind == blockersHeading && mh.Level == 3) {
 					break
 				}
 				if _, ok := m.(*east.Table); ok {
@@ -486,8 +534,34 @@ func (p *parser) appendices(root gast.Node, d *plan.Document) (found map[string]
 				p.artifactRow(start, cells, d, taskBySlug)
 			}
 		}
+		if kind == blockersHeading {
+			from := p.line(hStart) // the line after the heading's, counted from 0
+			to := from
+			for to < len(lines) {
+				if lv, _ := headingAt(lines, fence, to); lv == 1 || lv == 2 {
+					break
+				}
+				to++
+			}
+			p.userBlockers(lines, fence, from, to, d, taskBySlug)
+			// Render writes the entries after the table, so old rows go there too.
+			sortUserBlockers(d)
+		}
 	}
 	return found
+}
+
+// sortUserBlockers puts the blockers that wait on the user after the others.
+func sortUserBlockers(d *plan.Document) {
+	slices.SortStableFunc(d.Blockers, func(a, b plan.Blocker) int {
+		switch {
+		case a.Kind.OnUser() == b.Kind.OnUser():
+			return 0
+		case b.Kind.OnUser():
+			return -1
+		}
+		return 1
+	})
 }
 
 func (p *parser) blockerRow(start int, cells []string, d *plan.Document, taskBySlug map[string]plan.Task) {
@@ -501,9 +575,20 @@ func (p *parser) blockerRow(start int, cells []string, d *plan.Document, taskByS
 		p.fail(start, "## Blockers: Task %q is not a task in the Task List", cells[0])
 		return
 	}
-	b.TaskID = t.ID
+	b.TaskID = plan.NullID(t.ID)
 	waits := cells[1]
 	switch b.Kind = plan.BlockerKind(strings.ToLower(cells[2])); b.Kind {
+	case plan.BlockerQuestion, plan.BlockerAction:
+		if plan.ValidUserSlug(waits) {
+			p.rows = append(p.rows, waitRow{start, id, t.ID, waits})
+			return
+		}
+		if !xplanWaitRe.MatchString(waits) {
+			p.fail(start, "## Blockers: Waits on %q: a question or an action of this plan is an entry under the table, ### B1 — <title>; a row is for another plan's, <plan-slug>:B1", waits)
+			return
+		}
+		d.Waits = append(d.Waits, plan.Wait{ID: id, PlanID: d.Plan.ID, TaskID: plan.NullID(t.ID), BlockingRef: &waits})
+		return
 	case plan.BlockerTask:
 		if on, ok := taskBySlug[waits]; ok {
 			b.BlockingTaskID = plan.NullID(on.ID)
@@ -513,14 +598,15 @@ func (p *parser) blockerRow(start int, cells []string, d *plan.Document, taskByS
 		} else if m := oldXplanRe.FindStringSubmatch(waits); m != nil {
 			p.fail(start, "## Blockers: Waits on %q: write a task in another plan as %s", waits, plan.TaskRef(m[1], m[2]))
 			return
-		} else if taskSlugRe.MatchString(waits) {
-			p.fail(start, "## Blockers: Waits on %q is not a task in the Task List", waits)
+		} else if plan.ValidUserSlug(waits) {
+			p.rows = append(p.rows, waitRow{start, id, t.ID, waits})
 			return
 		} else {
 			p.fail(start, "## Blockers: Waits on %q: a task blocker waits on a task number (2.1) or <plan-slug>:2.1", waits)
 			return
 		}
-	case plan.BlockerUser:
+	case oldUserKind:
+		// Written before an action was an entry of its own: one line of text on one task.
 		if !strings.EqualFold(waits, "user") {
 			p.fail(start, "## Blockers: Waits on %q: a user blocker's Waits on is user", waits)
 			return
@@ -529,6 +615,8 @@ func (p *parser) blockerRow(start int, cells []string, d *plan.Document, taskByS
 			p.fail(start, "## Blockers: a user blocker needs a Note (what it waits for)")
 			return
 		}
+		b.Kind, b.TaskID = plan.BlockerAction, ""
+		d.Waits = append(d.Waits, plan.Wait{ID: plan.WaitID(t.ID, id), PlanID: d.Plan.ID, TaskID: plan.NullID(t.ID), BlockingBlockerID: plan.NullID(id)})
 	case plan.BlockerDate:
 		if _, err := time.Parse("2006-01-02", waits); err != nil {
 			p.fail(start, "## Blockers: Waits on %q: a date blocker's Waits on is a day, YYYY-MM-DD", waits)
@@ -545,27 +633,44 @@ func (p *parser) blockerRow(start int, cells []string, d *plan.Document, taskByS
 			return
 		}
 	default:
-		p.fail(start, "## Blockers: unknown Kind %q (want task, user, date or external)", cells[2])
+		p.fail(start, "## Blockers: unknown Kind %q (want task, date or external, or an entry under the table for a user_question or a user_action)", cells[2])
 		return
 	}
+	if p.blockerState(start, st, &b) {
+		d.Blockers = append(d.Blockers, b)
+	}
+}
+
+// oldUserKind is the Kind of a row from before user_action.
+const oldUserKind = "user"
+
+// blockerState reads a State into b, and reports whether it could.
+func (p *parser) blockerState(start int, st string, b *plan.Blocker) bool {
 	switch s := strings.ToLower(strings.TrimSpace(st)); {
 	case s == "open" || s == "satisfied":
-	case clearedRe.MatchString(st):
-		m := clearedRe.FindStringSubmatch(st)
+	case b.Kind == plan.BlockerQuestion && strings.HasPrefix(s, "open:"):
+		why := strings.TrimSpace(strings.TrimSpace(st)[len("open:"):])
+		if !plan.IsSendBack(why) {
+			p.fail(start, "## Blockers: State %q: an open question has text only when it was sent back, starting with %s or %s", st, plan.MarkClarify, plan.MarkChanges)
+			return false
+		}
+		b.Outcome = &why
+	case resolvedRe.MatchString(st):
+		m := resolvedRe.FindStringSubmatch(st)
 		if _, err := time.Parse("2006-01-02", m[1]); err != nil {
 			p.fail(start, "## Blockers: State %q: %s is not a real date", st, m[1])
-			return
+			return false
 		}
 		at := m[1] + "T00:00:00Z" // markdown carries the day; the store keeps a stored time on that day
-		b.ClearedAt = &at
+		b.ResolvedAt = &at
 		if m[2] != "" {
 			b.Outcome = &m[2]
 		}
 	default:
-		p.fail(start, "## Blockers: State %q: want open, satisfied, or cleared YYYY-MM-DD: <outcome>", st)
-		return
+		p.fail(start, "## Blockers: State %q: want open, satisfied, or resolved YYYY-MM-DD: <outcome>", st)
+		return false
 	}
-	d.Blockers = append(d.Blockers, b)
+	return true
 }
 
 func (p *parser) linkRow(start int, cells []string, d *plan.Document, taskBySlug map[string]plan.Task) {

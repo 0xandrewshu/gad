@@ -40,5 +40,8 @@ that let them answer or review without opening an agent's terminal.
 
 - Plans go in the database of the checkout: `.config/gad/gad.db` under its root, so a
   worktree has its own, which starts empty.
+- This repo's own plans are kept in gad: `gad plans list`, `gad tasks next <plan>`,
+  `gad tasks start <plan>:<number>`, and `gad tasks finish <plan>:<number> --log "…"`. These are the lines
+  gad gives other repos (`go/internal/config/agents.md`); `TestAgentLines` checks that both files name them.
 - Project skills live in `.claude/skills/` (index: `.claude/skills/readme.md`). How the plan
   skills fit together: `docs/plan-skills.md`.

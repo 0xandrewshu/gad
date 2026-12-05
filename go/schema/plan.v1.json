@@ -42,6 +42,13 @@
         "$ref": "#/$defs/blocker"
       }
     },
+    "waits": {
+      "description": "What waits on a blocker of a user kind, and what one waits on. One task that waits on another is a blocker of kind task. May be left out on input (no waits).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/wait"
+      }
+    },
     "links": {
       "description": "Records that never block: the plan's origin, related plans and references, and where a plan's or task's work went. May be left out on input (no links).",
       "type": "array",
@@ -178,6 +185,11 @@
           "title": "updated_at is plans.stale_after_days old or more",
           "description": "Read-only: updated_at is at least plans.stale_after_days days old (default 14; --stale-days overrides it for one run).",
           "type": "boolean"
+        },
+        "copy_of": {
+          "title": "the plan it's a copy of",
+          "description": "Read-only, and only on a copy made with `gad plans copy`: the slug of the plan it was copied from.",
+          "type": "string"
         }
       },
       "unevaluatedProperties": false
@@ -227,9 +239,13 @@
           "description": "YYYY-MM-DD, from the plan's **Created** line."
         },
         "status": {
-          "title": "where the plan is: worked on, or archived",
-          "description": "active while the plan is worked; completed or shelved once /plan-complete has archived its file. Always present on output. Optional on input: left out, a save keeps the stored status (a new plan is active). The markdown has no line for it, so sync push never changes it; plans update sets it.",
-          "enum": ["active", "completed", "shelved"]
+          "title": "where the plan is: worked on, or closed",
+          "description": "active while the plan is worked; completed, or archived when it was stopped unfinished, once /plan-complete has closed it and moved its file. Always present on output. Optional on input: left out, a save keeps the stored status (a new plan is active). The markdown has no line for it, so sync push never changes it; plans update sets it.",
+          "enum": [
+            "active",
+            "completed",
+            "archived"
+          ]
         }
       }
     },
@@ -339,11 +355,10 @@
           "minLength": 1
         },
         "kind": {
-          "title": "task, decision (a question for the user) or todo",
-          "description": "task: a row of the Task List, under a phase. decision: a question for the user, also a row of the Task List; design holds the question, and comments the answer, which it needs once completed. gad tasks next never picks it. todo: an item of Future to-dos, under no phase. Defaults to task on input.",
+          "title": "task or todo",
+          "description": "task: a row of the Task List, under a phase. todo: an item of Future to-dos, under no phase. A question for the user is a blocker. Defaults to task on input.",
           "enum": [
             "task",
-            "decision",
             "todo"
           ]
         },
@@ -435,7 +450,22 @@
           "title": "when the row's contents last changed",
           "description": "When the row's contents last changed.",
           "$ref": "#/$defs/timestamp"
-        }
+        },
+        "worked_in": {
+      "title": "where a task was finished",
+      "description": "Where a completed task was finished, or where one in progress was started: the change that gave it that status. Only on those two. Tasks finished before gad kept workspaces and commits show what there is.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "session", "host", "directory", "branch", "commit"],
+      "properties": {
+        "at": {"description": "When.", "$ref": "#/$defs/timestamp"},
+        "session": {"description": "Who: the session that made the change; empty when not known.", "type": "string"},
+        "host": {"description": "The machine's hostname; empty when not known.", "type": "string"},
+        "directory": {"description": "The checkout, home written as ~; empty when not known.", "type": "string"},
+        "branch": {"description": "The branch checked out; null on a detached HEAD, outside a git repo, or when not known.", "type": ["string", "null"]},
+        "commit": {"description": "The commit that has the work, in full; null when not known or finished with --no-code.", "type": ["string", "null"]}
+      }
+    }
       },
       "unevaluatedProperties": false
     },
@@ -534,7 +564,7 @@
       "unevaluatedProperties": false
     },
     "blockerFields": {
-      "description": "A blocker's fields, shared by a plan document's blocker and a stored one. Not closed on its own: blocker adds unevaluatedProperties: false. Kinds: task (waits on blocking_task_id until that task is completed or skipped), user (a decision or action by the user, until cleared), date (until not_before, local time), external (anything else, until cleared). Any blocker can be cleared by hand.",
+      "description": "A blocker's fields, shared by a plan document's blocker and a stored one. Not closed on its own: blocker adds unevaluatedProperties: false. Kinds: task (waits on blocking_task_id until that task is completed or skipped), user_question (an answer that only the user can give, until resolved), user_action (something only the user can do, until resolved), date (until not_before, local time), external (anything else, until resolved). Any blocker can be resolved by hand.",
       "type": "object",
       "required": [
         "id",
@@ -546,7 +576,7 @@
         "kind",
         "not_before",
         "outcome",
-        "cleared_at"
+        "resolved_at"
       ],
       "properties": {
         "id": {
@@ -559,9 +589,16 @@
           "$ref": "#/$defs/uuidv7"
         },
         "task_id": {
-          "title": "the task that waits",
-          "description": "The blocked task: a task in this document.",
-          "$ref": "#/$defs/uuidv7"
+          "title": "the task that waits; null for the two user kinds",
+          "description": "The blocked task: a task in this document. Null for user_question and user_action: the document's waits say what it holds up.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "blocking_task_id": {
           "title": "kind task: the task it waits on, in any plan",
@@ -576,22 +613,39 @@
           ]
         },
         "slug": {
-          "title": "derived: task_1.2_1.1, date_1.2_2026-12-04, …",
-          "description": "Derived by gad at every save: task_<task>_<waits-on> (task_1.2_1.1, task_1.2_plan-b:1.1), date_<task>_<day>, or <kind>_<task>_<n> for user and external (user_1.4_1); _2, _3 on a clash. A slug given in input is ignored.",
+          "title": "derived: task_1.2_1.1, …; a user kind's number, B1",
+          "description": "For user_question and user_action a number, B1, B2 and so on, which gad gives it and which never changes. One from before questions were blockers has the number it had in the Task List, 1.2. For the other kinds, derived by gad at every save: task_<task>_<waits-on> (task_1.2_1.1, task_1.2_plan-b:1.1), date_<task>_<day>, or external_<task>_<n>; _2, _3 on a clash. A derived slug given in input is ignored.",
           "type": "string"
         },
         "title": {
-          "title": "what it waits for; required for user and external",
-          "description": "What it waits for, one line of markdown: \"Approve the schema\". Required for user and external; \"\" for a task blocker.",
+          "title": "what it waits for; required but for task and date",
+          "description": "What it waits for, one line of markdown: \"Merge the branch\", or the question itself. Required for user_question, user_action and external; \"\" for a task blocker.",
           "type": "string"
         },
         "kind": {
           "title": "what it waits on: a task, the user, a day, or else",
           "enum": [
             "task",
-            "user",
+            "user_question",
+            "user_action",
             "date",
             "external"
+          ]
+        },
+        "body": {
+          "title": "the question with its options, or the steps to take",
+          "description": "user_question: the background first, then \"- A: <option>. Cost: <cost>\" for each option, then \"Recommendation: A, because …\". user_action: the steps to take. Markdown without headings above level 4. Null or left out when there are none, and for the other kinds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relevant_files": {
+          "title": "what the user should look at first",
+          "description": "user_question and user_action: what to look at first, as markdown. A line that's only a link to one of the plan's artifacts shows on the page beside the question. Null or left out when there's nothing, and for the other kinds.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "not_before": {
@@ -605,16 +659,16 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "outcome": {
-          "title": "how it was cleared (\"picked A\")",
-          "description": "How it was cleared (\"picked A\"), one line of markdown. Null while open, or when cleared without one.",
+          "title": "how it was resolved: a question's answer",
+          "description": "How it was resolved, one line of markdown: a question's answer, which it needs once resolved. Dropped: <why> when nobody needs it anymore. Null while open, or when resolved without one. On an open question it starts with Clarify: or Request changes: and says why the user sent it back.",
           "type": [
             "string",
             "null"
           ]
         },
-        "cleared_at": {
-          "title": "when it was cleared by hand; null while not",
-          "description": "When someone cleared it by hand; null while not cleared.",
+        "resolved_at": {
+          "title": "when it was resolved by hand; null while not",
+          "description": "When someone resolved it by hand; null while not resolved.",
           "oneOf": [
             {
               "$ref": "#/$defs/timestamp"
@@ -652,6 +706,103 @@
       "$ref": "#/$defs/blockerFields",
       "unevaluatedProperties": false
     },
+    "wait": {
+      "description": "One thing that waits on another, where at least one of the two is a blocker of a user kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "plan_id",
+        "task_id",
+        "blocker_id",
+        "blocking_task_id",
+        "blocking_blocker_id"
+      ],
+      "properties": {
+        "id": {
+          "title": "the wait's ID",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "plan_id": {
+          "title": "the plan of what waits",
+          "description": "The document's plan.id.",
+          "$ref": "#/$defs/uuidv7"
+        },
+        "task_id": {
+          "title": "what waits, when it's a task",
+          "description": "What waits, when it's a task: a task in this document.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocker_id": {
+          "title": "what waits, when it's a blocker",
+          "description": "What waits, when it's a blocker: a user_question or user_action in this document.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocking_task_id": {
+          "title": "what it waits on, when that's a task",
+          "description": "What it waits on, when that's a task, in this plan or any other.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocking_blocker_id": {
+          "title": "what it waits on, when that's a blocker",
+          "description": "What it waits on, when that's a blocker, in this plan or any other.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocking_ref": {
+          "title": "<plan-slug>:<slug> of something in another plan",
+          "description": "\"<plan-slug>:<slug>\" of what it waits on in another plan. Written by gad on load. A plan converted from markdown has it with both IDs null, and the store then looks it up. May be left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blocking_kind": {
+          "title": "the kind of a blocker in another plan",
+          "description": "The kind of what it waits on, when that's a blocker in another plan. Written by gad on load, and ignored on save. May be left out.",
+          "enum": [
+            "user_question",
+            "user_action",
+            null
+          ]
+        },
+        "blocking_open": {
+          "title": "whether that still holds it up",
+          "description": "Whether what it waits on in another plan still holds it up. Written by gad on load, and ignored on save. May be left out.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
     "storedBlocker": {
       "title": "something a task waits on; an open one marks it 🚫",
       "description": "A blocker as stored, as `gad blockers get`, `list`, `create`, `update` and `delete` print it: the blocker's fields, then created_at, updated_at, and two read-only fields. Send updated_at back on update or delete to turn on the stale-write check.",
@@ -675,13 +826,29 @@
         },
         "open": {
           "title": "whether it still blocks its task",
-          "description": "Read-only: whether it holds its task now (not cleared; a blocking task not yet completed or skipped; a date not yet reached).",
+          "description": "Read-only: whether it holds its task now (not resolved; a blocking task not yet completed or skipped; a date not yet reached).",
           "type": "boolean"
         },
         "task_ref": {
           "title": "<plan-slug>:<task-slug> of the task that waits",
           "description": "Read-only: the blocked task, \"<plan-slug>:<task-slug>\".",
           "type": "string"
+        },
+        "holds": {
+          "title": "the two user kinds: the tasks that wait on it",
+          "description": "user_question and user_action: the tasks that wait on it, in any plan. Left out when there are none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuidv7"
+          }
+        },
+        "waits_on": {
+          "title": "the two user kinds: what it waits on itself",
+          "description": "user_question and user_action: the tasks and blockers that it waits on, in any plan: it isn't the user's turn before they're done. Left out when there are none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uuidv7"
+          }
         }
       },
       "unevaluatedProperties": false

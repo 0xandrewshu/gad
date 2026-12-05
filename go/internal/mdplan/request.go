@@ -61,19 +61,19 @@ func RequestTask(slug, text, option, note string, held []string) (title, design 
 	switch option {
 	case OptionCheck:
 		design = fmt.Sprintf("The user asked for this from the plan's page. Find out whether this has happened: %s. %s\n\n"+
-			"If it has, clear the blocker, with how you know as its outcome. If it hasn't, leave it open, and say in the "+
+			"If it has, resolve the blocker, with how you know as its outcome. If it hasn't, leave it open, and say in the "+
 			"Work Log what's still missing. Either way, this task is then done.", text, where)
 	case OptionClarify:
 		design = fmt.Sprintf("The user asked for this from the plan's page: it isn't clear to them what this blocker is. "+
 			"Its text is: %s. %s\n\nExplain in the Work Log, for someone who hasn't seen the code, what it waits for, who does "+
 			"that, how to tell that it has happened, and why the work can't go on without it. Reword the blocker "+
-			"to match. Don't clear it, unless it turns out to hold nothing up.", text, where)
+			"to match. Don't resolve it, unless it turns out to hold nothing up.", text, where)
 	case OptionNew:
 		if note == "" {
 			return "", "", errors.New("describe your option")
 		}
 		design = fmt.Sprintf("The user asked for this from the plan's page: they want something else than to wait for this: %s. %s\n\n"+
-			"Change the plan to do what they wrote below, and clear the blocker if nothing waits for it any more, with their "+
+			"Change the plan to do what they wrote below, and resolve the blocker if nothing waits for it any more, with their "+
 			"choice as its outcome. If what they wrote leaves a choice open, file that as a decision.", text, where)
 	default:
 		return "", "", fmt.Errorf("there's no option %q", option)

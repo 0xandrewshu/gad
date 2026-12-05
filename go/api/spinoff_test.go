@@ -1,0 +1,118 @@
+package api
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"gad/internal/plan"
+	"gad/internal/store"
+)
+
+// spinOff asks to spin tasks of a plan off.
+func (f agentFixture) spinOff(slug string, tasks ...string) store.Request {
+	f.t.Helper()
+	var r store.Request
+	err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		id, err := tx.PlanIDBySlug(context.Background(), slug)
+		if err != nil {
+			return err
+		}
+		doc, err := tx.LoadByID(context.Background(), id)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for _, n := range tasks {
+			for _, x := range doc.Tasks {
+				if x.Slug == n {
+					ids = append(ids, x.ID)
+				}
+			}
+		}
+		r, err = tx.CreateRequest(context.Background(), store.NewRequest{Kind: store.RequestSpinOff, Plans: []string{id}, Tasks: ids})
+		return err
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return r
+}
+
+// TestSpinOff: the picked tasks move to a new plan, the two plans are linked, what waited
+// on a task waits on its copy, and the old plan stays open. A task the user didn't pick doesn't move.
+func TestSpinOff(t *testing.T) {
+	f := newAgentFixture(t)
+	f.addPlan("two")
+	f.addPlan("three")
+
+	picked := f.spinOff("two", "1.3")
+	f.checkQueued()
+	f.runFor(picked.Slug).reply(proposing(
+		change("new_plan", "title", "Later", "slug", "later"),
+		change("move_task", "task", "two:1.3", "to_plan", "later"),
+		change("move_task", "task", "two:1.5", "to_plan", "later"),
+	))
+	if r := f.status(picked.Slug, store.RequestFailed); !strings.Contains(*r.Error, "didn't pick two:1.5") {
+		t.Errorf("not picked: %s", *r.Error)
+	}
+
+	r := f.spinOff("three", "1.3", "1.5")
+	f.checkQueued()
+	f.runFor(r.Slug).reply(proposing(
+		change("new_plan", "title", "Later", "slug", "later"),
+		change("move_task", "task", "three:1.3", "to_plan", "later"),
+		change("move_task", "task", "three:1.5", "to_plan", "later"),
+	))
+	f.status(r.Slug, store.RequestDone)
+
+	old, d := f.load("three"), f.load("later")
+	if old.Plan.Status != plan.PlanActive || taskStatus(old, "1.3") != plan.StatusSkipped || taskStatus(old, "1.5") != plan.StatusSkipped || len(d.Tasks) != 2 {
+		t.Fatalf("after: three %s, 1.3 %s, later has %d tasks", old.Plan.Status, taskStatus(old, "1.3"), len(d.Tasks))
+	}
+	related := countIf(old.Links, func(l plan.Link) bool { return l.Kind == plan.LinkRelated && string(l.ToPlanID) == d.Plan.ID })
+	origin := countIf(d.Links, func(l plan.Link) bool { return l.Kind == plan.LinkOrigin && string(l.ToPlanID) == old.Plan.ID })
+	if related != 1 || origin != 1 {
+		t.Errorf("links: %d related from three, %d origin from later", related, origin)
+	}
+	// 1.4, a question left behind, waited on 1.3: now on its copy.
+	var was, cp string
+	for _, x := range old.Tasks {
+		if x.Slug == "1.3" {
+			was = x.ID
+		}
+	}
+	for _, x := range d.Tasks {
+		if x.Title == "Build it" {
+			cp = x.ID
+		}
+	}
+	onCopy := 0
+	for _, w := range old.Waits {
+		if string(w.BlockingTaskID) == was {
+			t.Errorf("a wait still on the moved task: %+v", w)
+		}
+		if string(w.BlockingTaskID) == cp {
+			onCopy++
+		}
+	}
+	if onCopy != 1 {
+		t.Errorf("%d waits of three on the copy of 1.3, want 1: %+v", onCopy, old.Waits)
+	}
+	for _, x := range []plan.Document{old, d} {
+		if err := x.Validate(); err != nil {
+			t.Errorf("%s: %v", x.Plan.Slug, err)
+		}
+	}
+}
+
+// countIf counts what matches.
+func countIf[T any](xs []T, ok func(T) bool) int {
+	n := 0
+	for _, x := range xs {
+		if ok(x) {
+			n++
+		}
+	}
+	return n
+}

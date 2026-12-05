@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/plan-replace.v1.json",
+  "title": "gad plans replace output, version 1",
+  "description": "What `gad plans replace` prints: the plan, how many times the text was there, and how many phases, tasks, notes, blockers, links and artifacts that changed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plan_id", "slug", "replaced", "created", "updated", "deleted", "dry_run"],
+  "properties": {
+    "plan_id": { "$ref": "plan.v1.json#/$defs/uuidv7" },
+    "slug": { "type": "string", "minLength": 1 },
+    "replaced": { "description": "How many times the text was there, each replaced.", "type": "integer", "minimum": 1 },
+    "created": { "type": "integer", "minimum": 0 },
+    "updated": { "type": "integer", "minimum": 0 },
+    "deleted": { "type": "integer", "minimum": 0 },
+    "dry_run": { "description": "true when nothing was saved.", "type": "boolean" }
+  }
+}

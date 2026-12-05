@@ -40,7 +40,7 @@
         },
         "blocker_id": {
           "$ref": "comment.v1.json#/$defs/comment/properties/blocker_id",
-          "description": "The blocker it's on: of kind user, date or external."
+          "description": "The blocker it's on: of any kind but task."
         },
         "parent_id": {
           "$ref": "comment.v1.json#/$defs/comment/properties/parent_id",

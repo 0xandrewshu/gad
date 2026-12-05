@@ -1,6 +1,10 @@
 changes (every write to a plan, with where it ran):
-  list <plan> [--session id] [--agent a] [--host h] [--user u]
+  list <plan> [--session id] [--workspace w] [--branch b] [--commit c] [--agent a] [--host h]
+       [--user u]
                                      oldest first; one per command that wrote
   list --session id                  that session's changes in every plan
+  list --workspace w                 the changes made there in every plan
+  undo <change>...                   take back what they did, and keep the work done since
+  undo [<plan>] --of-session id      the same for everything a session changed
 to see a plan as it was: gad plans get <plan> --as-of <change>
-details: gad changes list --help
+details: gad changes list --help · gad changes undo --help

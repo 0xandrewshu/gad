@@ -1,21 +1,18 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Agents, Clock, RunBox } from './Agents'
+import { Agents, Clock, RunBox, StartedBox } from './Agents'
 import { Refused, save } from './api'
-import { Holds, titleOf } from './BlockersSection'
+import { Holds, numberOf, titleOf } from './BlockersSection'
 import { Columns, type Open } from './Columns'
 import { CopyPrompt } from './CopyPrompt'
 import { Bits, capital, Html } from './Html'
 import type { Live } from './live'
-import { allTasks, blockerHref, blockersOf, findTask, isOpen, isWaiting, labelOf, list, named, promptFor, STATE, stateOf, stillNeeds, taskLink, tasksAfter, waitsFor, type Bit, type Blocker, type Blockers, type Outside, type Yours } from './needs'
+import { allTasks, blockerHref, blockersOf, findTask, isOpen, isWaiting, labelOf, list, named, promptFor, stateOf, stillNeeds, taskLink, tasksAfter, waitsFor, type Bit, type Blocker, type Blockers, type Draft, type Drafts, type Outside, type Yours } from './needs'
 import { useCurrentInView } from './Sidebars'
-import { groupsOf, lastSaid, replyTo, runOf, statusOf, statusText, TURN } from './status'
+import { GoesOn } from './Summary'
+import { groupsOf, isLive, lastSaid, MARK, replyTo, runOf, startedOn, statusOf } from './status'
 import { From, Thread } from './Thread'
-import { isDone, type Page, type Question, type Task } from './plan'
-
-/** What the user has picked and written that isn't saved yet, by blocker. editing is for an answer that
- * a click doesn't change until they ask for it. */
-export type Drafts = Record<string, Draft | undefined>
-type Draft = { pick?: string; note?: string; editing?: boolean }
+import { when } from './time'
+import { isClosed, isDone, type Action, type Page, type Question, type Task } from './plan'
 
 // Picks that aren't one of the question's options; the server has the same. WORDS is the answer to a
 // question without options, and RESET takes back what was saved.
@@ -48,18 +45,19 @@ type Props = {
 
 /** What waits on the user, one at a time, with the list on the left and the context on the right. */
 export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOpen }: Props) {
-  const { page, put: setPage } = live
+  const { page } = live
   const groups = groupsOf(page, blockers)
   const all = groups.flatMap((g) => g.items)
   const you = all.filter((x): x is Yours => blockers.you.includes(x as Yours))
-  // An answered ask is gone from the plan, and so can be one in an old link: show the next that's open.
-  const b = all.find((x) => x.key === at) ?? you.find(isOpen) ?? all[0]
+  // One in an old link can be gone from the plan: show the next that's open.
+  // Without one in the address, the one that shows stays, also when an agent files another before it.
+  const shown = useRef<string>(undefined)
+  const b = all.find((x) => x.key === at) ?? you.find((x) => x.key === shown.current && isOpen(x)) ?? you.find(isOpen) ?? all[0]
   const change = (key: string, d: Draft | undefined) => setDrafts((all) => ({ ...all, [key]: d && { ...all[key], ...d } }))
 
   // The question that's open stays in sight, also when it moves to another group.
   const picks = useCurrentInView(`${b.key} ${groups.find((g) => g.items.includes(b))!.title}`)
   const heading = useRef<HTMLHeadingElement>(null)
-  const shown = useRef<string>(undefined)
   useLayoutEffect(() => {
     scrollTo(0, 0)
     if (shown.current !== undefined && shown.current !== b.key) heading.current?.focus({ preventScroll: true })
@@ -74,16 +72,7 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
   }, [at, b.key])
 
   const yours = you.find((x) => x.key === b.key)
-  const i = yours ? you.indexOf(yours) : -1
-  const next = [...you.slice(i + 1), ...you.slice(0, i)].find(isOpen)
-
-  // An older ask is gone once it's settled, so the next question takes its place.
-  function settled(p: Page) {
-    setPage(p)
-    change(b.key, undefined)
-    location.replace(next ? blockerHref(next.key) : '#blockers')
-    scrollTo(0, 0)
-  }
+  const shut = isClosed(page)
 
   return (
     <Columns
@@ -99,7 +88,7 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
                 <Group key={g.title} title={g.title} items={g.items} at={b.key} page={page} />
               ))}
             </div>
-            {page.status === 'active' && <Agents live={live} blockersOf={blockersOf} />}
+            {!shut && <Agents live={live} blockersOf={blockersOf} />}
           </>
         ),
       }}
@@ -109,19 +98,24 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
         <Html as="span" html={titleOf(b)} />
       </h2>
       <p className="soft turn">
-        <span>{yours ? `Question ${you.indexOf(yours) + 1} of ${you.length}` : b.kind === 'outside' ? 'Outside this plan' : 'Yours to answer later'}</span>
-        {yours && <TurnNow page={page} b={yours} />}
+        <span>{yours ? `${yours.kind === 'ask' ? 'For you to do, ' : 'Question '}${you.indexOf(yours) + 1} of ${you.length}` : b.kind === 'outside' ? 'Outside this plan' : shut ? 'For you' : 'Yours to answer later'}</span>
+        {(yours || shut) && <TurnNow page={page} b={b} />}
       </p>
-      {(!yours || (b.kind === 'question' && isWaiting(b.task))) && <Later page={page} b={b} />}
+      {shut && <Shut page={page} b={b} draft={drafts[b.key] ?? {}} />}
+      {!shut && (!yours || (b.kind === 'question' && isWaiting(b.task))) && <Later page={page} b={b} />}
       {b.kind === 'question' && b.task.question && <From page={page} comments={b.task.question.replies} />}
       {b.kind === 'question' && b.task.question && <Why q={b.task.question} />}
-      {b.kind === 'question' && (
+      {b.kind === 'question' && b.task.status === 'skipped' && <Dropped why={b.task.comments_html} q={b.task.question!} />}
+      {shut && b.kind === 'question' && b.task.status !== 'skipped' && <Asked page={page} q={b.task.question!} />}
+      {!shut && b.kind === 'question' && b.task.status !== 'skipped' && (
         <Answer key={b.key} live={live} b={b} draft={drafts[b.key] ?? {}} change={(d) => change(b.key, d)} />
       )}
-      {yours?.kind === 'ask' && (
-        <Settle key={b.key} live={live} b={yours} draft={drafts[b.key] ?? {}} change={(d) => change(b.key, d)} settled={settled} />
+      {b.kind === 'ask' && <Todo a={b.waits} />}
+      {shut && b.kind === 'ask' && b.waits.state !== 'open' && <Done a={b.waits} />}
+      {!shut && yours?.kind === 'ask' && (
+        <Settle key={b.key} live={live} b={yours} draft={drafts[b.key] ?? {}} change={(d) => change(b.key, d)} />
       )}
-      {b.kind === 'outside' && <Ask key={b.key} live={live} b={b} draft={drafts[b.key] ?? {}} change={(d) => change(b.key, d)} />}
+      {!shut && b.kind === 'outside' && <Ask key={b.key} live={live} b={b} draft={drafts[b.key] ?? {}} change={(d) => change(b.key, d)} />}
       <Steps all={all} at={all.indexOf(b)} />
     </Columns>
   )
@@ -147,7 +141,7 @@ const Group = ({ title, items, at, page }: { title: string; items: Blocker[]; at
     <h3>{title}</h3>
     {items.map((b) => (
       <a key={b.key} className="pick" href={blockerHref(b.key)} aria-current={b.key === at || undefined}>
-        <span className="num">{b.kind === 'question' && b.key}</span>
+        <span className="num">{numberOf(b)}</span>
         <Html as="span" html={titleOf(b)} />
         <PickNote page={page} b={b} />
       </a>
@@ -158,12 +152,16 @@ const Group = ({ title, items, at, page }: { title: string; items: Blocker[]; at
 /** A blocker's status in words. An agent at work has a clock that runs. */
 function TurnText({ page, b }: { page: Page; b: Blocker }) {
   const s = statusOf(page, b)
-  if (s.since) return <>{TURN.agent.label}, <Clock since={s.since} /></>
-  return statusText(s)
+  return (
+    <>
+      {s.text}
+      {s.since && <> <Clock since={s.since} /></>}
+    </>
+  )
 }
 
 /** The same at the right of a question's first line, with a way down to what an agent said. */
-function TurnNow({ page, b }: { page: Page; b: Yours }) {
+function TurnNow({ page, b }: { page: Page; b: Blocker }) {
   const { turn } = statusOf(page, b)
   if (turn === 'later' || turn === 'outside') return null
   const said = b.kind === 'question' ? lastSaid(b.task.question!) : undefined
@@ -175,7 +173,7 @@ function TurnNow({ page, b }: { page: Page; b: Yours }) {
   return (
     <span>
       <span className={`st st-${turn}`}>
-        {TURN[turn].mark} <TurnText page={page} b={b} />
+        {MARK[turn]} <TurnText page={page} b={b} />
       </span>
       {what && (
         <>
@@ -198,13 +196,13 @@ function PickNote({ page, b }: { page: Page; b: Blocker }) {
       <span>{text}</span>
     </small>
   )
-  if (turn === 'later' && b.kind === 'question') {
-    const waits = waitsFor(page, b.task)
+  if (turn === 'later' && b.kind !== 'outside') {
+    const waits = waitsFor(page, b.kind === 'ask' ? b.waits : b.task)
     return line('⏳', waits.length > 0 ? <>Waiting for <Bits bits={waits.map(unlinked)} /></> : 'On hold')
   }
-  if (turn !== 'later' && turn !== 'outside') return line(TURN[turn].mark, <TurnText page={page} b={b} />, `st st-${turn}`)
+  if (turn !== 'later' && turn !== 'outside') return line(MARK[turn], <TurnText page={page} b={b} />, `st st-${turn}`)
   const request = b.kind === 'outside' ? b.waits.request : null
-  if (request && request.status !== 'completed') return line(STATE[request.status === 'todo' ? 'ready' : 'in_progress'].mark, `Asked an agent, as ${request.task}`)
+  if (request && request.status !== 'completed') return line(MARK.agent, `Asked an agent, as ${request.task}`, 'st st-agent')
   return (
     <small className="plain">
       <Holds blocker={b} plain />
@@ -231,7 +229,25 @@ const Why = ({ q }: { q: Question }) => (
   </>
 )
 
-/** When a blocker that isn't the user's to answer clears, or becomes theirs. */
+/** What an action is: the steps to take, and what to look at first. */
+const Todo = ({ a }: { a: Action }) => (
+  <>
+    {a.body_html && (
+      <>
+        <h3>What to do</h3>
+        <Html html={a.body_html} />
+      </>
+    )}
+    {a.files_html && (
+      <>
+        <h3>What to look at</h3>
+        <Html html={a.files_html} />
+      </>
+    )}
+  </>
+)
+
+/** When a blocker that isn't the user's to answer is resolved, or becomes theirs. */
 function Later({ page, b }: { page: Page; b: Blocker }) {
   if (b.kind === 'question') {
     const waits = waitsFor(page, b.task, true)
@@ -242,12 +258,77 @@ function Later({ page, b }: { page: Page; b: Blocker }) {
       </p>
     )
   }
-  if (b.kind === 'outside' && b.waits.kind === 'date') return <p className="lead">This clears by itself on that day.</p>
-  return <p className="lead">This isn’t part of the plan. {b.kind === 'outside' && b.waits.kind === 'task' ? 'It clears by itself when that task is done.' : 'An agent clears it once it has happened.'}</p>
+  if (b.kind === 'ask') {
+    return (
+      <p className="lead">
+        You can do this after <Bits bits={waitsFor(page, b.waits, true)} />.
+      </p>
+    )
+  }
+  if (b.waits.kind === 'user_action' || b.waits.kind === 'user_question') {
+    return (
+      <p className="lead">
+        This is for you{b.waits.kind === 'user_action' ? ' to do' : ''}, in another plan: <Bits bits={[{ html: b.waits.text_html, href: b.waits.href }]} />. Answer it there, and it resolves here too.
+      </p>
+    )
+  }
+  if (b.waits.kind === 'date') return <p className="lead">This resolves by itself on that day.</p>
+  return <p className="lead">This isn’t part of the plan. {b.waits.kind === 'task' ? 'It resolves by itself when that task is done.' : 'An agent resolves it once it has happened.'}</p>
 }
 
+/** A plan that's completed or archived takes no answers. What the user had picked or written stays to be read and copied. */
+function Shut({ page, b, draft }: { page: Page; b: Blocker; draft: Draft }) {
+  const same = page.next?.same[b.key]
+  const saved = b.kind === 'question' ? b.task.question!.answer : b.kind === 'outside' ? b.waits.request : null
+  const note = oneLine(draft.note ?? '') === (saved?.note ?? '') ? '' : (draft.note ?? '').trim()
+  const pick = draft.pick && ({ [NEW]: 'New option', [RESET]: 'Reset answer', [CLARIFY]: b.kind === 'outside' ? 'Clarify' : 'No decision - please clarify', [CHECK]: 'Check now' }[draft.pick] ?? draft.pick)
+  return (
+    <>
+      <div className="agent warn">
+        <b>This plan is {page.status}, so it doesn’t take answers</b>
+        {page.next && (
+          <p>
+            <GoesOn page={page} />
+            {same && (
+              <>
+                {' '}
+                It has the same {b.kind === 'ask' ? 'action' : 'question'}. <a href={same.href}>{!same.open ? 'See it there' : b.kind === 'ask' ? 'Open it there' : 'Answer it there'}</a>
+              </>
+            )}
+          </p>
+        )}
+      </div>
+      {(pick || note) && (
+        <div className="failed lost" role="alert">
+          <b>Not saved</b>
+          {pick && <p>You picked: {pick}</p>}
+          {note && (
+            <>
+              <p>You wrote:</p>
+              <pre>{note}</pre>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** A question that can only be read. */
+const Asked = ({ page, q }: { page: Page; q: Question }) => (
+  <>
+    {q.options.length > 0 && (
+      <>
+        <h3>The options</h3>
+        <Options q={q} />
+      </>
+    )}
+    <Thread page={page} comments={q.replies} />
+  </>
+)
+
 type FormProps<B> = { live: Live; b: B; draft: Draft; change: (d: Draft | undefined) => void }
-type Decision = Extract<Yours, { kind: 'question' }>
+type AskedBlocker = Extract<Yours, { kind: 'question' }>
 type Failure = { text: string; again?: Sent }
 
 /** Saves picks one at a time, since each needs the updated_at that the one before it left. Of the picks
@@ -286,7 +367,10 @@ function useSaver({ change, live, post, read }: {
         const now = err instanceof Refused ? err.page : undefined
         const text = `Not saved: ${(err as Error).message.replace(/\.$/, '')}.`
         ok = false
-        if (now) {
+        if (now && isClosed(now)) {
+          live.put(now) // Shut says why, and what wasn't saved
+          change({ pick: (queue.current.waiting ?? s).option })
+        } else if (now) {
           live.put(now)
           change({ pick: undefined })
           setFailed({ text: `${text} This is how it is now. Your comment is still here: check it, and pick again.` })
@@ -366,7 +450,7 @@ function PickForm({ page, b, draft, change, saver, stored, answer, needsNote, hi
         {saving ? (
           <p className="soft">Saving…</p>
         ) : pick === undefined ? (
-          <p className="soft">{oneLine(note) ? 'Pick an option to save your comment.' : 'Clicking an option saves it.'}</p>
+          <p className="soft">{oneLine(note) ? 'Pick an option to save your comment.' : b.kind === 'outside' ? 'Clicking an option asks an agent.' : b.kind === 'question' && isWaiting(b.task) ? 'Clicking “No decision” sends it back.' : 'Clicking an option answers it.'}</p>
         ) : waits ? (
           <p className="soft">Not saved yet: this one needs a comment.{stored && ' Until then, what you saved before still counts.'}</p>
         ) : !same(pick) ? (
@@ -380,7 +464,7 @@ function PickForm({ page, b, draft, change, saver, stored, answer, needsNote, hi
 }
 
 /** The form of a question. */
-function Answer({ live, b, draft, change }: FormProps<Decision>) {
+function Answer({ live, b, draft, change }: FormProps<AskedBlocker>) {
   const { page } = live
   const q = b.task.question!
   const state = stateOf(b.task)
@@ -389,7 +473,7 @@ function Answer({ live, b, draft, change }: FormProps<Decision>) {
     change,
     live,
     // started is what the user saw when they clicked, also for a pick that had to wait.
-    post: (s, at) => save(page.slug, `tasks/${encodeURIComponent(b.key)}/answer`, { ...s, ...at, started: started.map((t) => t.slug) }),
+    post: (s, at) => save(page.slug, `questions/${encodeURIComponent(b.key)}/answer`, { ...s, ...at, started: started.map((t) => t.slug) }),
     read: (p = page) => {
       const question = findTask(p, b.key)?.question
       return question ? { updated_at: question.updated_at } : undefined
@@ -398,14 +482,21 @@ function Answer({ live, b, draft, change }: FormProps<Decision>) {
 
   const waiting = isWaiting(b.task)
   const run = runOf(page, b.key)
-  const thread = <Thread page={page} comments={q.replies} run={run && <RunBox live={live} run={run} back={!q.answer || q.sent_back !== ''} waiting={waiting} />} />
+  const other = startedOn(page, b.key)
+  const thread = (
+    <Thread
+      page={page}
+      comments={q.replies}
+      run={other ? <StartedBox live={live} started={other} task={b.task} /> : run && <RunBox live={live} run={run} back={!q.answer || q.sent_back !== ''} waiting={waiting} />}
+    />
+  )
 
   // An answer that work relies on, or that isn't in the page's words, is more than a click to replace.
   if (state === 'completed' && !draft.editing && (started.length > 0 || !q.answer)) {
     return (
       <>
         {saver.failed && <Failed error={saver.failed.text} />}
-        <Locked q={q} thread={thread} edit={() => change({ editing: true })} />
+        <Locked q={q} saved={<Saved page={page} b={b} q={q} />} thread={thread} edit={() => change({ editing: true })} />
       </>
     )
   }
@@ -449,7 +540,7 @@ function Answer({ live, b, draft, change }: FormProps<Decision>) {
           </>
         )}
       >
-        <Saved b={b} q={q} />
+        <Saved page={page} b={b} q={q} />
       </PickForm>
       {thread}
     </>
@@ -508,9 +599,9 @@ function Ask({ live, b, draft, change }: FormProps<Outside>) {
           <>
             <h3>Ask an agent</h3>
             <fieldset className="options" aria-label="Ask an agent">
-              <Plain value={CLARIFY} {...picks} name="Clarify" what="Explain what this waits for, who does it, and why the work can’t go on without it." />
-              <Plain value={NEW} {...picks} name="New option" what="Don’t just wait for this. Say in Comments what to do instead, and an agent changes the plan." />
-              <Plain value={CHECK} {...picks} name="Check now" what="Find out whether this has happened, and clear it if it has." />
+              <Plain value={CLARIFY} {...picks} tag="Asked" name="Clarify" what="Explain what this waits for, who does it, and why the work can’t go on without it." />
+              <Plain value={NEW} {...picks} tag="Asked" name="New option" what="Don’t just wait for this. Say in Comments what to do instead, and an agent changes the plan." />
+              <Plain value={CHECK} {...picks} tag="Asked" name="Check now" what="Find out whether this has happened, and resolve it if it has." />
             </fieldset>
           </>
         )}
@@ -519,7 +610,7 @@ function Ask({ live, b, draft, change }: FormProps<Outside>) {
           <div className="saved">
             <b>Waiting for an agent</b>
             <p>
-              It’s in the plan as Task <Bits bits={[taskLink(task)]} />, at High priority. An agent working on this plan picks it up when its turn comes.
+              It’s in the plan as Task <Bits bits={[taskLink(task)]} />, at High priority. The next agent on this plan does it.
             </p>
           </div>
         )}
@@ -534,40 +625,125 @@ const isChanges = (option?: string) => option?.toLowerCase() === 'request change
 /** A comment as the server saves it. */
 const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ')
 
-/** An older ask is a line of text with nothing to pick, and can't be taken back, so it has a button. */
-function Settle({ live, b, draft, change, settled }: FormProps<Extract<Yours, { kind: 'ask' }>> & { settled: (p: Page) => void }) {
+/** An action has nothing to pick, so it has a button. Once it's done, it can be taken back until a task has started on it. */
+function Settle({ live, b, draft, change }: FormProps<Extract<Yours, { kind: 'ask' }>>) {
   const { page } = live
+  const a = b.waits
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const comments = useId()
   const note = draft.note ?? ''
-  async function send() {
+  async function send(body: object) {
     setSaving(true)
     setError('')
     try {
-      settled(await save(page.slug, `blockers/${b.key}/outcome`, { outcome: note, updated_at: b.waits.updated_at }))
+      live.put(await save(page.slug, `blockers/${b.key}/outcome`, { ...body, updated_at: a.updated_at }))
+      change(undefined)
     } catch (err) {
       setError(`Not saved: ${(err as Error).message}`)
       if (err instanceof Refused && err.page) live.put(err.page)
     }
     setSaving(false)
   }
+  if (a.state === 'dropped') return <Done a={a} />
+  if (a.state === 'done') {
+    const started = b.holds.some(hasStarted)
+    return (
+      <>
+        <Done a={a} />
+        <div className="state" role="status">
+          <p>
+            <Frees page={page} held={b.holds} /> {!started && (b.holds.length > 0 ? 'You can take this back until a task that waited for it has started.' : 'You can take this back.')}
+          </p>
+        </div>
+        {error && <Failed error={error} />}
+        {!started && (
+          <div className="actions">
+            <button type="button" className="btn" disabled={saving} onClick={() => send({ reset: true })}>
+              Take it back
+            </button>
+          </div>
+        )}
+      </>
+    )
+  }
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        if (note.trim() && !saving) send()
+        if (note.trim() && !saving) send({ outcome: note })
       }}
     >
       <h3 id={comments}>Comments</h3>
-      <textarea aria-labelledby={comments} value={note} placeholder="Say what you decided, or how it went (required)" onChange={(e) => change({ note: e.target.value })} />
+      <textarea aria-labelledby={comments} value={note} placeholder="Say how it went (required)" onChange={(e) => change({ note: e.target.value })} />
       {error && <Failed error={error} />}
       <Actions page={page} b={b} note={note}>
         <button type="submit" className="btn go" disabled={!note.trim() || saving}>
-          {saving ? 'Saving…' : 'Save answer'}
+          {saving ? 'Saving…' : 'It’s done'}
         </button>
       </Actions>
     </form>
+  )
+}
+
+/** How an action went, or why nobody needs it anymore. */
+const Done = ({ a }: { a: Action }) =>
+  a.state === 'dropped' ? (
+    <Dropped why={a.outcome_html} />
+  ) : (
+    <div className="saved said">
+      <header>
+        <b>Done</b>
+        <span>{when(a.done_at)}</span>
+      </header>
+      <Html html={a.outcome_html} />
+    </div>
+  )
+
+const hasStarted = (t: Task) => t.status === 'in_progress' || t.status === 'completed'
+
+/** What an agent resolved because nobody needs it anymore. */
+const Dropped = ({ why, q }: { why: string; q?: Question }) => (
+  <>
+    <div className="saved">
+      <b>This was dropped: nobody needs it anymore</b>
+      {why && (
+        <p>
+          <Html as="span" html={capital(why.replace(/^Dropped:\s*/, ''))} />
+        </p>
+      )}
+      <p>There’s nothing to answer.</p>
+    </div>
+    {q && q.options.length > 0 && (
+      <>
+        <h3>The options were</h3>
+        <Options q={q} />
+      </>
+    )}
+  </>
+)
+
+/** "Tasks 1.6 (sketch the migration) and 1.7 (build it)". */
+const Tasks = ({ tasks }: { tasks: Task[] }) => (
+  <>
+    {tasks.length > 1 ? 'Tasks' : 'Task'} <Bits bits={list(tasks.map(named))} />
+  </>
+)
+
+/** What the tasks that waited for something do now that it's settled. */
+function Frees({ page, held }: { page: Page; held: Task[] }) {
+  const open = held.filter((t) => !isDone(t))
+  if (held.length > 0 && open.length === 0) return <>The work that needed this is done.</>
+  const ready = open.filter((t) => t.waits_on.length === 0 && t.status === 'todo')
+  const started = open.filter((t) => t.status === 'in_progress')
+  return (
+    <>
+      {ready.length > 0 && <><Tasks tasks={ready} /> can start.</>}
+      {started.length > 0 && <> <Tasks tasks={started} /> {started.length > 1 ? 'have' : 'has'} started.</>}
+      {open.filter((t) => t.waits_on.length > 0 && t.status !== 'in_progress').map((t) => (
+        <Fragment key={t.slug}> <Tasks tasks={[t]} /> still waits for <Bits bits={waitsFor(page, t)} />.</Fragment>
+      ))}
+    </>
   )
 }
 
@@ -602,7 +778,7 @@ function Options({ q, pick, saved, set }: { q: Question; pick?: string; saved?: 
                   o.key
                 )}
                 {q.recommended === o.key && <em>Agent recommends</em>}
-                {saved === o.key && pick === o.key && <em className="ok">Saved</em>}
+                {saved === o.key && pick === o.key && <em className="ok">Your answer</em>}
               </b>
               {what && <Html className="what" html={capital(what)} />}
               {rows.length > 0 && (
@@ -632,33 +808,52 @@ function Options({ q, pick, saved, set }: { q: Question; pick?: string; saved?: 
   )
 }
 
-const Plain = ({ value, pick, saved, set, name, what }: Picks & { value: string; name: string; what: string }) => (
+const Plain = ({ value, pick, saved, set, name, what, tag = 'Your answer' }: Picks & { value: string; name: string; what: string; tag?: string }) => (
   <label className="option">
     <input type="radio" name="other" checked={pick === value} onChange={() => set(value)} />
     <b>
       {name}
-      {saved === value && pick === value && <em className="ok">Saved</em>}
+      {saved === value && pick === value && <em className="ok">{tag}</em>}
     </b>
     <span className="what">{what}</span>
   </label>
 )
 
-/** What saving did. What was saved is in the thread. */
-function Saved({ b, q }: { b: Decision; q: Question }) {
+/** What saving did, and what happens next. What was saved is in the thread. */
+function Saved({ page, b, q }: { page: Page; b: AskedBlocker; q: Question }) {
+  const run = runOf(page, b.key)
+  if (!q.sent_back) {
+    const late = b.holds.length > 0 && b.holds.every(isDone)
+    return (
+      <p>
+        {!late && 'This counts now. '}
+        <Frees page={page} held={b.holds} />
+        {run?.state === 'running' && ' You can leave this page.'}
+        {run?.state === 'waiting' && ` ${page.agent.max === 2 ? 'Two' : page.agent.max} checks run at a time.`}
+        {(run?.state === 'failed' || run?.state === 'stopped') && q.submit && ' It wasn’t checked.'}
+      </p>
+    )
+  }
   const held = b.holds.filter((t) => !isDone(t))
-  if (!q.sent_back) return <p className="soft">Saved.</p>
   return (
-    <p className="soft">
-      There’s no decision yet, so {held.length > 0 ? <>it still holds up <Bits bits={list(held.map(named))} /></> : 'it stays open'}. It comes back to you once an agent has{' '}
-      {q.sent_back === 'changes' ? 'made the changes' : 'rewritten the question'}
-      {isWaiting(b.task) && ', and what it waits for is done'}.
+    <p>
+      {q.sent_back === 'changes' ? (
+        'This needs an agent that can change files. The next one on this plan does it, and then it’s yours again. '
+      ) : isLive(run) || startedOn(page, b.key) ? (
+        'An agent has it, and then it’s yours again. '
+      ) : (
+        <>The next agent on this plan rewrites it, and then it’s yours again. {!page.agent.off && q.submit && 'To have it now, use the button under the list. '}</>
+      )}
+      {isWaiting(b.task) && b.task.waits_on.length > 0 && <>You can answer it after <Bits bits={waitsFor(page, b.task, true)} />. </>}
+      {held.length > 0 && <><Tasks tasks={held} /> {held.length > 1 ? 'keep' : 'keeps'} waiting.</>}
     </p>
   )
 }
 
 /** An answer that can be read, and changed only after asking to. */
-const Locked = ({ q, thread, edit }: { q: Question; thread: ReactNode; edit: () => void }) => (
+const Locked = ({ q, saved, thread, edit }: { q: Question; saved: ReactNode; thread: ReactNode; edit: () => void }) => (
   <>
+    {saved}
     {thread}
     <p>
       <button type="button" className="text" onClick={edit}>
@@ -689,7 +884,8 @@ const Actions = ({ page, b, note, children }: { page: Page; b: Blocker; note: st
 /** What an answer frees, and where the question comes from. */
 function About({ page, b }: { page: Page; b: Blocker }) {
   const q = b.kind === 'question' ? b.task.question! : undefined
-  const answered = b.kind === 'question' && stateOf(b.task) === 'completed'
+  const shut = isClosed(page)
+  const answered = shut || (b.kind !== 'outside' && statusOf(page, b).turn === 'answered')
   const more = tasksAfter(page, b.holds).length
   return (
     <div className="about">
@@ -700,7 +896,7 @@ function About({ page, b }: { page: Page; b: Blocker }) {
           {b.holds.map((t) => (
             <li key={t.slug}>
               <Bits bits={named(t)} />
-              {b.kind !== 'outside' && (
+              {b.kind !== 'outside' && !shut && (
                 <small>
                   <Bits bits={stillNeeds(page, t, b)} />
                 </small>
@@ -714,7 +910,7 @@ function About({ page, b }: { page: Page; b: Blocker }) {
           </p>
         )}
       </section>
-      {q?.undo_html && (
+      {q?.undo_html && !shut && (
         <section>
           <h3>Change your mind?</h3>
           <Html html={capital(q.undo_html)} />
@@ -732,14 +928,6 @@ function About({ page, b }: { page: Page; b: Blocker }) {
         <section>
           <h3>Files</h3>
           <Html html={q.files_html} />
-        </section>
-      )}
-      {b.kind === 'question' && (
-        <section>
-          <h3>In the plan</h3>
-          <p>
-            <Bits bits={[{ text: `Decision ${b.key}`, href: `#${b.task.breakdown[0] ?? b.task.anchor}` }]} />
-          </p>
         </section>
       )}
     </div>

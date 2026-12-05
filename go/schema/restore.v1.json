@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/restore.v1.json",
+  "title": "gad backups restore, version 1",
+  "description": "Output of `gad backups restore`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["restored", "plans", "saved"],
+  "properties": {
+    "restored": {"type": "string", "description": "The backup's name."},
+    "plans": {"type": "integer", "description": "How many plans it has."},
+    "saved": {"type": ["string", "null"], "description": "The backup made of the database as it was before: restore it to go back. null with --dry-run, or when nothing was ever saved in the database."}
+  }
+}

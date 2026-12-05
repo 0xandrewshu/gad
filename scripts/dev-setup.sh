@@ -2,7 +2,8 @@
 # Sets up this checkout for work, after `make gad` (`make dev` and `make dev-global` run both): gives it
 # its ports, and loads the plans its database doesn't have. Safe to run again.
 #
-# Usage: scripts/dev-setup.sh local|global [plans/<plan>.md ...]   (no plans: every plans/*.md)
+# Usage: scripts/dev-setup.sh local|global [plans/<plan>.md ...]
+#   With no plans named: every plans/*.md, or without any, every plan in the repo's plans repo (plans.repo).
 #
 #   local    the checkout's own database, .config/gad/gad.db, created if it's missing. A plan file git
 #            has no changes in is left as it is.
@@ -14,7 +15,18 @@ root=$(pwd -P)
 mode=$1
 shift
 named=$#
-[ "$named" -gt 0 ] || set -- plans/*.md
+dir=plans
+if [ "$named" -eq 0 ]; then
+  shopt -s nullglob
+  set -- plans/*.md
+  if [ $# -eq 0 ]; then
+    # No plans here: the plans repo has them, if the repo has one.
+    dir=$(bin/gad config show | sed -n '/"plans.repo": {/,/}/s/.*"value": "\(.*\)".*/\1/p')
+    if [ -n "$dir" ] && [ -d "$dir" ]; then
+      set -- "$dir"/[0-9]*.md
+    fi
+  fi
+fi
 
 # Writes record who made them. Run by hand, that's a person; an agent's session is already set.
 if [ -z "${GAD_SESSION:-}${CLAUDE_CODE_SESSION_ID:-}" ]; then export GAD_SESSION=human; fi
@@ -51,10 +63,10 @@ loaded=0 there=0 failed=0
 # linked whatever the order. If a plan is refused, nothing was saved, and the loop below loads the plans
 # it can and reports the rest. Plans already stored aren't pushed again: that could rewrite their files.
 if [ "$mode" = local ] && [ "$named" -eq 0 ] && [[ "$stored_plans" != *'"slug"'* ]] &&
-  [ -z "$(git status --porcelain -- ':(glob)plans/*.md')" ]; then
-  rm -f plans/.*.gad.base.json # from another database, as below
+  [ $# -gt 0 ] && [ -z "$(git -C "$dir" status --porcelain -- ':(glob)*.md')" ]; then
+  rm -f "$dir"/.*.gad.base.json # from another database, as below
   code=0
-  out=$(bin/gad sync push --all plans --keep-version 2>&1) || code=$?
+  out=$(bin/gad sync push --all "$dir" --keep-version 2>&1) || code=$?
   if [ "$code" -eq 3 ]; then # every plan was saved, but not every file written: the output says what to run
     echo "$out" >&2
     exit 1

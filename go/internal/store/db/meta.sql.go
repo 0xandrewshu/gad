@@ -19,3 +19,15 @@ func (q *Queries) CountPlans(ctx context.Context) (int64, error) {
 	err := row.Scan(&count)
 	return count, err
 }
+
+const quickCheck = `-- name: QuickCheck :one
+SELECT quick_check FROM pragma_quick_check LIMIT 1
+`
+
+// What is wrong with the database file, or ok. For a backup, before it is restored.
+func (q *Queries) QuickCheck(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, quickCheck)
+	var quick_check string
+	err := row.Scan(&quick_check)
+	return quick_check, err
+}

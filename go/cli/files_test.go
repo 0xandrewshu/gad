@@ -176,7 +176,7 @@ func TestPlanFilesAll(t *testing.T) {
 	write("notes/README.md", "the folder's own")
 	write("tasks/pa-task-2.1-orphan.md", "not linked")  // unlinked
 	write("notes/zz-notes-y.md", "named after no plan") // no_plan
-	write("research/gone-research-a.md", "left behind") // plan_not_in_dir: gone is stored, its file archived
+	write("research/gone-research-a.md", "left behind") // plan_not_in_dir: gone is stored, its file moved
 	write("mocks/.gitkeep", "")
 
 	db := filepath.Join(t.TempDir(), "gad.db")
@@ -217,7 +217,7 @@ func TestPlanFilesAll(t *testing.T) {
 	for _, w := range []string{
 		"gad: warning: plans/pa.md:3: links to plans/tasks/pa-task-1.1-gone.md, which isn't there",
 		"gad: warning: plans/notes/zz-notes-y.md: not linked to a plan, and no plan's slug starts its name",
-		"gad: warning: plans/research/gone-research-a.md: not linked to a plan, and its plan gone has no plans/gone.md (archived? move the file with it)",
+		"gad: warning: plans/research/gone-research-a.md: not linked to a plan, and its plan gone has no plans/gone.md (closed? move the file with it)",
 		"gad: warning: plans/tasks/pa-task-2.1-orphan.md: not linked to a plan; it's named after pa",
 	} {
 		if !strings.Contains(stderr, w) {
@@ -291,5 +291,55 @@ func TestPushWarnsOfOrphans(t *testing.T) {
 		"artifacts", "create", "--dir", dir, "--db", db)
 	if _, stderr := push(); !strings.Contains(stderr, "1 file under plans/ isn't linked to a plan: mocks 1\n") {
 		t.Errorf("after linking two: %s", stderr)
+	}
+}
+
+// TestPushWarnsOfPages: a push names the Claude Artifacts that are only in the plan's text, until a plan
+// links them. Other web pages, and the short IDs of examples, don't count.
+func TestPushWarnsOfPages(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "plans")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile("../testdata/plans/basic.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const one, two = "https://claude.ai/artifact/Examp1eAAAAAAAAAAAAAAA", "https://claude.ai/code/artifact/11111111-2222-4333-8444-555555555555"
+	text := "\nMockups: " + one + ", again " + one + ". Also [this](" + two + "?v=2), https://claude.ai/artifact/abc and https://example.com/artifact/Examp1eAAAAAAAAAAAAAAA.\n\n## Task List"
+	file := filepath.Join(dir, "pa.md")
+	if err := os.WriteFile(file, []byte(strings.Replace(string(src), "\n## Task List", text, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(t.TempDir(), "gad.db")
+	push := func(args ...string) string {
+		t.Helper()
+		code, _, stderr := runWithIDs("", plan.NewID, append([]string{"sync", "push", file, "--db", db}, args...)...)
+		if code != ExitOK {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		return stderr
+	}
+	link := func(url string) {
+		t.Helper()
+		mustRunIn(t, `{"plan_id":"pa","title":"M","target":"`+url+`","kind":"mock","task_ids":["1.1"]}`, "artifacts", "create", "--dir", dir, "--db", db)
+	}
+
+	stderr := push()
+	for _, want := range []string{"pa.md: 2 Claude Artifacts are only in the text", ": " + one + "\n", ": " + two + "\n", `"plan_id": "pa", "target": "` + one + `", "kind": "mock"`} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("no %q in: %s", want, stderr)
+		}
+	}
+	if stderr := push("--keep-version"); strings.Contains(stderr, "Claude Artifact") {
+		t.Errorf("--keep-version: %s", stderr)
+	}
+	link(one)
+	if stderr := push(); !strings.Contains(stderr, "1 Claude Artifact is only in the text") || strings.Contains(stderr, one) {
+		t.Errorf("after linking one: %s", stderr)
+	}
+	link(two)
+	if stderr := push(); strings.Contains(stderr, "Claude Artifact") {
+		t.Errorf("after linking both: %s", stderr)
 	}
 }

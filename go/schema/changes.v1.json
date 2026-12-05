@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gad.local/schema/changes.v1.json",
   "title": "gad changes list output, version 1",
-  "description": "A plan's history (or, with --session and no plan, one session's changes in every plan): one change per gad command that wrote, and one change item per row it created, updated or deleted. Both lists are oldest first; --session, --agent, --host and --user keep only the matching changes and their items. Tables: changes (migrations 00003 and 00006) and change_items.",
+  "description": "A plan's history (or, with --session or --workspace and no plan, one session's or workspace's changes in every plan): one change per gad command that wrote, and one change item per row it created, updated or deleted. Both lists are oldest first; --session, --workspace, --branch, --commit, --agent, --host and --user keep only the matching changes and their items. Tables: changes (migrations 00003 and 00006) and change_items.",
   "type": "object",
   "additionalProperties": false,
   "required": ["changes", "change_items"],
@@ -25,7 +25,12 @@
         "user": {"title": "$USER when it ran", "description": "$USER when the command ran: the username.", "type": "string", "minLength": 1},
         "cwd": {"title": "the working directory (home as ~)", "description": "The working directory, with the home directory written as ~.", "type": "string", "minLength": 1},
         "session": {"title": "the session that wrote; \"human\" for a person", "description": "The session that wrote: --session, $GAD_SESSION or $CLAUDE_CODE_SESSION_ID; \"human\" for a person.", "type": "string", "minLength": 1},
-        "created_at": {"title": "when the command ran", "type": "string", "format": "date-time"}
+        "created_at": {"title": "when the command ran", "type": "string", "format": "date-time"},
+        "workspace_id": {"title": "the workspace it ran in", "description": "The workspace the command ran in (workspace.v1.json). Left out, as are the two below, outside a git repo, for changes before migration 00005, and for gad's own.", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "workspace_ref": {"title": "that workspace's slug", "description": "The workspace's slug. Read-only.", "type": "string", "minLength": 1},
+        "commit_hash": {"title": "the commit checked out", "description": "The commit that was checked out, in full. Also left out in a repo with no commits.", "type": "string", "minLength": 1},
+        "undone_by": {"title": "the change that undid this one", "description": "The change that undid this one, the newest if there were several. Left out when none did. If that change has an undone_by that's in effect, this one is in effect again.", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "request_id": {"title": "the request it was made for", "description": "An undo, or what gad changed for a request (gad requests get). Left out when none.", "$ref": "plan.v1.json#/$defs/uuidv7"}
       }
     },
     "change_item": {
@@ -37,7 +42,7 @@
         "id": {"title": "the item's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
         "change_id": {"title": "the change it belongs to", "$ref": "plan.v1.json#/$defs/uuidv7"},
         "plan_id": {"title": "the plan it belongs to", "$ref": "plan.v1.json#/$defs/uuidv7"},
-        "entity": {"title": "the table it changed", "enum": ["plans", "phases", "tasks", "notes", "blockers", "links", "artifacts", "artifact_tasks", "comments"]},
+        "entity": {"title": "the table it changed", "enum": ["plans", "phases", "tasks", "notes", "blockers", "blocker_waits", "links", "artifacts", "artifact_tasks", "comments"]},
         "row_id": {"title": "the ID of the row it changed", "$ref": "plan.v1.json#/$defs/uuidv7"},
         "op": {"title": "what it did to the row", "enum": ["create", "update", "delete"]},
         "row": {"title": "the row after the change (before, for a delete)", "description": "Every column of the row, keyed by column name: as it was after the change, or before it for a delete.", "type": "object"},

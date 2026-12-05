@@ -28,7 +28,7 @@ func commentsOf(t *testing.T, out string) []plan.Comment {
 
 func TestCommentsCommands(t *testing.T) {
 	db, _ := twoPlans(t)
-	mustRun(t, "blockers", "create", `{"task_id": "basic:1.2", "kind": "user", "title": "say yes"}`, "--db", db)
+	mustRun(t, "blockers", "create", `{"holds": ["basic:1.2"], "kind": "user_action", "title": "say yes"}`, "--db", db)
 
 	// create: on a task, a reply, a reply to that, and on a blocker.
 	out := mustRun(t, "comments", "create", `{"task_id": "basic:1.1", "body": "One"}`, "--db", db)
@@ -44,7 +44,7 @@ func TestCommentsCommands(t *testing.T) {
 	out = mustRun(t, "comments", "create", `{"comments": [
 		{"parent_id": "`+two.ID+`", "body": "Three"},
 		{"plan_id": "basic", "task_id": "1.2", "body": "Four"},
-		{"blocker_id": "basic:user_1.2_1", "body": "Five"}]}`, "--db", db)
+		{"blocker_id": "basic:B1", "body": "Five"}]}`, "--db", db)
 	checkSchema(t, "comments.v1.json", out)
 	more := commentsOf(t, out)
 	if len(more) != 3 || more[2].BlockerID == "" || more[2].TaskID != "" {
@@ -145,7 +145,7 @@ func TestCommentPostedBy(t *testing.T) {
 
 func TestCommentsErrors(t *testing.T) {
 	db, other := twoPlans(t)
-	mustRun(t, "blockers", "create", `{"task_id": "basic:1.2", "kind": "user", "title": "say yes"}`, "--db", db)
+	mustRun(t, "blockers", "create", `{"holds": ["basic:1.2"], "kind": "user_action", "title": "say yes"}`, "--db", db)
 	mustRun(t, "blockers", "create", `{"task_id": "basic:1.2", "kind": "task", "blocking_task_id": "other:1.1"}`, "--db", db)
 	c := commentsOf(t, mustRun(t, "comments", "create", `{"task_id": "basic:1.1", "body": "One"}`, "--db", db))[0]
 	before := mustRun(t, "comments", "list", "basic", "--db", db)
@@ -157,7 +157,7 @@ func TestCommentsErrors(t *testing.T) {
 		"no body":         {[]string{"create", `{"task_id": "basic:1.1"}`}, "body is required"},
 		"empty body":      {[]string{"create", `{"task_id": "basic:1.1", "body": " "}`}, "body"},
 		"on nothing":      {[]string{"create", `{"body": "x"}`}, "a comment is on one thing"},
-		"on two things":   {[]string{"create", `{"task_id": "basic:1.1", "blocker_id": "basic:user_1.2_1", "body": "x"}`}, "a comment is on one thing"},
+		"on two things":   {[]string{"create", `{"task_id": "basic:1.1", "blocker_id": "basic:B1", "body": "x"}`}, "a comment is on one thing"},
 		"no such task":    {[]string{"create", `{"task_id": "` + missing + `", "body": "x"}`}, "task not found: " + missing},
 		"no such parent":  {[]string{"create", `{"parent_id": "` + missing + `", "body": "x"}`}, "comment not found: " + missing},
 		"other plan":      {[]string{"create", `{"parent_id": "` + c.ID + `", "task_id": "` + taskID(other, "1.1") + `", "body": "x"}`}, "a comment in another plan"},

@@ -315,7 +315,7 @@ func TestCreateFillsDocument(t *testing.T) {
 			{"phase_id": "1", "slug": "1.1", "title": "Schema", "kind": "task", "status": "todo", "priority": "high", "comments": null},
 			{"phase_id": "`+keep+`", "slug": "1.2", "title": "Handler", "kind": "task", "status": "todo", "priority": "medium", "comments": null}
 		],
-		"blockers": [{"task_id": "1.2", "kind": "task", "blocking_task_id": "1.1", "title": "", "not_before": null, "outcome": null, "cleared_at": null}]
+		"blockers": [{"task_id": "1.2", "kind": "task", "blocking_task_id": "1.1", "title": "", "not_before": null, "outcome": null, "resolved_at": null}]
 	}`)
 	checkSchema(t, "plan.v1.json", out)
 	var d plan.Document
@@ -336,7 +336,7 @@ func TestCreateFillsDocument(t *testing.T) {
 			t.Errorf("task %s: id %s, plan_id %s, phase_id %s", task.Slug, task.ID, task.PlanID, task.PhaseID)
 		}
 	}
-	if b := d.Blockers[0]; b.TaskID != d.Tasks[1].ID || string(b.BlockingTaskID) != d.Tasks[0].ID {
+	if b := d.Blockers[0]; string(b.TaskID) != d.Tasks[1].ID || string(b.BlockingTaskID) != d.Tasks[0].ID {
 		t.Errorf("blocker %+v: want 1.2 waiting on 1.1, by ID", b)
 	}
 
@@ -404,7 +404,7 @@ func TestRenderHeaderSlotsFromLinks(t *testing.T) {
 
 // TestPlanStatus: plans update sets a plan's status and refuses an
 // unknown one; plans list --status filters; a sync push of the file keeps it; sync pull of an
-// archived plan refuses without --dir and writes with it.
+// closed plan refuses without --dir and writes with it.
 func TestPlanStatus(t *testing.T) {
 	md, db := syncDir(t)
 	f, _ := pushOK(t, md, db)
@@ -413,14 +413,14 @@ func TestPlanStatus(t *testing.T) {
 	if !strings.Contains(got, `"status": "active"`) {
 		t.Errorf("a new plan isn't active:\n%s", got)
 	}
-	for _, s := range []string{"shelved", "active", "completed"} {
+	for _, s := range []string{"archived", "active", "completed"} {
 		out := mustRun(t, "plans", "update", f.PlanID, `{"status": "`+s+`"}`, "--db", db)
 		checkSchema(t, "plan.v1.json", out)
 		if !strings.Contains(out, `"status": "`+s+`"`) {
 			t.Errorf("update to %s:\n%s", s, out)
 		}
 	}
-	if code, _, stderr := runWith("", "plans", "update", f.PlanID, `{"status": "done"}`, "--db", db); code != ExitUsage || !strings.Contains(stderr, "want active, completed or shelved") {
+	if code, _, stderr := runWith("", "plans", "update", f.PlanID, `{"status": "done"}`, "--db", db); code != ExitUsage || !strings.Contains(stderr, "want active, completed or archived") {
 		t.Errorf("unknown status: exit %d, %s", code, stderr)
 	}
 	mustRunIn(t, basicJSON, "plans", "create", "--db", db)

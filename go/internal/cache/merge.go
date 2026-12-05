@@ -46,8 +46,12 @@ var (
 		}},
 		{list: "notes", fields: []string{"task_id", "title", "kind", "body"}, fixed: []string{"slug"}},
 		{
-			list: "blockers", fields: []string{"task_id", "blocking_task_id", "title", "kind", "not_before", "outcome", "cleared_at"},
+			list: "blockers", fields: []string{"task_id", "blocking_task_id", "title", "kind", "body", "relevant_files", "not_before", "outcome", "resolved_at"},
 			fixed: []string{"slug"}, readOnly: []string{"blocking_task_ref", "blocking_task_status"},
+		},
+		{
+			list: "waits", fields: []string{"task_id", "blocker_id", "blocking_task_id", "blocking_blocker_id"},
+			readOnly: []string{"blocking_ref", "blocking_open"},
 		},
 		{
 			list: "links", fields: []string{"from_task_id", "to_plan_id", "to_task_id", "title", "kind", "orphan", "to_ref"},
@@ -58,7 +62,7 @@ var (
 )
 
 // listNames is every list of a plan document, in document order.
-var listNames = []string{"phases", "tasks", "notes", "blockers", "links", "artifacts"}
+var listNames = []string{"phases", "tasks", "notes", "blockers", "waits", "links", "artifacts"}
 
 // item is one object of a list, as raw JSON fields.
 type item map[string]json.RawMessage
@@ -102,7 +106,7 @@ type doc struct {
 
 func decodeDoc(data []byte, allowDeleted bool) (doc, error) {
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
+	if err := json.Unmarshal(plan.RenameOldFields(data), &top); err != nil {
 		return doc{}, fmt.Errorf("not a JSON object: %w", err)
 	}
 	d := doc{Lists: map[string][]item{}}
@@ -112,7 +116,7 @@ func decodeDoc(data []byte, allowDeleted bool) (doc, error) {
 			if err := json.Unmarshal(raw, &d.Plan); err != nil || d.Plan == nil {
 				return doc{}, errors.New("plan: want an object")
 			}
-		case "phases", "tasks", "notes", "blockers", "links", "artifacts":
+		case "phases", "tasks", "notes", "blockers", "waits", "links", "artifacts":
 			var l []item
 			if err := json.Unmarshal(raw, &l); err != nil {
 				return doc{}, fmt.Errorf("%s: want an array of objects", k)
@@ -127,7 +131,7 @@ func decodeDoc(data []byte, allowDeleted bool) (doc, error) {
 			}
 			d.Lists[k] = l
 		default:
-			return doc{}, fmt.Errorf("unknown field %q (want plan, phases, tasks, notes, blockers, links, artifacts)", k)
+			return doc{}, fmt.Errorf("unknown field %q (want plan, phases, tasks, notes, blockers, waits, links, artifacts)", k)
 		}
 	}
 	if d.Plan == nil {
@@ -392,7 +396,7 @@ func (m *merger) checkNumbers(lists map[string][]item, stored doc) {
 		_ = json.Unmarshal(raw, &v)
 		return v
 	}
-	for _, l := range []struct{ list, noun string }{{"phases", "phase"}, {"tasks", "task"}} {
+	for _, l := range []struct{ list, noun string }{{"phases", "phase"}, {"tasks", "task"}, {"blockers", "blocker"}} {
 		was, taken := map[string]bool{}, map[string]item{}
 		for _, si := range stored.Lists[l.list] {
 			was[si.id()] = true
@@ -404,6 +408,9 @@ func (m *merger) checkNumbers(lists map[string][]item, stored doc) {
 		}
 		for _, it := range lists[l.list] {
 			slug := text(it["slug"])
+			if l.list == "blockers" && !plan.ValidBlockerNumber(slug) {
+				continue // gad makes up the others
+			}
 			if other, ok := taken[slug]; ok && !was[it.id()] {
 				m.problem("%s %s (%s) is new in your file, but SQLite already has a %s %s (%s); give yours another number and push again",
 					l.noun, slug, text(it["title"]), l.noun, slug, text(other["title"]))
@@ -604,11 +611,15 @@ func (m *merger) defaults(list string, n item) {
 		set("body", `""`)
 		set("slug", `""`)
 	case "blockers":
-		for _, k := range []string{"blocking_task_id", "not_before", "outcome", "cleared_at"} {
+		for _, k := range []string{"task_id", "blocking_task_id", "not_before", "outcome", "resolved_at"} {
 			set(k, "null")
 		}
 		set("title", `""`)
 		set("slug", `""`)
+	case "waits":
+		for _, k := range []string{"task_id", "blocker_id", "blocking_task_id", "blocking_blocker_id"} {
+			set(k, "null")
+		}
 	case "links":
 		// Only a target as text: an orphan, which the store links if the text names a stored
 		// plan or task ("plan-b", "plan-b:2.1").
@@ -749,9 +760,10 @@ func marshalDoc(p item, lists map[string][]item, withDeleted bool) ([]byte, erro
 		},
 		"notes": {"id", "plan_id", "task_id", "slug", "title", "kind", "body"},
 		"blockers": {
-			"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "not_before",
-			"outcome", "cleared_at", "blocking_task_ref", "blocking_task_status",
+			"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "not_before",
+			"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status",
 		},
+		"waits":     {"id", "plan_id", "task_id", "blocker_id", "blocking_task_id", "blocking_blocker_id", "blocking_ref", "blocking_open"},
 		"links":     {"id", "plan_id", "from_task_id", "to_plan_id", "to_task_id", "slug", "title", "kind", "orphan", "to_ref"},
 		"artifacts": {"id", "plan_id", "slug", "title", "kind", "target", "task_ids"},
 	}

@@ -38,7 +38,7 @@ func snapshot(t *testing.T, db string, other plan.Document) string {
 }
 
 // unlinked returns plan documents (one or more, one after another) with every note's task_id and slug
-// cleared. Deleting a task unlinks its notes (ON DELETE SET NULL), and restoring the task from
+// resolved. Deleting a task unlinks its notes (ON DELETE SET NULL), and restoring the task from
 // delete output doesn't link them again, so restore checks compare plans without the links.
 func unlinked(t *testing.T, docs string) string {
 	t.Helper()

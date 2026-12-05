@@ -214,9 +214,9 @@ Write, push, change, push.
 		"|| **Phase 2: Verify** ||||",            // from the command
 		"| 2.1 | Check it | ⬜ TODO | Medium | |", // from the command
 		"### Task 2.1 — Check it\n\n**Design**: Run the suite.\n**Verification**: go test ./...",
-		"| 1.2 | Second | 🚫 Blocked | Medium | Waits on user: approve |", // from the file
+		"| 1.2 | Second | 🚫 Blocked | Medium | Waits on B1 |", // from the file
 		"### Task 1.2\n\n- started",
-		"| 1.2 | user | user | approve | open |",
+		"### B1 — approve", "**State**: open\n**Holds up**: 1.2",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("after the second push, the file lacks %q:\n%s", want, got)
@@ -228,7 +228,7 @@ Write, push, change, push.
 	runGad(t, bin, nil, "phases", "update", phase1, `{"slug": "3"}`, "--db", db)
 	runGad(t, bin, nil, "sync", "push", md, "--db", db)
 	got = idComment.ReplaceAllString(read(), "")
-	for _, want := range []string{"|| **Phase 3: Build** ||||", "| 3.1 | First |", "| 3.2 | Second |", "### Task 3.2\n\n- started", "| 3.2 | user | user | approve | open |"} {
+	for _, want := range []string{"|| **Phase 3: Build** ||||", "| 3.1 | First |", "| 3.2 | Second |", "### Task 3.2\n\n- started", "**Holds up**: 3.2"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("after renumbering, the file lacks %q:\n%s", want, got)
 		}
@@ -300,7 +300,7 @@ func TestCLIOnlyPlan(t *testing.T) {
 	for _, want := range []string{
 		"# CLI only\n\nBuilt from commands.\n",
 		"\n- **Origin**: (none)\n- **Related Plans**: PR #4\n",
-		"When you start, make progress on, or finish a task", // the Task Update Workflow's text
+		"its commands have the rules: `gad tasks next <plan>`", // the Task Update Workflow's text
 		"|| **Phase 1: Build** ||||",
 		"| 1.1 | Write the schema | ⬜ TODO | High |",
 		"| 1.2 | Build on it | 🚫 Blocked | Medium | Waits on 1.1 |",
@@ -492,7 +492,7 @@ Moving tasks.
 		"| 1.1 | Base | ⏩ Skipped | High | Moved to b:1.3",
 		"| 1.2 | On top | ⏩ Skipped | Medium | Moved to b:1.2",
 		"| 1.3 | Stays | ⬜ TODO | Low |",
-		"| 1.2 | 1.1 | task | | cleared ",
+		"| 1.2 | 1.1 | task | | resolved ",
 	} {
 		if !strings.Contains(a, want) {
 			t.Errorf("a.md lacks %q:\n%s", want, a)

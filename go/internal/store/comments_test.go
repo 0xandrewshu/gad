@@ -14,7 +14,7 @@ func TestCommentCascades(t *testing.T) {
 	s, _ := openTemp(t)
 	fakeClock(s)
 	d := basic(t)
-	d.Blockers = append(d.Blockers, plan.Blocker{ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: d.Tasks[1].ID, Kind: plan.BlockerUser, Title: "say yes"})
+	d.Blockers = append(d.Blockers, plan.Blocker{ID: plan.NewID(), PlanID: d.Plan.ID, Kind: plan.BlockerAction, Title: "say yes"})
 	d = save(t, s, d).Doc
 	on, other, blocker := plan.NullID(d.Tasks[0].ID), plan.NullID(d.Tasks[1].ID), plan.NullID(d.Blockers[len(d.Blockers)-1].ID)
 	version := func() (v string) {

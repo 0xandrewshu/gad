@@ -32,7 +32,7 @@ Do it.
 |------|----------|------|------|-------|
 | 1.1 | plan-b:1.1 | task | | open |
 | 1.2 | plan-z:9.9 | task | | open |
-| 1.2 | user | user | approve | cleared 2026-11-29: approved |
+| 1.2 | user | user | approve | resolved 2026-11-29: approved |
 
 ## Links
 
@@ -73,14 +73,14 @@ func TestMarkdownRefsResolve(t *testing.T) {
 		t.Errorf("related_plan_pr-12 = %+v, want an orphan", r)
 	}
 
-	// Cleared by a command, at a time of day.
+	// Resolved by a command, at a time of day.
 	at := "2026-11-29T15:04:05Z"
-	blockerBySlug(got, "user_1.2_1").ClearedAt = &at
+	blockerBySlug(got, "B1").ResolvedAt = &at
 	save(t, s, got)
 	got = load(t, s, "md-refs")
 
-	// Render and convert again: nothing changes, not even the cleared time of day.
-	stored := blockerBySlug(got, "user_1.2_1").ClearedAt
+	// Render and convert again: nothing changes, not even the resolved time of day.
+	stored := blockerBySlug(got, "B1").ResolvedAt
 	again, _, err := mdplan.Parse(mdplan.Render(got), "md-refs", plan.NewID)
 	if err != nil {
 		t.Fatalf("parse of render: %v\n%s", err, mdplan.Render(got))
@@ -88,8 +88,8 @@ func TestMarkdownRefsResolve(t *testing.T) {
 	if r := save(t, s, again); r.Changed {
 		t.Errorf("saving the round trip changed the plan:\n%s", mdplan.Render(got))
 	}
-	if c := blockerBySlug(load(t, s, "md-refs"), "user_1.2_1").ClearedAt; *c != at || *stored != at {
-		t.Errorf("cleared_at %s, was %s", *c, *stored)
+	if c := blockerBySlug(load(t, s, "md-refs"), "B1").ResolvedAt; *c != at || *stored != at {
+		t.Errorf("resolved_at %s, was %s", *c, *stored)
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 	"gad/internal/plan"
 )
 
-// TestListOpenBlockers: each plan counts its own open blockers, not the cleared or satisfied ones.
+// TestListOpenBlockers: each plan counts its own open blockers, not the resolved or satisfied ones.
 func TestListOpenBlockers(t *testing.T) {
 	s, _ := openTemp(t)
 	for _, slug := range []string{"a", "b"} {
@@ -18,14 +18,21 @@ func TestListOpenBlockers(t *testing.T) {
 		open := plan.Task{ID: plan.NewID(), PlanID: d.Plan.ID, PhaseID: plan.NullID(ph.ID), Slug: "1.2", Title: "Open", Status: plan.StatusTodo, Priority: plan.PriorityMedium}
 		d.Phases, d.Tasks = []plan.Phase{ph}, []plan.Task{done, open}
 		if slug == "a" {
-			blocker := plan.Blocker{PlanID: d.Plan.ID, TaskID: open.ID, Kind: plan.BlockerUser, Title: "say yes"}
-			vendor, cleared, satisfied := blocker, blocker, blocker
-			vendor.Kind = plan.BlockerExternal
-			cleared.ClearedAt = str("2026-12-01T00:00:00Z")
+			blocker := plan.Blocker{PlanID: d.Plan.ID, Kind: plan.BlockerAction, Title: "say yes"}
+			vendor, resolved, satisfied := blocker, blocker, blocker
+			for _, b := range []*plan.Blocker{&vendor, &resolved, &satisfied} {
+				b.TaskID, b.Kind = plan.NullID(open.ID), plan.BlockerExternal
+			}
+			resolved.ResolvedAt = str("2026-12-01T00:00:00Z")
 			satisfied.Kind, satisfied.Title, satisfied.BlockingTaskID = plan.BlockerTask, "", plan.NullID(done.ID)
-			d.Blockers = []plan.Blocker{blocker, vendor, cleared, satisfied}
+			d.Blockers = []plan.Blocker{blocker, vendor, resolved, satisfied}
 			for i := range d.Blockers {
 				d.Blockers[i].ID = plan.NewID()
+			}
+			// Two tasks that wait on the action count it once.
+			d.Waits = []plan.Wait{
+				{ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: plan.NullID(open.ID), BlockingBlockerID: plan.NullID(d.Blockers[0].ID)},
+				{ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: plan.NullID(done.ID), BlockingBlockerID: plan.NullID(d.Blockers[0].ID)},
 			}
 		}
 		save(t, s, d)

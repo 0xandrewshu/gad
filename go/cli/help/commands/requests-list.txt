@@ -1,0 +1,11 @@
+usage: gad requests list [<plan>] [--open]
+
+List requests by number, each with the plans it's about (by the slug they had when it was asked)
+and the tasks a spin-off moves. Every request, or those about <plan>.
+  --open   only the ones that aren't finished: queued, checking or waiting
+Prints {"requests": […]}.
+
+example:
+  gad requests list --open
+
+see also: gad requests get --help · gad schema request

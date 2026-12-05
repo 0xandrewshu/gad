@@ -213,7 +213,7 @@ function start() {
     let out = ''
     createInterface({ input: child.stderr }).on('line', (line) => {
       if (line.startsWith('[ui ] Open ')) return // gad's own port: the page to open is Vite's
-      if (serving) return api.error(line)
+      if (serving) return api.error(line.replace(/^\[api\] /, '')) // api adds the tag, in color
       out += line + '\n'
       const m = line.match(/^\[api\] Serving (.*) on port \d+$/)
       if (!m) return

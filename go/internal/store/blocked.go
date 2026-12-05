@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"gad/internal/mdplan"
@@ -43,15 +44,23 @@ const InvalidBlockedMsg = "status blocked is invalid: it has no open blocker; ad
 // syncStatuses runs the refusals and the sync after sv saved doc as the plan planID.
 func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, planID string) error {
 	q := t.q
-	open, err := q.ListOpenBlockersByPlan(ctx, planID)
+	open, err := q.ListOpenBlockersOfTasks(ctx, planID)
 	if err != nil {
 		return err
 	}
+	// A question or an action of this plan can also hold up tasks of other plans.
+	own, err := q.ListOpenBlockersByPlan(ctx, planID)
+	if err != nil {
+		return err
+	}
+	for _, b := range own {
+		if b.TaskID.Valid && !slices.ContainsFunc(open, func(o db.OpenBlocker) bool { return o.ID == b.ID && o.TaskID == b.TaskID }) {
+			open = append(open, b)
+		}
+	}
 	openBy := map[string][]db.OpenBlocker{} // task id -> its open blockers
-	isOpen := map[string]bool{}             // blocker id -> open
 	for _, b := range open {
-		openBy[b.TaskID] = append(openBy[b.TaskID], b)
-		isOpen[b.ID] = true
+		openBy[b.TaskID.String] = append(openBy[b.TaskID.String], b)
 	}
 	slugOf := map[string]string{} // stored task id -> slug, for this plan
 	for _, tk := range doc.Tasks {
@@ -65,7 +74,7 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 				// A 🚫 this save didn't set, on a task that has blockers (all closed now, such as a
 				// date that passed), isn't refused: the unblock below moves it.
 				_, set := sv.statusFrom[id]
-				had, err := q.ListBlockersByTask(ctx, id)
+				had, err := q.ListBlockersByTask(ctx, nullID(id))
 				if err != nil {
 					return err
 				}
@@ -79,7 +88,7 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 			}
 			var had []string
 			for _, b := range openBy[id] {
-				if !sv.newBlockers[b.ID] {
+				if !sv.newBlockers[b.ID] && !sv.newBlockers[b.ID+"/"+id] {
 					d, err := t.describe(ctx, b, slugOf)
 					if err != nil {
 						return err
@@ -89,7 +98,7 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 			}
 			if len(had) > 0 {
 				return &StatusError{i, id, tk.Slug, fmt.Sprintf(
-					"status %s while blockers are open: %s; clear them first (gad blockers update with an outcome), or --force",
+					"status %s while blockers are open: %s; resolve them first (gad blockers update with an outcome), or --force",
 					tk.Status, strings.Join(had, ", "))}
 			}
 		}
@@ -99,22 +108,20 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 	touchedPlans := map[string]bool{}
 
 	// Blocking: open blockers this save wrote.
-	for _, bid := range sv.wrote {
-		if !isOpen[bid] {
+	for _, b := range open {
+		if !slices.Contains(sv.wrote, b.ID) {
 			continue
 		}
-		var b db.OpenBlocker
-		for _, ob := range open {
-			if ob.ID == bid {
-				b = ob
-			}
-		}
-		tk, err := q.GetTaskByID(ctx, b.TaskID)
+		tk, err := q.GetTaskByID(ctx, b.TaskID.String)
 		if err != nil {
 			return err
 		}
 		from := plan.Status(tk.Status)
 		if (from != plan.StatusTodo && from != plan.StatusInProgress) || forced(tk.ID) {
+			continue
+		}
+		// A question that's opened again doesn't stop a task that has started: the page warns that its agent isn't told.
+		if b.Kind == string(plan.BlockerQuestion) && from == plan.StatusInProgress && !sv.newBlockers[b.ID] && !sv.newBlockers[b.ID+"/"+tk.ID] {
 			continue
 		}
 		if err := q.SetTaskStatus(ctx, db.SetTaskStatusParams{Status: string(plan.StatusBlocked), UpdatedAt: t.now, ID: tk.ID}); err != nil {
@@ -130,6 +137,13 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 
 	if err := t.unblock(ctx, forced, touchedPlans); err != nil {
 		return err
+	}
+	for id, from := range sv.statusFrom {
+		if !plan.Status(from).Done() {
+			if err := t.warnApprovals(ctx, id); err != nil {
+				return err
+			}
+		}
 	}
 	if len(touchedPlans) > 0 {
 		sv.changed = true
@@ -160,27 +174,31 @@ func (t *Tx) unblock(ctx context.Context, forced func(string) bool, touched map[
 		}
 		touched[tk.PlanID] = true
 		t.warnf("%s: %s → %s: its blockers have closed", t.name(ctx, tk), plan.StatusBlocked.Symbol(), to.Symbol())
-		if err := t.warnApproval(ctx, tk); err != nil {
-			return err
-		}
 	}
 	return nil
 }
 
-// warnApproval warns about an approval that the user can answer from now on, and that has nothing to look
-// at. What it's about was just made, so this is when it can be linked.
-func (t *Tx) warnApproval(ctx context.Context, tk db.Task) error {
-	if tk.Kind != string(plan.KindDecision) {
-		return nil
+// warnApprovals warns about an approval that waited on task id, that the user can answer from now on, and that has
+// nothing to look at. What it's about was just made, so this is when it can be linked.
+func (t *Tx) warnApprovals(ctx context.Context, id string) error {
+	tk, err := t.q.GetTaskByID(ctx, id)
+	if err != nil || !plan.Status(tk.Status).Done() {
+		return err
 	}
-	doc, err := t.LoadByID(ctx, tk.PlanID)
+	waits, err := t.q.ListWaitsOnTask(ctx, nullID(id))
 	if err != nil {
 		return err
 	}
-	for _, d := range doc.Tasks {
-		if d.ID == tk.ID {
-			if p := mdplan.NothingToApprove(doc, d); p != "" {
-				t.warnf("%s: the question %s", t.name(ctx, tk), p)
+	for _, w := range waits {
+		doc, err := t.LoadByID(ctx, w.PlanID)
+		if err != nil {
+			return err
+		}
+		for _, b := range doc.Blockers {
+			if b.ID == w.BlockerID.String {
+				if p := mdplan.NothingToApprove(doc, b); p != "" {
+					t.warnf("%s: the question %s", plan.TaskRef(doc.Plan.Slug, b.Slug), p)
+				}
 			}
 		}
 	}
@@ -207,7 +225,7 @@ func (t *Tx) Unblock(ctx context.Context) (bool, error) {
 	return len(touched) > 0, t.touch(ctx, touched)
 }
 
-// describe says what an open blocker waits on: "blocker-1: waits on 2.1", "blocker-2: user:
+// describe says what an open blocker waits on: "blocker-1: waits on 2.1", "B2: user:
 // Approve the schema", "blocker-4: until 2026-12-04".
 func (t *Tx) describe(ctx context.Context, b db.OpenBlocker, slugOf map[string]string) (string, error) {
 	switch plan.BlockerKind(b.Kind) {
@@ -222,7 +240,7 @@ func (t *Tx) describe(ctx context.Context, b db.OpenBlocker, slugOf map[string]s
 		return b.Slug + ": waits on " + name, nil
 	case plan.BlockerDate:
 		return b.Slug + ": until " + b.NotBefore.String, nil
-	case plan.BlockerUser:
+	case plan.BlockerQuestion, plan.BlockerAction:
 		return b.Slug + ": user: " + b.Title, nil
 	}
 	return b.Slug + ": " + b.Title, nil

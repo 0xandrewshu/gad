@@ -3,4 +3,5 @@ sync (moves a plan between <dir>/<slug>.md and SQLite; the usual way to edit a p
                                             then rewrite it with an ID comment on each row
   pull <plan> [--dir plans] [--discard]     write the file from SQLite
   push --all [dir], pull --all [dir]        every plan file, or every active plan; all or none
+  copy [--take-over]                        commit a copy of this repo's plans in its plans repo
 details: gad sync <verb> --help

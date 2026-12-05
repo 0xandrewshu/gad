@@ -1,9 +1,9 @@
 usage: gad tasks create [json] [--dry-run] [--force]
        gad tasks create [body] [--dry-run] [--force]   (several tasks: gad help bulk)
+       gad tasks create <plan>:<phase> < task.md       (markdown: gad help markdown)
 
 Add a task.
   phase_id, title   required for a task
-  "kind": "decision"  a question for the user: design holds it (gad tasks next skips it)
   "kind": "todo"    a to-do (Future to-dos) instead: {"kind": "todo", "plan_id", "title"}
   slug              default: the phase's next number (1.3 after 1.2)
   status            todo (default), in_progress, completed, skipped, paused, blocked
@@ -23,7 +23,7 @@ example:
   gad tasks create '{"phase_id": "2026-12-01-demo:2", "title": "Add the endpoint"}'
   gad tasks create '{"tasks": [
     {"phase_id": "2026-12-01-demo:2", "slug": "2.4", "title": "Move the pages"},
-    {"phase_id": "2026-12-01-demo:2", "kind": "decision", "title": "Keep old URLs?",
-     "design": "…", "blocks": ["2.4"]}]}'
+    {"phase_id": "2026-12-01-demo:2", "title": "Map the old URLs", "blocks": ["2.4"]}]}'
+A question for the user is a blocker: gad blockers create --help
 
-see also: gad help refs · json-input · session
+see also: gad help refs · markdown · json-input · session

@@ -133,7 +133,7 @@ func TestDeletingTargetsInOtherPlans(t *testing.T) {
 	// blockers-links isn't saved, so the blocker keeps its slug until it is (the design note's
 	// staleness across plans).
 	got := blockerBySlug(load(t, s, "blockers-links"), "task_1.3_plan-b:1.1")
-	if got.Kind != plan.BlockerExternal || got.Title != "plan-b:1.1 (deleted)" || got.BlockingTaskID != "" || got.BlockingTaskRef != nil || got.ClearedAt != nil {
+	if got.Kind != plan.BlockerExternal || got.Title != "plan-b:1.1 (deleted)" || got.BlockingTaskID != "" || got.BlockingTaskRef != nil || got.ResolvedAt != nil {
 		t.Errorf("task_1.3_plan-b:1.1 after its task was deleted: %+v", *got)
 	}
 
@@ -190,12 +190,12 @@ func TestLoopThroughAnotherPlanRefused(t *testing.T) {
 		BlockingTaskID: "00000000-0000-7000-8000-000000000005", // blockers-links:1.3
 	}}
 	_, err := s.Save(context.Background(), b)
-	want := "blocker task_1.1_blockers-links:1.3 would close a loop: plan-b:1.1 → blockers-links:1.3 → plan-b:1.1"
+	want := "a blocker would close a loop: plan-b:1.1 → blockers-links:1.3 → plan-b:1.1"
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("got %v, want %q", err, want)
 	}
-	// Cleared, it no longer waits, so it's no loop.
-	b.Blockers[0].ClearedAt = str("2026-11-30T12:00:00Z")
+	// Resolved, it no longer waits, so it's no loop.
+	b.Blockers[0].ResolvedAt = str("2026-11-30T12:00:00Z")
 	save(t, s, b)
 }
 
@@ -205,9 +205,9 @@ func TestRefSlugsIgnored(t *testing.T) {
 	s, _ := openTemp(t)
 	save(t, s, planB())
 	d := save(t, s, refsFixture(t)).Doc
-	d.Blockers[1].Slug = "blocker-7" // stored as user_1.2_1
-	nb := d.Blockers[1]
-	nb.ID, nb.Slug, nb.Title = plan.NewID(), "user_1.2_1", "Pick a name"
+	d.Blockers[3].Slug = "blocker-7" // stored as date_1.3_2026-12-04
+	nb := d.Blockers[4]
+	nb.ID, nb.Slug, nb.Title = plan.NewID(), "external_1.3_1", "Pick a name"
 	d.Links[0].Slug = "origin-7"
 	nl := d.Links[0]
 	nl.ID, nl.Slug, nl.ToRef = plan.NewID(), "related_plan_plan-b", str("PR #900")
@@ -222,11 +222,11 @@ func TestRefSlugsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := got.Blockers[1]; b.Slug != "user_1.2_1" {
+	if b := got.Blockers[3]; b.Slug != "date_1.3_2026-12-04" {
 		t.Errorf("stored blocker's slug changed: %+v", b)
 	}
-	if b := got.Blockers[len(got.Blockers)-1]; b.Slug != "user_1.2_2" || b.Title != "Pick a name" {
-		t.Errorf("new user blocker on 1.2: got %+v", b)
+	if b := got.Blockers[len(got.Blockers)-1]; b.Slug != "external_1.3_2" || b.Title != "Pick a name" {
+		t.Errorf("new external blocker on 1.3: got %+v", b)
 	}
 	if l := got.Links[len(got.Links)-1]; l.Slug != "origin_plan_pr-900" {
 		t.Errorf("new orphan origin link: got %+v", l)
@@ -249,7 +249,7 @@ func TestBlockersAndLinksHistory(t *testing.T) {
 	tick()
 	d := clone(in)
 	d.Blockers = append([]plan.Blocker(nil), in.Blockers...)
-	d.Blockers[1].Outcome, d.Blockers[1].ClearedAt = str("approved"), str("2026-11-30T12:00:00Z")
+	d.Blockers[1].Outcome, d.Blockers[1].ResolvedAt = str("approved"), str("2026-11-30T12:00:00Z")
 	d.Links = in.Links[1:]
 	save(t, s, d)
 	cs, is = changeList(t, s, in.Plan.ID)
@@ -311,8 +311,8 @@ func TestSlugsRename(t *testing.T) {
 	}
 	d = clone(d)
 	a, b := d.Blockers[0], d.Blockers[0] // task_1.2_1.1
-	a.ID, a.TaskID, a.BlockingTaskID = plan.NewID(), task(d, "1.3"), plan.NullID(task(d, "1.1"))
-	b.ID, b.TaskID, b.BlockingTaskID = plan.NewID(), task(d, "1.3"), plan.NullID(task(d, "1.2"))
+	a.ID, a.TaskID, a.BlockingTaskID = plan.NewID(), plan.NullID(task(d, "1.3")), plan.NullID(task(d, "1.1"))
+	b.ID, b.TaskID, b.BlockingTaskID = plan.NewID(), plan.NullID(task(d, "1.3")), plan.NullID(task(d, "1.2"))
 	d.Blockers = append(d.Blockers, a, b)
 	d = save(t, s, d).Doc
 	if byID(d, a.ID) != "task_1.3_1.1" || byID(d, b.ID) != "task_1.3_1.2" {
@@ -374,10 +374,21 @@ func TestReimportKeepsRefIDsBySlug(t *testing.T) {
 		want[l.Slug] = l.ID
 	}
 	in := clone(stored)
-	in.Blockers, in.Links = slices.Clone(in.Blockers), slices.Clone(in.Links)
+	in.Blockers, in.Waits, in.Links = slices.Clone(in.Blockers), slices.Clone(in.Waits), slices.Clone(in.Links)
 	dropped := 0
 	for i := range in.Blockers {
-		in.Blockers[i].ID, in.Blockers[i].Slug = plan.NewID(), ""
+		was := in.Blockers[i].ID
+		if in.Blockers[i].ID = plan.NewID(); !in.Blockers[i].Kind.OnUser() { // those are matched by their number
+			in.Blockers[i].Slug = ""
+		}
+		for k := range in.Waits {
+			if string(in.Waits[k].BlockerID) == was {
+				in.Waits[k].BlockerID = plan.NullID(in.Blockers[i].ID)
+			}
+			if string(in.Waits[k].BlockingBlockerID) == was {
+				in.Waits[k].BlockingBlockerID = plan.NullID(in.Blockers[i].ID)
+			}
+		}
 		// A target in another plan named by its ID alone, with no display ref.
 		if in.Blockers[i].BlockingTaskID != "" && in.Blockers[i].BlockingTaskRef != nil {
 			in.Blockers[i].BlockingTaskRef, in.Blockers[i].BlockingTaskStatus = nil, nil

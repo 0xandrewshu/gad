@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/requests.v1.json",
+  "title": "gad requests list, version 1",
+  "description": "Output of `gad requests list`: requests by number.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["requests"],
+  "properties": {
+    "requests": {"type": "array", "items": {"$ref": "request.v1.json#/$defs/request"}}
+  }
+}

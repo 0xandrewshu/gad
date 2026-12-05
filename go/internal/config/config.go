@@ -26,6 +26,11 @@ import (
 //go:embed config.example.toml
 var Example string
 
+// AgentLines are the lines for a repo's AGENTS.md that tell agents to work from gad, which `gad config init --repo` prints.
+//
+//go:embed agents.md
+var AgentLines string
+
 // RepoExample is the starting .config/gad/config.toml that `gad config init --repo` writes.
 //
 //go:embed repo.example.toml
@@ -49,13 +54,14 @@ const (
 	KeyBinaryPath   = "binary.path"
 	KeyTrustedDirs  = "delegation.trusted_dirs"
 	KeyStaleDays    = "plans.stale_after_days"
+	KeyPlansRepo    = "plans.repo"
 	KeyServePort    = "serve.port"
 	KeyUpdateAuto   = "update.auto"
 	KeyUpdateHours  = "update.check_hours"
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyStaleDays, KeyServePort, KeyUpdateAuto, KeyUpdateHours}
+var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyStaleDays, KeyPlansRepo, KeyServePort, KeyUpdateAuto, KeyUpdateHours}
 
 // Sources of a value.
 const (
@@ -101,7 +107,8 @@ type file struct {
 		TrustedDirs *[]string `toml:"trusted_dirs"`
 	} `toml:"delegation"`
 	Plans struct {
-		StaleAfterDays *int `toml:"stale_after_days"`
+		StaleAfterDays *int    `toml:"stale_after_days"`
+		Repo           *string `toml:"repo"`
 	} `toml:"plans"`
 	Serve struct {
 		Port *int `toml:"port"`
@@ -137,6 +144,8 @@ type Resolved struct {
 	// StaleDays is plans.stale_after_days: `gad plans list` marks a plan stale when its
 	// updated_at is at least this many days old.
 	StaleDays int
+	// PlansRepo is the repo layer's plans.repo: the git repo that gad keeps a copy of this repo's plans in; empty when unset.
+	PlansRepo string
 	// ServePort is serve.port, the port `gad serve` listens on without --port.
 	ServePort int
 	// Update is [update]: whether and how often gad looks for a new release by itself.
@@ -276,7 +285,7 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 		Sources: map[string]string{
 			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyStaleDays: SourceDefault,
-			KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault,
+			KeyPlansRepo: SourceUnset, KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault,
 		},
 		TrustedDirs: []string{}, Update: defaultUpdate,
 	}, nil
@@ -303,6 +312,9 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	if g != nil {
 		if g.Binary.Path != nil {
 			return nil, fmt.Errorf("%s: [binary] belongs in a repo's %s/%s, not the global config", filepath.Join(global, FileName), RepoDir, FileName)
+		}
+		if g.Plans.Repo != nil {
+			return nil, fmt.Errorf("%s: %s belongs in a repo's %s/%s, not the global config: each repo's plans have a repo of their own", filepath.Join(global, FileName), KeyPlansRepo, RepoDir, FileName)
 		}
 		if err := r.apply(g, global, SourceGlobal, home); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
@@ -382,7 +394,7 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	r.Values = map[string]any{
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyStaleDays: r.StaleDays,
-		KeyServePort: r.ServePort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
+		KeyPlansRepo: r.PlansRepo, KeyServePort: r.ServePort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
 	}
 	return r, nil
 }
@@ -416,6 +428,7 @@ func untrustedLayer(f *file, root, home string) (*file, []string, error) {
 	for key, set := range map[string]bool{
 		KeyLogLevel: f.Log.Level != nil, KeyLogMaxSizeMB: f.Log.MaxSizeMB != nil, KeyLogBackups: f.Log.Backups != nil,
 		KeyActor: f.Identity.Actor != nil, KeyBinaryPath: f.Binary.Path != nil, KeyStaleDays: f.Plans.StaleAfterDays != nil,
+		KeyPlansRepo: f.Plans.Repo != nil,
 		KeyServePort: f.Serve.Port != nil,
 	} {
 		if set {
@@ -512,6 +525,13 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 			return fmt.Errorf("%s: must be 0 or more, not %d", KeyStaleDays, *f.Plans.StaleAfterDays)
 		}
 		r.StaleDays, r.Sources[KeyStaleDays] = *f.Plans.StaleAfterDays, source
+	}
+	if f.Plans.Repo != nil {
+		p, err := resolvePath(*f.Plans.Repo, root, home)
+		if err != nil {
+			return fmt.Errorf("%s: %w", KeyPlansRepo, err)
+		}
+		r.PlansRepo, r.Sources[KeyPlansRepo] = p, source
 	}
 	if f.Serve.Port != nil {
 		if err := checkPort(*f.Serve.Port); err != nil {

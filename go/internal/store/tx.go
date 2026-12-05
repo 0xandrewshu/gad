@@ -21,11 +21,17 @@ type Tx struct {
 	force bool          // --force: save statuses that disagree with the blockers (blocked.go)
 	ids   func() string // new row IDs the store makes itself (a task's Breakdown heading)
 	by    Change        // who the change is recorded as; see As
+	place Place         // where it's made; see Change.Place
+
+	planIDs  []string // the plans this change touched, deleted ones too
+	undoes   []string // the changes that this one undoes; see Undo
+	changeID string   // the ID this change gets, when Undo already gave it one
+	request  string   // the request this change is made for; see UndoRequest
 }
 
 // As records this transaction's change as made by c, and not by the Store's own Change: an agent that
 // gad serve started isn't the user.
-func (t *Tx) As(c Change) { t.by = c }
+func (t *Tx) As(c Change) { t.by, t.place = c, c.place() }
 
 // newID makes an ID for a row the store adds itself.
 func (t *Tx) newID() string {
@@ -43,6 +49,8 @@ func (t *Tx) newID() string {
 // instead of reading the same rows and saving over its changes, and a read that is later
 // followed by a write can't fail with SQLITE_BUSY on the upgrade to a write lock.
 func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
+	s.dailyBackup(ctx)
+	place := s.change.place() // before the write lock: it runs git
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -51,11 +59,18 @@ func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
 	if err := s.checkStill(ctx, tx); err != nil {
 		return err
 	}
-	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: s.change}
+	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: s.change, place: place}
 	if err := t.startHistory(ctx, s.newID); err != nil {
 		return err
 	}
+	notices, err := t.othersChanged(ctx, t.by.Session)
+	if err != nil {
+		return err
+	}
 	if err := fn(t); err != nil {
+		return err
+	}
+	if err := t.tellOthersChanged(ctx, notices); err != nil {
 		return err
 	}
 	if err := t.recordChange(ctx, t.by, s.newID); err != nil {
@@ -70,8 +85,14 @@ func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	s.report(t)
+	if s.saved != nil {
+		s.saved(t.planIDs)
+	}
 	return nil
 }
+
+// SetSaved sets what Update calls after each commit, with the plans that the change touched.
+func (s *Store) SetSaved(fn func(planIDs []string)) { s.saved = fn }
 
 // report passes the warnings a transaction collected to the warn hook.
 func (s *Store) report(t *Tx) {
@@ -94,7 +115,7 @@ func (s *Store) DryRun(ctx context.Context, fn func(*Tx) error) error {
 	if err := s.checkStill(ctx, tx); err != nil {
 		return err
 	}
-	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID}
+	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: s.change}
 	if err := fn(t); err != nil {
 		return err
 	}
@@ -247,7 +268,7 @@ func (t *Tx) DeletePlans(ctx context.Context, ids []string) ([]plan.Document, er
 			return nil, fmt.Errorf("plan %s given twice", id)
 		}
 		seen[id] = true
-		doc, err := t.Delete(ctx, id)
+		doc, err := t.deleteAmong(ctx, id, ids)
 		if errors.Is(err, ErrNotFound) {
 			return nil, notFound{"plan", id}
 		}
@@ -260,7 +281,10 @@ func (t *Tx) DeletePlans(ctx context.Context, ids []string) ([]plan.Document, er
 }
 
 // Stamps are a row's created_at and updated_at.
-type Stamps struct{ CreatedAt, UpdatedAt string }
+type Stamps struct {
+	CreatedAt, UpdatedAt string
+	WorkedIn             *plan.WorkedIn // only a task's: see TaskStamps
+}
 
 // ErrStale is a row that changed after the caller read it.
 var ErrStale = errors.New("changed since you read it")
@@ -279,9 +303,13 @@ func (t *Tx) TaskStamps(ctx context.Context, planID string) (map[string]Stamps, 
 	if err != nil {
 		return nil, err
 	}
+	worked, err := t.workedIn(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
 	m := make(map[string]Stamps, len(rows))
 	for _, r := range rows {
-		m[r.ID] = Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		m[r.ID] = Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, WorkedIn: worked[r.ID]}
 	}
 	return m, nil
 }
@@ -324,8 +352,16 @@ func (t *Tx) NotePlanID(ctx context.Context, noteID string) (string, error) {
 // Delete removes the plan with the given ID and, by cascade, its phases and tasks. It returns the
 // plan as it was, or ErrNotFound.
 func (t *Tx) Delete(ctx context.Context, id string) (plan.Document, error) {
+	return t.deleteAmong(ctx, id, []string{id})
+}
+
+// deleteAmong deletes one of the plans that are to go together.
+func (t *Tx) deleteAmong(ctx context.Context, id string, going []string) (plan.Document, error) {
 	doc, err := t.LoadByID(ctx, id)
 	if err != nil {
+		return plan.Document{}, err
+	}
+	if err := t.refuseHeldElsewhere(ctx, doc, going); err != nil {
 		return plan.Document{}, err
 	}
 	if _, err := t.q.DeletePlan(ctx, id); err != nil {
@@ -339,6 +375,7 @@ func (t *Tx) Delete(ctx context.Context, id string) (plan.Document, error) {
 //   - a note about a dropped task loses its task_id (ON DELETE SET NULL);
 //   - an artifact is no longer tied to a dropped task (ON DELETE CASCADE on the tie);
 //   - blockers held by a dropped task, and links from one, go (ON DELETE CASCADE);
+//   - a question or an action no longer waits on a dropped task, or holds it up (ON DELETE CASCADE);
 //   - a blocker waiting on a dropped task becomes an open external one, and a link to one becomes
 //     an orphan, named "<plan-slug>:<task-slug>" (the tasks_before_delete trigger).
 //
@@ -385,7 +422,7 @@ func (t *Tx) unlinkDropped(ctx context.Context, doc *plan.Document) error {
 	}
 	var blockers []plan.Blocker
 	for _, b := range doc.Blockers {
-		if _, ok, err := isDropped(plan.NullID(b.TaskID)); err != nil {
+		if _, ok, err := isDropped(b.TaskID); err != nil {
 			return err
 		} else if ok {
 			continue
@@ -397,6 +434,21 @@ func (t *Tx) unlinkDropped(ctx context.Context, doc *plan.Document) error {
 		}
 		blockers = append(blockers, b)
 	}
+	var waits []plan.Wait
+	for _, w := range doc.Waits {
+		_, gone, err := isDropped(w.TaskID)
+		if err != nil {
+			return err
+		}
+		_, done, err := isDropped(w.BlockingTaskID)
+		if err != nil {
+			return err
+		}
+		if !gone && !done {
+			waits = append(waits, w)
+		}
+	}
+	doc.Waits = waits
 	var links []plan.Link
 	for _, l := range doc.Links {
 		if _, ok, err := isDropped(l.FromTaskID); err != nil {

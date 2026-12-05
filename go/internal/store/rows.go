@@ -15,7 +15,7 @@ import (
 // Lookups for the blockers and links commands (cli/refs.go), like NoteStamps and
 // NotePlanID for notes.
 
-// BlockerStamps returns the timestamps of every blocker of a plan, by blocker ID.
+// BlockerStamps returns the timestamps of every blocker and wait of a plan, by ID.
 func (t *Tx) BlockerStamps(ctx context.Context, planID string) (map[string]Stamps, error) {
 	rows, err := t.q.ListBlockersByPlan(ctx, planID)
 	if err != nil {
@@ -24,6 +24,13 @@ func (t *Tx) BlockerStamps(ctx context.Context, planID string) (map[string]Stamp
 	m := make(map[string]Stamps, len(rows))
 	for _, r := range rows {
 		m[r.ID] = Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	}
+	waits, err := t.q.ListBlockerWaitsByPlan(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range waits {
+		m[w.ID] = Stamps{CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt}
 	}
 	return m, nil
 }
@@ -171,7 +178,7 @@ func (t *Tx) resolveOrphans(ctx context.Context, planID, slug string) (bool, err
 }
 
 // PlansWaitingOn returns the IDs of the plans holding a task blocker that waits on the given
-// task and isn't cleared, in the order those blockers were created, each plan once.
+// task and isn't resolved, or a question or an action that waits on it, each plan once.
 func (t *Tx) PlansWaitingOn(ctx context.Context, taskID string) ([]string, error) {
 	rows, err := t.q.ListBlockersByBlockingTask(ctx, nullID(taskID))
 	if err != nil {
@@ -179,28 +186,37 @@ func (t *Tx) PlansWaitingOn(ctx context.Context, taskID string) ([]string, error
 	}
 	var ids []string
 	for _, r := range rows {
-		if !r.ClearedAt.Valid && !slices.Contains(ids, r.PlanID) {
+		if !r.ResolvedAt.Valid && !slices.Contains(ids, r.PlanID) {
 			ids = append(ids, r.PlanID)
+		}
+	}
+	waits, err := t.q.ListWaitsOnTask(ctx, nullID(taskID))
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range waits {
+		if !slices.Contains(ids, w.PlanID) {
+			ids = append(ids, w.PlanID)
 		}
 	}
 	return ids, nil
 }
 
-// SaveCleared is SaveByID for a plan with blockers that the caller has just cleared, given by ID: it
+// SaveResolved is SaveByID for a plan with blockers that the caller has just resolved, given by ID: it
 // also adds each one to its task's Work Log. IDs of other plans' blockers are ignored.
 //
-// The entries go in after the 🚫 sync, so that a task the clear unblocks returns to ⌛ only if it
+// The entries go in after the 🚫 sync, so that a task this unblocks returns to ⌛ only if it
 // already had an entry.
-func (t *Tx) SaveCleared(ctx context.Context, doc plan.Document, cleared []string, newID plan.IDGen) (plan.Document, error) {
+func (t *Tx) SaveResolved(ctx context.Context, doc plan.Document, resolved []string, newID plan.IDGen) (plan.Document, error) {
 	res, err := t.SaveByID(ctx, doc)
 	if err != nil {
 		return doc, err
 	}
 	logged := false
-	for _, id := range cleared {
+	for _, id := range resolved {
 		for _, bl := range res.Doc.Blockers {
-			if bl.ID == id && bl.ClearedAt != nil {
-				logCleared(&res.Doc, bl, newID)
+			if bl.ID == id && bl.ResolvedAt != nil && bl.Kind != plan.BlockerQuestion { // an answer is kept on its question
+				logResolved(&res.Doc, bl, newID)
 				logged = true
 			}
 		}
@@ -211,9 +227,9 @@ func (t *Tx) SaveCleared(ctx context.Context, doc plan.Document, cleared []strin
 	return res.Doc, err
 }
 
-// logCleared adds "- <day>: blocker cleared (<what it waited on>): <outcome>" to the Work Log of
-// the blocker's task: to the task's last log entry, or a new "Task <slug>" one.
-func logCleared(doc *plan.Document, bl plan.Blocker, newID plan.IDGen) {
+// logResolved adds "- <day>: blocker resolved (<what it waited on>): <outcome>" to the Work Log of
+// each task that the blocker held up: to the task's last log entry, or a new "Task <slug>" one.
+func logResolved(doc *plan.Document, bl plan.Blocker, newID plan.IDGen) {
 	slugOf := func(id string) string {
 		for _, t := range doc.Tasks {
 			if t.ID == id {
@@ -222,6 +238,14 @@ func logCleared(doc *plan.Document, bl plan.Blocker, newID plan.IDGen) {
 		}
 		return ""
 	}
+	line := resolvedLine(bl, slugOf)
+	for _, id := range doc.Holds(bl) {
+		logLine(doc, id, slugOf(id), line, newID)
+	}
+	doc.SortNotes()
+}
+
+func resolvedLine(bl plan.Blocker, slugOf func(id string) string) string {
 	what := bl.Title
 	switch bl.Kind {
 	case plan.BlockerTask:
@@ -230,24 +254,68 @@ func logCleared(doc *plan.Document, bl plan.Blocker, newID plan.IDGen) {
 			on = *bl.BlockingTaskRef
 		}
 		what = "waits on " + on
-	case plan.BlockerUser:
+	case plan.BlockerAction:
 		what = "user: " + bl.Title
 	case plan.BlockerDate:
 		what = "until " + *bl.NotBefore
 	}
-	line := fmt.Sprintf("- %s: blocker cleared (%s)", (*bl.ClearedAt)[:10], what)
+	line := fmt.Sprintf("- %s: blocker resolved (%s)", (*bl.ResolvedAt)[:10], what)
 	if bl.Outcome != nil && *bl.Outcome != "" {
 		line += ": " + *bl.Outcome
 	}
+	return line
+}
+
+// ReopenAction takes back that an action is done. The line that SaveResolved added to the Work Logs goes too:
+// with it, a task that nobody has worked on would count as started the next time it's unblocked.
+func (t *Tx) ReopenAction(ctx context.Context, doc plan.Document, id string) error {
+	i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == id && b.Kind == plan.BlockerAction })
+	if i < 0 || doc.Blockers[i].ResolvedAt == nil {
+		return ErrNotFound
+	}
+	b := &doc.Blockers[i]
+	line, held := resolvedLine(*b, nil), doc.Holds(*b)
+	doc.Notes = slices.DeleteFunc(doc.Notes, func(n plan.Note) bool { // the whole entry, when it has nothing else
+		return n.Kind == plan.NoteLog && slices.Contains(held, string(n.TaskID)) && strings.TrimSpace(n.Body) == line
+	})
+	for i := range doc.Notes {
+		if n := &doc.Notes[i]; n.Kind == plan.NoteLog && slices.Contains(held, string(n.TaskID)) {
+			lines := strings.Split(n.Body, "\n")
+			if at := slices.Index(lines, line); at >= 0 {
+				n.Body = strings.Join(slices.Delete(lines, at, at+1), "\n")
+			}
+		}
+	}
+	b.Outcome, b.ResolvedAt = nil, nil
+	_, err := t.SaveByID(ctx, doc)
+	return err
+}
+
+// logLine adds a line to a task's last Work Log entry, or in a new one.
+func logLine(doc *plan.Document, taskID, slug, line string, newID plan.IDGen) {
 	for i := len(doc.Notes) - 1; i >= 0; i-- {
-		if n := &doc.Notes[i]; n.Kind == plan.NoteLog && string(n.TaskID) == bl.TaskID {
+		if n := &doc.Notes[i]; n.Kind == plan.NoteLog && string(n.TaskID) == taskID {
 			n.Body = strings.TrimRight(n.Body, "\n") + "\n" + line
 			return
 		}
 	}
 	doc.Notes = append(doc.Notes, plan.Note{
-		ID: newID(), PlanID: doc.Plan.ID, TaskID: plan.NullID(bl.TaskID),
-		Title: "Task " + slugOf(bl.TaskID), Kind: plan.NoteLog, Body: line,
+		ID: newID(), PlanID: doc.Plan.ID, TaskID: plan.NullID(taskID),
+		Title: "Task " + slug, Kind: plan.NoteLog, Body: line,
 	})
-	doc.SortNotes()
+}
+
+// HeldTasks returns the stored tasks that a question or an action holds up, in any plan, as task ID -> plan ID.
+func (t *Tx) HeldTasks(ctx context.Context, blockerID string) (map[string]string, error) {
+	rows, err := t.q.ListWaitsOnBlocker(ctx, nullID(blockerID))
+	if err != nil {
+		return nil, err
+	}
+	held := map[string]string{}
+	for _, w := range rows {
+		if w.TaskID.Valid {
+			held[w.TaskID.String] = w.PlanID
+		}
+	}
+	return held, nil
 }

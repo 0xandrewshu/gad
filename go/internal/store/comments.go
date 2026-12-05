@@ -17,7 +17,7 @@ import (
 
 func comment(c db.Comment) plan.Comment {
 	return plan.Comment{
-		ID: c.ID, PlanID: c.PlanID, TaskID: plan.NullID(c.TaskID.String), BlockerID: plan.NullID(c.BlockerID.String),
+		ID: c.ID, PlanID: c.PlanID.String, TaskID: plan.NullID(c.TaskID.String), BlockerID: plan.NullID(c.BlockerID.String),
 		ParentID: plan.NullID(c.ParentID.String), Kind: plan.CommentKind(c.Kind), Verdict: strPtr(c.Verdict), Body: c.Body,
 		Actor: c.Actor, Agent: strPtr(c.Agent), Session: strPtr(c.Session), Host: strPtr(c.Host), Repo: strPtr(c.Repo),
 		Cwd: strPtr(c.Cwd), StartedAt: strPtr(c.StartedAt), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
@@ -26,7 +26,7 @@ func comment(c db.Comment) plan.Comment {
 
 // Comments returns a plan's comments, oldest first.
 func (t *Tx) Comments(ctx context.Context, planID string) ([]plan.Comment, error) {
-	rows, err := t.q.ListCommentsByPlan(ctx, planID)
+	rows, err := t.q.ListCommentsByPlan(ctx, nullID(planID))
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,7 @@ func (t *Tx) AddComment(ctx context.Context, c plan.Comment) (plan.Comment, erro
 	}
 	c.CreatedAt, c.UpdatedAt = t.now, t.now
 	return c, t.q.InsertComment(ctx, db.InsertCommentParams{
-		ID: c.ID, PlanID: c.PlanID, TaskID: nullID(string(c.TaskID)), BlockerID: nullID(string(c.BlockerID)),
+		ID: c.ID, PlanID: nullID(c.PlanID), TaskID: nullID(string(c.TaskID)), BlockerID: nullID(string(c.BlockerID)),
 		ParentID: nullID(string(c.ParentID)), Kind: string(c.Kind), Verdict: nullStr(c.Verdict), Body: c.Body,
 		Actor: c.Actor, Agent: nullStr(c.Agent), Session: nullStr(c.Session), Host: nullStr(c.Host), Repo: nullStr(c.Repo),
 		Cwd: nullStr(c.Cwd), StartedAt: nullStr(c.StartedAt), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
@@ -145,11 +145,11 @@ func (t *Tx) setComment(ctx context.Context, c plan.Comment, kind plan.CommentKi
 	return c, t.q.SetComment(ctx, db.SetCommentParams{Kind: string(c.Kind), Body: c.Body, UpdatedAt: c.UpdatedAt, ID: c.ID})
 }
 
-// RecordAnswer keeps the thread of a decision in step with what the user wrote on it. before and after are
-// the decision around the change, and by says who saved it, and where. While nobody has replied to
+// RecordAnswer keeps the thread of a question in step with what the user wrote on it. before and after are
+// the question around the change, and by says who saved it, and where. While nobody has replied to
 // what was there before, its comment changes along, or goes when the answer was taken back. After that
 // it stays, and what the user writes next is a new one.
-func (t *Tx) RecordAnswer(ctx context.Context, before, after plan.Task, by plan.Comment) error {
+func (t *Tx) RecordAnswer(ctx context.Context, before, after plan.Blocker, by plan.Comment) error {
 	comments, err := t.Comments(ctx, after.PlanID)
 	if err != nil {
 		return err
@@ -167,13 +167,13 @@ func (t *Tx) RecordAnswer(ctx context.Context, before, after plan.Task, by plan.
 		kind = plan.CommentSendBack
 	}
 	if had && !replied {
-		_, err = t.setComment(ctx, old, kind, *after.Comments)
+		_, err = t.setComment(ctx, old, kind, *after.Outcome)
 		return err
 	}
 	if _, has := plan.AnswerComment(comments, after); has && kind == plan.CommentAnswer {
 		return nil // the same answer again: the reply is about this one too
 	}
-	by.TaskID, by.Kind, by.Body = plan.NullID(after.ID), kind, *after.Comments
+	by.BlockerID, by.Kind, by.Body = plan.NullID(after.ID), kind, *after.Outcome
 	_, err = t.AddComment(ctx, by)
 	return err
 }

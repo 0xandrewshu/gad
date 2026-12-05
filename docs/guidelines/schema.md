@@ -54,8 +54,21 @@ keep only the columns that fit: no `slug` or `title` (nothing names a change but
 `updated_at` (their rows never change). `change_pending` is a scratch table filled by triggers
 and emptied by the store at the end of each command, so its key is an integer sequence: SQLite
 can't make a UUIDv7. A migration that adds a column to a table with history, or
-rebuilds one, must also recreate that table's `*_history_*` triggers and the matching `StageAll*`
-query in `queries/changes.sql`.
+rebuilds one, must also recreate that table's `*_history_*` triggers and the matching `StageAll*` and `Restore*`
+queries in `queries/changes.sql`. `TestHistoryHasEveryColumn` fails and names what's missing. A new table without
+history goes in its `noHistory` list, with the reason.
+
+An undo is a change too, and each change it undid names it in `undone_by`, the one column of a change that's set
+later. Undo writes rows back with the `Restore*` queries in `queries/changes.sql`, which also name every column.
+
+A change points at its workspace (`workspaces`), where it was made. A workspace has no `title`, since its
+`slug` is made from what it is: the host, directory and branch. Rows are never deleted, because the history points at them, and
+workspaces have no history of their own.
+
+`runs` is the log of what agents start on. It isn't history of a plan, so it has none of its own, and adding a row doesn't
+move the `updated_at` of what it's about. It names that by table and ID, as `change_items` does, so a new kind of
+thing needs no new column. Whether a start still matters is never stored: the view `unfinished_runs` works it out, and a new
+kind of thing is added there.
 
 ### Tables that tie two others together
 
@@ -147,7 +160,7 @@ are the two tables whose rows may point into **another** plan, so they follow th
 
 - **Rules that depend on time or on other rows live in a view.** A blocker is open by a rule per
   kind: a `task` blocker until its task is completed or skipped, a `date` blocker until its day,
-  `user` and `external` until cleared, and any blocker cleared by hand is closed. That rule is the
+  `user_question`, `user_action` and `external` until resolved, and any blocker resolved by hand is closed. That rule is the
   `open_blockers` view, and everything that asks "is this task blocked?" reads it. Don't copy the
   rule into Go or into another query.
 - **A target that isn't stored is an orphan, not an error.** A link to something gad doesn't store

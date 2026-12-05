@@ -31,8 +31,39 @@ func (q *Queries) ClearPending(ctx context.Context) error {
 	return err
 }
 
+const dataVersion = `-- name: DataVersion :one
+SELECT CAST(
+  COALESCE((SELECT MAX(rowid) FROM changes), 0) || '.' || COALESCE((SELECT MAX(seq) FROM change_pending), 0)
+  || '.' || COALESCE((SELECT MAX(rowid) FROM runs), 0)
+  || '.' || COALESCE((SELECT MAX(updated_at) FROM requests), '')
+AS TEXT) AS version
+`
+
+// A text that differs after any write to the plans: the last change, and the last write outside gad that
+// no change has recorded yet. Changes are never deleted, so their rowids only go up. (The ids are UUIDv7s,
+// which two processes can make out of order within a millisecond.) The last part is the log of what agents start on,
+// which isn't in a change, and the last update of a request, whose status isn't either. Each is one step in a b-tree.
+func (q *Queries) DataVersion(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, dataVersion)
+	var version string
+	err := row.Scan(&version)
+	return version, err
+}
+
+const firstChange = `-- name: FirstChange :one
+SELECT id FROM changes ORDER BY rowid LIMIT 1
+`
+
+// The ID of the database's first change, which names the database: changes are never deleted, and a backup has them too.
+func (q *Queries) FirstChange(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, firstChange)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getChange = `-- name: GetChange :one
-SELECT id, actor, command, created_at, agent, host, user, cwd, session FROM changes WHERE id = ?
+SELECT id, actor, command, created_at, agent, host, user, cwd, session, workspace_id, commit_hash, undone_by, request_id FROM changes WHERE id = ?
 `
 
 func (q *Queries) GetChange(ctx context.Context, id string) (Change, error) {
@@ -48,25 +79,59 @@ func (q *Queries) GetChange(ctx context.Context, id string) (Change, error) {
 		&i.User,
 		&i.Cwd,
 		&i.Session,
+		&i.WorkspaceID,
+		&i.CommitHash,
+		&i.UndoneBy,
+		&i.RequestID,
+	)
+	return i, err
+}
+
+const getRowBefore = `-- name: GetRowBefore :one
+SELECT id, change_id, plan_id, entity, row_id, op, "row", created_at FROM change_items WHERE plan_id = ? AND row_id = ? AND change_id < ? ORDER BY change_id DESC, id DESC LIMIT 1
+`
+
+type GetRowBeforeParams struct {
+	PlanID   string
+	RowID    string
+	ChangeID string
+}
+
+// The last thing that happened to a row before a change.
+func (q *Queries) GetRowBefore(ctx context.Context, arg GetRowBeforeParams) (ChangeItem, error) {
+	row := q.db.QueryRowContext(ctx, getRowBefore, arg.PlanID, arg.RowID, arg.ChangeID)
+	var i ChangeItem
+	err := row.Scan(
+		&i.ID,
+		&i.ChangeID,
+		&i.PlanID,
+		&i.Entity,
+		&i.RowID,
+		&i.Op,
+		&i.Row,
+		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const insertChange = `-- name: InsertChange :exec
-INSERT INTO changes (id, actor, command, agent, host, user, cwd, session, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO changes (id, actor, command, agent, host, user, cwd, session, created_at, workspace_id, commit_hash, request_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertChangeParams struct {
-	ID        string
-	Actor     string
-	Command   string
-	Agent     sql.NullString
-	Host      sql.NullString
-	User      sql.NullString
-	Cwd       sql.NullString
-	Session   sql.NullString
-	CreatedAt string
+	ID          string
+	Actor       string
+	Command     string
+	Agent       sql.NullString
+	Host        sql.NullString
+	User        sql.NullString
+	Cwd         sql.NullString
+	Session     sql.NullString
+	CreatedAt   string
+	WorkspaceID sql.NullString
+	CommitHash  sql.NullString
+	RequestID   sql.NullString
 }
 
 func (q *Queries) InsertChange(ctx context.Context, arg InsertChangeParams) error {
@@ -80,6 +145,9 @@ func (q *Queries) InsertChange(ctx context.Context, arg InsertChangeParams) erro
 		arg.Cwd,
 		arg.Session,
 		arg.CreatedAt,
+		arg.WorkspaceID,
+		arg.CommitHash,
+		arg.RequestID,
 	)
 	return err
 }
@@ -112,6 +180,132 @@ func (q *Queries) InsertChangeItem(ctx context.Context, arg InsertChangeItemPara
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const lastChangeByPlan = `-- name: LastChangeByPlan :many
+SELECT plan_id, CAST(MAX(rowid) AS INTEGER) AS last_change FROM change_items GROUP BY plan_id
+`
+
+type LastChangeByPlanRow struct {
+	PlanID     string
+	LastChange int64
+}
+
+// Each plan's last change, as a number that only goes up (see DataVersion), also for plans that are gone. Reads only
+// the index change_items_plan_change, which has the rowids.
+func (q *Queries) LastChangeByPlan(ctx context.Context) ([]LastChangeByPlanRow, error) {
+	rows, err := q.db.QueryContext(ctx, lastChangeByPlan)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LastChangeByPlanRow{}
+	for rows.Next() {
+		var i LastChangeByPlanRow
+		if err := rows.Scan(&i.PlanID, &i.LastChange); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lastSessionChange = `-- name: LastSessionChange :one
+SELECT CAST(COALESCE(MAX(c.id), '') AS TEXT) AS id FROM changes c
+WHERE c.session = ? AND EXISTS (SELECT 1 FROM change_items i WHERE i.plan_id = ? AND i.change_id = c.id)
+`
+
+type LastSessionChangeParams struct {
+	Session sql.NullString
+	PlanID  string
+}
+
+// The last change a session made to a plan, or ” if it made none; uses the changes_session index.
+func (q *Queries) LastSessionChange(ctx context.Context, arg LastSessionChangeParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastSessionChange, arg.Session, arg.PlanID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const listChangeEntities = `-- name: ListChangeEntities :many
+SELECT DISTINCT plan_id, change_id,
+  CAST(CASE WHEN entity = 'blockers' AND json_extract(row, '$.kind') IN ('user_question', 'user_action') THEN 'questions' ELSE entity END AS TEXT) AS wrote
+FROM change_items
+`
+
+type ListChangeEntitiesRow struct {
+	PlanID   string
+	ChangeID string
+	Wrote    string
+}
+
+// Which kinds of rows each change wrote in each plan, with the questions and actions for the user as 'questions'.
+// A full scan: only for the activity list when it's filtered by kind.
+func (q *Queries) ListChangeEntities(ctx context.Context) ([]ListChangeEntitiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChangeEntities)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChangeEntitiesRow{}
+	for rows.Next() {
+		var i ListChangeEntitiesRow
+		if err := rows.Scan(&i.PlanID, &i.ChangeID, &i.Wrote); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChangeItemsByChange = `-- name: ListChangeItemsByChange :many
+SELECT id, change_id, plan_id, entity, row_id, op, "row", created_at FROM change_items WHERE change_id = ? ORDER BY id
+`
+
+// One change's items, in every plan, in write order.
+func (q *Queries) ListChangeItemsByChange(ctx context.Context, changeID string) ([]ChangeItem, error) {
+	rows, err := q.db.QueryContext(ctx, listChangeItemsByChange, changeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChangeItem{}
+	for rows.Next() {
+		var i ChangeItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChangeID,
+			&i.PlanID,
+			&i.Entity,
+			&i.RowID,
+			&i.Op,
+			&i.Row,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listChangeItemsByPlan = `-- name: ListChangeItemsByPlan :many
@@ -191,6 +385,46 @@ func (q *Queries) ListChangeItemsBySession(ctx context.Context, session sql.Null
 	return items, nil
 }
 
+const listChangeItemsByWorkspace = `-- name: ListChangeItemsByWorkspace :many
+SELECT change_items.id, change_items.change_id, change_items.plan_id, change_items.entity, change_items.row_id, change_items.op, change_items."row", change_items.created_at FROM change_items
+JOIN changes ON changes.id = change_items.change_id
+WHERE changes.workspace_id = ?
+ORDER BY change_items.change_id, change_items.id
+`
+
+// The items of one workspace's changes, in change order, then write order.
+func (q *Queries) ListChangeItemsByWorkspace(ctx context.Context, workspaceID sql.NullString) ([]ChangeItem, error) {
+	rows, err := q.db.QueryContext(ctx, listChangeItemsByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChangeItem{}
+	for rows.Next() {
+		var i ChangeItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChangeID,
+			&i.PlanID,
+			&i.Entity,
+			&i.RowID,
+			&i.Op,
+			&i.Row,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChangeItemsUpTo = `-- name: ListChangeItemsUpTo :many
 SELECT id, change_id, plan_id, entity, row_id, op, "row", created_at FROM change_items WHERE plan_id = ? AND change_id <= ? ORDER BY change_id, id
 `
@@ -233,8 +467,41 @@ func (q *Queries) ListChangeItemsUpTo(ctx context.Context, arg ListChangeItemsUp
 	return items, nil
 }
 
+const listChangePlans = `-- name: ListChangePlans :many
+SELECT DISTINCT plan_id, change_id FROM change_items
+`
+
+type ListChangePlansRow struct {
+	PlanID   string
+	ChangeID string
+}
+
+// Which plans each change touched. Answered from the change_items_plan_change index alone.
+func (q *Queries) ListChangePlans(ctx context.Context) ([]ListChangePlansRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChangePlans)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChangePlansRow{}
+	for rows.Next() {
+		var i ListChangePlansRow
+		if err := rows.Scan(&i.PlanID, &i.ChangeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChangesByPlan = `-- name: ListChangesByPlan :many
-SELECT id, actor, command, created_at, agent, host, user, cwd, session FROM changes
+SELECT id, actor, command, created_at, agent, host, user, cwd, session, workspace_id, commit_hash, undone_by, request_id FROM changes
 WHERE id IN (SELECT change_id FROM change_items WHERE plan_id = ?)
 ORDER BY id
 `
@@ -259,6 +526,10 @@ func (q *Queries) ListChangesByPlan(ctx context.Context, planID string) ([]Chang
 			&i.User,
 			&i.Cwd,
 			&i.Session,
+			&i.WorkspaceID,
+			&i.CommitHash,
+			&i.UndoneBy,
+			&i.RequestID,
 		); err != nil {
 			return nil, err
 		}
@@ -274,7 +545,7 @@ func (q *Queries) ListChangesByPlan(ctx context.Context, planID string) ([]Chang
 }
 
 const listChangesBySession = `-- name: ListChangesBySession :many
-SELECT id, actor, command, created_at, agent, host, user, cwd, session FROM changes WHERE session = ? ORDER BY id
+SELECT id, actor, command, created_at, agent, host, user, cwd, session, workspace_id, commit_hash, undone_by, request_id FROM changes WHERE session = ? ORDER BY id
 `
 
 // One session's changes, in any plan, oldest first (`gad changes list --session`); uses the
@@ -298,6 +569,95 @@ func (q *Queries) ListChangesBySession(ctx context.Context, session sql.NullStri
 			&i.User,
 			&i.Cwd,
 			&i.Session,
+			&i.WorkspaceID,
+			&i.CommitHash,
+			&i.UndoneBy,
+			&i.RequestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChangesByWorkspace = `-- name: ListChangesByWorkspace :many
+SELECT id, actor, command, created_at, agent, host, user, cwd, session, workspace_id, commit_hash, undone_by, request_id FROM changes WHERE workspace_id = ? ORDER BY id
+`
+
+// The changes made in one workspace, in any plan, oldest first (`gad changes list --workspace`); uses the
+// changes_workspace_id index.
+func (q *Queries) ListChangesByWorkspace(ctx context.Context, workspaceID sql.NullString) ([]Change, error) {
+	rows, err := q.db.QueryContext(ctx, listChangesByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Change{}
+	for rows.Next() {
+		var i Change
+		if err := rows.Scan(
+			&i.ID,
+			&i.Actor,
+			&i.Command,
+			&i.CreatedAt,
+			&i.Agent,
+			&i.Host,
+			&i.User,
+			&i.Cwd,
+			&i.Session,
+			&i.WorkspaceID,
+			&i.CommitHash,
+			&i.UndoneBy,
+			&i.RequestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChangesNewest = `-- name: ListChangesNewest :many
+SELECT id, actor, command, created_at, agent, host, user, cwd, session, workspace_id, commit_hash, undone_by, request_id FROM changes ORDER BY id DESC
+`
+
+// Every change, newest first, for the activity list.
+func (q *Queries) ListChangesNewest(ctx context.Context) ([]Change, error) {
+	rows, err := q.db.QueryContext(ctx, listChangesNewest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Change{}
+	for rows.Next() {
+		var i Change
+		if err := rows.Scan(
+			&i.ID,
+			&i.Actor,
+			&i.Command,
+			&i.CreatedAt,
+			&i.Agent,
+			&i.Host,
+			&i.User,
+			&i.Cwd,
+			&i.Session,
+			&i.WorkspaceID,
+			&i.CommitHash,
+			&i.UndoneBy,
+			&i.RequestID,
 		); err != nil {
 			return nil, err
 		}
@@ -347,6 +707,273 @@ func (q *Queries) ListPending(ctx context.Context) ([]ChangePending, error) {
 	return items, nil
 }
 
+const listPlanChangeItems = `-- name: ListPlanChangeItems :many
+SELECT id, change_id, plan_id, entity, row_id, op, "row", created_at FROM change_items WHERE plan_id = ? AND change_id = ? ORDER BY id
+`
+
+type ListPlanChangeItemsParams struct {
+	PlanID   string
+	ChangeID string
+}
+
+// What one change did to one plan, in write order.
+func (q *Queries) ListPlanChangeItems(ctx context.Context, arg ListPlanChangeItemsParams) ([]ChangeItem, error) {
+	rows, err := q.db.QueryContext(ctx, listPlanChangeItems, arg.PlanID, arg.ChangeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChangeItem{}
+	for rows.Next() {
+		var i ChangeItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChangeID,
+			&i.PlanID,
+			&i.Entity,
+			&i.RowID,
+			&i.Op,
+			&i.Row,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRowHistoryByPlan = `-- name: ListRowHistoryByPlan :many
+SELECT id, change_id, plan_id, entity, row_id, op, "row", created_at FROM change_items
+WHERE row_id IN (SELECT i.row_id FROM change_items i WHERE i.plan_id = ?)
+ORDER BY change_id, id
+`
+
+// Every item of every row that was ever in a plan, also from when it was in another one, oldest first.
+func (q *Queries) ListRowHistoryByPlan(ctx context.Context, planID string) ([]ChangeItem, error) {
+	rows, err := q.db.QueryContext(ctx, listRowHistoryByPlan, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChangeItem{}
+	for rows.Next() {
+		var i ChangeItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChangeID,
+			&i.PlanID,
+			&i.Entity,
+			&i.RowID,
+			&i.Op,
+			&i.Row,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskVersions = `-- name: ListTaskVersions :many
+SELECT i.change_id, i.row, CAST(COALESCE(c.session, '') AS TEXT) AS session
+FROM change_items i JOIN changes c ON c.id = i.change_id
+WHERE i.plan_id = ? AND i.entity = 'tasks' AND i.row_id = ?
+ORDER BY i.change_id, i.id
+`
+
+type ListTaskVersionsParams struct {
+	PlanID string
+	RowID  string
+}
+
+type ListTaskVersionsRow struct {
+	ChangeID string
+	Row      string
+	Session  string
+}
+
+// A task after each change to it, oldest first, with the session that made it.
+func (q *Queries) ListTaskVersions(ctx context.Context, arg ListTaskVersionsParams) ([]ListTaskVersionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTaskVersions, arg.PlanID, arg.RowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskVersionsRow{}
+	for rows.Next() {
+		var i ListTaskVersionsRow
+		if err := rows.Scan(&i.ChangeID, &i.Row, &i.Session); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const restoreArtifact = `-- name: RestoreArtifact :exec
+INSERT INTO artifacts (id, plan_id, slug, title, kind, target, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.target'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, target = excluded.target, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a artifacts row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreArtifact(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreArtifact, row)
+	return err
+}
+
+const restoreArtifactTask = `-- name: RestoreArtifactTask :exec
+INSERT INTO artifact_tasks (id, plan_id, artifact_id, task_id, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.artifact_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, artifact_id = excluded.artifact_id, task_id = excluded.task_id, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a artifact_tasks row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreArtifactTask(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreArtifactTask, row)
+	return err
+}
+
+const restoreBlocker = `-- name: RestoreBlocker :exec
+INSERT INTO blockers (id, plan_id, task_id, blocking_task_id, slug, title, kind, body, relevant_files, not_before, outcome, resolved_at, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.blocking_task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.not_before'), json_extract(r.value, '$.outcome'), json_extract(r.value, '$.resolved_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, blocking_task_id = excluded.blocking_task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, body = excluded.body, relevant_files = excluded.relevant_files, not_before = excluded.not_before, outcome = excluded.outcome, resolved_at = excluded.resolved_at, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a blockers row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreBlocker(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreBlocker, row)
+	return err
+}
+
+const restoreBlockerWait = `-- name: RestoreBlockerWait :exec
+INSERT INTO blocker_waits (id, plan_id, task_id, blocker_id, blocking_task_id, blocking_blocker_id, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.blocker_id'), json_extract(r.value, '$.blocking_task_id'), json_extract(r.value, '$.blocking_blocker_id'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, blocker_id = excluded.blocker_id, blocking_task_id = excluded.blocking_task_id, blocking_blocker_id = excluded.blocking_blocker_id, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a blocker_waits row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreBlockerWait(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreBlockerWait, row)
+	return err
+}
+
+const restoreComment = `-- name: RestoreComment :exec
+INSERT INTO comments (id, plan_id, task_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.blocker_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.parent_id'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.verdict'), json_extract(r.value, '$.body'), json_extract(r.value, '$.actor'), json_extract(r.value, '$.agent'), json_extract(r.value, '$.session'), json_extract(r.value, '$.host'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.cwd'), json_extract(r.value, '$.started_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, blocker_id = excluded.blocker_id, request_id = excluded.request_id, parent_id = excluded.parent_id, kind = excluded.kind, verdict = excluded.verdict, body = excluded.body, actor = excluded.actor, agent = excluded.agent, session = excluded.session, host = excluded.host, repo = excluded.repo, cwd = excluded.cwd, started_at = excluded.started_at, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a comments row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreComment(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreComment, row)
+	return err
+}
+
+const restoreLink = `-- name: RestoreLink :exec
+INSERT INTO links (id, plan_id, from_task_id, to_plan_id, to_task_id, slug, title, kind, orphan, to_ref, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.from_task_id'), json_extract(r.value, '$.to_plan_id'), json_extract(r.value, '$.to_task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.orphan'), json_extract(r.value, '$.to_ref'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, from_task_id = excluded.from_task_id, to_plan_id = excluded.to_plan_id, to_task_id = excluded.to_task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, orphan = excluded.orphan, to_ref = excluded.to_ref, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a links row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreLink(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreLink, row)
+	return err
+}
+
+const restoreNote = `-- name: RestoreNote :exec
+INSERT INTO notes (id, plan_id, task_id, slug, title, kind, body, rank, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.rank'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, body = excluded.body, rank = excluded.rank, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a notes row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreNote(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreNote, row)
+	return err
+}
+
+const restorePhase = `-- name: RestorePhase :exec
+INSERT INTO phases (id, plan_id, slug, title, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, slug = excluded.slug, title = excluded.title, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a phases row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestorePhase(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restorePhase, row)
+	return err
+}
+
+const restorePlan = `-- name: RestorePlan :exec
+INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a plans row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestorePlan(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restorePlan, row)
+	return err
+}
+
+const restoreTask = `-- name: RestoreTask :exec
+INSERT INTO tasks (id, plan_id, phase_id, slug, title, kind, status, priority, comments, design, relevant_files, unknowns, verification, rank, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.phase_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.status'), json_extract(r.value, '$.priority'), json_extract(r.value, '$.comments'), json_extract(r.value, '$.design'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.unknowns'), json_extract(r.value, '$.verification'), json_extract(r.value, '$.rank'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, phase_id = excluded.phase_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, status = excluded.status, priority = excluded.priority, comments = excluded.comments, design = excluded.design, relevant_files = excluded.relevant_files, unknowns = excluded.unknowns, verification = excluded.verification, rank = excluded.rank, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a tasks row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreTask(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreTask, row)
+	return err
+}
+
+const setUndoneBy = `-- name: SetUndoneBy :exec
+UPDATE changes SET undone_by = ? WHERE id = ?
+`
+
+type SetUndoneByParams struct {
+	UndoneBy sql.NullString
+	ID       string
+}
+
+func (q *Queries) SetUndoneBy(ctx context.Context, arg SetUndoneByParams) error {
+	_, err := q.db.ExecContext(ctx, setUndoneBy, arg.UndoneBy, arg.ID)
+	return err
+}
+
 const stageAllArtifactTasks = `-- name: StageAllArtifactTasks :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
 SELECT 'artifact_tasks', plan_id, id, 'create', json_object('id', artifact_tasks.id, 'plan_id', artifact_tasks.plan_id, 'artifact_id', artifact_tasks.artifact_id, 'task_id', artifact_tasks.task_id, 'created_at', artifact_tasks.created_at, 'updated_at', artifact_tasks.updated_at)
@@ -371,9 +998,21 @@ func (q *Queries) StageAllArtifacts(ctx context.Context) error {
 	return err
 }
 
+const stageAllBlockerWaits = `-- name: StageAllBlockerWaits :exec
+INSERT INTO change_pending (entity, plan_id, row_id, op, row)
+SELECT 'blocker_waits', plan_id, id, 'create', json_object('id', blocker_waits.id, 'plan_id', blocker_waits.plan_id, 'task_id', blocker_waits.task_id, 'blocker_id', blocker_waits.blocker_id, 'blocking_task_id', blocker_waits.blocking_task_id, 'blocking_blocker_id', blocker_waits.blocking_blocker_id, 'created_at', blocker_waits.created_at, 'updated_at', blocker_waits.updated_at)
+FROM blocker_waits ORDER BY id
+`
+
+// The baseline: every blocker_waits row, as a pending create (the triggers' json_object, same columns).
+func (q *Queries) StageAllBlockerWaits(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, stageAllBlockerWaits)
+	return err
+}
+
 const stageAllBlockers = `-- name: StageAllBlockers :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'blockers', plan_id, id, 'create', json_object('id', blockers.id, 'plan_id', blockers.plan_id, 'task_id', blockers.task_id, 'blocking_task_id', blockers.blocking_task_id, 'slug', blockers.slug, 'title', blockers.title, 'kind', blockers.kind, 'not_before', blockers.not_before, 'outcome', blockers.outcome, 'cleared_at', blockers.cleared_at, 'created_at', blockers.created_at, 'updated_at', blockers.updated_at)
+SELECT 'blockers', plan_id, id, 'create', json_object('id', blockers.id, 'plan_id', blockers.plan_id, 'task_id', blockers.task_id, 'blocking_task_id', blockers.blocking_task_id, 'slug', blockers.slug, 'title', blockers.title, 'kind', blockers.kind, 'body', blockers.body, 'relevant_files', blockers.relevant_files, 'not_before', blockers.not_before, 'outcome', blockers.outcome, 'resolved_at', blockers.resolved_at, 'created_at', blockers.created_at, 'updated_at', blockers.updated_at)
 FROM blockers ORDER BY id
 `
 
@@ -385,22 +1024,24 @@ func (q *Queries) StageAllBlockers(ctx context.Context) error {
 
 const stageAllComments = `-- name: StageAllComments :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'comments', plan_id, id, 'create', json_object('id', comments.id, 'plan_id', comments.plan_id, 'task_id', comments.task_id, 'blocker_id', comments.blocker_id, 'parent_id', comments.parent_id, 'kind', comments.kind, 'verdict', comments.verdict, 'body', comments.body, 'actor', comments.actor, 'agent', comments.agent, 'session', comments.session, 'host', comments.host, 'repo', comments.repo, 'cwd', comments.cwd, 'started_at', comments.started_at, 'created_at', comments.created_at, 'updated_at', comments.updated_at)
-FROM comments ORDER BY id
+SELECT 'comments', plan_id, id, 'create', json_object('id', comments.id, 'plan_id', comments.plan_id, 'task_id', comments.task_id, 'blocker_id', comments.blocker_id, 'request_id', comments.request_id, 'parent_id', comments.parent_id, 'kind', comments.kind, 'verdict', comments.verdict, 'body', comments.body, 'actor', comments.actor, 'agent', comments.agent, 'session', comments.session, 'host', comments.host, 'repo', comments.repo, 'cwd', comments.cwd, 'started_at', comments.started_at, 'created_at', comments.created_at, 'updated_at', comments.updated_at)
+FROM comments WHERE plan_id IS NOT NULL ORDER BY id
 `
 
-// The baseline: every comments row, as a pending create (the triggers' json_object, same columns).
+// The baseline: every comments row on a plan, as a pending create (the triggers' json_object, same columns).
 func (q *Queries) StageAllComments(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, stageAllComments)
 	return err
 }
 
 const stageAllLinks = `-- name: StageAllLinks :exec
+
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
 SELECT 'links', plan_id, id, 'create', json_object('id', links.id, 'plan_id', links.plan_id, 'from_task_id', links.from_task_id, 'to_plan_id', links.to_plan_id, 'to_task_id', links.to_task_id, 'slug', links.slug, 'title', links.title, 'kind', links.kind, 'orphan', links.orphan, 'to_ref', links.to_ref, 'created_at', links.created_at, 'updated_at', links.updated_at)
 FROM links ORDER BY id
 `
 
+// not a request's: they have no history
 // The baseline: every links row, as a pending create (the triggers' json_object, same columns).
 func (q *Queries) StageAllLinks(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, stageAllLinks)

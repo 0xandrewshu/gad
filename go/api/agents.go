@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"gad/internal/agent"
+	"gad/internal/gitrepo"
 	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -36,7 +38,9 @@ type AgentConfig struct {
 	Repos  []string     // what its repo is called; none when it isn't known
 	Change store.Change // how what they change is recorded, but for the session
 	By     plan.Comment // who their comments are from, but for the session
-	Log    *slog.Logger // gets a line for each run; nil logs none
+	Log    *slog.Logger // gets a line when a run starts and when it ends; nil logs none
+	// MergedPRs lists a branch's merged PRs in the repo of dir, for a check: the agent can't ask GitHub. Nil asks no one.
+	MergedPRs func(ctx context.Context, dir, branch string) ([]gitrepo.PR, error)
 }
 
 // Agents runs agents on questions, at most maxRuns at a time, the rest in the order they were sent. A nil
@@ -54,11 +58,10 @@ type Agents struct {
 	runs    map[runKey]*run // the last run for each question, until it's done or the question is answered
 }
 
-type runKey struct{ plan, task string } // their IDs
+type runKey struct{ plan, id string } // their IDs
 
 type run struct {
-	key     runKey
-	stamp   string // the question's updated_at when it was sent
+	asked
 	state   string
 	problem agent.Problem
 	detail  string
@@ -82,6 +85,9 @@ var errChanged = errors.New("the question changed while the agent worked")
 
 // NewAgents returns Agents with nothing running. Close stops them.
 func NewAgents(c AgentConfig) *Agents {
+	if c.Log == nil {
+		c.Log = slog.New(slog.DiscardHandler)
+	}
 	a := &Agents{AgentConfig: c, runs: map[runKey]*run{}}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a
@@ -90,7 +96,11 @@ func NewAgents(c AgentConfig) *Agents {
 // Close stops every run, and waits until their processes are gone.
 func (a *Agents) Close() {
 	a.mu.Lock()
-	a.queue = nil
+	for _, r := range a.runs {
+		if r.live() {
+			a.end(r)
+		}
+	}
 	a.stop()
 	a.mu.Unlock()
 	a.wg.Wait()
@@ -130,22 +140,23 @@ func (r *run) live() bool { return r.state == runWaiting || r.state == runRunnin
 
 // start queues a run for a question, unless it has one under way. One for the question as it was before it
 // changed is stopped, since its reply wouldn't be used.
-func (a *Agents) start(key runKey, stamp string, do func(context.Context, string) error) {
+func (a *Agents) start(q asked, do func(context.Context, string) error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.ctx.Err() != nil {
 		return
 	}
-	if old := a.runs[key]; old != nil && old.live() {
-		if old.stamp == stamp {
+	if old := a.runs[q.key()]; old != nil && old.live() {
+		if old.updatedAt == q.updatedAt {
+			a.Log.Info("Agent request skipped", append(q.attrs(), "under_way", old.request)...)
 			return
 		}
 		a.end(old)
 	}
 	// Not the request's context: a run goes on when the page is closed.
-	r := &run{key: key, stamp: stamp, state: runWaiting, do: do}
+	r := &run{asked: q, state: runWaiting, do: do}
 	r.ctx, r.cancel = context.WithCancel(a.ctx)
-	a.runs[key] = r
+	a.runs[q.key()] = r
 	if a.drained {
 		r.state, r.problem, r.detail = runFailed, agent.Failed, errDrained
 		r.cancel()
@@ -162,6 +173,7 @@ func (a *Agents) next() {
 		a.queue = a.queue[1:]
 		r.state, r.started = runRunning, time.Now()
 		a.running++
+		a.Log.Info("Agent request sent", r.attrs()...)
 		a.wg.Go(func() {
 			err := r.do(r.ctx, r.started.UTC().Format(time.RFC3339Nano))
 			a.finish(r, err)
@@ -178,8 +190,8 @@ func (a *Agents) finish(r *run, err error) {
 	var failed *agent.Error
 	switch {
 	case err == nil: // also when it was told to stop too late
-		if a.runs[r.key] == r {
-			delete(a.runs, r.key)
+		if a.runs[r.key()] == r {
+			delete(a.runs, r.key())
 		}
 		r.state = "done"
 	case r.state == runStopped:
@@ -192,28 +204,45 @@ func (a *Agents) finish(r *run, err error) {
 			for _, w := range a.queue {
 				w.state, w.problem, w.detail = r.state, r.problem, r.detail
 				w.cancel()
+				a.logEnd(w)
 			}
 			a.queue = nil
 		}
 	default:
 		r.state, r.problem, r.detail = runFailed, agent.Failed, err.Error()
 	}
-	if a.Log != nil {
-		a.Log.Info("agent run", "plan_id", r.key.plan, "task_id", r.key.task, "state", r.state, "problem", r.problem,
-			"duration_ms", time.Since(r.started).Milliseconds())
-	}
+	a.logEnd(r)
 }
 
-// halt stops the runs of a plan, or of one of its questions when task isn't "". With forget, nothing is
+// logEnd logs how a run ended, at error when it failed. One that never started has no duration. The caller holds mu.
+func (a *Agents) logEnd(r *run) {
+	attrs := append(r.attrs(), "state", r.state)
+	level, msg := slog.LevelInfo, "Agent response received"
+	switch r.state {
+	case runStopped:
+		msg = "Agent request stopped"
+	case runChanged:
+		msg = "Agent response not used"
+	case runFailed:
+		level, msg = slog.LevelError, "Agent request failed"
+		attrs = append(attrs, "problem", r.problem, "detail", r.detail)
+	}
+	if !r.started.IsZero() {
+		attrs = append(attrs, "duration_ms", time.Since(r.started).Milliseconds())
+	}
+	a.Log.Log(context.Background(), level, msg, attrs...)
+}
+
+// halt stops the runs of a plan, or of one of its questions when id isn't "". With forget, nothing is
 // left of them: the user answered, so what a run did before that doesn't matter.
-func (a *Agents) halt(planID, task string, forget bool) {
+func (a *Agents) halt(planID, id string, forget bool) {
 	if a == nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for key, r := range a.runs {
-		if key.plan != planID || (task != "" && key.task != task) {
+		if key.plan != planID || (id != "" && key.id != id) {
 			continue
 		}
 		if r.live() {
@@ -227,6 +256,9 @@ func (a *Agents) halt(planID, task string, forget bool) {
 
 // end stops a run that's live. The caller holds mu.
 func (a *Agents) end(r *run) {
+	if r.state == runWaiting { // finish logs one that's running, once it's gone
+		defer a.logEnd(r)
+	}
 	r.state = runStopped
 	r.cancel()
 	a.queue = slices.DeleteFunc(a.queue, func(w *run) bool { return w == r })
@@ -251,7 +283,7 @@ type PageRun struct {
 	Detail    string        `json:"detail"`
 }
 
-// page is the state of the plan's runs, in the order of its tasks.
+// page is the state of the plan's runs, in the order of its questions.
 func (a *Agents) page(doc plan.Document, origin plan.StoredPlan) PageAgent {
 	p := PageAgent{Max: maxRuns, Runs: []PageRun{}}
 	p.Off, p.Where = a.off(origin)
@@ -260,18 +292,55 @@ func (a *Agents) page(doc plan.Document, origin plan.StoredPlan) PageAgent {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, t := range doc.Tasks {
-		r := a.runs[runKey{doc.Plan.ID, t.ID}]
+	for _, b := range doc.Blockers {
+		r := a.runs[runKey{doc.Plan.ID, b.ID}]
 		if r == nil {
 			continue
 		}
-		pr := PageRun{Task: t.Slug, State: r.state, Problem: r.problem, Detail: r.detail}
+		pr := PageRun{Task: b.Slug, State: r.state, Problem: r.problem, Detail: r.detail}
 		if !r.started.IsZero() {
 			pr.StartedAt = r.started.UTC().Format(time.RFC3339Nano)
 		}
 		p.Runs = append(p.Runs, pr)
 	}
 	return p
+}
+
+// PageStarted is a question that an agent started on and hasn't finished, other than one this server runs.
+type PageStarted struct {
+	Task      string `json:"task"`  // the question's number
+	Where     string `json:"where"` // the checkout and branch it runs in; "" when not known
+	StartedAt string `json:"started_at"`
+}
+
+// startedOn finds the questions of a plan that other agents have: sessions in a terminal, and those of another gad serve.
+func (a *Agents) startedOn(ctx context.Context, tx *store.Tx, doc plan.Document) ([]PageStarted, error) {
+	out := []PageStarted{}
+	runs, err := tx.UnfinishedRuns(ctx, doc.Plan.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, b := range doc.Blockers {
+		if u, ok := runs[b.ID]; ok && !a.has(u) {
+			out = append(out, PageStarted{Task: b.Slug, Where: strings.TrimPrefix(u.Where(), " in "), StartedAt: u.StartedAt})
+		}
+	}
+	return out, nil
+}
+
+// has reports whether an unfinished start is that of a run of this server.
+func (a *Agents) has(u store.Unfinished) bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, r := range a.runs {
+		if r.id == u.RowID && r.session() == u.Session {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Agents) off(origin plan.StoredPlan) (why, where string) {
@@ -321,6 +390,7 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 		Questions []struct {
 			Task      string `json:"task"`
 			UpdatedAt string `json:"updated_at"`
+			TakeOver  bool   `json:"take_over"` // the user knows that another agent started on it
 		} `json:"questions"`
 	}
 	if err := readBody(w, r, &in); err != nil {
@@ -343,7 +413,7 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 			return refuse(http.StatusBadRequest, "questions is empty")
 		}
 		for _, q := range in.Questions {
-			ask, err := c.ask(r.Context(), tx, doc, page, q.Task, q.UpdatedAt)
+			ask, err := c.ask(r.Context(), tx, doc, page, q.Task, q.UpdatedAt, q.TakeOver)
 			var why refusal
 			if errors.As(err, &why) {
 				no = append(no, refused{q.Task, why.msg})
@@ -356,8 +426,17 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}, func() {
+		tasks := []string{}
+		for i := range asked {
+			if asked[i].request = requestID(r.Context()); asked[i].request == "" {
+				asked[i].request = plan.NewID()
+			}
+			tasks = append(tasks, asked[i].number)
+		}
+		c.Agents.Log.Info("Blockers submitted", "request_id", requestID(r.Context()), "plan", slug,
+			"blockers", len(in.Questions), "sent", len(asked), "refused", len(no), "tasks", strings.Join(tasks, ","))
 		for _, q := range asked {
-			c.Agents.start(runKey{q.plan, q.task}, q.updatedAt, func(ctx context.Context, started string) error { return c.answerAsked(ctx, q, started) })
+			c.Agents.start(q, func(ctx context.Context, started string) error { return c.answerAsked(ctx, q, started) })
 		}
 	})
 	if err != nil {
@@ -372,38 +451,63 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 
 // asked is a question as it was when it was sent to an agent.
 type asked struct {
-	plan, task string // their IDs
-	what       string // mdplan.SubmitClarify or SubmitReview
-	updatedAt  string // the question's: if it's another one later, the reply isn't used
-	comment    string // the ID of what the user wrote, which the reply is to
+	plan, id     string // the plan's ID and the question's
+	slug, number string // what they're called
+	what         string // mdplan.SubmitClarify or SubmitReview
+	updatedAt    string // the question's: if it's another one later, the reply isn't used
+	comment      string // the ID of what the user wrote, which the reply is to
+	request      string // the ID of the HTTP request that sent it
+	takeOver     bool   // start on it though another agent has
+}
+
+// session is what the run is called in the log of what agents start on. Claude Code's own session isn't known before it
+// replies.
+func (q asked) session() string { return "serve-" + q.request }
+
+func (q asked) key() runKey { return runKey{q.plan, q.id} }
+
+// attrs are what each log line about the question's run starts with. The request ID and the question
+// together are one run's.
+func (q asked) attrs() []any {
+	return []any{"request_id", q.request, "plan", q.slug, "task", q.number, "plan_id", q.plan, "blocker_id", q.id, "kind", q.what}
 }
 
 // ask checks that a question can be sent, and makes sure that what the user wrote on it is a comment.
-func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page mdplan.Page, number, updatedAt string) (asked, error) {
-	i := slices.IndexFunc(doc.Tasks, func(t plan.Task) bool { return t.Slug == number && t.Kind == plan.KindDecision })
+func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page mdplan.Page, number, updatedAt string, takeOver bool) (asked, error) {
+	i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number && b.Kind == plan.BlockerQuestion })
 	if i < 0 {
-		return asked{}, refuse(http.StatusNotFound, "there's no decision %s", number)
+		return asked{}, refuse(http.StatusNotFound, "there's no question %s", number)
 	}
-	t, shown := doc.Tasks[i], findTask(page, number)
+	b, shown := doc.Blockers[i], findTask(page, number)
 	if err := unchanged(shown.Question.UpdatedAt, updatedAt, "question"); err != nil {
 		return asked{}, err
 	}
 	if shown.Question.Submit == "" {
 		return asked{}, refuse(http.StatusConflict, "there's nothing here for an agent to do")
 	}
+	runs, err := tx.UnfinishedRuns(ctx, doc.Plan.ID)
+	if err != nil {
+		return asked{}, err
+	}
+	if u, ok := runs[b.ID]; ok && !takeOver && !c.Agents.has(u) {
+		return asked{}, refuse(http.StatusConflict, "another agent has started on it")
+	}
 	comments, err := tx.Comments(ctx, doc.Plan.ID)
 	if err != nil {
 		return asked{}, err
 	}
-	said, ok := plan.AnswerComment(comments, t)
+	said, ok := plan.AnswerComment(comments, b)
 	if !ok { // saved some other way than on the page, such as by a push
 		said = c.User
-		said.TaskID, said.Kind, said.Body = plan.NullID(t.ID), plan.CommentSendBack, *t.Comments
+		said.BlockerID, said.Kind, said.Body = plan.NullID(b.ID), plan.CommentSendBack, *b.Outcome
 		if said, err = tx.AddComment(ctx, said); err != nil {
 			return asked{}, err
 		}
 	}
-	return asked{doc.Plan.ID, t.ID, shown.Question.Submit, shown.Question.UpdatedAt, said.ID}, nil
+	return asked{
+		plan: doc.Plan.ID, id: b.ID, slug: doc.Plan.Slug, number: b.Slug,
+		what: shown.Question.Submit, updatedAt: shown.Question.UpdatedAt, comment: said.ID, takeOver: takeOver,
+	}, nil
 }
 
 // stopAgents is DELETE /api/plans/{slug}/agent, for all of the plan's runs, or .../agent/{number} for one
@@ -414,16 +518,16 @@ func (c Config) stopAgents(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrNotFound) {
 		err = refuse(http.StatusNotFound, "no plan %q", slug)
 	}
-	task := ""
-	if i := slices.IndexFunc(doc.Tasks, func(t plan.Task) bool { return t.Slug == number }); i >= 0 {
-		task = doc.Tasks[i].ID
+	id := ""
+	if i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number && b.Kind == plan.BlockerQuestion }); i >= 0 {
+		id = doc.Blockers[i].ID
 	} else if err == nil && number != "" {
-		err = refuse(http.StatusNotFound, "plan %s has no task %s", slug, number)
+		err = refuse(http.StatusNotFound, "plan %s has no question %s", slug, number)
 	}
 	if err != nil {
 		writeRefusal(w, err, Page{})
 		return
 	}
-	c.Agents.halt(doc.Plan.ID, task, false)
+	c.Agents.halt(doc.Plan.ID, id, false)
 	c.getAgents(w, r)
 }

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gad/internal/plan"
@@ -22,21 +23,24 @@ import (
 
 // resolver turns references into IDs for one command. Run makes it; dbFlag points it at --db.
 type resolver struct {
-	env Env
-	db  *string
+	env  Env
+	db   *string
+	item string // the ID that an update names before its JSON, whose plan a bare slug in the JSON means
 }
 
 // posTables names the table each command's positional arguments refer to. An update's first
 // argument is the item; anything that looks like JSON is input, never a reference.
 var posTables = map[string]string{
-	"gad plans get": "plan", "gad plans update": "plan", "gad plans delete": "plan", "gad plans render": "plan", "gad plans files": "plan",
+	"gad plans get": "plan", "gad plans update": "plan", "gad plans delete": "plan", "gad plans render": "plan", "gad plans replace": "plan", "gad plans search": "plan", "gad plans files": "plan",
 	"gad phases list": "plan", "gad phases get": "phase", "gad phases update": "phase", "gad phases delete": "phase",
-	"gad tasks list": "plan", "gad tasks next": "plan", "gad tasks get": "task", "gad tasks update": "task", "gad tasks delete": "task", "gad tasks move": "task",
-	"gad notes list": "plan", "gad notes get": "note", "gad notes update": "note", "gad notes delete": "note",
+	"gad plans copy": "plan", "gad tasks list": "plan", "gad tasks next": "plan", "gad tasks get": "task", "gad tasks update": "task", "gad tasks delete": "task", "gad tasks move": "task", "gad tasks start": "task", "gad tasks finish": "task", "gad tasks check": "task", "gad tasks create": "phase", // for markdown on stdin
+	"gad notes list": "plan", "gad notes get": "note", "gad notes update": "note", "gad notes delete": "note", "gad notes create": "plan",
 	"gad blockers list": "plan", "gad blockers get": "blocker", "gad blockers update": "blocker", "gad blockers delete": "blocker",
 	"gad links list": "plan", "gad links get": "link", "gad links update": "link", "gad links delete": "link",
 	"gad artifacts list": "plan", "gad artifacts get": "artifact", "gad artifacts update": "artifact", "gad artifacts delete": "artifact",
-	"gad comments list": "plan", "gad changes list": "plan", "gad sync pull": "plan",
+	"gad comments list": "plan", "gad changes list": "plan", "gad changes undo": "plan", "gad sync pull": "plan",
+	"gad runs list": "plan", "gad runs start": "task", // or a question: see positional
+	"gad requests list": "plan",
 }
 
 // flagTables names the table of each flag that takes an item in the command's plan.
@@ -62,7 +66,7 @@ var slugShapes = map[string]func(string) bool{
 	"task":     func(s string) bool { return plan.ValidTaskSlug(s) || plan.ValidTodoSlug(s) },
 	"artifact": plan.ValidArtifactSlug,
 	"comment":  func(string) bool { return false }, // named by ID only
-	"note":     plan.ValidDerivedSlug, "blocker": plan.ValidDerivedSlug, "link": plan.ValidDerivedSlug,
+	"note":     plan.ValidDerivedSlug, "blocker": func(s string) bool { return plan.ValidDerivedSlug(s) || plan.ValidUserSlug(s) }, "link": plan.ValidDerivedSlug,
 }
 
 // planSlugRe is the shape of a plan slug worth looking up: a file name without .md.
@@ -112,13 +116,19 @@ func (r *resolver) positional(fs *flag.FlagSet, pos []string) error {
 	if !ok || fs.Name() == "gad sync pull" && fs.Lookup("all").Value.String() == "true" { // --all [dir]: no plan is named
 		return nil
 	}
-	if strings.HasSuffix(fs.Name(), " update") || fs.Name() == "gad plans render" {
+	if strings.HasSuffix(fs.Name(), " update") || fs.Name() == "gad plans render" || fs.Name() == "gad plans replace" || fs.Name() == "gad plans copy" {
 		pos = pos[:min(len(pos), 1)] // the rest is JSON input
+	}
+	if fs.Name() == "gad plans search" {
+		pos = pos[:max(0, len(pos)-1)] // the last is the text
 	}
 	var lk *lookup
 	defer func() { lk.close() }()
 	planID := ""
 	for i, a := range pos {
+		if _, slug, _ := strings.Cut(a, ":"); fs.Name() == "gad runs start" && plan.ValidBlockerNumber(slug) {
+			table = "blocker"
+		}
 		if table == "plan" && plan.ValidID(a) {
 			planID = a
 		}
@@ -136,6 +146,9 @@ func (r *resolver) positional(fs *flag.FlagSet, pos []string) error {
 		}
 		id, err := lk.item(table, a, "")
 		var nf notFound
+		if errors.As(err, &nf) && fs.Name() == "gad runs start" {
+			id, err = lk.item("blocker", a, "") // a question that was in the Task List has a number like a task's
+		}
 		if errors.As(err, &nf) {
 			continue // left as given: the command reports it after its own checks, naming it
 		}
@@ -189,6 +202,10 @@ func (r *resolver) items(in *bulkInput) error {
 	}
 	any := false
 	for _, o := range in.items {
+		for _, key := range listFields[in.noun] {
+			ids, _, _ := o.list(key)
+			any = any || slices.ContainsFunc(ids, isWaitRef)
+		}
 		for key := range tableOf {
 			any = any || needs(o, key)
 		}
@@ -225,7 +242,15 @@ func (r *resolver) items(in *bulkInput) error {
 		}
 		if ctx == "" {
 			// The item's plan, from the first row it names that needs no plan to find.
+			if r.item != "" && !in.wrapped {
+				if ctx, err = lk.planOf(table, r.item); err != nil {
+					ctx = "" // the command reports it
+				}
+			}
 			candidates := append([][2]string{{"id", table}}, fields...)
+			if ctx != "" {
+				candidates = nil
+			}
 			for _, f := range candidates {
 				v, ok, _ := o.str(f[0])
 				if !ok || v == "" || (!plan.ValidID(v) && !strings.Contains(v, ":")) {
@@ -247,9 +272,50 @@ func (r *resolver) items(in *bulkInput) error {
 			}
 			set(f[0], id)
 		}
+		for _, key := range listFields[in.noun] {
+			ids, ok, err := o.list(key)
+			if err != nil || !ok {
+				continue // the command reports it
+			}
+			for k, v := range ids {
+				if !isWaitRef(v) {
+					continue
+				}
+				table := "task"
+				if _, slug, full := strings.Cut(v, ":"); plan.ValidBlockerNumber(v) || full && plan.ValidBlockerNumber(slug) {
+					table = "blocker"
+				}
+				at := ctx
+				if p, _, full := strings.Cut(v, ":"); at == "" && full {
+					if at, err = lk.planID(p); err != nil {
+						return in.itemErr(i, fmt.Errorf("%s: %w", key, err))
+					}
+					ctx = at // a bare number after it is in the same plan
+				}
+				if ids[k], err = lk.item(table, v, at); err != nil && key == "waits_on" && table == "task" {
+					// A question that was in the Task List has a number like a task's.
+					if id, blockerErr := lk.item("blocker", v, at); blockerErr == nil {
+						ids[k], err = id, nil
+					}
+				}
+				if err != nil {
+					return in.itemErr(i, fmt.Errorf("%s: %w", key, err))
+				}
+			}
+			raw, err := json.Marshal(ids)
+			if err != nil {
+				return err
+			}
+			o[key] = raw
+		}
 	}
 	return nil
 }
+
+// listFields are the fields that hold a list of references to tasks and blockers.
+var listFields = map[string][]string{"blockers": {"holds", "waits_on"}}
+
+func isWaitRef(v string) bool { return isRef("task", v) || isRef("blocker", v) }
 
 // lookup reads the database for one resolution pass, loading each plan at most once.
 type lookup struct {
@@ -357,6 +423,9 @@ func (lk *lookup) item(table, ref, ctx string) (string, error) {
 	}
 	if id := findSlug(d, table, slug); id != "" {
 		return id, nil
+	}
+	if table == "task" && findSlug(d, "blocker", slug) != "" {
+		return "", notFound(fmt.Sprintf("no task %s in plan %s: %s is a blocker, see gad blockers get %s:%s", slug, d.Plan.Slug, slug, d.Plan.Slug, slug))
 	}
 	return "", notFound(fmt.Sprintf("no %s %s in plan %s", table, slug, d.Plan.Slug))
 }

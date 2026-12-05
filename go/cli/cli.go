@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gad/internal/config"
@@ -49,6 +51,11 @@ type Env struct {
 	Executable func() (string, error)
 	started    os.FileInfo // its file when gad started, before an update could replace it. Nil: unknown
 
+	// Spawn starts gad with args, and doesn't wait for it: to push the plans repo later. Nil starts nothing, as in tests.
+	Spawn func(args []string) error
+	// MergedPRs lists a branch's merged PRs, for gad tasks check. Nil asks GitHub with gh.
+	MergedPRs func(ctx context.Context, branch string) ([]gitrepo.PR, error)
+
 	// Repo says which git repo a directory is in (repo.go). Nil: none, so tests don't depend on theirs.
 	Repo func(dir string) gitrepo.Repo
 
@@ -67,6 +74,7 @@ type Env struct {
 	// change is who's running which command, recorded on whatever the command writes. Run sets
 	// it; --actor (registered with --db) fills in the actor.
 	change *store.Change
+	saved  *saved    // what the command saved, for afterSave; nil for gad serve, which copies after each save
 	force  *bool     // --force, on commands that register it with forceFlag
 	refs   *resolver // turns slug references into IDs (resolve.go); dbFlag points it at --db
 	// flagSets collects every FlagSet the command makes, so logged can name the flags it parsed.
@@ -85,7 +93,7 @@ func DefaultEnv() Env {
 		Stdin:   os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, NewID: plan.NewID,
 		Hostname: os.Hostname, Getwd: os.Getwd, Executable: os.Executable,
 		Stat: func(path string) error { _, err := os.Stat(path); return err },
-		Repo: gitrepo.Find,
+		Repo: gitrepo.Find, Spawn: spawn,
 		Services: func() (*service.Manager, error) {
 			home, _ := os.UserHomeDir() //nolint:errcheck // New reports a missing home
 			return service.New(runtime.GOOS, home, os.Getuid(), os.Getenv, service.Exec)
@@ -100,11 +108,14 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"apply":    retired("plans apply", "gad sync push <dir>/<slug>.md"),
 		"convert":  runConvertPlan,
 		"create":   runCreatePlan,
+		"copy":     runCopyPlan,
 		"delete":   runDeletePlan,
 		"get":      runGetPlan,
 		"list":     runListPlans,
 		"pull":     retired("plans pull", "gad sync pull <plan-id> [--dir plans]"),
 		"render":   runRenderPlan,
+		"replace":  runReplaceText,
+		"search":   runSearchPlans,
 		"update":   runUpdatePlan,
 		"validate": runValidatePlans,
 		"files":    runPlanFiles,
@@ -125,6 +136,7 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 	},
 	"changes": {
 		"list": runListChanges,
+		"undo": runUndoChanges,
 	},
 	"comments": {
 		"create": runCreateComment,
@@ -165,8 +177,27 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"stop":   runDaemonStop,
 	},
 	"sync": {
+		"copy": runSyncCopy,
 		"pull": runSyncPull,
 		"push": runSyncPush,
+	},
+	"backups": {
+		"list":    runListBackups,
+		"restore": runRestoreBackup,
+	},
+	"runs": {
+		"list":  runListRuns,
+		"start": runStartRun,
+	},
+	"requests": {
+		"cancel": runCancelRequest,
+		"create": runCreateRequest,
+		"get":    runGetRequest,
+		"list":   runListRequests,
+	},
+	"workspaces": {
+		"get":  runGetWorkspace,
+		"list": runListWorkspaces,
 	},
 	"tasks": {
 		"create": runCreateTask,
@@ -175,6 +206,9 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"list":   runListTasks,
 		"move":   runMoveTask,
 		"next":   runNextTask,
+		"start":  runStartTask,
+		"finish": runFinishTask,
+		"check":  runCheckTask,
 		"update": runUpdateTask,
 	},
 }
@@ -246,10 +280,16 @@ func dispatch(env Env, args []string) int {
 	}
 	env.change = &store.Change{Actor: actor, Command: env.cmd}
 	env.change.Agent, env.change.Host, env.change.User, env.change.Cwd, env.change.Session = env.provenance(id)
+	if writes(noun, verb, args[2:]) {
+		env.change.Place = sync.OnceValue(env.placeAt(".")) // one command, one checkout: ask git once
+	}
 	env.force = new(bool)
 	env.refs = &resolver{}
 	env.refs.env = env
-	return run(env, args[2:])
+	env.saved = &saved{}
+	code := run(env, args[2:])
+	env.afterSave()
+	return code
 }
 
 // retired is the handler of a command that's gone: a usage error naming its replacement.
@@ -433,6 +473,16 @@ func openStore(env Env, path string) (*store.Store, error) {
 	}
 	if env.change != nil {
 		st.SetChange(*env.change)
+	}
+	if env.saved != nil {
+		st.SetSaved(func(ids []string) {
+			env.saved.db = path
+			for _, id := range ids {
+				if !slices.Contains(env.saved.plans, id) {
+					env.saved.plans = append(env.saved.plans, id)
+				}
+			}
+		})
 	}
 	if env.force != nil {
 		st.SetForce(*env.force)

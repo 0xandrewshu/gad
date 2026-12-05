@@ -9,9 +9,19 @@ export type Page = {
   intro_html: string
   sections: Section[]
   phases: Phase[]
+  questions: Task[] // for the user, also the answered ones
+  actions: Action[]
   artifacts: number
   agent: PageAgent
+  started: Started[]
+  next: Next | null
 }
+
+/** The plan that a completed or archived one goes on in. same has what both ask of the user, by its key here. */
+export type Next = { title: string; href: string; same: Record<string, { href: string; open: boolean }> }
+
+/** A question that an agent in another session started on and hasn't finished. where is its checkout and branch, or ''. */
+export type Started = { task: string; where: string; started_at: string }
 
 /** The agents that the page can start (go/api/agents.go). off is why it can't, and where is the other repo. */
 export type PageAgent = { off: '' | 'not_installed' | 'no_checkout' | 'other_repo'; where: string; max: number; runs: Run[] }
@@ -21,7 +31,7 @@ export type Run = {
   task: string
   state: 'waiting' | 'running' | 'stopped' | 'failed' | 'changed'
   started_at: string
-  problem: '' | 'not_installed' | 'outdated' | 'not_logged_in' | 'usage_limit' | 'too_slow' | 'bad_reply' | 'failed' | 'stopped'
+  problem: '' | 'not_installed' | 'outdated' | 'not_logged_in' | 'usage_limit' | 'too_slow' | 'bad_reply' | 'taken' | 'failed' | 'stopped'
   detail: string
 }
 
@@ -36,7 +46,7 @@ export type Task = {
   slug: string
   title: string
   title_html: string
-  kind: 'task' | 'decision'
+  kind: 'task' | 'question'
   status: Status
   priority: 'high' | 'medium' | 'low'
   comments_html: string
@@ -46,13 +56,25 @@ export type Task = {
   links_html: string
   waits_on: WaitsOn[]
   question: Question | null
+  worked_in: WorkedIn | null
 }
 
-/** An open blocker. task is the number of the task it waits on, when that's in this plan. */
+/** Where a finished task was finished, or one in progress started. Older tasks have less. */
+export type WorkedIn = {
+  at: string
+  session: string
+  host: string
+  directory: string
+  branch: string | null
+  commit: string | null
+}
+
+/** An open blocker. task is the number of the task or question it waits on, when that's in this plan. */
 export type WaitsOn = {
   id: string
   updated_at: string
-  kind: 'task' | 'user' | 'date' | 'external'
+  kind: 'task' | 'user_question' | 'user_action' | 'date' | 'external'
+  yours: boolean // it's one of the page's actions
   task: string
   text: string
   text_html: string
@@ -60,16 +82,32 @@ export type WaitsOn = {
   request: Request | null
 }
 
+/** Something only the user can do. While it's open, it's their turn once waits_on is empty. */
+export type Action = {
+  id: string
+  updated_at: string
+  number: string
+  text: string
+  text_html: string
+  body_html: string // the steps to take
+  files_html: string
+  holds: string[]
+  waits_on: WaitsOn[]
+  state: 'open' | 'done' | 'dropped'
+  done_at: string // when it was done or dropped
+  outcome_html: string // how it went, or why nobody needs it anymore
+}
+
 /** The task that asks an agent to do something about a blocker outside the plan. The page makes it. */
 export type Request = { task: string; updated_at: string; status: Status; option: string; note: string }
 
-/** A decision's Design in parts, any of which may be empty. */
+/** A question's text in parts, any of which may be empty. */
 export type Question = {
   title_html: string
   updated_at: string
   sent_back: '' | 'clarify' | 'changes'
   sent_back_html: string
-  submit: '' | 'clarify' | 'review' // what "Submit to agent" would ask about it
+  submit: '' | 'clarify' | 'review' // what an agent can be asked to do about it
   look_html: string // its linked files and web pages, as list items
   answer: { option: string; note: string } | null // null too when it was saved in other words than the page's
   background_html: string
@@ -104,7 +142,10 @@ export type Option = { key: string; name_html: string; detail_html: string; cost
 
 export type Status = 'completed' | 'skipped' | 'in_progress' | 'blocked' | 'paused' | 'todo'
 
+/** Whether the plan is completed or archived. gad then takes no answers for it. */
+export const isClosed = (page: Page) => page.status !== 'active'
+
 export const isDone = (t: Task) => t.status === 'completed' || t.status === 'skipped'
 
-/** Where the plan describes the task: its Task Breakdown entry, else its Task List row. */
+/** Where the plan describes the task: its Task Breakdown entry, else its Task List row. A question is in the Blockers tab. */
 export const taskHref = (t: Task) => '#' + (t.breakdown[0] ?? t.anchor)

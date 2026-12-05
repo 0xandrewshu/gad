@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/runs.v1.json",
+  "title": "gad runs list, version 1",
+  "description": "Output of `gad runs list`: the log of what agents started on, newest first.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["runs"],
+  "properties": {
+    "runs": {"type": "array", "items": {"$ref": "run.v1.json#/$defs/run"}}
+  }
+}

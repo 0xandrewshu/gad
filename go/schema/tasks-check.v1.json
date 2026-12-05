@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/tasks-check.v1.json",
+  "title": "gad tasks check, version 1",
+  "description": "Output of `gad tasks check`: whether a finished task's code reached main, as the checkout it ran in sees it, and what was looked at.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task", "worked_in", "reached", "main", "branches", "pr", "looked_at"],
+  "properties": {
+    "task": {"description": "The task, as <plan>:<task>.", "type": "string"},
+    "worked_in": {
+      "description": "Where the task was finished, as storedTask has it; null for a task finished before gad kept that.",
+      "oneOf": [{"$ref": "plan.v1.json#/$defs/storedTask/properties/worked_in"}, {"type": "null"}]
+    },
+    "reached": {
+      "description": "main: main has the commit, or a commit with its changes, or GitHub has a PR of its branch merged after it was finished. this_branch: only the branch checked out has it, besides others. other_branch: only other branches have it. unknown: gad can't tell.",
+      "enum": ["main", "this_branch", "other_branch", "unknown"]
+    },
+    "main": {"description": "The ref of main that was looked at, such as origin/main; null when the checkout has none.", "type": ["string", "null"]},
+    "branches": {"description": "The local and remote branches that have the commit.", "type": "array", "items": {"type": "string"}},
+    "pr": {
+      "description": "The PR that merged it, when GitHub said so; null otherwise.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["number", "url", "merged_at", "head"],
+          "properties": {
+            "number": {"type": "integer"},
+            "url": {"type": "string"},
+            "merged_at": {"type": "string"},
+            "head": {"description": "Its last commit.", "type": "string"}
+          }
+        },
+        {"type": "null"}
+      ]
+    },
+    "looked_at": {"description": "What was looked at, in order, and what it said.", "type": "array", "items": {"type": "string"}}
+  }
+}

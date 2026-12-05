@@ -1,0 +1,11 @@
+usage: gad requests cancel <number> [--dry-run]
+
+Take back a request that isn't finished: it becomes cancelled. A finished one doesn't change. What
+gad already changed for it stays; to put that back, undo it.
+  --dry-run   run every check and print the result; save nothing
+Prints {"request": {…}}.
+
+example:
+  gad requests cancel 12
+
+see also: gad requests list --open · gad changes undo --help

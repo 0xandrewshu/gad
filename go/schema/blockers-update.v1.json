@@ -35,8 +35,15 @@
           "description": "Optional; must equal the stored value."
         },
         "task_id": {
-          "$ref": "plan.v1.json#/$defs/uuidv7",
-          "description": "The blocked task. It sets the plan; an update can move the blocker only to another task of that plan."
+          "description": "The blocked task. It sets the plan; an update can move the blocker only to another task of that plan. Null for user_question and user_action, which have holds.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "blocking_task_id": {
           "oneOf": [
@@ -51,7 +58,7 @@
         },
         "slug": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/slug",
-          "description": "Optional; must equal the stored value (gad derives it at every save)."
+          "description": "Ignored, but for the number of a user_question or user_action (B1): gad gives the others at every save. Accepted so that delete output restores the row."
         },
         "title": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/title"
@@ -59,16 +66,36 @@
         "kind": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/kind"
         },
+        "body": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/body"
+        },
+        "relevant_files": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/relevant_files"
+        },
+        "holds": {
+          "description": "user_question and user_action: the tasks that wait on it, in any plan. On update, all of them: one left out no longer waits.",
+          "type": "array",
+          "items": {
+            "$ref": "plan.v1.json#/$defs/uuidv7"
+          }
+        },
+        "waits_on": {
+          "description": "user_question and user_action: the tasks and blockers that it waits on itself, in any plan. On update, all of them.",
+          "type": "array",
+          "items": {
+            "$ref": "plan.v1.json#/$defs/uuidv7"
+          }
+        },
         "not_before": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/not_before"
         },
         "outcome": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/outcome",
-          "description": "How it was cleared. On update, an outcome for a blocker that isn't cleared clears it now (cleared_at) and adds a Work Log entry for its task."
+          "description": "How it was resolved. On update, an outcome for a blocker that isn't resolved resolves it now (resolved_at), and adds a Work Log entry for each task it held up, but for a question. One that starts with Clarify: or Request changes: sends a question back, and leaves it open."
         },
-        "cleared_at": {
-          "$ref": "plan.v1.json#/$defs/blockerFields/properties/cleared_at",
-          "description": "When it was cleared; null opens it again (and drops the outcome, unless one is sent)."
+        "resolved_at": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/resolved_at",
+          "description": "When it was resolved; null opens it again (and drops the outcome, unless one is sent)."
         },
         "blocking_task_ref": {
           "type": [

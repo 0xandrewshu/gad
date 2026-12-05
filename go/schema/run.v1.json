@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/run.v1.json",
+  "title": "gad runs start, version 1",
+  "description": "Output of `gad runs start`: the start as logged, or the session's earlier one. null only for a dry run with no session.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run"],
+  "properties": {
+    "run": {"oneOf": [{"$ref": "#/$defs/run"}, {"type": "null"}]}
+  },
+  "$defs": {
+    "run": {
+      "title": "a row of the log of what agents start on",
+      "description": "An agent started on a task or a question, or ended. Rows are only added, and all of it is read-only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "plan_id", "workspace_id", "entity", "row_id", "ref", "action", "session", "agent", "workspace", "unfinished", "created_at"],
+      "properties": {
+        "id": {"title": "the row's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "plan_id": {"title": "the plan of what it's about", "type": ["string", "null"]},
+        "workspace_id": {"title": "where the agent runs", "description": "The ID of its workspace; null outside a git repo.", "type": ["string", "null"]},
+        "entity": {"title": "what it's about: tasks or blockers", "type": "string"},
+        "row_id": {"title": "the ID of that task or question", "type": "string"},
+        "ref": {"title": "the same as \"<plan>:<number>\"", "description": "As it's called now; null when it was deleted.", "type": ["string", "null"]},
+        "action": {"title": "started, or ended", "description": "ended is only for an agent that gad serve ran itself, when it stopped for any reason.", "type": "string"},
+        "session": {"title": "the agent's session", "description": "\"serve-<request id>\" for an agent that gad serve ran.", "type": "string"},
+        "agent": {"title": "the coding agent (claude-code)", "type": ["string", "null"]},
+        "workspace": {"title": "the workspace's slug", "type": ["string", "null"]},
+        "unfinished": {"title": "if it's the last start, and not finished", "type": "boolean"},
+        "created_at": {"title": "when it happened", "type": "string", "format": "date-time"}
+      }
+    }
+  }
+}

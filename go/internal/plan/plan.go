@@ -27,6 +27,7 @@ type Document struct {
 	Tasks     []Task     `json:"tasks"`
 	Notes     []Note     `json:"notes"`
 	Blockers  []Blocker  `json:"blockers"`
+	Waits     []Wait     `json:"waits"` // what waits on a blocker of the user, and what one waits on
 	Links     []Link     `json:"links"`
 	Artifacts []Artifact `json:"artifacts"`
 }
@@ -44,18 +45,18 @@ type Plan struct {
 	Status PlanStatus `json:"status,omitempty"`
 }
 
-// PlanStatus is a plan's status: active while it's worked, completed or shelved once
-// /plan-complete has archived its file.
+// PlanStatus is a plan's status: active while it's worked, completed or archived once
+// /plan-complete has closed it and moved its file.
 type PlanStatus string
 
 const (
 	PlanActive    PlanStatus = "active"
 	PlanCompleted PlanStatus = "completed"
-	PlanShelved   PlanStatus = "shelved"
+	PlanArchived  PlanStatus = "archived"
 )
 
 // PlanStatuses lists the plan statuses, for messages.
-var PlanStatuses = []PlanStatus{PlanActive, PlanCompleted, PlanShelved}
+var PlanStatuses = []PlanStatus{PlanActive, PlanCompleted, PlanArchived}
 
 // Valid reports whether s is a plan status.
 func (s PlanStatus) Valid() bool { return slices.Contains(PlanStatuses, s) }
@@ -108,41 +109,16 @@ func (t Task) HasFields() bool {
 	return false
 }
 
-// TaskKind says whether a task is work for an agent, a question for the user, or a to-do.
+// TaskKind says whether a task is work for an agent or a to-do.
 type TaskKind string
 
 const (
 	KindTask TaskKind = "task" // a row of the Task List, under a phase
 	KindTodo TaskKind = "todo" // an item of Future to-dos, under no phase
-	// KindDecision is a question for the user: a row of the Task List like a task, but `tasks next`
-	// never picks it. Its design holds the question, and its comments the answer, once completed.
-	KindDecision TaskKind = "decision"
 )
-
-// DecisionLabel starts a decision's Task cell in the markdown. It isn't part of the title.
-const DecisionLabel = "**Decision:**"
-
-// What starts the comments of a decision that the user sent back instead of answering. The rest of the
-// line is what they wrote. It stays open, and is an agent's to work on until its comments are empty again.
-const (
-	MarkClarify = "Clarify:"         // the question isn't clear: rewrite it
-	MarkChanges = "Request changes:" // not approved: make the changes, then ask again
-)
-
-// SentBack reports whether t is a decision that the user sent back. It's the one place that reads the
-// marks.
-func (t Task) SentBack() bool {
-	return t.Kind == KindDecision && t.Status != StatusCompleted && t.Status != StatusSkipped && t.Comments != nil &&
-		(strings.HasPrefix(*t.Comments, MarkClarify) || strings.HasPrefix(*t.Comments, MarkChanges))
-}
-
-// UserWrote reports whether t's comments are the user's words: an answer, or why they sent it back.
-func (t Task) UserWrote() bool {
-	return t.SentBack() || (t.Kind == KindDecision && t.Status == StatusCompleted && t.Comments != nil)
-}
 
 // Valid reports whether k is one of the TaskKind constants.
-func (k TaskKind) Valid() bool { return k == KindTask || k == KindTodo || k == KindDecision }
+func (k TaskKind) Valid() bool { return k == KindTask || k == KindTodo }
 
 // InTaskList reports whether k is a row of the Task List, under a phase: anything but a to-do.
 func (k TaskKind) InTaskList() bool { return k != KindTodo }
@@ -242,6 +218,9 @@ func (s Status) Valid() bool {
 	}
 	return false
 }
+
+// Done reports whether nothing waits on a task with status s: it's completed or skipped.
+func (s Status) Done() bool { return s == StatusCompleted || s == StatusSkipped }
 
 // Symbol returns the status's emoji, as the Task List shows it: ⬜ ⌛ ✅ ⏩ ⏸️ 🚫.
 func (s Status) Symbol() string {
@@ -360,7 +339,7 @@ func (d Document) Validate() error {
 		add("plan: title is empty")
 	}
 	if p.Status != "" && !p.Status.Valid() {
-		add("plan: status %q isn't one of active, completed, shelved", p.Status)
+		add("plan: status %q isn't one of active, completed, archived", p.Status)
 	}
 	if p.CreatedAt != nil && !dateRe.MatchString(*p.CreatedAt) {
 		add("plan: created_at %q is not YYYY-MM-DD", *p.CreatedAt)
@@ -394,7 +373,7 @@ func (d Document) Validate() error {
 		checkID(where, t.ID)
 		taskIDs[t.ID] = t
 		switch t.Kind.Or() {
-		case KindTask, KindDecision:
+		case KindTask:
 			if !taskSlugRe.MatchString(t.Slug) {
 				add("%s: slug %q doesn't look like 1.1 or 2B.3", where, t.Slug)
 			}
@@ -408,8 +387,10 @@ func (d Document) Validate() error {
 			if t.PhaseID != "" {
 				add("%s: a todo has no phase, so phase_id must be null", where)
 			}
+		case KindDecision:
+			add("%s: %s", where, NoDecisions)
 		default:
-			add("%s: unknown kind %q (want task, decision or todo)", where, t.Kind)
+			add("%s: unknown kind %q (want task or todo)", where, t.Kind)
 		}
 		if taskSlugs[t.Slug] {
 			add("%s: duplicate task slug %q", where, t.Slug)
@@ -428,10 +409,7 @@ func (d Document) Validate() error {
 			add("%s: comments has a line break; a Task List cell is one line", where)
 		}
 		if strings.HasPrefix(t.Title, DecisionLabel) {
-			add("%s: title starts with %s; leave that out and set kind to decision", where, DecisionLabel)
-		}
-		if t.Kind == KindDecision && t.Status == StatusCompleted && (t.Comments == nil || strings.TrimSpace(*t.Comments) == "") {
-			add("%s: a completed decision needs its answer in comments", where)
+			add("%s: title starts with %s; %s", where, DecisionLabel, NoDecisions)
 		}
 		if !t.Status.Valid() {
 			add("%s: unknown status %q", where, t.Status)
@@ -501,6 +479,56 @@ func planSchema() (*jsonschema.Schema, error) {
 // ErrNotJSON is returned (wrapped) by Decode when the input isn't JSON at all.
 var ErrNotJSON = errors.New("input is not JSON")
 
+var oldResolvedAt = regexp.MustCompile(`"cleared_at"(\s*:)`)
+
+// RenameOldFields gives fields of a document's JSON the names they have now. The sync files beside each plan
+// were written by the gad before this one. (A quote inside a string is escaped, so only a key matches.)
+func RenameOldFields(data []byte) []byte {
+	return oldDecisions(oldUserBlockers(oldResolvedAt.ReplaceAll(data, []byte(`"resolved_at"$1`))))
+}
+
+var oldUserKind = regexp.MustCompile(`"kind"\s*:\s*"user"`)
+
+// oldUserBlockers turns blockers of the old kind user, a line of text on one task, into actions that the task waits on.
+// Data it can't read is returned as it is, for the caller to report.
+func oldUserBlockers(data []byte) []byte {
+	if !oldUserKind.Match(data) {
+		return data
+	}
+	var doc map[string]json.RawMessage
+	var blockers, waits []map[string]any
+	if json.Unmarshal(data, &doc) != nil || json.Unmarshal(doc["blockers"], &blockers) != nil {
+		return data
+	}
+	if w, ok := doc["waits"]; ok && json.Unmarshal(w, &waits) != nil {
+		return data
+	}
+	found := false
+	for _, b := range blockers {
+		id, _ := b["id"].(string)
+		if b["kind"] != "user" || !ValidID(id) {
+			continue
+		}
+		found = true
+		waits = append(waits, map[string]any{
+			"id": OldWaitID(id), "plan_id": b["plan_id"], "task_id": b["task_id"], "blocker_id": nil,
+			"blocking_task_id": nil, "blocking_blocker_id": id,
+		})
+		b["kind"], b["task_id"], b["slug"] = string(BlockerAction), nil, ""
+	}
+	if !found {
+		return data
+	}
+	var err1, err2 error
+	doc["blockers"], err1 = json.Marshal(blockers)
+	doc["waits"], err2 = json.Marshal(waits)
+	out, err := json.Marshal(doc)
+	if errors.Join(err1, err2, err) != nil {
+		return data
+	}
+	return out
+}
+
 // Decode reads one document, checks it against schema/plan.v1.json (which catches missing and
 // misspelled fields), decodes it, and runs Validate.
 func Decode(r io.Reader) (Document, error) {
@@ -511,6 +539,7 @@ func Decode(r io.Reader) (Document, error) {
 	if !json.Valid(data) {
 		return Document{}, ErrNotJSON
 	}
+	data = RenameOldFields(data)
 	s, err := planSchema()
 	if err != nil {
 		return Document{}, fmt.Errorf("compile schema: %w", err)
@@ -550,6 +579,9 @@ func Encode(w io.Writer, d Document) error {
 	if d.Blockers == nil {
 		d.Blockers = []Blocker{}
 	}
+	if d.Waits == nil {
+		d.Waits = []Wait{}
+	}
 	if d.Links == nil {
 		d.Links = []Link{}
 	}
@@ -570,6 +602,9 @@ func (d *Document) defaults() {
 	}
 	if d.Blockers == nil {
 		d.Blockers = []Blocker{}
+	}
+	if d.Waits == nil {
+		d.Waits = []Wait{}
 	}
 	if d.Links == nil {
 		d.Links = []Link{}
@@ -680,6 +715,20 @@ func (d *Document) AddHeaderSlots(newID IDGen) {
 	}
 	lines = append(lines[:at], append(slots, lines[at:]...)...)
 	d.Notes[first].Body = strings.Join(lines, "\n")
+}
+
+// RenameHeading gives the Task Breakdown heading of a task its new title, if it had the old one. One that's different on
+// purpose stays.
+func (d *Document) RenameHeading(t Task, old string) {
+	for i := range d.Notes {
+		n := &d.Notes[i]
+		if n.Kind != NoteBreakdown || string(n.TaskID) != t.ID {
+			continue
+		}
+		if head, ok := strings.CutSuffix(n.Title, " — "+old); ok && strings.HasPrefix(head, "Task ") && !strings.Contains(head, "—") {
+			n.Title = head + " — " + t.Title
+		}
+	}
 }
 
 // AddBreakdownHeadings gives each task that has Task Breakdown fields but no Breakdown note a

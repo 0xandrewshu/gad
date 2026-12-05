@@ -1,7 +1,7 @@
 // What each task needs, and what the user's answers would let an agent start. No React here, so that
 // Node's test runner can run it (needs.test.js).
 
-import { isDone, taskHref, type Page, type Task, type WaitsOn } from './plan.ts'
+import { isDone, taskHref, type Action, type Page, type Task, type WaitsOn } from './plan.ts'
 
 /** Where a task stands, for the user: a question is theirs unless something has to happen first. */
 export type State = 'completed' | 'skipped' | 'in_progress' | 'you' | 'back' | 'ready' | 'blocked' | 'paused'
@@ -34,7 +34,10 @@ export const labelOf = (t: Task) => (t.question?.sent_back === 'changes' && stat
 /** A line of text with links and formatting in it. */
 export type Bit = string | { text?: string; html?: string; href?: string; title?: string }
 
-export const allTasks = (page: Page) => page.phases.flatMap((p) => p.tasks)
+/** The tasks of the Task List, and then what the user is asked. */
+export const allTasks = (page: Page) => [...workOf(page), ...page.questions]
+export const workOf = (page: Page) => page.phases.flatMap((p) => p.tasks)
+export const findAction = (page: Page, id: string) => page.actions.find((a) => a.id === id)
 export const findTask = (page: Page, slug: string) => allTasks(page).find((t) => t.slug === slug)
 
 /** The address of a blocker in the Blockers tab. */
@@ -51,7 +54,7 @@ const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s)
 const capped = (bits: Bit[]): Bit[] => (typeof bits[0] === 'string' ? [cap(bits[0]), ...bits.slice(1)] : bits)
 
 /** A title in the middle of a sentence: "Keep it?" is "keep it", and "gad" or "README" stay. */
-export const inline = (title: string) => title.replace(/^Decision: /, '').replace(/\?$/, '').replace(/^[A-Z](?=[a-z]+( |$))/, (c) => c.toLowerCase())
+export const inline = (title: string) => title.replace(/\?$/, '').replace(/^[A-Z](?=[a-z]+( |$))/, (c) => c.toLowerCase())
 
 export const taskLink = (t: Task): Bit => ({ text: t.slug, href: taskHref(t), title: t.title })
 
@@ -66,17 +69,17 @@ const waitBit = (page: Page, w: WaitsOn): Bit => {
 }
 
 /** What an open task waits for: "1.6 and 2.1", or with the tasks' titles. */
-export const waitsFor = (page: Page, t: Task, titles = false): Bit[] =>
+export const waitsFor = (page: Page, t: { waits_on: WaitsOn[] }, titles = false): Bit[] =>
   list(t.waits_on.map((w) => { const on = findTask(page, w.task); return titles && on ? named(on) : [waitBit(page, w)] }))
 
 type Split = { answers: Task[]; asks: WaitsOn[]; rest: WaitsOn[] }
 
-/** A task's open blockers: decisions the user can answer now, older ones that wait on them, and the rest. */
+/** A task's open blockers: questions the user can answer now, actions they can do now, and the rest. */
 function split(page: Page, waits: WaitsOn[]): Split {
   const s: Split = { answers: [], asks: [], rest: [] }
   for (const w of waits) {
     const t = w.task ? findTask(page, w.task) : undefined
-    if (w.kind === 'user') s.asks.push(w)
+    if (w.yours && !findAction(page, w.id)?.waits_on.length) s.asks.push(w)
     else if (t && stateOf(t) === 'you') s.answers.push(t)
     else s.rest.push(w)
   }
@@ -108,14 +111,14 @@ export function needsOf(page: Page, t: Task): Bit[] {
   return capped(join(waitClauses(page, t.waits_on), '; '))
 }
 
-/** Something in the Blockers tab. key is in its address: a decision's number, or a blocker's ID. */
+/** Something in the Blockers tab. key is in its address: a question's number, or a blocker's ID. */
 export type Blocker = Yours | Outside
 export type Outside = { key: string; kind: 'outside'; waits: WaitsOn; holds: Task[] }
-export type Yours = { key: string; kind: 'question'; task: Task; holds: Task[] } | { key: string; kind: 'ask'; waits: WaitsOn; holds: Task[] }
+export type Yours = { key: string; kind: 'question'; task: Task; holds: Task[] } | { key: string; kind: 'ask'; waits: Action; holds: Task[] }
 
 export type Blockers = {
-  you: Yours[] // questions and older asks, with those answered or sent back
-  later: Blocker[] // decisions that wait on something else first
+  you: Yours[] // questions and actions, with those answered, sent back or dropped
+  later: Blocker[] // questions and actions that wait on something else first
   outside: Outside[] // another plan, a date, or anything else
   open: number // how many still hold something up, without the later ones
 }
@@ -124,10 +127,10 @@ export type Blockers = {
 export function blockersOf(page: Page): Blockers {
   const out: Blockers = { you: [], later: [], outside: [], open: 0 }
   const tasks = allTasks(page)
-  const asks: Yours[] = []
+  const asks: Yours[] = page.actions.map((a) => ({ key: a.id, kind: 'ask', waits: a, holds: tasks.filter((t) => a.holds.includes(t.slug)) }))
   const outside = new Map<string, Outside>()
   for (const t of tasks) {
-    if (t.question && t.status !== 'skipped') {
+    if (t.question) {
       const b: Yours = { key: t.slug, kind: 'question', task: t, holds: tasks.filter((x) => t.question!.holds.includes(x.slug)) }
       const state = stateOf(t)
       // One that waits can still be sent back, and then it's somebody's turn.
@@ -137,8 +140,7 @@ export function blockersOf(page: Page): Blockers {
     }
     if (isDone(t)) continue
     for (const w of t.waits_on) {
-      if (w.kind === 'user') asks.push({ key: w.id, kind: 'ask', waits: w, holds: [t] })
-      else if (!w.task) {
+      if (!w.task && !w.yours) {
         // Several tasks can wait on one thing. Each has its own row.
         const same = outside.get(w.kind + w.text)
         if (same) same.holds.push(t)
@@ -146,23 +148,26 @@ export function blockersOf(page: Page): Blockers {
       }
     }
   }
-  out.you.push(...asks)
+  const later = (b: Yours) => b.kind === 'ask' && b.waits.state === 'open' && !isOpen(b)
+  out.you.push(...asks.filter((b) => !later(b)))
+  out.later.push(...asks.filter(later))
   out.outside.push(...outside.values())
-  out.open += asks.length + outside.size
+  out.open += asks.filter(isOpen).length + outside.size
   return out
 }
 
 /** Whether the user can answer b now. */
-export const isOpen = (b: Blocker) => b.kind === 'ask' || (b.kind === 'question' && stateOf(b.task) === 'you')
+export const isOpen = (b: Blocker) => (b.kind === 'ask' && b.waits.state === 'open' && b.waits.waits_on.length === 0) || (b.kind === 'question' && stateOf(b.task) === 'you')
 
 /** The tasks that come after these ones, however far down the line, without them. */
 export function tasksAfter(page: Page, first: Task[]): Task[] {
   const seen = new Set(first.map((t) => t.slug))
   const open = allTasks(page).filter((t) => !isDone(t))
+  const after = (w: WaitsOn): boolean => (w.task ? seen.has(w.task) : w.yours && !!findAction(page, w.id)?.waits_on.some((x) => seen.has(x.task)))
   for (let found = true; found; ) {
     found = false
     for (const t of open) {
-      if (!seen.has(t.slug) && t.waits_on.some((w) => w.task && seen.has(w.task))) {
+      if (!seen.has(t.slug) && t.waits_on.some(after)) {
         seen.add(t.slug)
         found = true
       }
@@ -218,7 +223,7 @@ export function headline(page: Page): Bit[] {
     const your = plural(open.length, 'answer')
     return [...now, holds ? `Your ${your} won’t free a task yet: what ${plural(open.length, 'it holds', 'they hold')} up also waits on something else.` : `No task waits on your ${your}.`]
   }
-  // An older ask is as often something to do as something to say.
+  // An action is something to do, not something to say.
   const steps: Bit[][] = []
   if (next.answers.length) steps.push(['answer ', ...list(next.answers.map((t) => [{ text: t.slug, href: blockerHref(t.slug), title: t.title }]))])
   if (next.asks.length) steps.push(['settle ', ...list(next.asks.map((w) => ['“', { html: w.text_html, href: blockerHref(w.id) }, '”']))])
@@ -229,28 +234,29 @@ export function headline(page: Page): Bit[] {
 /** What "Copy prompt" copies, for a blocker that can't be submitted to an agent. It has to work in one that has never seen the plan. */
 export function promptFor(page: Page, b: Exclude<Blocker, { kind: 'question' }>, note: string): string {
   const held = b.holds.map((t) => `${page.slug}:${t.slug} (${t.title})`).join(', ')
-  const ref = `${page.slug}:${b.holds[0].slug}`
-  const what = `"${b.waits.text}", which ${ref} (${b.holds[0].title}) waits ${b.kind === 'ask' ? 'on me for' : 'for'}`
+  const held1 = b.holds[0] && `${page.slug}:${b.holds[0].slug} (${b.holds[0].title})`
+  const what = `"${b.waits.text}"${held1 ? `, which ${held1} waits ${b.kind === 'ask' ? 'on me for' : 'for'}` : b.kind === 'ask' ? ', which is for me to do' : ''}`
+  const read = b.kind === 'ask' ? `Read it with \`gad blockers get ${page.slug}:${b.waits.number}\`` : `Read that task with \`gad tasks get ${page.slug}:${b.holds[0].slug}\``
   const steps =
     b.kind === 'outside'
       ? `4. Find out whether it has happened, and say how you know. If it hasn't, say what's still missing and who does it.
 5. Say what you'd do and why: keep waiting, or change the plan so that it doesn't have to. Give an example of how that would work.`
-      : `4. Go through each option: what would happen in practice, with a concrete example, what it costs, and how hard it is to undo.
-5. Say which option you'd pick and why, and whether you agree with the recommendation in the plan.`
-  return `${b.kind === 'outside' ? "A plan waits for something outside it, and I need you to explain it to me." : "I need to answer a question that's blocking a plan, and I need you to elaborate on it first."}
+      : `4. Go through what I have to do step by step: what each step changes, what can go wrong, and how hard it is to undo. If it's a choice, go through the options the same way.
+5. Say what you'd do and why, and whether it's still needed.`
+  return `${b.kind === 'outside' ? "A plan waits for something outside it, and I need you to explain it to me." : "I have something to do that a plan waits for, and I need you to explain it first."}
 
 Blocker: ${what}
 Plan: ${page.slug} (read it with \`gad plans get ${page.slug}\`)
 Holds up: ${held || 'nothing in this plan'}
 ${note.trim() ? `\nWhat I wrote about it so far:\n${note.trim().replace(/^/gm, '> ')}\n` : ''}
-Read that task with \`gad tasks get ${ref}\`, then the plan, and any files and code the question relies on. Then explain it to me as someone who isn't familiar with this plan:
+${read}, then the plan, and any files and code the question relies on. Then explain it to me as someone who isn't familiar with this plan:
 
-1. Start with what's being decided and why it came up, in a few plain sentences.
+1. Start with what it is and why it came up, in a few plain sentences.
 2. Check for unclear terminology, acronyms, and task or decision IDs. Define each one, and never use an ID without saying what it is.
 3. Look for context the question takes for granted, such as how things work today, earlier decisions, or other plans and branches, and fill it in.
 ${steps}
 
-Say so if something isn't written down, or if the question no longer matches the code. Don't change any files, start the work or record an answer: I'll decide after we've talked.`
+Say so if something isn't written down, or if it no longer matches the code. Don't change any files, start the work or record an answer: I'll decide after we've talked.`
 }
 
 /** What "Copy prompt" in the Summary copies: it starts an agent on the plan. */
@@ -259,6 +265,28 @@ export const startPrompt = ({ slug }: Page) => `Work on the plan \`${slug}\`, in
 1. Read the plan first, above all its Task Update Workflow, and follow that as you go.
 2. Run \`gad tasks next ${slug}\` for the task to do, and carry on with it if it has already been started. If another agent seems to be at work on it, ask me first.
 3. Do that task, verify it as the plan says, and update the plan. Then take the next one.
-4. When you need a decision from me, don't wait and don't guess. File it as a decision in the plan, with the background, the options and your recommendation, make it hold up only the tasks that need it, and go on with the next task.
+4. When you need a decision from me, don't wait and don't guess. File it as a blocker of the plan, of kind user_question, with the background, the options and your recommendation, make it hold up only the tasks that need it, and go on with the next task.
 5. When there's no task left that you can do, stop, and tell me what's done and what waits on me.
 `
+
+/** What the user has picked and written that isn't saved yet, by blocker. editing is for an answer that
+ * a click doesn't change until they ask for it. */
+export type Drafts = Record<string, Draft | undefined>
+export type Draft = { pick?: string; note?: string; editing?: boolean }
+
+/** The drafts, without the picks for a blocker that changed: a pick is saved later than it's made, and
+ * mustn't be saved as the answer to something the user hadn't read. What they wrote stays. */
+export function dropPicks(drafts: Drafts, was: Page, now: Page): Drafts {
+  const changed = (key: string) => versionOf(was, key) !== versionOf(now, key)
+  return Object.fromEntries(Object.entries(drafts).map(([key, d]) => [key, d?.pick !== undefined && changed(key) ? { ...d, pick: undefined } : d]))
+}
+
+/** When a question, or a blocker outside the plan and what was asked of an agent about it, last changed. */
+function versionOf(page: Page, key: string): string | undefined {
+  const question = findTask(page, key)?.question
+  if (question) return question.updated_at
+  const action = findAction(page, key)
+  if (action) return action.updated_at
+  const w = allTasks(page).flatMap((t) => t.waits_on).find((w) => w.id === key)
+  return w && `${w.updated_at} ${w.request?.updated_at ?? ''}`
+}

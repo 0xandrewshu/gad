@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/undo.v1.json",
+  "title": "gad changes undo output, version 1",
+  "description": "What an undo did, or with --dry-run would do. A row is named by ref, as people name it: \"plan-b:1.2\" for a task, \"comment on plan-b:1.2\".",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["change_id", "undone", "rows", "kept", "started"],
+  "properties": {
+    "change_id": {"title": "the undo's own change; undo it to take it back", "$ref": "plan.v1.json#/$defs/uuidv7"},
+    "undone": {"title": "the changes it undid, newest first", "type": "array", "minItems": 1, "items": {"$ref": "plan.v1.json#/$defs/uuidv7"}},
+    "rows": {"title": "the rows that are different now", "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/row"}},
+    "kept": {"title": "the later work that was in the way, settled with --resolve", "type": "array", "items": {"$ref": "#/$defs/conflict"}},
+    "started": {"title": "tasks started or finished since the undone changes", "type": "array", "items": {"$ref": "#/$defs/started"}},
+    "request": {"title": "the number of the request the undo is saved as, done already (gad requests get)", "type": "string"}
+  },
+  "$defs": {
+    "entity": {"enum": ["plans", "phases", "tasks", "notes", "blockers", "links", "artifacts", "artifact_tasks", "comments"]},
+    "row": {
+      "title": "a row that went back, went away or returned",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "row_id", "plan_id", "ref", "op"],
+      "properties": {
+        "entity": {"title": "its table", "$ref": "#/$defs/entity"},
+        "row_id": {"title": "the row's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "plan_id": {"title": "the plan it belongs to", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "ref": {"title": "the row as people name it", "type": "string", "minLength": 1},
+        "op": {"title": "what the undo did to it", "description": "update: fields went back. delete: the undone change had added it. create: the undone change had deleted it.", "enum": ["create", "update", "delete"]},
+        "fields": {"title": "op update: the columns that went back", "type": "array", "items": {"type": "string"}},
+        "was": {"title": "a returning task's old number, when another task has it now", "type": "string"}
+      }
+    },
+    "conflict": {
+      "title": "later work that was in the way",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "row_id", "ref", "why"],
+      "properties": {
+        "entity": {"title": "its table", "$ref": "#/$defs/entity"},
+        "row_id": {"title": "the row's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "ref": {"title": "the row as people name it", "type": "string", "minLength": 1},
+        "field": {"title": "the column that was edited since", "type": "string"},
+        "why": {"title": "what's in the way", "type": "string", "minLength": 1},
+        "old": {"title": "the value from before the undone changes"},
+        "now": {"title": "the later value"}
+      }
+    },
+    "started": {
+      "title": "a task started or finished since",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "title", "status", "change_id"],
+      "properties": {
+        "ref": {"title": "the task, as <plan>:<number>", "type": "string", "minLength": 1},
+        "title": {"title": "the task's title", "type": "string"},
+        "status": {"title": "what it was set to", "enum": ["in_progress", "completed"]},
+        "change_id": {"title": "the change that did", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "commit_hash": {"title": "the commit checked out then", "type": "string", "minLength": 1}
+      }
+    }
+  }
+}

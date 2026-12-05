@@ -11,7 +11,7 @@ import (
 )
 
 const countOpenBlockersByPlan = `-- name: CountOpenBlockersByPlan :many
-SELECT plan_id, COUNT(*) AS n FROM open_blockers GROUP BY plan_id
+SELECT plan_id, COUNT(DISTINCT id) AS n FROM open_blockers GROUP BY plan_id
 `
 
 type CountOpenBlockersByPlanRow struct {
@@ -96,14 +96,14 @@ const listTasksToUnblock = `-- name: ListTasksToUnblock :many
 
 SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification FROM tasks t
 WHERE t.status = 'blocked'
-  AND EXISTS (SELECT 1 FROM blockers b WHERE b.task_id = t.id)
+  AND (EXISTS (SELECT 1 FROM blockers b WHERE b.task_id = t.id) OR EXISTS (SELECT 1 FROM blocker_waits w WHERE w.task_id = t.id))
   AND NOT EXISTS (SELECT 1 FROM open_blockers o WHERE o.task_id = t.id)
 ORDER BY t.plan_id, t.id
 `
 
 // Keeping the blocked status in step with blockers. The open rule lives in the open_blockers view.
 // Tasks stored as blocked that have at least one blocker and none open: their last blocker has
-// closed (its task finished, its day came, or someone cleared it), in any plan. A blocked task
+// closed (its task finished, its day came, or someone resolved it), in any plan. A blocked task
 // with no blockers at all isn't here: it was set by hand (--force) and stays.
 func (q *Queries) ListTasksToUnblock(ctx context.Context) ([]Task, error) {
 	rows, err := q.db.QueryContext(ctx, listTasksToUnblock)

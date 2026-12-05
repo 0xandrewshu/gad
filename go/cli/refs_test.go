@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,20 +92,20 @@ func TestBlockersCommands(t *testing.T) {
 	other2B1 := taskID(other, "2B.1")
 
 	// create: a user blocker on basic 1.2 (⌛) blocks it.
-	out, stderr := runOK(t, "", "blockers", "create", `{"task_id": "`+task12ID+`", "kind": "user", "title": "approve the schema"}`, "--db", db)
+	out, stderr := runOK(t, "", "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve the schema"}`, "--db", db)
 	checkSchema(t, "blocker.v1.json", out)
 	mine := blockerOf(t, out)
-	if mine.Slug != "user_1.2_1" || !mine.Open || mine.TaskRef != "basic:1.2" || mine.PlanID != basicID {
+	if mine.Slug != "B1" || !mine.Open || mine.TaskRef != "basic:B1" || !slices.Equal(mine.Holds, []string{task12ID}) || mine.PlanID != basicID {
 		t.Errorf("created %+v", mine)
 	}
-	if !strings.Contains(stderr, "gad: warning: basic:1.2: ⌛ → 🚫: it has an open blocker (user_1.2_1: user: approve the schema)") {
+	if !strings.Contains(stderr, "gad: warning: basic:1.2: ⌛ → 🚫: it has an open blocker (B1: user: approve the schema)") {
 		t.Errorf("stderr: %s", stderr)
 	}
 	if st := statusIn(t, db, task12ID); st != plan.StatusBlocked {
 		t.Errorf("1.2 is %s", st)
 	}
 	// And one on the other plan, with a dry run first.
-	body := `{"task_id": "` + other2B1 + `", "kind": "user", "title": "pick a name"}`
+	body := `{"holds": ["` + other2B1 + `"], "kind": "user_action", "title": "pick a name"}`
 	if _, stderr := runOK(t, "", "blockers", "create", body, "--db", db, "--dry-run"); !strings.Contains(stderr, "dry run: nothing saved") {
 		t.Errorf("dry run: %s", stderr)
 	}
@@ -113,31 +114,31 @@ func TestBlockersCommands(t *testing.T) {
 	// The "waiting on me" list, across plans, oldest first.
 	out = mustRun(t, "blockers", "list", "--kind", "user", "--open", "--db", db)
 	checkSchema(t, "blockers.v1.json", out)
-	if got := blockersOf(t, out); len(got) != 2 || got[0].ID != mine.ID || got[1].TaskRef != "other:2B.1" {
+	if got := blockersOf(t, out); len(got) != 2 || got[0].ID != mine.ID || got[1].TaskRef != "other:B1" || !slices.Equal(got[1].Holds, []string{other2B1}) {
 		t.Fatalf("waiting on me: %+v", got)
 	}
 
-	// Clearing: an outcome sets cleared_at, adds a Work Log entry, and 1.2 goes to ⬜ (it had no
-	// entry before the clear).
+	// Clearing: an outcome sets resolved_at, adds a Work Log entry, and 1.2 goes to ⬜ (it had no
+	// entry before that).
 	out, stderr = runOK(t, "", "blockers", "update", mine.ID, `{"outcome": "approved"}`, "--db", db)
-	cleared := blockerOf(t, out)
-	if cleared.ClearedAt == nil || cleared.Outcome == nil || *cleared.Outcome != "approved" || cleared.Open {
-		t.Errorf("cleared: %+v", cleared)
+	resolved := blockerOf(t, out)
+	if resolved.ResolvedAt == nil || resolved.Outcome == nil || *resolved.Outcome != "approved" || resolved.Open {
+		t.Errorf("resolved: %+v", resolved)
 	}
 	if !strings.Contains(stderr, "basic:1.2: 🚫 → ⬜: its blockers have closed") {
 		t.Errorf("stderr: %s", stderr)
 	}
 	logs := notesOf(t, mustRun(t, "notes", "list", basicID, "--kind", "log", "--task", task12ID, "--db", db))
-	want := "- " + (*cleared.ClearedAt)[:10] + ": blocker cleared (user: approve the schema): approved"
+	want := "- " + (*resolved.ResolvedAt)[:10] + ": blocker resolved (user: approve the schema): approved"
 	if len(logs) != 1 || logs[0].Title != "Task 1.2" || logs[0].Body != want {
 		t.Errorf("work log: %+v", logs)
 	}
 	if got := blockersOf(t, mustRun(t, "blockers", "list", "--kind", "user", "--open", "--db", db)); len(got) != 1 || got[0].ID != theirs.ID {
-		t.Errorf("after clearing: %+v", got)
+		t.Errorf("after resolving: %+v", got)
 	}
 	// Opening it again drops the outcome; 1.2 is blocked again.
-	reopened := blockerOf(t, mustRun(t, "blockers", "update", mine.ID, `{"cleared_at": null}`, "--db", db))
-	if reopened.ClearedAt != nil || reopened.Outcome != nil || !reopened.Open {
+	reopened := blockerOf(t, mustRun(t, "blockers", "update", mine.ID, `{"resolved_at": null}`, "--db", db))
+	if reopened.ResolvedAt != nil || reopened.Outcome != nil || !reopened.Open {
 		t.Errorf("reopened: %+v", reopened)
 	}
 
@@ -153,11 +154,14 @@ func TestBlockersCommands(t *testing.T) {
 
 	// Item errors name the item.
 	for _, tc := range []struct{ body, want string }{
-		{`{"kind": "user", "title": "x"}`, "task_id is required"},
+		{`{"kind": "external", "title": "x"}`, "task_id is required"},
+		{`{"kind": "user_action", "title": "x"}`, "give holds (the tasks that wait on it), or plan_id"},
+		{`{"kind": "user_action", "title": "x", "task_id": "` + task12ID + `"}`, "takes no task_id: list the tasks that wait on it in holds"},
+		{`{"kind": "external", "title": "x", "task_id": "` + task12ID + `", "holds": ["` + task12ID + `"]}`, "has no holds or waits_on"},
 		{`{"task_id": "` + task12ID + `", "kind": "soon"}`, `unknown kind "soon"`},
-		{`{"task_id": "` + task12ID + `", "kind": "user"}`, "needs a title"},
+		{`{"holds": ["` + task12ID + `"], "kind": "user_action"}`, "needs a title"},
 		{`{"task_id": "` + task12ID + `", "kind": "task", "blocking_task_id": "00000000-0000-7000-8000-0000000000ff"}`, "is not a stored task"},
-		{`{"blockers": [{"task_id": "` + task12ID + `", "kind": "user", "title": "a", "sql": 1}]}`, "blockers[0] (null): unknown field \"sql\""},
+		{`{"blockers": [{"holds": ["` + task12ID + `"], "kind": "user_action", "title": "a", "sql": 1}]}`, "blockers[0] (null): unknown field \"sql\""},
 	} {
 		if code, _, stderr := runWithIDs("", plan.NewID, "blockers", "create", tc.body, "--db", db); code != ExitError || !strings.Contains(stderr, tc.want) {
 			t.Errorf("%s: exit %d: %s", tc.body, code, stderr)
@@ -168,12 +172,19 @@ func TestBlockersCommands(t *testing.T) {
 	if got := blockersOf(t, mustRun(t, "blockers", "get", theirs.ID, wait.ID, "--db", db)); len(got) != 2 {
 		t.Errorf("get: %+v", got)
 	}
+	// Only one that nothing waits on can be deleted.
+	if code, _, stderr := runWithIDs("", plan.NewID, "blockers", "delete", theirs.ID, "--db", db); code != ExitError || !strings.Contains(stderr, "blocker B1 can't be deleted: other:2B.1 waits on it") {
+		t.Errorf("exit %d: %s", code, stderr)
+	}
+	if got := blockerOf(t, mustRun(t, "blockers", "update", theirs.ID, `{"holds": [], "waits_on": ["2B.1"]}`, "--db", db)); len(got.Holds) != 0 || !slices.Equal(got.WaitsOn, []string{other2B1}) {
+		t.Errorf("updated %+v", got)
+	}
 	deleted, _ := runOK(t, "", "blockers", "delete", theirs.ID, "--db", db)
 	if blockerOf(t, deleted).ID != theirs.ID {
 		t.Errorf("delete printed %s", deleted)
 	}
 	restored := blockerOf(t, mustRun(t, "blockers", "create", deleted, "--db", db))
-	if restored.ID != theirs.ID || restored.Slug != theirs.Slug {
+	if restored.ID != theirs.ID || restored.Slug != theirs.Slug || !slices.Equal(restored.WaitsOn, []string{other2B1}) {
 		t.Errorf("restored %+v", restored)
 	}
 	// Deleting every blocker of a 🚫 task leaves it 🚫, with a warning.
@@ -182,7 +193,7 @@ func TestBlockersCommands(t *testing.T) {
 	if !strings.Contains(stderr, "other 2B.1: stays 🚫 with no open blocker") {
 		t.Errorf("stderr: %s", stderr)
 	}
-	if got := blockersOf(t, mustRun(t, "blockers", "list", other.Plan.ID, "--db", db)); len(got) != 0 {
+	if got := blockersOf(t, mustRun(t, "blockers", "list", other.Plan.ID, "--db", db)); len(got) != 1 || got[0].ID != theirs.ID {
 		t.Errorf("left %+v", got)
 	}
 }
@@ -242,23 +253,23 @@ func TestLinksCommands(t *testing.T) {
 	}
 }
 
-// list output, edited to give an outcome, clears: its "cleared_at": null doesn't stop it.
+// list output, edited to give an outcome, clears: its "resolved_at": null doesn't stop it.
 func TestClearFromListOutput(t *testing.T) {
 	db := storedDB(t)
-	mustRun(t, "blockers", "create", `{"task_id": "`+task12ID+`", "kind": "user", "title": "approve"}`, "--db", db)
+	mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db)
 	listed := mustRun(t, "blockers", "list", basicID, "--open", "--db", db)
 	got := blockersOf(t, mustRunIn(t, strings.Replace(listed, `"outcome": null`, `"outcome": "approved"`, 1), "blockers", "update", "--db", db))
-	if len(got) != 1 || got[0].ClearedAt == nil || got[0].Open {
+	if len(got) != 1 || got[0].ResolvedAt == nil || got[0].Open {
 		t.Fatalf("got %+v", got)
 	}
-	// get output sent back with cleared_at null and the outcome unchanged reopens it.
+	// get output sent back with resolved_at null and the outcome unchanged reopens it.
 	var d plan.BlockerDocument
 	if err := json.Unmarshal([]byte(mustRun(t, "blockers", "get", got[0].ID, "--db", db)), &d); err != nil {
 		t.Fatal(err)
 	}
-	d.Blocker.ClearedAt = nil
+	d.Blocker.ResolvedAt = nil
 	body, _ := json.Marshal(d)
-	if b := blockerOf(t, mustRunIn(t, string(body), "blockers", "update", got[0].ID, "--db", db)); b.ClearedAt != nil || b.Outcome != nil || !b.Open {
+	if b := blockerOf(t, mustRunIn(t, string(body), "blockers", "update", got[0].ID, "--db", db)); b.ResolvedAt != nil || b.Outcome != nil || !b.Open {
 		t.Errorf("reopened %+v", b)
 	}
 }

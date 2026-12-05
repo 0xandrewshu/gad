@@ -31,28 +31,45 @@ type ArtifactTask struct {
 type Blocker struct {
 	ID             string
 	PlanID         string
-	TaskID         string
+	TaskID         sql.NullString
 	BlockingTaskID sql.NullString
 	Slug           string
 	Title          string
 	Kind           string
+	Body           sql.NullString
+	RelevantFiles  sql.NullString
 	NotBefore      sql.NullString
 	Outcome        sql.NullString
-	ClearedAt      sql.NullString
+	ResolvedAt     sql.NullString
 	CreatedAt      string
 	UpdatedAt      string
 }
 
+type BlockerWait struct {
+	ID                string
+	PlanID            string
+	TaskID            sql.NullString
+	BlockerID         sql.NullString
+	BlockingTaskID    sql.NullString
+	BlockingBlockerID sql.NullString
+	CreatedAt         string
+	UpdatedAt         string
+}
+
 type Change struct {
-	ID        string
-	Actor     string
-	Command   string
-	CreatedAt string
-	Agent     sql.NullString
-	Host      sql.NullString
-	User      sql.NullString
-	Cwd       sql.NullString
-	Session   sql.NullString
+	ID          string
+	Actor       string
+	Command     string
+	CreatedAt   string
+	Agent       sql.NullString
+	Host        sql.NullString
+	User        sql.NullString
+	Cwd         sql.NullString
+	Session     sql.NullString
+	WorkspaceID sql.NullString
+	CommitHash  sql.NullString
+	UndoneBy    sql.NullString
+	RequestID   sql.NullString
 }
 
 type ChangeItem struct {
@@ -77,9 +94,10 @@ type ChangePending struct {
 
 type Comment struct {
 	ID        string
-	PlanID    string
+	PlanID    sql.NullString
 	TaskID    sql.NullString
 	BlockerID sql.NullString
+	RequestID sql.NullString
 	ParentID  sql.NullString
 	Kind      string
 	Verdict   sql.NullString
@@ -126,14 +144,16 @@ type Note struct {
 type OpenBlocker struct {
 	ID             string
 	PlanID         string
-	TaskID         string
+	TaskID         sql.NullString
 	BlockingTaskID sql.NullString
 	Slug           string
 	Title          string
 	Kind           string
+	Body           sql.NullString
+	RelevantFiles  sql.NullString
 	NotBefore      sql.NullString
 	Outcome        sql.NullString
-	ClearedAt      sql.NullString
+	ResolvedAt     sql.NullString
 	CreatedAt      string
 	UpdatedAt      string
 }
@@ -160,6 +180,62 @@ type Plan struct {
 	Worktree  sql.NullString
 }
 
+type PragmaQuickCheck struct {
+	QuickCheck string
+}
+
+type Request struct {
+	ID           string
+	UndoOfID     sql.NullString
+	Slug         string
+	Title        string
+	Kind         string
+	Status       string
+	Body         sql.NullString
+	CheckOnly    int64
+	NewTitle     sql.NullString
+	Proposal     sql.NullString
+	Error        sql.NullString
+	Actor        string
+	Session      sql.NullString
+	CheckSession sql.NullString
+	FinishedAt   sql.NullString
+	CreatedAt    string
+	UpdatedAt    string
+}
+
+type RequestPlan struct {
+	ID          string
+	RequestID   string
+	PlanID      string
+	PlanSlug    string
+	Role        string
+	PlanVersion sql.NullString
+	CreatedAt   string
+	UpdatedAt   string
+}
+
+type RequestTask struct {
+	ID        string
+	RequestID string
+	TaskID    string
+	TaskSlug  string
+	CreatedAt string
+	UpdatedAt string
+}
+
+type Run struct {
+	ID          string
+	PlanID      sql.NullString
+	WorkspaceID sql.NullString
+	Entity      string
+	RowID       string
+	Action      string
+	Session     string
+	Agent       sql.NullString
+	CreatedAt   string
+}
+
 type Task struct {
 	ID            string
 	PlanID        string
@@ -177,4 +253,26 @@ type Task struct {
 	RelevantFiles sql.NullString
 	Unknowns      sql.NullString
 	Verification  sql.NullString
+}
+
+type UnfinishedRun struct {
+	ID          string
+	PlanID      sql.NullString
+	WorkspaceID sql.NullString
+	Entity      string
+	RowID       string
+	Session     string
+	Agent       sql.NullString
+	CreatedAt   string
+}
+
+type Workspace struct {
+	ID        string
+	Slug      string
+	Host      string
+	Repo      string
+	Directory string
+	Branch    sql.NullString
+	CreatedAt string
+	UpdatedAt string
 }

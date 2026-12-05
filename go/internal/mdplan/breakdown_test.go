@@ -76,8 +76,9 @@ func TestBreakdownSplitShapes(t *testing.T) {
 		{"S7 several tasks", "### Tasks 1.1–1.2 — Both\n\n" + clean, [4]string{}},
 		{"slash heading", "### Task 1.1 / 1.2 — Both\n\n" + clean, [4]string{}},
 		{"repeated field", "### Task 1.1\n\n**Design**: a.\n**Design**: b.", [4]string{}},
-		{"out of order", "### Task 1.1\n\n**Verification**: a.\n**Design**: b.", [4]string{}},
-		{"empty value", "### Task 1.1\n\n**Design**:\n**Verification**: a.", [4]string{}},
+		{"out of order", "### Task 1.1\n\n**Verification**: a.\n**Design**: b.", [4]string{"b.", "<nil>", "<nil>", "a."}},
+		{"empty value", "### Task 1.1\n\n**Design**:\n**Verification**: a.", [4]string{"<nil>", "<nil>", "<nil>", "a."}},
+		{"only empty values", "### Task 1.1\n\n**Design**:\n**Verification**:", [4]string{}},
 		{"h4 inside", "### Task 1.1\n\n**Design**: a.\n\n#### More\n\n**Verification**: b.", [4]string{}},
 		{"code only", "### Task 1.1\n\n```go\nrun()\n```", [4]string{}},
 		{"code before the first label", "### Task 1.1\n\n```go\nrun()\n```\n**Design**: a.", [4]string{}},
@@ -214,11 +215,34 @@ func TestCheckField(t *testing.T) {
 				t.Fatalf("CheckField: %v, want %q", err, c.want)
 			}
 			design, verification := c.value, "go test"
-			got, ok := splitFields(renderFields(plan.Task{Design: &design, Verification: &verification}))
-			back := ok && got[0] != nil && *got[0] == design && got[3] != nil && *got[3] == verification
+			got, why := splitFields(renderFields(plan.Task{Design: &design, Verification: &verification}))
+			back := why == "" && got[0] != nil && *got[0] == design && got[3] != nil && *got[3] == verification
 			if back != (err == nil) {
 				t.Errorf("reads back: %v, but CheckField says %v", back, err)
 			}
 		})
+	}
+}
+
+// TestKeptEntryWarns: an entry that looks like fields and is kept as text says so, with the reason. Others are quiet.
+func TestKeptEntryWarns(t *testing.T) {
+	for entry, want := range map[string]string{
+		"**Verification**: a.\n**Design**: b.":                     "",
+		"Skipped: replaced by the new one.":                        "",
+		"**Design**: a.\n**Build spec**: b.\n**Verification**: c.": `"**Build spec**: b." starts something`,
+		"Moved.\n\n**Design**: a.":                                 "text before the first label",
+		"**Design**: a.\n**Design**: b.":                           "**Design** twice",
+		"**Design**: a.\n\n### Task 1.1 — Again\n\nMore.":          "several entries",
+	} {
+		_, warnings := parse(t, breakdownPlan("### Task 1.1 — First\n\n"+entry))
+		var got []string
+		for _, w := range warnings {
+			if strings.Contains(w.Message, "Task Breakdown entry") {
+				got = append(got, w.Message)
+			}
+		}
+		if (want == "") != (len(got) == 0) || want != "" && (len(got) != 1 || !strings.Contains(got[0], "task 1.1: ") || !strings.Contains(got[0], want)) {
+			t.Errorf("%q: warnings %q, want %q", entry, got, want)
+		}
 	}
 }

@@ -1,0 +1,15 @@
+usage: gad plans copy <plan> <new-slug> [--title "…"] [--dry-run]
+
+Save a copy of a plan under a new slug, to try something without changing the live plan. Only
+when the user asks for one. The copy has all of the plan, under new IDs: phases, tasks with their
+statuses, notes, blockers, links and artifacts. Its Origin is the plan, and gad plans list says
+copy_of. Comments and history stay with the original. Prints the copy as gad plans get does.
+Nothing flows between the two afterwards. When the user keeps one, archive the other: archiving
+says what other plans still point at it, for an agent to point at the copy.
+  --title     the copy's title (default: the plan's, with " (copy)")
+  --dry-run   run every check and print the result; save nothing
+
+example:
+  gad plans copy 2026-12-01-search 2026-12-01-search-elasticsearch
+
+see also: gad plans update --help

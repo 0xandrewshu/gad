@@ -24,11 +24,11 @@ type PageComment struct {
 }
 
 // thread is the comments on a question, each under the one it replies to, and what the user wrote on it
-// last, also when no comment has that. One that replies to a comment on another task starts a thread here.
-func (b *pageBuilder) thread(t plan.Task) ([]PageComment, error) {
+// last, also when no comment has that. One that replies to a comment on another question starts a thread here.
+func (b *pageBuilder) thread(q plan.Blocker) ([]PageComment, error) {
 	here := map[string]bool{}
 	for _, c := range b.comments {
-		if string(c.TaskID) == t.ID {
+		if string(c.BlockerID) == q.ID {
 			here[c.ID] = true
 		}
 	}
@@ -66,11 +66,11 @@ func (b *pageBuilder) thread(t plan.Task) ([]PageComment, error) {
 		return out, nil
 	}
 	out, err := build("")
-	if _, has := plan.AnswerComment(b.comments, t); err != nil || has || !t.UserWrote() {
+	if _, has := plan.AnswerComment(b.comments, q); err != nil || has || !q.UserWrote() {
 		return out, err
 	}
-	now := plan.Comment{Kind: plan.CommentAnswer, Body: *t.Comments}
-	if t.SentBack() {
+	now := plan.Comment{Kind: plan.CommentAnswer, Body: *q.Outcome}
+	if q.SentBack() {
 		now.Kind = plan.CommentSendBack
 	}
 	body, err := b.commentHTML(now)
@@ -82,8 +82,8 @@ func (b *pageBuilder) reviewLinks(c plan.Comment) []string {
 	out := []string{}
 	for _, o := range b.comments {
 		if (c.Kind == plan.CommentReview && o.Kind == plan.CommentRaised && string(o.ParentID) == c.ID) || (c.Kind == plan.CommentRaised && o.ID == string(c.ParentID)) {
-			if t, ok := taskByID(b.doc, string(o.TaskID)); ok {
-				out = append(out, t.Slug)
+			if q, ok := blockerByID(b.doc, string(o.BlockerID)); ok {
+				out = append(out, q.Slug)
 			}
 		}
 	}

@@ -25,12 +25,21 @@ func RenderAt(doc plan.Document, version string) []byte { return render(doc, ver
 
 // render is RenderAt, with the "## Artifacts" section or without it.
 func render(doc plan.Document, version string, artifacts bool) []byte {
+	return newRenderer(doc).document(version, artifacts)
+}
+
+func newRenderer(doc plan.Document) renderer {
 	// A task with fields needs a Breakdown heading to render under; one the store didn't add
 	// renders without an ID, and the next convert gives it one.
 	doc.Notes = slices.Clone(doc.Notes)
 	doc.AddBreakdownHeadings(func() string { return "" })
 	doc.AddHeaderSlots(func() string { return "" })
-	r := renderer{doc: doc}
+	return renderer{doc: doc}
+}
+
+// document writes the whole plan.
+func (r renderer) document(version string, artifacts bool) []byte {
+	doc := r.doc
 	parts := []string{"# " + doc.Plan.Title + " " + planComment(doc.Plan.ID, version)}
 	if doc.Plan.Objective != nil && strings.TrimSpace(*doc.Plan.Objective) != "" {
 		parts = append(parts, *doc.Plan.Objective)
@@ -53,7 +62,9 @@ func Unedited(src []byte, doc plan.Document, version string) bool {
 }
 
 type renderer struct {
-	doc plan.Document
+	doc     plan.Document
+	replace map[string]string // by note ID: text to write in place of the note, or of a section note's whole section
+	add     map[string]string // by section note ID: text to write at the end of the section
 }
 
 // notes returns the notes of a kind, in document order.
@@ -89,6 +100,24 @@ func join(blocks []block) string {
 	return b.String()
 }
 
+// block is noteBlock, or the text that takes the note's place.
+func (r renderer) block(n plan.Note) block {
+	if text, ok := r.replace[n.ID]; ok && n.ID != "" {
+		return block{text: text, list: isListItem(firstLine(text))}
+	}
+	return noteBlock(n)
+}
+
+// withFields fills in the body of a task's Breakdown entry from its fields.
+func (r renderer) withFields(n plan.Note) plan.Note {
+	if n.Kind == plan.NoteBreakdown && n.Title != "" && n.TaskID != "" && strings.TrimSpace(n.Body) == "" {
+		if t, ok := taskByID(r.doc, string(n.TaskID)); ok && t.HasFields() {
+			n.Body = renderFields(t)
+		}
+	}
+	return n
+}
+
 func noteBlock(n plan.Note) block {
 	if n.Title != "" {
 		text := "### " + n.Title
@@ -109,7 +138,7 @@ func (r renderer) untitled(kind plan.NoteKind) string {
 	var bs []block
 	for _, n := range r.notes(kind) {
 		if n.Title == "" {
-			bs = append(bs, noteBlock(n))
+			bs = append(bs, r.block(n))
 		}
 	}
 	return join(bs)
@@ -122,21 +151,16 @@ func (r renderer) content(kind plan.NoteKind) string {
 	var titled []block
 	for _, n := range r.notes(kind) {
 		if n.Title == "" {
-			bs = append(bs, noteBlock(n))
+			bs = append(bs, r.block(n))
 			continue
 		}
-		if kind == plan.NoteBreakdown && n.TaskID != "" && strings.TrimSpace(n.Body) == "" {
-			if t, ok := taskByID(r.doc, string(n.TaskID)); ok && t.HasFields() {
-				n.Body = renderFields(t)
-			}
-		}
-		titled = append(titled, noteBlock(n))
+		titled = append(titled, r.block(r.withFields(n)))
 	}
 	switch kind {
 	case plan.NoteTaskList:
 		var intro []block
 		for _, n := range r.notes(plan.NoteTaskIntro) {
-			intro = append(intro, noteBlock(n))
+			intro = append(intro, r.block(n))
 		}
 		bs = append(append(intro, block{text: r.table()}), bs...)
 	case plan.NoteTodos:
@@ -278,6 +302,11 @@ func (r renderer) sectionList() []section {
 
 // renderSection writes one H2 and what's under it.
 func (r renderer) renderSection(s section) string {
+	if s.note != nil {
+		if text, ok := r.replace[s.note.ID]; ok {
+			return text
+		}
+	}
 	{
 		var head, body string
 		switch s.note {
@@ -295,6 +324,9 @@ func (r renderer) renderSection(s section) string {
 			if c := r.content(s.kind); c != "" {
 				parts = append(parts, c)
 			}
+		}
+		if s.note != nil && r.add[s.note.ID] != "" {
+			parts = append(parts, r.add[s.note.ID])
 		}
 		if len(parts) == 0 {
 			return head
@@ -363,11 +395,7 @@ func (r renderer) table() string {
 			if c := withSummary(t, r.doc); c != "" {
 				comments = cell(c) + " "
 			}
-			title := t.Title
-			if t.Kind == plan.KindDecision {
-				title = plan.DecisionLabel + " " + title
-			}
-			b.WriteString("\n| " + t.Slug + " | " + cell(title) + " | " + statusCell[t.Status] + " | " +
+			b.WriteString("\n| " + t.Slug + " | " + cell(t.Title) + " | " + statusCell[t.Status] + " | " +
 				priorityCell[t.Priority] + " | " + comments + idComment(idTask, t.ID) + " |")
 		}
 	}

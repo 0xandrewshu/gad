@@ -27,29 +27,33 @@ type helpGroup struct {
 }
 
 var helpGroups = []helpGroup{
-	{"whole plans", []string{"plans", "sync", "changes"}},
+	{"whole plans", []string{"plans", "requests", "sync", "changes", "workspaces", "runs"}},
 	{"parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "artifacts", "comments"}},
-	{"gad itself", []string{"config", "daemon"}},
+	{"gad itself", []string{"config", "backups", "daemon"}},
 }
 
 // nounDescriptions is each noun's line in the top-level help.
 var nounDescriptions = map[string]string{
-	"plans":     "A whole plan, as one document.",
-	"sync":      "Moves a plan between plans/<slug>.md and the database; the usual way to edit one.",
-	"phases":    "The Task List's phases (1, 2, 2B…), which group its tasks.",
-	"tasks":     "Work items and to-dos; next picks what to do next.",
-	"notes":     "The text of the plan's sections, such as Work Log entries.",
-	"blockers":  "What a task waits on; an open blocker marks its task 🚫.",
-	"links":     "A plan's origin and related plans; where a task's work went.",
-	"artifacts": "The plan's files and web pages.",
-	"comments":  "What you and agents write on a question or blocker.",
-	"changes":   "Every write to a plan, with who made it and where.",
-	"config":    "Database, actor, log level and more; init is optional.",
-	"daemon":    "Keeps gad serve running in the background.",
+	"plans":      "A whole plan, as one document.",
+	"sync":       "Plans between files and the database.",
+	"phases":     "Groups of tasks (1, 2, 2B…).",
+	"tasks":      "Work items and to-dos.",
+	"notes":      "Sections, such as the Work Log.",
+	"blockers":   "What a task waits on (🚫 while open).",
+	"links":      "Where a plan came from and went.",
+	"artifacts":  "The plan's files and web pages.",
+	"comments":   "Talk on a question or blocker.",
+	"changes":    "Every write, and who.",
+	"workspaces": "Checkouts gad ran in.",
+	"runs":       "What agents started on.",
+	"requests":   "Close, archive, combine or spin off plans.",
+	"config":     "Settings.",
+	"backups":    "Copies of the database.",
+	"daemon":     "Keeps gad serve running.",
 }
 
 // helpTopics are the shared rules, in the order the top-level help lists them.
-var helpTopics = []string{"refs", "json-input", "bulk", "session", "concurrency", "exit-codes"}
+var helpTopics = []string{"refs", "json-input", "markdown", "bulk", "session", "concurrency", "exit-codes"}
 
 // verbless are the commands that take no verb, each with a help/nouns file: not in commands.
 var verbless = []string{"schema", "serve", "update", "version"}
@@ -64,7 +68,7 @@ var retiredCommands = map[string]string{
 // ownVerbOrder gives their order.
 var crudVerbs = []string{"list", "get", "create", "update", "delete"}
 
-var ownVerbOrder = map[string][]string{"sync": {"push", "pull"}, "config": {"show", "init", "logs"}, "daemon": {"start", "stop", "status"}}
+var ownVerbOrder = map[string][]string{"sync": {"push", "pull", "copy"}, "config": {"show", "init", "logs"}, "tasks": {"next", "start", "finish", "check", "move"}, "daemon": {"start", "stop", "status"}}
 
 // nounVerbs lists a noun's verbs for help: CRUD verbs first, then its own, without retired ones.
 func nounVerbs(noun string) []string {
@@ -106,10 +110,10 @@ func topHelp() string {
 	b.WriteString(`usage: gad <noun> <verb> [flags] [args]
 
 most used:
-  gad serve                  Show the plans in a web page.
-  gad sync push plans/x.md   Save a plan's edited file to the database.
-  gad tasks next <plan>      Pick the next task.
-  gad tasks update <task> '{"status":"completed"}'   Mark it done.
+  gad sync push plans/x.md   Save a plan's edited file
+  gad tasks next <plan>      The next task
+  gad tasks start <task>     Begin it, see the steps
+  gad tasks finish <task> --log "…"
 `)
 	for _, g := range helpGroups {
 		fmt.Fprintf(&b, "\n%s:\n", g.title)
@@ -121,7 +125,7 @@ most used:
 	b.WriteString(`
 commands with no verb:
   serve      The plans in a web page.
-  schema     Field types: gad schema all.
+  schema     Fields and types.
   version    Which gad this is.
   update     Install the latest gad.
 

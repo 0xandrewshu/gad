@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"gad/internal/store"
 )
 
 // Where a change was made: the agent, host,
@@ -21,10 +23,10 @@ const humanSession = "human"
 var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // writes reports whether noun verb, run with args, may write to the database: create, update and
-// delete on every noun, `sync push`, `tasks next` and `tasks move`, unless --dry-run is given.
+// delete on every noun, `sync push`, `tasks next`, `tasks move`, `changes undo`, `requests cancel`, `plans replace`, `plans copy`, and `start` and `finish`, unless --dry-run is given.
 func writes(noun, verb string, args []string) bool {
 	crud := slices.Contains([]string{"create", "update", "delete"}, verb)
-	if !crud && !slices.Contains([]string{"sync push", "tasks next", "tasks move"}, noun+" "+verb) {
+	if !crud && !slices.Contains([]string{"sync push", "tasks next", "tasks move", "changes undo", "runs start", "tasks start", "tasks finish", "requests cancel", "plans replace", "plans copy"}, noun+" "+verb) {
 		return false
 	}
 	v, dry := flagValue(args, "dry-run")
@@ -153,6 +155,22 @@ func (env Env) provenance(id string) (agent, host, user, cwd, session string) {
 		}
 	}
 	return agent, host, user, cwd, session
+}
+
+// placeAt returns a function that finds the checkout dir is in, as it is when it's called: in `gad serve`,
+// the branch and commit change between writes.
+func (env Env) placeAt(dir string) func() store.Place {
+	return func() store.Place {
+		r := env.repoAt(dir)
+		if r.Name == "" {
+			return store.Place{}
+		}
+		p := store.Place{Repo: r.Name, Directory: tildeHome(r.Worktree, env.Getenv("HOME")), Branch: r.Branch, Commit: r.Commit}
+		if env.Hostname != nil {
+			p.Host, _ = env.Hostname()
+		}
+		return p
+	}
 }
 
 // tildeHome writes dir with a leading home directory as ~: /Users/me/code/gad is ~/code/gad.

@@ -17,6 +17,8 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
 - **`gad <noun> <verb> [flags] [args]`.** Nouns are plural (`plans`, `tasks`). Each noun has the
   five CRUD verbs `list`, `get`, `create`, `update` and `delete`. A noun may add its own verbs,
   as `plans convert` does. Register a command in `commands` in `cli.go` and write its help (see Help, below).
+  `changes` and `workspaces` are written by gad itself, so they have only `list`, and `get` for a workspace.
+  `runs` is a log that's only added to, so it has `list` and `start`.
   Three nouns aren't things gad stores. `daemon` (`start`, `stop`, `status`) keeps `gad serve` running, is about the
   installed gad and the shared database whatever repo it's run in, and prints one status document. `config` (`show`, `init`, `logs`) reads and sets up gad's own
   config files. The third is `sync`, whose `push` and `pull` move a plan between its
@@ -26,7 +28,7 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
 - **Five commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update` and `gad serve`.** The
   first three describe gad itself. `gad update` replaces the installed gad, and opens no database. `gad serve` runs the web page and its API until interrupted, so it
   prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`) prints plain lines on stdout, the one exception to JSON there, since it's for people. `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
-  comment, change, change_item, or all) prints each field's name, type and one-line title, read from the
+  comment, change, change_item, workspace, run, or all) prints each field's name, type and one-line title, read from the
   JSON Schemas in `go/schema/` (the `title` of every property; `TestFieldTitles` requires one). Like
   help, its text goes to stderr; `--json` prints the definition as standalone JSON Schema on
   stdout. A new field gets a `title` in its schema, and `gad schema` shows it with no other
@@ -43,7 +45,7 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   The parent's ID is optional where a list across parents is useful. `tasks list` and
   `tasks next` with no `<plan-id>` cover every active plan of the git repo they're run in (`--all-repos` covers
   every repo's, as it does for `plans list` and `blockers list`; `--plan-status` widens them to
-  completed, shelved or all), plan by plan in `plans list` order; `blockers list` covers plans
+  completed, archived or all), plan by plan in `plans list` order; `blockers list` covers plans
   of every status.
   The output shape doesn't change for `list` (each item already carries `plan_id`, so it still
   pipes into `update` and `delete`); `tasks next` gives one pick per plan,
@@ -86,6 +88,15 @@ A `[json]` argument is one of:
 | stdin, when the argument is left out | `gad tasks create < task.json`        | `<stdin>`      |
 | stdin, when the argument is `-`   | `… \| gad tasks create -`                 | `<stdin>`      |
 
+- **Plans are also written as markdown on stdin,** a whole one or one part: `plans create`, and
+  `tasks` and `notes` `create` and `update` (`gad help markdown`). It's markdown when it isn't JSON.
+  - A part has the sections and labels of a plan file. A line of a task that's left out stays as it
+    was, and an empty one clears the field.
+  - A part that's read carries its ID and the plan's version in the comment on its first line, and
+    can't be saved without them. What differs from that version is the agent's change; everything
+    else stays as it's stored. When both changed one field or note, the command fails, and the error
+    ends with the part as it is now, ready to change and send back.
+  - Text that gad has no place for is refused, with its line, never dropped.
 - **gad never opens a file named in `[json]`.** Anything else is rejected with a hint to redirect
   the file (`< task.json`), and a `.md` argument also points to `sync push`. This keeps a
   mistyped ID from being read as a path, and keeps file access in the shell, where the caller can
@@ -156,8 +167,8 @@ Every JSON input is a single object. Which kind of object it is depends on its k
 
 ## Output
 
-- **stdout carries only JSON documents**, except `plans render`, which prints markdown (as
-  `convert` reads it). They're indented two spaces, end with a newline, and
+- **stdout carries only JSON documents**, except `plans render`, and `tasks get` and `notes get`
+  with `--markdown`, which print markdown. They're indented two spaces, end with a newline, and
   leave HTML characters as they are. Each document matches a schema in `go/schema/`. Summaries,
   warnings and dry-run notes go to stderr, so `gad … | jq` and `gad … > out.json` always get pure
   JSON.
@@ -167,6 +178,9 @@ Every JSON input is a single object. Which kind of object it is depends on its k
   | `tasks get <id>`                | `{"task": {…}}` (`task.v1.json`)          |                                                          |
   | `tasks get <id> <id>`, `tasks list`, any bulk command | `{"tasks": […]}` (`tasks.v1.json`) |                                     |
   | `plans get`, `create`, `update` | the plan document (`plan.v1.json`)        | `create`/`update`: `saved <slug> (<id>): 2 phases, 4 tasks …` |
+  | `plans search`                  | `{"matches": […], "total"}` (`search.v1.json`) | how many of the lines are shown, when that isn't all |
+  | `plans replace`                 | `{"plan_id", "slug", "replaced", …}` (`plan-replace.v1.json`) | what changed |
+  | `tasks` and `notes` `create`, `update`, with markdown | as with JSON; `notes` always prints a list: the notes that changed | what changed |
   | `plans list`                    | `{"plans": […]}` (`plans.v1.json`)        |                                                          |
   | `plans delete <id>…`            | one plan document per plan, one after another | `deleted <slug> (<id>): …` per plan                  |
   | `plans convert`                 | the plan document                         | warnings, with markdown line numbers                     |
@@ -174,11 +188,20 @@ Every JSON input is a single object. Which kind of object it is depends on its k
   | `sync push --all`, `sync pull --all` | `{"plans": […]}` (`plan-files-all.v1.json`) | as above, and how many files failed |
   | `phases get <id>`, `create`, `update` | `{"phase": {…}}` (`phase.v1.json`)  | `update` with a new slug: the renumbering, as a warning  |
   | `phases list`, several IDs, any bulk phases command | `{"phases": […]}` (`phases.v1.json`); `delete --force` adds `"tasks"` |   |
-  | `plans render`                  | **markdown**, the one exception           |                                                          |
+  | `plans render`, `tasks get --markdown`, `notes get --markdown` | **markdown**, the one exception |                                                          |
   | `plans validate`                | `{"plans": [{"file", "slug", "ok", "warnings", "errors"}]}` (`plans-validate.v1.json`), even on exit 1 or 4 | `validated N plans: …`; on exit 4, each draft |
   | `notes get <id>`, `create`, `update` | `{"note": {…}}` (`note.v1.json`)     |                                                          |
   | `notes list`, several IDs, any bulk notes command | `{"notes": […]}` (`notes.v1.json`) |                                       |
   | `changes list [<plan-id>]`      | `{"changes": […], "change_items": […]}` (`changes.v1.json`) |                        |
+  | `changes undo <change-id>…`     | `{"change_id", "undone", "rows", "kept", "started"}` (`undo.v1.json`) | what was undone, what later work was kept, and the tasks started since |
+  | `backups list`                  | `{"backups": […]}` (`backups.v1.json`)     |                                         |
+  | `backups restore <name>`        | `{"restored", "plans", "saved"}` (`restore.v1.json`) | the backup of what was there before |
+  | `workspaces get <workspace>`    | `{"workspace": {…}}` (`workspace.v1.json`) |                                         |
+  | `workspaces list`, several IDs  | `{"workspaces": […]}` (`workspaces.v1.json`) |                                       |
+  | `tasks start <task>`            | `{"task", "notes", "artifacts", "steps"}` (`tasks-start.v1.json`) |                  |
+  | `tasks finish <task>`           | `{"task", "log", "next"}` (`tasks-finish.v1.json`) | the command that starts the next task, or that none is ready |
+  | `runs start <task or question>` | `{"run": {…}}` (`run.v1.json`)            |                                         |
+  | `runs list [<plan-id>]`         | `{"runs": […]}` (`runs.v1.json`)          |                                         |
   | any write with `--dry-run`      | what a real run would print               | `dry run: nothing saved`                                 |
 
 - **Order is stable.** Lists are in plan order (by phase, then task slug) or in the order the
@@ -270,7 +293,7 @@ to every command.
    conflicts with `--resolve=file` or `--resolve=db`, never `--force`, which keeps its one meaning.
    A value the markdown can't hold changes only through a command that names it: a plan's
    `status` is set by `plans update <id> '{"status": …}'` and left alone by every save, so a
-   push or a stale document can't reset an archived plan to active.
+   push or a stale document can't reset a closed plan to active.
 2. **Keep each command small.** A command does what it was asked. When it notices something out
    of date, it warns rather than fixing it (deleting a 🚫 task's last blocker leaves the task 🚫,
    with a warning).
@@ -284,6 +307,11 @@ to every command.
    an error or a warning that names the rows, instead of passing over it.
 
 Warnings go to stderr as `gad: warning: …`, after the commit, and never change the exit code.
+
+One warning is about other sessions. When a session writes to a plan, gad says which of the tasks it has in progress
+there someone else changed since its write before that, and in which fields: `gad: warning: basic:1.2, which you have in progress, was
+changed by someone else since your last change to this plan: design. Read it again before you go on: gad tasks get basic:1.2`. It
+comes once for each change, blocks nothing, and isn't for `GAD_SESSION=human`.
 
 ## Help
 

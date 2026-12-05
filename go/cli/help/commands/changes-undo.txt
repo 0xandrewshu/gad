@@ -1,0 +1,22 @@
+usage: gad changes undo <change>... [--resolve=later|old] [--dry-run]
+       gad changes undo [<plan>] --of-session id [--resolve=later|old] [--dry-run]
+       gad changes undo --request <number> [--resolve=later|old] [--dry-run]
+
+Take back what changes did, and keep the work done since. Each field goes back if nobody edited
+it later, added rows go, and deleted ones come back with their comments. Several changes are
+undone together. Code isn't touched.
+  <change>      an id from gad changes list
+  --of-session  everything that session changed, in <plan> or in every plan
+                (--session is who runs the undo, as in every command)
+  --request     everything gad changed for a request (gad requests list)
+  --resolve     when later work is in the way. Without it nothing is saved, and each place is
+                listed: later keeps the later work and undoes the rest, old puts the old text
+                back over later edits
+  --dry-run     run every check and print the result; save nothing
+Prints {"change_id", "undone", "rows", "kept", "started"}. started has the tasks that were
+started or finished since, with their commits: check those. The undo is a change too, and
+undoing change_id takes it back.
+Undo your own session's changes when you need to. Undo others' only when the user asks.
+
+example:
+  gad changes undo 2026-12-01-demo --of-session 0a1b2c3d --dry-run

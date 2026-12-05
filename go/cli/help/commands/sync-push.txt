@@ -17,7 +17,9 @@ back doesn't undo newer work. If SQLite never had that version, every difference
 A row removed from the file is deleted, and named on stderr.
 Then it rewrites the file with an ID comment on each row (<!-- gad:<type>:<id> -->), and the
 hidden <dir>/.<slug>.gad.json and .<slug>.gad.base.json, which nobody edits.
-A warning counts the files under <dir> that aren't linked to a plan (gad plans files lists them).
+A warning counts the files under <dir> that aren't linked to a plan (gad plans files lists them),
+and another names the Claude Artifacts that are only in the plan's text. Link both with
+gad artifacts create.
 
 example:
   gad sync push plans/2026-12-01-demo.md        (push again after each edit)

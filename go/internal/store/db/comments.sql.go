@@ -21,7 +21,7 @@ func (q *Queries) DeleteComment(ctx context.Context, id string) error {
 }
 
 const getCommentByID = `-- name: GetCommentByID :one
-SELECT id, plan_id, task_id, blocker_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE id = ?
+SELECT id, plan_id, task_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE id = ?
 `
 
 func (q *Queries) GetCommentByID(ctx context.Context, id string) (Comment, error) {
@@ -32,6 +32,7 @@ func (q *Queries) GetCommentByID(ctx context.Context, id string) (Comment, error
 		&i.PlanID,
 		&i.TaskID,
 		&i.BlockerID,
+		&i.RequestID,
 		&i.ParentID,
 		&i.Kind,
 		&i.Verdict,
@@ -56,7 +57,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 
 type InsertCommentParams struct {
 	ID        string
-	PlanID    string
+	PlanID    sql.NullString
 	TaskID    sql.NullString
 	BlockerID sql.NullString
 	ParentID  sql.NullString
@@ -98,11 +99,11 @@ func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) er
 }
 
 const listCommentsByPlan = `-- name: ListCommentsByPlan :many
-SELECT id, plan_id, task_id, blocker_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE plan_id = ? ORDER BY created_at, id
+SELECT id, plan_id, task_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE plan_id = ? ORDER BY created_at, id
 `
 
 // A plan's comments, oldest first. Ones saved by the same command are in the order of their IDs.
-func (q *Queries) ListCommentsByPlan(ctx context.Context, planID string) ([]Comment, error) {
+func (q *Queries) ListCommentsByPlan(ctx context.Context, planID sql.NullString) ([]Comment, error) {
 	rows, err := q.db.QueryContext(ctx, listCommentsByPlan, planID)
 	if err != nil {
 		return nil, err
@@ -116,6 +117,7 @@ func (q *Queries) ListCommentsByPlan(ctx context.Context, planID string) ([]Comm
 			&i.PlanID,
 			&i.TaskID,
 			&i.BlockerID,
+			&i.RequestID,
 			&i.ParentID,
 			&i.Kind,
 			&i.Verdict,

@@ -10,15 +10,15 @@ import (
 	"strconv"
 	"strings"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
 
 // The notes commands mirror the tasks commands (tasks.go, bulk.go): single and bulk create,
 // update and delete, each applied in one store transaction, with the same input forms, errors
-// and output shapes. They're for scripts and the web app; agents edit notes through the cache
-// (`sync push` and `pull`). A note created here goes last in its section; to reorder notes, use
-// the cache, whose array order is the order.
+// and output shapes. `create` and `update` also take a section or a note as markdown (parts.go). A
+// note created here goes last in its section; to reorder notes, send the section as markdown.
 
 // noteFields are the keys a note item may have: a stored note's fields, as `notes get` prints them.
 var noteFields = []string{"id", "plan_id", "task_id", "slug", "title", "kind", "body", "created_at", "updated_at"}
@@ -70,6 +70,7 @@ func runListNotes(env Env, args []string) int {
 func runGetNote(env Env, args []string) int {
 	fs := newFlagSet(env, "gad notes get")
 	dbPath := dbFlag(env, fs)
+	markdown := markdownFlag(fs, "gad notes update")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -88,6 +89,7 @@ func runGetNote(env Env, args []string) int {
 	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
 	ctx := context.Background()
 	var notes []plan.StoredNote
+	var parts [][]byte
 	err = st.View(ctx, func(tx *store.Tx) error {
 		b := newNoteBatch(ctx, tx, env, in)
 		for _, id := range pos {
@@ -95,12 +97,23 @@ func runGetNote(env Env, args []string) int {
 			if err != nil {
 				return err
 			}
+			if *markdown {
+				version, err := tx.PlanVersion(ctx, doc.Plan.ID)
+				if err != nil {
+					return err
+				}
+				parts = append(parts, mdplan.RenderNote(doc.Notes[i], *doc, version))
+				continue
+			}
 			notes = append(notes, storedNote(doc.Notes[i], b.stamps[doc.Plan.ID]))
 		}
 		return nil
 	})
 	if err != nil {
 		return fail(env, "%v", err)
+	}
+	if *markdown {
+		return writeSaved(env, bytes.NewBuffer(bytes.Join(parts, []byte("\n"))), false, "")
 	}
 	return output(env, encodeNotes(in, notes))
 }
@@ -115,7 +128,20 @@ func runCreateNote(env Env, args []string) int {
 		return code
 	}
 	if len(pos) > 1 {
-		return usageError(env, "notes create: want at most one JSON object")
+		return usageError(env, "notes create: want at most one JSON object, or <plan> and markdown on stdin")
+	}
+	if planID := argAt(pos, 0); planID == "" || !looksLikeInput(planID) {
+		md, err := markdownInput(&env, "")
+		switch {
+		case err != nil:
+			return fail(env, "read stdin: %v", err)
+		case md != nil && !plan.ValidID(planID):
+			return fail(env, "which plan? gad notes create <plan> < text.md (plan %q not found)", planID)
+		case md != nil:
+			return runNotePart(env, *dbPath, *dryRun, planID, md, true)
+		case plan.ValidID(planID):
+			return fail(env, "with <plan>, gad notes create wants markdown on stdin, starting with the section's heading (## Work Log); JSON has its own plan_id")
+		}
 	}
 	in, err := readItems(env, argAt(pos, 0), "notes", "note")
 	if err != nil {
@@ -162,6 +188,13 @@ func runUpdateNote(env Env, args []string) int {
 		id = pos[0]
 	case len(pos) == 1:
 		arg = pos[0]
+	}
+	md, err := markdownInput(&env, arg)
+	if err != nil {
+		return fail(env, "read stdin: %v", err)
+	}
+	if md != nil {
+		return runNotePart(env, *dbPath, *dryRun, id, md, false)
 	}
 	in, err := readItems(env, arg, "notes", "note")
 	if errors.Is(err, errNoInput) && id == "" {

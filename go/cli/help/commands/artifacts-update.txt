@@ -2,7 +2,9 @@ usage: gad artifacts update <artifact> [json] [--dir plans] [--dry-run]
        gad artifacts update [body] [--dry-run]    (several artifacts: gad help bulk)
 
 Change title, target or task_ids (the whole list: [] for the plan as a whole). The kind and the
-label can't change. Prints the artifact as get does.
+label can't change. Prints the artifact as get does. To change its file, give text and
+file_version, the version it changes ("" for none), from gad artifacts get <artifact> --text: a
+newer one refuses the whole update.
   --dir       the plans directory, where a new target is looked for; a missing file only warns
   --dry-run   run every check and print the result; save nothing
 

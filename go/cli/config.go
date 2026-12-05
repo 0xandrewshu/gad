@@ -123,7 +123,8 @@ func runConfigInit(env Env, args []string) int {
 	}
 	out := struct {
 		Written []string `json:"written"`
-		Kept    []string `json:"kept"` // files that existed and were left alone
+		Kept    []string `json:"kept"`                // files that existed and were left alone
+		Agents  string   `json:"agents_md,omitempty"` // with --repo: lines for the repo's AGENTS.md
 	}{Written: []string{}, Kept: []string{}}
 
 	if *repo {
@@ -138,7 +139,8 @@ func runConfigInit(env Env, args []string) int {
 		case err != nil:
 			return fail(env, "config init: %v", err)
 		}
-		out.Written = append(out.Written, path)
+		out.Written, out.Agents = append(out.Written, path), config.AgentLines
+		fmt.Fprintf(env.Stderr, "Add these lines to this repo's AGENTS.md (or CLAUDE.md), so that agents work from gad:\n\n%s\n", config.AgentLines) //nolint:errcheck // stderr: nowhere left to report a failed write
 	} else {
 		example := filepath.Join(cfg.GlobalDir, "config.example.toml")
 		if err := os.MkdirAll(cfg.GlobalDir, 0o700); err != nil {

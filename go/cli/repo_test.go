@@ -36,7 +36,7 @@ func TestRepos(t *testing.T) {
 	runInRepo(t, blog, "", "plans", "create", `{"title": "Posts", "slug": "posts"}`, "--db", db)
 	runInRepo(t, blog, "", "phases", "create", `{"plan_id": "posts", "title": "Write"}`, "--db", db)
 	runInRepo(t, blog, "", "tasks", "create", `{"phase_id": "posts:1", "title": "Draft"}`, "--db", db)
-	runInRepo(t, blog, "", "blockers", "create", `{"task_id": "posts:1.1", "kind": "user", "title": "Which topic?"}`, "--db", db)
+	runInRepo(t, blog, "", "blockers", "create", `{"holds": ["posts:1.1"], "kind": "user_action", "title": "Which topic?"}`, "--db", db)
 
 	plans := func(r gitrepo.Repo, args ...string) map[string]plan.StoredPlan {
 		t.Helper()

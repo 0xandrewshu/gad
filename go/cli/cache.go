@@ -40,6 +40,7 @@ type Files struct {
 func runRenderPlan(env Env, args []string) int {
 	fs := newFlagSet(env, "gad plans render")
 	dbPath := dbFlag(env, fs)
+	section := fs.String("section", "", "only the section with this title, to edit and send back to gad notes update")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -64,6 +65,15 @@ func runRenderPlan(env Env, args []string) int {
 		if err != nil {
 			return fail(env, "%v", err)
 		}
+		if *section != "" {
+			text, titles := mdplan.RenderSection(doc, *section, version)
+			if text == nil {
+				return fail(env, "plan %s has no section %q; it has %s", doc.Plan.Slug, *section, strings.Join(titles, ", "))
+			}
+			return writeSaved(env, bytes.NewBuffer(text), false, "")
+		}
+	} else if *section != "" {
+		return usageError(env, "plans render: --section is for a stored plan: want <plan>")
 	} else {
 		data, _, d, code := readDocument(env, pos, 0)
 		if data == nil {

@@ -81,6 +81,40 @@ func (q *Queries) InsertLink(ctx context.Context, arg InsertLinkParams) error {
 	return err
 }
 
+const listCopies = `-- name: ListCopies :many
+SELECT l.plan_id, p.slug AS copy_of FROM links l JOIN plans p ON p.id = l.to_plan_id
+WHERE l.kind = 'origin' AND l.title = 'copy' AND l.from_task_id IS NULL
+`
+
+type ListCopiesRow struct {
+	PlanID string
+	CopyOf string
+}
+
+// Each plan that's a copy of another, with the other's slug: its plan-level origin link titled "copy".
+func (q *Queries) ListCopies(ctx context.Context) ([]ListCopiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCopies)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCopiesRow{}
+	for rows.Next() {
+		var i ListCopiesRow
+		if err := rows.Scan(&i.PlanID, &i.CopyOf); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLinksByPlan = `-- name: ListLinksByPlan :many
 SELECT id, plan_id, from_task_id, to_plan_id, to_task_id, slug, title, kind, orphan, to_ref, created_at, updated_at FROM links WHERE plan_id = ? ORDER BY created_at, id
 `
@@ -274,6 +308,47 @@ func (q *Queries) ListOrphanLinks(ctx context.Context) ([]Link, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPointingAt = `-- name: ListPointingAt :many
+SELECT p.slug AS plan_slug, 'blocker' AS what, b.slug AS slug FROM blockers b JOIN plans p ON p.id = b.plan_id
+WHERE b.plan_id <> ?1 AND b.blocking_task_id IN (SELECT t.id FROM tasks t WHERE t.plan_id = ?1)
+UNION ALL
+SELECT p.slug AS plan_slug, 'link' AS what, l.slug AS slug FROM links l JOIN plans p ON p.id = l.plan_id
+WHERE l.plan_id <> ?1 AND l.to_plan_id = ?1 AND NOT (l.kind = 'origin' AND l.title = 'copy')
+ORDER BY 1, 2, 3
+`
+
+type ListPointingAtRow struct {
+	PlanSlug string
+	What     string
+	Slug     string
+}
+
+// What other plans have that points at a plan: blockers that wait on one of its tasks, and links to it or its tasks.
+// For archiving a plan whose copy goes on in its place, so not a copy's own origin. No index on blocking_task_id: a scan
+// of blockers is cheap.
+func (q *Queries) ListPointingAt(ctx context.Context, planID string) ([]ListPointingAtRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPointingAt, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPointingAtRow{}
+	for rows.Next() {
+		var i ListPointingAtRow
+		if err := rows.Scan(&i.PlanSlug, &i.What, &i.Slug); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

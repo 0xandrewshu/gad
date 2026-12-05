@@ -27,6 +27,7 @@ var migrationFS embed.FS
 // Store is an open plan database.
 type Store struct {
 	db    *sql.DB
+	path  string           // the file; "" in memory
 	known int64            // the newest version of the database that this gad knows; 0: not checked
 	clock func() time.Time // nil means time.Now; tests set it
 
@@ -35,8 +36,9 @@ type Store struct {
 	change Change     // who and which command, recorded on each change Update writes
 	ids    plan.IDGen // makes change IDs; nil means plan.NewID
 
-	warn  func(string) // gets each status the blocked sync moves; see SetWarn
-	force bool         // see SetForce
+	warn  func(string)   // gets each status the blocked sync moves; see SetWarn
+	force bool           // see SetForce
+	saved func([]string) // see SetSaved
 
 	// beforeCommit, when tests set it, runs after Update's fn succeeds and before the commit; an
 	// error from it fails the Update as a write error would, after every write has run.
@@ -149,7 +151,7 @@ func open(ctx context.Context, path string, migrations fs.FS, mayUpgrade func(fr
 		db.Close() //nolint:errcheck // already returning the real error
 		return nil, fmt.Errorf("read the version of %s: %w", path, err)
 	}
-	return &Store{db: db, known: known, backup: backup}, nil
+	return &Store{db: db, path: path, known: known, backup: backup}, nil
 }
 
 // OpenMemory opens a fresh, empty in-memory database with the migrations applied. Nothing it

@@ -1,0 +1,6 @@
+usage: gad workspaces get <workspace>…
+
+Print one workspace, or several as a list, by ID or slug. gad schema workspace lists the fields.
+
+example:
+  gad workspaces get mac-local_code-shop_feat-search

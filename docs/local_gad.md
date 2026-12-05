@@ -115,7 +115,8 @@ trusted_dirs = ["~/code/apps"]
 - **The `make db*` targets** default to `.config/gad/gad.db` too (`Makefile`, `DB ?=`).
 - **History:** it was `./gad.db` until 2026-12-01, and `.gad/gad.db` until
   2026-12-02, when the whole folder moved to `.config/gad/` to keep dot folders out of the root.
-- **Upgrades** back it up first, to `.config/gad/gad.db.bak-v<version>-<time>` (README, "The database").
+- **Upgrades** back it up first, to `.config/gad/gad.db.bak-v<version>-<time>`, and the first write of each day
+  to `.config/gad/gad.db.bak-day-<date>` (`docs/cli.md`, "Backups").
 
 ### The logs: `.config/gad/logs/gad.log`
 
@@ -127,8 +128,9 @@ trusted_dirs = ["~/code/apps"]
   error it printed. The start and end lines name the command and the flags it parsed, never their
   values. The copied `gad:` lines are as printed (cut to 500 characters), so an error can quote
   input, such as a reference that wasn't found.
-- **`gad serve` also writes a `request` line for each HTTP request,** like a load balancer's access
-  log, with no bodies or cookies (`docs/cli.md`, "Logs").
+- **`gad serve` also writes a `Request received` line for each HTTP request,** like a load balancer's access
+  log, with no bodies or cookies, and lines for each agent it starts. Both also show in its terminal
+  (`docs/cli.md`, "Logs").
 - **A handover shows in both logs:**
   - the installed gad writes any delegation warning to the global log, before it execs;
   - `bin/gad` records `delegated_from` on every line.
@@ -193,7 +195,7 @@ To set one up:
 
 ```sh
 bin/wt add feat/my-thing && cd ../gad-featMyThing
-make dev                        # build gad, create the database, load every plans/*.md
+make dev                        # build gad, create the database, load every plans/*.md (or, without any, the plans repo's)
 ```
 
 - **Only some plans:** `make dev PLAN="plans/a.md plans/b.md"`.

@@ -70,16 +70,16 @@ func TestOpenCreatesSchema(t *testing.T) {
 
 	var n int
 	err := s.DB().QueryRow(`SELECT count(*) FROM sqlite_schema
-		WHERE type = 'table' AND name IN ('plans', 'phases', 'tasks', 'notes', 'changes', 'change_items', 'blockers', 'links')`).Scan(&n)
-	if err != nil || n != 8 {
-		t.Fatalf("tables: got %d, %v; want 8", n, err)
+		WHERE type = 'table' AND name IN ('plans', 'phases', 'tasks', 'notes', 'changes', 'change_items', 'blockers', 'links', 'workspaces', 'runs')`).Scan(&n)
+	if err != nil || n != 10 {
+		t.Fatalf("tables: got %d, %v; want 10", n, err)
 	}
 
 	// Where each change was made (provenance columns).
 	err = s.DB().QueryRow(`SELECT count(*) FROM pragma_table_info('changes')
-		WHERE name IN ('agent', 'host', 'user', 'cwd', 'session')`).Scan(&n)
-	if err != nil || n != 5 {
-		t.Fatalf("changes provenance columns: got %d, %v; want 5", n, err)
+		WHERE name IN ('agent', 'host', 'user', 'cwd', 'session', 'workspace_id', 'commit_hash')`).Scan(&n)
+	if err != nil || n != 7 {
+		t.Fatalf("changes provenance columns: got %d, %v; want 7", n, err)
 	}
 
 	// The sqlc pipeline works.
@@ -91,8 +91,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := p.GetDBVersion(ctx); err != nil || v != 4 {
-		t.Fatalf("goose version: got %d, %v; want 4", v, err)
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 12 {
+		t.Fatalf("goose version: got %d, %v; want 12", v, err)
 	}
 
 	// Reopening the same file runs nothing new.

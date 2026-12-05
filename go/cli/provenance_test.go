@@ -178,3 +178,21 @@ func TestTildeHome(t *testing.T) {
 		}
 	}
 }
+
+// TestWritesReview: plans replace and plans copy write, so they need a session as the other writes do.
+func TestWritesReview(t *testing.T) {
+	for _, c := range []struct {
+		noun, verb string
+		args       []string
+		want       bool
+	}{
+		{"plans", "replace", nil, true},
+		{"plans", "replace", []string{"--dry-run"}, false},
+		{"plans", "copy", nil, true},
+		{"plans", "get", nil, false},
+	} {
+		if got := writes(c.noun, c.verb, c.args); got != c.want {
+			t.Errorf("writes(%s %s %v) = %v, want %v", c.noun, c.verb, c.args, got, c.want)
+		}
+	}
+}

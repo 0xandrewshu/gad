@@ -1,14 +1,17 @@
-usage: gad tasks next [<plan>] [--dry-run] [--plan-status active|completed|shelved|all]
+usage: gad tasks next [<plan>] [--dry-run] [--plan-status active|completed|archived|all]
                       [--all-repos]
 
-Print {"task", "skipped"}: the task to work on next, and the ones passed over with what holds
-them. The next task is the first ⌛, else the first ⬜ by priority (high, then medium, then
-low), in Task List order, passing over ⏸️, 🚫, tasks with an open blocker, and decisions.
-A decision whose comments start with "Clarify:" or "Request changes:" is picked like a task: the
-user sent it back. Rewrite it, or make the changes, then empty its comments to ask it again.
-That goes for a 🚫 one too: leave its status.
+Print {"task", "question", "skipped"}: the task to work on next, and the ones passed over with
+what holds them. The next task is the first ⌛, else the first ⬜ by priority (high, then medium,
+then low), in Task List order, passing over ⏸️, 🚫, tasks with an open blocker, and what another
+session started and hasn't finished. It only looks: begin the task with gad tasks start <task>.
+"question" is set, and "task" null, when the user sent a question back and no task is ⌛. Its
+outcome starts with "Clarify:" or "Request changes:" and says why. Rewrite its body, or make the
+changes, then ask it again:
+  gad blockers update <plan>:<number> '{"body": "…", "outcome": null, "updated_at": "<as read>"}'
 With no <plan>, one pick per active plan of the git repo you're in:
-{"plans": [{"plan_id", "slug", "task", "skipped"}]}, leaving out plans with nothing to report.
+{"plans": [{"plan_id", "slug", "task", "question", "skipped"}]}, leaving out plans
+with nothing to report.
 It first brings 🚫 statuses up to date in every plan, so it writes and needs a session.
   --dry-run       show the result; save nothing
   --plan-status   with no <plan>: the plans to cover (default active)
@@ -17,4 +20,4 @@ It first brings 🚫 statuses up to date in every plan, so it writes and needs a
 example:
   gad tasks next 2026-12-01-demo
 
-see also: gad help session
+see also: gad tasks start --help · gad help session

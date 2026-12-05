@@ -134,6 +134,9 @@ func TestConfigInit(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(repo, ".config", "gad", "config.toml")); string(b) != config.RepoExample {
 		t.Error("repo config isn't the repo example")
 	}
+	if !strings.Contains(out.String(), `"agents_md": "- Work from the plans in gad`) || !strings.Contains(errb.String(), config.AgentLines) {
+		t.Errorf("init --repo doesn't print the lines for AGENTS.md: %s%s", out, errb)
+	}
 	if code := Run(env, []string{"config", "init", "--repo"}); code != ExitError || !strings.Contains(errb.String(), "already exists") {
 		t.Errorf("second --repo: exit %d, stderr %s", code, errb)
 	}

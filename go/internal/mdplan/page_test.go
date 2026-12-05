@@ -51,7 +51,7 @@ func pageOf(t *testing.T, src string) Page {
 // TestPageRepoPlans: for every real plan, anchors are unique, links within the page resolve, no ID
 // comment shows, and every task has a title.
 func TestPageRepoPlans(t *testing.T) {
-	files, _ := filepath.Glob("../../testdata/plans/repo/20*.md")
+	files := repoPlans(t)
 	more, _ := filepath.Glob("../../testdata/plans/*.md")
 	if len(files) == 0 || len(more) == 0 {
 		t.Fatal("no plans found: are the paths still right?")
@@ -157,7 +157,7 @@ Both, <br> together.
 |------|----------|------|------|-------|
 | 1.2 | 1.1 | task | | open |
 | 1.2 | user | user | say yes | open |
-| 1.2 | user | user | said yes | cleared 2026-12-01: yes |
+| 1.2 | user | user | said yes | resolved 2026-12-01: yes |
 
 ## Links
 
@@ -200,7 +200,7 @@ func TestPage(t *testing.T) {
 	if len(two.Breakdown) != 0 || len(two.Log) != 1 || two.Log[0] != one.Log[0] {
 		t.Errorf("a log entry for two tasks: 1.1 %+v, 1.2 %+v", one, two)
 	}
-	if len(two.WaitsOn) != 1 || two.WaitsOn[0].Kind != plan.BlockerUser || two.WaitsOn[0].Text != "say yes" || two.WaitsOn[0].Href != "" {
+	if len(two.WaitsOn) != 1 || two.WaitsOn[0].Kind != plan.BlockerAction || two.WaitsOn[0].Text != "say yes" || two.WaitsOn[0].Href != "" {
 		t.Errorf("1.2 waits on %+v; want only the open blocker", two.WaitsOn)
 	}
 	var kinds []string
@@ -342,7 +342,7 @@ func TestPageOtherPlans(t *testing.T) {
 	ref, other, done := "plan-b:2.1", "plan-b", plan.StatusTodo
 	task := doc.Tasks[1].ID
 	doc.Blockers = append(doc.Blockers, plan.Blocker{
-		ID: plan.NewID(), PlanID: doc.Plan.ID, TaskID: task, Kind: plan.BlockerTask,
+		ID: plan.NewID(), PlanID: doc.Plan.ID, TaskID: plan.NullID(task), Kind: plan.BlockerTask,
 		BlockingTaskID: plan.NullID(plan.NewID()), BlockingTaskRef: &ref, BlockingTaskStatus: &done,
 	})
 	orphan := "PR #8"
@@ -370,17 +370,19 @@ func TestPageOtherPlans(t *testing.T) {
 	}
 }
 
-// TestPageDecision: a decision is in the page's Task List like a task, with its entries.
-func TestPageDecision(t *testing.T) {
+// TestPageQuestion: a question isn't in the page's Task List, and what waits on it links to it.
+func TestPageQuestion(t *testing.T) {
 	src := strings.NewReplacer(
 		"| 1.2 | No entry |", "| 1.1B | **Decision:** Keep it? | ⬜ TODO | High | |\n| 1.2 | No entry |",
 		"## Work Log\n", "### Task 1.1B — Keep it?\n\n**Design**: A or B.\n\n## Work Log\n",
 	).Replace(pagePlan)
 	p := pageOf(t, src)
-	tasks := p.Phases[0].Tasks
-	if len(tasks) != 3 || tasks[1].Slug != "1.1B" || tasks[1].Title != "Decision: Keep it?" ||
-		len(tasks[1].Breakdown) != 1 || tasks[1].Breakdown[0] != "breakdown_task_1.1B" {
-		t.Fatalf("tasks %+v", tasks)
+	if tasks := p.Phases[0].Tasks; len(tasks) != 2 {
+		t.Errorf("tasks %+v", tasks)
+	}
+	q := p.Questions
+	if len(q) != 1 || q[0].Slug != "1.1B" || q[0].Title != "Keep it?" || q[0].Kind != "question" || q[0].Status != plan.StatusTodo || q[0].Anchor != "blockers-1.1B" {
+		t.Fatalf("questions %+v", q)
 	}
 }
 
@@ -427,14 +429,12 @@ func TestPageArtifacts(t *testing.T) {
 	if got := p.Phases[0].Tasks[0]; got.LinksHTML != want || !strings.Contains(got.CommentsHTML, `<a href="/plans/demo/note-1">`) {
 		t.Errorf("1.1: links %s, comments %s", got.LinksHTML, got.CommentsHTML)
 	}
-	for i := range doc.Tasks {
-		if doc.Tasks[i].ID == one.ID {
-			doc.Tasks[i].Kind = plan.KindDecision
-		}
-	}
-	if q, err := NewPage(doc, nil, nil, func(plan.Artifact) bool { return false }); err != nil || !strings.HasSuffix(q.Phases[0].Tasks[0].Question.LookHTML,
-		`>Note 1</a>: A note (not in this checkout)</li>`) || !strings.Contains(q.Phases[0].Tasks[0].Question.LookHTML, `>Link 1</a>: A &quot;page&quot; &lt;b&gt;</li>`) {
-		t.Errorf("to look at: %s, %v", q.Phases[0].Tasks[0].Question.LookHTML, err)
+	files := "- [The page](https://example.com/?a=1&b=2)\n- [A note](notes/a.md)\n- `other.go`: with text"
+	doc.Blockers = append(doc.Blockers, plan.Blocker{ID: plan.NewID(), PlanID: doc.Plan.ID, Kind: plan.BlockerQuestion, Slug: "B9", Title: "Which?", RelevantFiles: &files})
+	if q, err := NewPage(doc, nil, nil, func(plan.Artifact) bool { return false }); err != nil || !strings.HasSuffix(q.Questions[0].Question.LookHTML,
+		`>Note 1</a>: A note (not in this checkout)</li>`) ||
+		!strings.Contains(q.Questions[0].Question.LookHTML, `>Link 1</a>: A &quot;page&quot; &lt;b&gt;</li>`) || q.Questions[0].Question.FilesHTML != "<ul>\n<li><code>other.go</code>: with text</li>\n</ul>" {
+		t.Errorf("to look at: %s, %v", q.Questions[0].Question.LookHTML, err)
 	}
 	// Right under the Task List, and not there at all when the plan has none.
 	titles := func(p Page) (out []string) {

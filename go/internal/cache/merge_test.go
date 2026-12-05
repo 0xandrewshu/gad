@@ -252,7 +252,7 @@ func TestNewTaskNamedBySlugInSameCache(t *testing.T) {
 			map[string]any{"phase_id": "1", "title": "After it"})
 		m["notes"] = append(list(m, "notes"), map[string]any{"kind": "log", "task_id": "1.6", "body": "- **1.6** begun"})
 		m["blockers"] = []any{
-			map[string]any{"task_id": "1.6", "kind": "user", "title": "approve"},
+			map[string]any{"task_id": "1.6", "kind": "external", "title": "approve"},
 			map[string]any{"task_id": "1.7", "kind": "task", "blocking_task_id": "1.6"},
 		}
 		m["links"] = []any{map[string]any{"kind": "related", "from_task_id": "1.6", "to_ref": "PR #1"}}
@@ -272,7 +272,7 @@ func TestNewTaskNamedBySlugInSameCache(t *testing.T) {
 		t.Errorf("note task_id %s, want 1.6's %s", got, slugs["1.6"])
 	}
 	b0, b1 := r.Doc.Blockers[0], r.Doc.Blockers[1]
-	if b0.TaskID != slugs["1.6"] || b1.TaskID != slugs["1.7"] || string(b1.BlockingTaskID) != slugs["1.6"] {
+	if string(b0.TaskID) != slugs["1.6"] || string(b1.TaskID) != slugs["1.7"] || string(b1.BlockingTaskID) != slugs["1.6"] {
 		t.Errorf("blockers %+v %+v", b0, b1)
 	}
 	if string(r.Doc.Links[0].FromTaskID) != slugs["1.6"] {

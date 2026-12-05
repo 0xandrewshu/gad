@@ -196,6 +196,44 @@ func TestHistoryOutsideGad(t *testing.T) {
 	}
 }
 
+// TestVersion: the version differs after each write, whoever made it, and stays the same without one.
+func TestVersion(t *testing.T) {
+	s, _ := openTemp(t)
+	version := func() string {
+		t.Helper()
+		v, err := s.Version(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	seen := map[string]string{version(): "empty"}
+	changed := func(what string) {
+		t.Helper()
+		v := version()
+		if was, ok := seen[v]; ok {
+			t.Errorf("after %s: still %s, as when %s", what, v, was)
+		}
+		seen[v] = what
+		if again := version(); again != v {
+			t.Errorf("after %s: %s, then %s without a write", what, v, again)
+		}
+	}
+	d := save(t, s, basic(t)).Doc
+	changed("a new plan")
+	if _, err := s.DB().Exec("UPDATE tasks SET status = 'blocked' WHERE id = ?", d.Tasks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	changed("a write outside gad")
+	d = save(t, s, d).Doc
+	changed("an edit")
+	before := version()
+	save(t, s, d)
+	if v := version(); v != before {
+		t.Errorf("saving the same plan: %s, was %s", v, before)
+	}
+}
+
 // TestHistoryPlanStatus checks plans.status: a plan's status is in its history rows, a change to
 // it alone is recorded, and a re-save of the document (which has no status) leaves it alone.
 func TestHistoryPlanStatus(t *testing.T) {
@@ -231,5 +269,60 @@ func TestHistoryPlanStatus(t *testing.T) {
 	var status string
 	if err := s.DB().QueryRow("SELECT status FROM plans WHERE id = ?", d.Plan.ID).Scan(&status); err != nil || status != "completed" {
 		t.Errorf("after the re-save: status %q, %v; want completed", status, err)
+	}
+}
+
+// TestArchivedMigration checks 00006_archived.sql: a shelved plan is archived, in its history and in
+// a write from outside gad that isn't recorded yet too, and nothing else changes.
+func TestArchivedMigration(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	d := save(t, s, basic(t)).Doc
+	exec := func(q string) {
+		t.Helper()
+		if _, err := s.DB().Exec(q, d.Plan.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE plans SET status = 'archived' WHERE id = ?")
+	s.SetChange(Change{Actor: "me", Command: "plans update"})
+	edit := d
+	edit.Plan.Title = "Renamed"
+	save(t, s, edit)
+	exec("UPDATE plans SET title = 'From outside' WHERE id = ?") // left pending
+
+	// Each place that has a plan's status, and what must stay as it is.
+	read := func() (statuses, rest string) {
+		t.Helper()
+		err := s.DB().QueryRow(`SELECT
+			(SELECT group_concat(status) FROM plans) || ' | ' ||
+			(SELECT group_concat(json_extract(row, '$.status')) FROM (SELECT row FROM change_items WHERE entity = 'plans' ORDER BY id)) || ' | ' ||
+			(SELECT group_concat(json_extract(row, '$.status')) FROM change_pending),
+			(SELECT group_concat(title || updated_at) FROM plans) || (SELECT group_concat(id || json_remove(row, '$.status')) FROM change_items) ||
+			(SELECT group_concat(json_remove(row, '$.status')) FROM change_pending)`).Scan(&statuses, &rest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return statuses, rest
+	}
+	before, rest := read()
+	if want := "archived | active,archived,archived | archived"; before != want {
+		t.Fatalf("statuses %q, want %q", before, want)
+	}
+	p, err := NewProvider(s.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if got, same := read(); got != "shelved | active,shelved,shelved | shelved" || same != rest {
+		t.Errorf("down: statuses %q, the rest the same: %v", got, same == rest)
+	}
+	if _, err := p.UpTo(ctx, 6); err != nil {
+		t.Fatal(err)
+	}
+	if got, same := read(); got != before || same != rest {
+		t.Errorf("up: statuses %q, want %q, the rest the same: %v", got, before, same == rest)
 	}
 }

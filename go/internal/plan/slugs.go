@@ -74,7 +74,7 @@ func noteSlugs(notes []slugNote) map[string]string {
 }
 
 // blockerSlugs returns each blocker's slug by ID. blockers are oldest first. Kind task is
-// task_<task>_<waits-on>; kind date is date_<task>_<day>; kinds user and external, and a task or
+// task_<task>_<waits-on>; kind date is date_<task>_<day>; kind external, and a task or
 // date blocker missing its target, are <kind>_<task>_<n>, counting per task and kind.
 func blockerSlugs(blockers []slugBlocker) map[string]string {
 	out, set, n := map[string]string{}, slugSet{}, map[string]int{}
@@ -163,21 +163,28 @@ func (d *Document) DeriveSlugs() {
 		d.Notes[i].Slug = notes[d.Notes[i].ID]
 	}
 
-	sb := make([]slugBlocker, len(d.Blockers))
-	for i, b := range d.Blockers {
-		sb[i] = slugBlocker{id: b.ID, kind: string(b.Kind), task: task[b.TaskID]}
+	// A blocker that waits on the user has a number, which the store gives it once.
+	sb := make([]slugBlocker, 0, len(d.Blockers))
+	for _, b := range d.Blockers {
+		if b.Kind.OnUser() {
+			continue
+		}
+		x := slugBlocker{id: b.ID, kind: string(b.Kind), task: task[string(b.TaskID)]}
 		if b.NotBefore != nil {
-			sb[i].notBefore = *b.NotBefore
+			x.notBefore = *b.NotBefore
 		}
 		if s, ok := task[string(b.BlockingTaskID)]; ok && b.BlockingTaskID != "" {
-			sb[i].waitsOn = s
+			x.waitsOn = s
 		} else if b.BlockingTaskRef != nil {
-			sb[i].waitsOn = *b.BlockingTaskRef
+			x.waitsOn = *b.BlockingTaskRef
 		}
+		sb = append(sb, x)
 	}
 	blockers := blockerSlugs(sb)
 	for i := range d.Blockers {
-		d.Blockers[i].Slug = blockers[d.Blockers[i].ID]
+		if s, ok := blockers[d.Blockers[i].ID]; ok {
+			d.Blockers[i].Slug = s
+		}
 	}
 
 	sl := make([]slugLink, len(d.Links))
@@ -211,8 +218,17 @@ func (d *Document) DeriveSlugs() {
 // plan (ignoring letter suffixes: 1.2B counts as 2).
 func NextTaskSlug(doc Document, phase string) string {
 	max := 0
+	var slugs []string
 	for _, t := range doc.Tasks {
-		rest, ok := strings.CutPrefix(t.Slug, phase+".")
+		slugs = append(slugs, t.Slug)
+	}
+	for _, b := range doc.Blockers {
+		if b.Kind.OnUser() { // one that was in the Task List keeps its number
+			slugs = append(slugs, b.Slug)
+		}
+	}
+	for _, slug := range slugs {
+		rest, ok := strings.CutPrefix(slug, phase+".")
 		if !ok {
 			continue
 		}
@@ -227,19 +243,21 @@ func NextTaskSlug(doc Document, phase string) string {
 	return fmt.Sprintf("%s.%d", phase, max+1)
 }
 
-// TaskSlugAfter returns a free number that sorts right after slug: 1.5B after 1.5, and then 1.5C.
-func TaskSlugAfter(doc Document, slug string) string {
-	used := map[string]bool{}
-	for _, t := range doc.Tasks {
-		used[t.Slug] = true
-	}
-	phase, n, _ := strings.Cut(slug, ".")
-	base := phase + "." + strings.TrimRight(n, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-	for more := ""; ; more += "Z" {
-		for c := 'B'; c < 'Z'; c++ {
-			if s := base + more + string(c); !used[s] && s > slug {
-				return s
+// KebabCase lowercases s, keeps ASCII letters and digits, and turns every other run of characters
+// into one "-", trimmed at both ends: "Plan authoring, part 2!" is "plan-authoring-part-2".
+func KebabCase(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
 			}
+			b.WriteRune(r)
+			dash = false
+		} else {
+			dash = true
 		}
 	}
+	return b.String()
 }

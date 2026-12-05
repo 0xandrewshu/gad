@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"gad/internal/plan"
 	"gad/internal/store/db"
@@ -28,6 +29,16 @@ type Change struct {
 	User    string // $USER
 	Cwd     string // the working directory, home written as ~
 	Session string // --session, $GAD_SESSION or $CLAUDE_CODE_SESSION_ID
+
+	// Place finds the checkout it's made in. An Update asks for it each time, since the branch and commit
+	// can change while `gad serve` runs. Nil for none.
+	Place func() Place
+}
+
+// Version returns a text that differs after any write to the stored plans, by any process. It's cheap
+// enough to ask for every second or two.
+func (s *Store) Version(ctx context.Context) (string, error) {
+	return db.New(s.db).DataVersion(ctx)
 }
 
 // startHistory runs before an Update's work. If no change is recorded yet, it records every
@@ -44,12 +55,12 @@ func (t *Tx) startHistory(ctx context.Context, newID plan.IDGen) error {
 	if err := t.q.ClearPending(ctx); err != nil {
 		return err
 	}
-	for _, stage := range []func(context.Context) error{t.q.StageAllPlans, t.q.StageAllPhases, t.q.StageAllTasks, t.q.StageAllNotes, t.q.StageAllBlockers, t.q.StageAllComments, t.q.StageAllLinks, t.q.StageAllArtifacts, t.q.StageAllArtifactTasks} {
+	for _, stage := range []func(context.Context) error{t.q.StageAllPlans, t.q.StageAllPhases, t.q.StageAllTasks, t.q.StageAllNotes, t.q.StageAllBlockers, t.q.StageAllBlockerWaits, t.q.StageAllComments, t.q.StageAllLinks, t.q.StageAllArtifacts, t.q.StageAllArtifactTasks} {
 		if err := stage(ctx); err != nil {
 			return err
 		}
 	}
-	return t.recordChange(ctx, Change{Actor: "gad", Command: "baseline"}, newID)
+	return t.recordChange(ctx, Change{Actor: "gad", Command: CommandBaseline}, newID)
 }
 
 // pending is one staged row write.
@@ -102,15 +113,32 @@ func (t *Tx) recordChange(ctx context.Context, c Change, newID plan.IDGen) error
 	if len(keep) == 0 {
 		return nil
 	}
+	for _, p := range keep {
+		if !slices.Contains(t.planIDs, p.planID) {
+			t.planIDs = append(t.planIDs, p.planID)
+		}
+	}
 	actor := c.Actor
 	if actor == "" {
 		actor = "unknown"
 	}
-	changeID := newID()
+	place := t.place
+	if c.Place == nil {
+		place = Place{} // the store's own, or written outside gad
+	}
+	workspace, err := t.workspaceID(ctx, place, newID)
+	if err != nil {
+		return err
+	}
+	changeID := t.changeID
+	if changeID == "" {
+		changeID = newID()
+	}
 	if err := t.q.InsertChange(ctx, db.InsertChangeParams{
 		ID: changeID, Actor: actor, Command: c.Command,
 		Agent: nullStr(nonEmpty(c.Agent)), Host: nullStr(nonEmpty(c.Host)), User: nullStr(nonEmpty(c.User)),
 		Cwd: nullStr(nonEmpty(c.Cwd)), Session: nullStr(nonEmpty(c.Session)), CreatedAt: t.now,
+		WorkspaceID: workspace, CommitHash: nullStr(nonEmpty(place.Commit)), RequestID: nullID(t.request),
 	}); err != nil {
 		return err
 	}
@@ -119,6 +147,11 @@ func (t *Tx) recordChange(ctx context.Context, c Change, newID plan.IDGen) error
 			ID: newID(), ChangeID: changeID, PlanID: p.planID, Entity: p.entity,
 			RowID: p.rowID, Op: p.op, Row: p.row, CreatedAt: t.now,
 		}); err != nil {
+			return err
+		}
+	}
+	for _, id := range t.undoes {
+		if err := t.q.SetUndoneBy(ctx, db.SetUndoneByParams{UndoneBy: nullID(changeID), ID: id}); err != nil {
 			return err
 		}
 	}
@@ -150,15 +183,45 @@ type ChangeRow struct {
 	Cwd       *string `json:"cwd,omitempty"`
 	Session   *string `json:"session,omitempty"`
 	CreatedAt string  `json:"created_at"`
+	// The checkout it was made in, also left out when NULL: outside a git repo, or before migration 00005.
+	WorkspaceID  *string `json:"workspace_id,omitempty"`
+	WorkspaceRef *string `json:"workspace_ref,omitempty"` // the workspace's slug
+	CommitHash   *string `json:"commit_hash,omitempty"`
+	// The change that undid this one, left out when none did. If that one is undone too, this one is in effect again.
+	UndoneBy *string `json:"undone_by,omitempty"`
+	// The request it was made for, left out when none: an undo, or what gad changed for a request.
+	RequestID *string `json:"request_id,omitempty"`
 }
 
-// changeRow converts a changes row.
-func changeRow(c db.Change) ChangeRow {
-	return ChangeRow{
+// changeRow converts a changes row. slugs has the workspaces' slugs, by ID.
+func changeRow(c db.Change, slugs map[string]string) ChangeRow {
+	r := ChangeRow{
 		ID: c.ID, Actor: c.Actor, Command: c.Command,
 		Agent: strPtr(c.Agent), Host: strPtr(c.Host), User: strPtr(c.User), Cwd: strPtr(c.Cwd), Session: strPtr(c.Session),
-		CreatedAt: c.CreatedAt,
+		CreatedAt: c.CreatedAt, WorkspaceID: strPtr(c.WorkspaceID), CommitHash: strPtr(c.CommitHash),
+		UndoneBy: strPtr(c.UndoneBy), RequestID: strPtr(c.RequestID),
 	}
+	if s, ok := slugs[c.WorkspaceID.String]; ok {
+		r.WorkspaceRef = &s
+	}
+	return r
+}
+
+// changeRows converts changes rows, with the slug of each one's workspace.
+func (t *Tx) changeRows(ctx context.Context, cs []db.Change) ([]ChangeRow, error) {
+	all, err := t.q.ListWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slugs := make(map[string]string, len(all))
+	for _, w := range all {
+		slugs[w.ID] = w.Slug
+	}
+	out := make([]ChangeRow, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, changeRow(c, slugs))
+	}
+	return out, nil
 }
 
 // changeItems converts change_items rows.
@@ -184,9 +247,9 @@ func (t *Tx) SessionChanges(ctx context.Context, session string) ([]ChangeRow, [
 	if err != nil {
 		return nil, nil, err
 	}
-	changes := make([]ChangeRow, 0, len(cs))
-	for _, c := range cs {
-		changes = append(changes, changeRow(c))
+	changes, err := t.changeRows(ctx, cs)
+	if err != nil {
+		return nil, nil, err
 	}
 	return changes, changeItems(is), nil
 }
@@ -202,9 +265,9 @@ func (t *Tx) Changes(ctx context.Context, planID string) ([]ChangeRow, []ChangeI
 	if err != nil {
 		return nil, nil, err
 	}
-	changes := make([]ChangeRow, 0, len(cs))
-	for _, c := range cs {
-		changes = append(changes, changeRow(c))
+	changes, err := t.changeRows(ctx, cs)
+	if err != nil {
+		return nil, nil, err
 	}
 	return changes, changeItems(is), nil
 }
@@ -237,6 +300,7 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 		tasks     []db.Task
 		notes     []db.Note
 		blockers  []db.Blocker
+		waits     []db.BlockerWait
 		links     []db.Link
 		artifacts []db.Artifact
 		ties      []db.ArtifactTask
@@ -279,9 +343,14 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 			})
 		case "blockers":
 			blockers = append(blockers, db.Blocker{
-				ID: s("id"), PlanID: s("plan_id"), TaskID: s("task_id"), BlockingTaskID: ns("blocking_task_id"),
-				Slug: s("slug"), Title: s("title"), Kind: s("kind"), NotBefore: ns("not_before"), Outcome: ns("outcome"),
-				ClearedAt: ns("cleared_at"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
+				ID: s("id"), PlanID: s("plan_id"), TaskID: ns("task_id"), BlockingTaskID: ns("blocking_task_id"),
+				Slug: s("slug"), Title: s("title"), Kind: s("kind"), Body: ns("body"), RelevantFiles: ns("relevant_files"), NotBefore: ns("not_before"), Outcome: ns("outcome"),
+				ResolvedAt: ns("resolved_at"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
+			})
+		case "blocker_waits":
+			waits = append(waits, db.BlockerWait{
+				ID: s("id"), PlanID: s("plan_id"), TaskID: ns("task_id"), BlockerID: ns("blocker_id"), BlockingTaskID: ns("blocking_task_id"),
+				BlockingBlockerID: ns("blocking_blocker_id"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
 			})
 		case "links":
 			links = append(links, db.Link{
@@ -304,7 +373,7 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 	if p == nil {
 		return plan.Document{}, notFound{"plan", planID}
 	}
-	d := buildDoc(*p, phases, tasks, notes, blockers, links, artifacts, ties)
+	d := buildDoc(*p, phases, tasks, notes, blockers, waits, links, artifacts, ties)
 	return d, fillRefs(ctx, t.q, &d)
 }
 

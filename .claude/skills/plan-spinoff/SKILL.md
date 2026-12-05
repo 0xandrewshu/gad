@@ -26,7 +26,9 @@ new plan.
 Plans live in the project's plans directory (often `plans/`; use the one its AGENTS.md or
 CLAUDE.md names). If the project has plan conventions (check AGENTS.md, CLAUDE.md, or
 `plans/AGENTS.md`), follow them, and let them win where they disagree with this skill.
-Otherwise use these:
+Otherwise use these. **In a project that uses gad**, the plans are in gad's database, and are written there, not in files: see "Plans in
+gad" in `/plan-create`'s `plan-conventions.md`. Where a step below says to edit a plan, use those commands, and where it
+looks at git for someone else's edits, `gad runs list <plan> --unfinished` says who is working on one.
 
 - **Status legend**: ⬜ TODO, ⌛ In Progress, ✅ Completed (and verified), ⏩ Skipped (or moved
   to another plan), ⏸️ Paused (on hold by choice, or waiting out a period), 🚫 Blocked (waiting
@@ -59,6 +61,11 @@ to carry on in. The new plan **replaces** the old one, by copying:
   decision the remaining work depends on, so it works without opening the old plan.
 - **Write it from `/plan-create`'s template, filled by copying** (Step 3). Pass the copied
   content along and don't re-research or reword it: the text is already reviewed.
+- **Copy open questions and actions word for word**, with the same heading. In a project that uses gad, the old
+  plan's page finds the new plan by its Origin, and the same question there by its heading.
+- **Look for answers given meanwhile.** The user may answer on the old plan's page while you write. In a project
+  that uses gad, store the new plan before the old one is archived. Once it is archived, its page takes no more
+  answers: run `gad blockers list <old plan>` then, and carry over each answer that the new plan doesn't have.
 - **Keep the numbering.** Copied tasks keep their IDs, so "Task 3.2" means the same task in both
   plans and no ID map is needed.
 - **Name it as a replacement**: the old plan's date and first words plus a two-digit step
@@ -69,7 +76,7 @@ to carry on in. The new plan **replaces** the old one, by copying:
 - **No confirmation needed** to start, since the old plan doesn't change. Still stop and ask if
   the old plan has uncommitted edits (`git status -- <plan>`) you didn't make: another session
   may be working in it.
-- **Your own uncommitted edits** (the usual case: this session grew the plan and a size check
+- **Your own uncommitted edits** (only without gad, and then the usual case: this session grew the plan and a size check
   refused the commit): carry them into the new plan, then put the old plan back to its committed
   version so the next commit isn't blocked and the old plan stays as last committed. Restoring
   throws those edits away, so first:
@@ -147,14 +154,17 @@ New work:
 Moved tasks (carry each one's status, Design, Relevant files, Unknowns / risks and Verification):
 1. <source plan> Task 3.2 (<short name>): <path to the source plan>; <status>, <pause end condition or blocker, if any>
 Context it needs from the source: <decisions, landed work, constraints the new tasks depend on>
-Called from /plan-spinoff: write the draft only; don't push it to gad or commit it.")
+Called from /plan-spinoff: store the plan (without gad, write its file, uncommitted), and leave the report to it.")
 ```
 
-**In a project that uses gad, `gad tasks move` carries the moved tasks**, after the drafts are
-pushed (see "Moving tasks between plans in gad" in `/plan-create`'s `plan-conventions.md`). List
+**In a project that uses gad, `gad tasks move` carries the moved tasks**, after the new plan is
+stored (see "Moving tasks between plans in gad" in `/plan-create`'s `plan-conventions.md`). List
 them in the prompt as context under `Tasks that will be moved in with gad (don't write rows for
 them)` instead of `Moved tasks`, and skip the **Moved tasks** steps below and in Step 4. This
 doesn't apply to replacement mode, which never writes to the old plan.
+
+In replacement mode with gad, the copied text is what `gad plans render <old plan>` prints. Take the ID comments (`<!-- gad:… -->`) out of it, or
+gad refuses the copy.
 
 `/plan-create` stops once the plan is written. Then finish the new plan yourself:
 
@@ -190,9 +200,8 @@ were.
 
 - The new plan's Origin names every source, and every source's Related Plans names the new plan.
 - Every moved task is ⏩ in its source, with the new plan's path, and appears in the new plan
-  with `was <plan stem> <ID>`. For tasks moved with gad, check this after the move and pull below,
-  not before: the source then says `Moved to <plan>:<n>` and the new plan `Moved from <plan>:<n>`.
-- No source has any other change (`git diff` on each source). In replacement mode the old plan
+  with `was <plan stem> <ID>`. For tasks moved with gad, the source says `Moved to <plan>:<n>` and the new plan `Moved from <plan>:<n>`.
+- No source has any other change (`git diff` on each source, or `gad changes list <source> --session <yours>`). In replacement mode the old plan
   has no change at all, the new plan holds every ⬜, ⌛, ⏸️ and 🚫 task with its Breakdown entry,
   and the new plan is under 100 KB (`wc -c`).
 - Every Task List table has the same number of columns on every row.
@@ -208,26 +217,15 @@ Then a table of the new plan's tasks (Task ID, Task name, Status, From: `new` or
 `<plan stem> 3.2`). End with Your Choices, for example: review the plan with `/plan-review`,
 or start its first task.
 
-**In a project that uses gad, ask the user whether the drafts are ready for next before anything is
-stored.** Follow "Plans in gad: draft, ready for next, push" in `/plan-create`'s
-`plan-conventions.md`, once for every plan this run drafted: the new plan and each source it edited
-(replacement mode: the new plan alone). Add a `Draft:` block before Your Choices with each plan's
-shape (phases, and tasks grouped as closed, in progress and open, with moved and new tasks marked)
-and what `gad sync push <plan> --dry-run` would store for it, and make `Ready for next` / `Revise`
-the first choice. Scoping questions left open don't stop it being ready for next. On Revise, edit
-the drafts and ask again. On Ready for next, push the new plan first, then each source (`gad sync
-push <plan>`, or `bin/gad sync push …` when gad isn't on PATH; if neither runs, ask where the binary
-is rather than skip the push), then move the tasks and pull, as "Moving tasks between plans in gad"
-there says. In replacement mode, push only the new plan and never run `gad tasks move`, which would
-mark the old plan's tasks ⏩. Fix what gad reports and push again, and settle conflicts yourself as
-the conventions say, reporting each conflict and the value you kept. Skip this when the project
-doesn't use gad.
+**In a project that uses gad, the new plan is stored when you report**, with the question "Is this plan ready to start?" that holds up
+its first tasks, moved ones too. So nothing in it starts before the user says so, on its page or here. The sources' links are stored as well: they're
+under way, and only gained a link and a log entry. Moving a task needs the user's word, which Step 2 has. In replacement mode, leave that question
+out, since the work goes on as it was, and never run `gad tasks move`, which would mark the old plan's tasks ⏩.
 
-**Commit without asking**, unless the project's AGENTS.md or CLAUDE.md says not to commit
-without asking: before you report without gad, or right after the push with gad (the files as
-gad rewrote them), then give the short SHA in `Status:` (with gad, in a short follow-up). Commit
+**Without gad, commit without asking**, before you report, unless the project's AGENTS.md or CLAUDE.md says not to commit
+without asking, and give the short SHA in `Status:`. Commit
 the new plan and the source edits together, in the project's commit style (the message names the new plan and the source plan it was spun off from; in
-replacement mode, the new plan alone). Changes the user asks for after that are new commits (and, with gad, a new push);
+replacement mode, the new plan alone). Changes the user asks for after that are new commits;
 never amend, rebase or git push.
 
 ## Rules

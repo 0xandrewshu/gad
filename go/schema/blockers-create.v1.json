@@ -19,11 +19,10 @@
   },
   "$defs": {
     "item": {
-      "description": "One new blocker. Required: task_id and kind; then blocking_task_id (task), title (user, external) or not_before (date). `gad blockers delete` output restores deleted blockers, IDs and all.",
+      "description": "One new blocker. Required: kind; then task_id with blocking_task_id (task), title (external) or not_before (date); or, for user_question and user_action, title with holds or plan_id. `gad blockers delete` output restores deleted blockers, IDs and all.",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "task_id",
         "kind"
       ],
       "properties": {
@@ -33,11 +32,18 @@
         },
         "plan_id": {
           "$ref": "plan.v1.json#/$defs/uuidv7",
-          "description": "Optional; must be the plan of task_id."
+          "description": "Optional; must be the plan of task_id. For a user_question or user_action, the plan it goes in: without it, that of the first task in holds."
         },
         "task_id": {
-          "$ref": "plan.v1.json#/$defs/uuidv7",
-          "description": "The blocked task. It sets the plan; an update can move the blocker only to another task of that plan."
+          "description": "The blocked task. It sets the plan; an update can move the blocker only to another task of that plan. Null for user_question and user_action, which have holds.",
+          "oneOf": [
+            {
+              "$ref": "plan.v1.json#/$defs/uuidv7"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "blocking_task_id": {
           "oneOf": [
@@ -52,7 +58,7 @@
         },
         "slug": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/slug",
-          "description": "Ignored: gad derives the slug at every save. Accepted so that delete output restores the row."
+          "description": "Ignored, but for the number of a user_question or user_action (B1): gad gives the others at every save. Accepted so that delete output restores the row."
         },
         "title": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/title"
@@ -60,16 +66,36 @@
         "kind": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/kind"
         },
+        "body": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/body"
+        },
+        "relevant_files": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/relevant_files"
+        },
+        "holds": {
+          "description": "user_question and user_action: the tasks that wait on it, in any plan. On update, all of them: one left out no longer waits.",
+          "type": "array",
+          "items": {
+            "$ref": "plan.v1.json#/$defs/uuidv7"
+          }
+        },
+        "waits_on": {
+          "description": "user_question and user_action: the tasks and blockers that it waits on itself, in any plan. On update, all of them.",
+          "type": "array",
+          "items": {
+            "$ref": "plan.v1.json#/$defs/uuidv7"
+          }
+        },
         "not_before": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/not_before"
         },
         "outcome": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/outcome",
-          "description": "How it was cleared. On update, an outcome for a blocker that isn't cleared clears it now (cleared_at) and adds a Work Log entry for its task."
+          "description": "How it was resolved. On update, an outcome for a blocker that isn't resolved clears it now (resolved_at) and adds a Work Log entry for its task."
         },
-        "cleared_at": {
-          "$ref": "plan.v1.json#/$defs/blockerFields/properties/cleared_at",
-          "description": "When it was cleared; null opens it again (and drops the outcome, unless one is sent)."
+        "resolved_at": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/resolved_at",
+          "description": "When it was resolved; null opens it again (and drops the outcome, unless one is sent)."
         },
         "blocking_task_ref": {
           "type": [

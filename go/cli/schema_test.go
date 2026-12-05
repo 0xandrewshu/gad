@@ -41,7 +41,7 @@ func TestSchemaTypes(t *testing.T) {
 	want := map[string]map[string]string{
 		"plan":    {"id": "uuid", "slug": "string", "objective": "string?", "created_at": "date?", "status": "enum"},
 		"task":    {"phase_id": "uuid?", "status": "enum", "created_at": "timestamp", "design": "string?"},
-		"blocker": {"cleared_at": "timestamp?", "not_before": "date?", "open": "boolean", "blocking_task_status": "enum?"},
+		"blocker": {"resolved_at": "timestamp?", "not_before": "date?", "open": "boolean", "blocking_task_status": "enum?"},
 		"change":  {"created_at": "timestamp"},
 	}
 	for _, o := range schemaObjects {

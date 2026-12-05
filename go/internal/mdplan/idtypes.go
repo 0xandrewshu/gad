@@ -16,7 +16,7 @@ import (
 
 var idTypes = map[string]string{ // type, how an error names its row
 	idPlan: "the title", idPhase: "a phase row", idTask: "a task row", idTodo: "a to-do",
-	idNote: "a note", idBlocker: "a Blockers row", idLink: "a Links row", idArtifact: "an Artifacts row",
+	idNote: "a note", idBlocker: "a Blockers row or entry", idLink: "a Links row", idArtifact: "an Artifacts row",
 }
 
 // phaseRowRe is a Task List row with an empty first cell: a phase.
@@ -80,6 +80,8 @@ func lineType(section, l string, lv int) string {
 	switch {
 	case lv == 1:
 		return idPlan
+	case lv == 3 && strings.EqualFold(section, blockersHeading):
+		return idBlocker
 	case lv > 0:
 		return idNote
 	case strings.HasPrefix(l, "|"):

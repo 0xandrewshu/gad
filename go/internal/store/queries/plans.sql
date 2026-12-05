@@ -10,7 +10,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdatePlan :exec
 -- Leaves status alone: the markdown has no line for it, so a push or a whole-document update
--- can't reset an archived plan to active. Only `plans update` with a status sets it.
+-- can't reset a closed plan to active. Only `plans update` with a status sets it.
 UPDATE plans SET slug = ?, title = ?, objective = ?, created_at = ?, updated_at = ?
 WHERE id = ?;
 
@@ -36,3 +36,33 @@ SELECT plan_id, status, COUNT(*) AS n FROM tasks WHERE kind <> 'todo' GROUP BY p
 -- name: DeletePlan :execrows
 -- Its phases and tasks go with it (ON DELETE CASCADE).
 DELETE FROM plans WHERE id = ?;
+
+-- name: ListPlanWorkspaces :many
+-- The workspaces that worked on each plan: where an agent started on its tasks or questions, or started or finished a task
+-- with gad tasks start or finish, with when it last did. Not where a plan was only stored or edited.
+SELECT plan_id, workspace_id, CAST(MAX(at) AS TEXT) AS last_at FROM (
+  SELECT r.plan_id AS plan_id, r.workspace_id AS workspace_id, r.created_at AS at FROM runs r
+  WHERE r.plan_id IS NOT NULL AND r.workspace_id IS NOT NULL
+  UNION ALL
+  SELECT i.plan_id, c.workspace_id, c.created_at FROM changes c JOIN change_items i ON i.change_id = c.id
+  WHERE c.command IN ('tasks start', 'tasks finish') AND c.workspace_id IS NOT NULL AND i.entity = 'tasks'
+)
+GROUP BY plan_id, workspace_id
+ORDER BY plan_id, last_at DESC;
+
+-- name: ListYours :many
+-- Each open question and action for the user whose turn it is: it doesn't wait on a task or another blocker that's
+-- still open. By plan, then number.
+SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title FROM open_blockers b
+WHERE b.kind IN ('user_question', 'user_action')
+  AND NOT EXISTS (
+    SELECT 1 FROM blocker_waits w WHERE w.blocker_id = b.id AND (
+      w.blocking_blocker_id IN (SELECT o.id FROM open_blockers o)
+      OR w.blocking_task_id IN (SELECT t.id FROM tasks t WHERE t.status NOT IN ('completed', 'skipped'))))
+ORDER BY b.plan_id, b.slug;
+
+-- name: ListAgentSaves :many
+-- The last change that an agent, not a person, made to each plan since a time (RFC 3339).
+SELECT i.plan_id, CAST(MAX(c.created_at) AS TEXT) AS last_at FROM changes c JOIN change_items i ON i.change_id = c.id
+WHERE c.created_at >= sqlc.arg(since) AND c.session IS NOT NULL AND c.session <> 'human'
+GROUP BY i.plan_id;

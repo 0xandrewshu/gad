@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { get } from './api'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { get, type SetData } from './api'
 import type { Page, PageAgent } from './plan'
 import { isLive } from './status'
 
@@ -19,16 +19,23 @@ export type Live = {
 
 const EVERY = 2000
 
-/** The plan, kept up to date while agents work on it. */
-export function useLive(page: Page, setPage: (p: Page) => void): Live {
+/** The plan, with the agents that work on it kept up to date. useGet does that for what's in the database,
+ * which doesn't have how far an agent is. */
+export function useLive(page: Page, setPage: SetData<Page>, hold: (save: Promise<unknown>) => void): Live {
   const latest = useRef(page)
   const changes = useRef(0)
   const saves = useRef(new Set<Promise<boolean>>())
-  const put = (p: Page) => {
+  const put: SetData<Page> = (p, how) => {
     changes.current++
     latest.current = p
-    setPage(p)
+    setPage(p, how)
   }
+  // useGet found a newer one.
+  useLayoutEffect(() => {
+    if (latest.current === page) return
+    changes.current++
+    latest.current = page
+  }, [page])
   const busy = page.agent.runs.some(isLive)
   useEffect(() => {
     if (!busy) return
@@ -44,7 +51,7 @@ export function useLive(page: Page, setPage: (p: Page) => void): Live {
         const was = latest.current.agent.runs.filter(isLive)
         const ended = was.some((r) => !isLive(agent.runs.find((x) => x.task === r.task)))
         const now = ended ? await get<Page>(path, abort.signal) : { ...latest.current, agent }
-        if (current()) put(now)
+        if (current()) put(now, ended ? 'loaded' : 'part')
       } catch {
         // gad is being restarted, or is gone. The next look says, and a click would too.
       }
@@ -58,10 +65,11 @@ export function useLive(page: Page, setPage: (p: Page) => void): Live {
   }, [busy])
   return {
     page,
-    put,
+    put: (p) => put(p),
     latest: () => latest.current,
     saving: (s) => {
       saves.current.add(s)
+      hold(s)
       s.finally(() => saves.current.delete(s))
     },
     saved: async () => (await Promise.all(saves.current)).every(Boolean),
@@ -70,7 +78,7 @@ export function useLive(page: Page, setPage: (p: Page) => void): Live {
         await Promise.allSettled(saves.current)
         const at = changes.current
         const now = await get<Page>(`/api/plans/${encodeURIComponent(latest.current.slug)}`)
-        if (changes.current === at && saves.current.size === 0) return put(now)
+        if (changes.current === at && saves.current.size === 0) return put(now, 'loaded')
       }
     },
   }

@@ -114,7 +114,7 @@ func runPlanFiles(env Env, args []string) int {
 	}
 	out.PlanID = doc.Plan.ID
 	if out.PlanFile == nil {
-		warnf(env, "%s isn't there: links not checked (an archived plan: pass --dir with its archive folder)", d.rel(d.planPath(doc.Plan.Slug)))
+		warnf(env, "%s isn't there: links not checked (a closed plan: pass --dir with the folder its file moved to)", d.rel(d.planPath(doc.Plan.Slug)))
 	}
 	warnMissing(env, out.Missing)
 	return output(env, encodeIndented(out))
@@ -167,7 +167,7 @@ func allPlanFiles(env Env, dbPath string, d planDir) int {
 			warnf(env, "%s: not linked to a plan, and no plan's slug starts its name", o.Path)
 		case !slices.Contains(d.plans, o.Plan):
 			o.Reason = "plan_not_in_dir"
-			warnf(env, "%s: not linked to a plan, and its plan %s has no %s (archived? move the file with it)", o.Path, o.Plan, d.rel(d.planPath(o.Plan)))
+			warnf(env, "%s: not linked to a plan, and its plan %s has no %s (closed? move the file with it)", o.Path, o.Plan, d.rel(d.planPath(o.Plan)))
 		default:
 			o.Reason = "unlinked"
 			warnf(env, "%s: not linked to a plan; it's named after %s", o.Path, o.Plan)
@@ -266,9 +266,10 @@ func hasNoPlanMark(p string) (bool, error) {
 	return strings.Contains(strings.Join(lines[:min(5, len(lines))], "\n"), noPlanMark), err
 }
 
-// warnOrphans warns after a push to a plan in dir of the files there that no plan links, and says what
-// to do about them. It only reports: a problem finding them never fails the push.
-func warnOrphans(env Env, st *store.Store, dir string) {
+// warnUnlinked warns after a push of the plans pushed, in dir, of the files there that no plan links, and
+// of the Claude Artifacts that those plans only mention. It only reports: a problem finding them never
+// fails the push.
+func warnUnlinked(env Env, st *store.Store, dir string, pushed []Files) {
 	d, err := readPlanDir(dir)
 	var linked map[string]map[string]bool
 	if err == nil {
@@ -282,9 +283,75 @@ func warnOrphans(env Env, st *store.Store, dir string) {
 		warnf(env, "couldn't look for files no plan links: %v", err)
 		return
 	}
-	if len(files) == 0 {
-		return
+	if len(files) > 0 {
+		warnOrphans(env, d, dir, files)
 	}
+	for _, f := range pushed {
+		if err := warnPages(env, d, dir, f, linked); err != nil {
+			warnf(env, "couldn't look for Claude Artifacts no plan links: %v", err)
+		}
+	}
+}
+
+// claudeArtifactRe is the address of a Claude Artifact, and its ID. It starts after https://, where
+// path.Clean has taken a slash out of the linked ones. A real ID is longer than one in an example
+// (https://claude.ai/artifact/abc).
+var claudeArtifactRe = regexp.MustCompile(`\bclaude\.ai/(?:[a-z]+/)*artifacts?/([A-Za-z0-9-]{20,})`)
+
+// warnPages warns of the Claude Artifacts in a plan's text that aren't an artifact of any plan. Other web
+// pages may only be mentioned.
+func warnPages(env Env, d planDir, dir string, f Files, linked map[string]map[string]bool) error {
+	src, err := os.ReadFile(f.Markdown)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, targets := range linked {
+		for t := range targets {
+			if m := claudeArtifactRe.FindStringSubmatch(t); m != nil {
+				seen[m[1]] = true
+			}
+		}
+	}
+	var found []string
+	first := ""
+	for n, line := range strings.Split(string(src), "\n") {
+		for _, m := range claudeArtifactRe.FindAllStringSubmatch(line, -1) {
+			if seen[m[1]] {
+				continue
+			}
+			seen[m[1]] = true
+			found = append(found, fmt.Sprintf("  line %d: https://%s", n+1, m[0]))
+			if first == "" {
+				first = "https://" + m[0]
+			}
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	what, link := fmt.Sprintf("%d Claude Artifacts are", len(found)), "Link each one"
+	if len(found) == 1 {
+		what, link = "1 Claude Artifact is", "Link it"
+	}
+	pull := "gad sync pull " + f.Slug
+	if filepath.Clean(dir) != "plans" {
+		pull += " --dir " + dir
+	}
+	name := f.Markdown
+	if abs, err := filepath.Abs(name); err == nil {
+		name = d.rel(abs)
+	}
+	warnf(env, `%s: %s only in the text, not linked to a plan:
+%s
+  %s to the tasks it matters to (leave out "kind" if it isn't a mockup), then %s:
+    gad artifacts create '{"plan_id": "%s", "target": "%s", "kind": "mock", "title": "…", "task_ids": ["1.1"]}'`,
+		name, what, strings.Join(found, "\n"), link, pull, f.Slug, first)
+	return nil
+}
+
+// warnOrphans says how many files no plan links, and what to do about them.
+func warnOrphans(env Env, d planDir, dir string, files []dirEntry) {
 	counts := map[string]int{}
 	for _, f := range files {
 		counts[f.folder]++

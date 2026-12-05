@@ -143,16 +143,15 @@ func servedPost(t *testing.T, db, path, body string) {
 // answer is recorded as the user's, not as the agent's that started the server.
 func TestServeAnswerKept(t *testing.T) {
 	md, db := syncDir(t)
-	editFile(t, md, "| 1.2 | Second |", "| 1.3 | **Decision:** Which? | ⬜ TODO | High | |\n| 1.2 | Second |")
+	oldQuestion(t, md, "Which? | ⬜ TODO | High | ")
 	f, _ := pushOK(t, md, db)
-	before := decodeTask(t, mustRun(t, "tasks", "get", f.Slug+":1.3", "--db", db))
-	servedPost(t, db, "/api/plans/"+f.Slug+"/tasks/1.3/answer", `{"note": "The first", "updated_at": "`+before.UpdatedAt+`"}`)
+	before := getQuestion(t, f.Slug, db)
+	servedPost(t, db, "/api/plans/"+f.Slug+"/questions/1.3/answer", `{"note": "The first", "updated_at": "`+before.UpdatedAt+`"}`)
 
 	editFile(t, md, "| 1.2 | Second |", "| 1.2 | Second, edited |")
 	pushOK(t, md, db)
-	got := decodeTask(t, mustRun(t, "tasks", "get", f.Slug+":1.3", "--db", db))
-	if got.Status != plan.StatusCompleted || got.Comments == nil || *got.Comments != "The first" {
-		t.Errorf("after the push: %s, %v", got.Status, got.Comments)
+	if got := getQuestion(t, f.Slug, db); got.Open || got.Outcome == nil || *got.Outcome != "The first" {
+		t.Errorf("after the push: %+v", got)
 	}
 	changes := mustRun(t, "changes", "list", f.Slug, "--db", db)
 	if !strings.Contains(changes, `"actor": "user"`) || !strings.Contains(changes, `"session": "human"`) || strings.Contains(changes, "robot") {
@@ -160,12 +159,12 @@ func TestServeAnswerKept(t *testing.T) {
 	}
 }
 
-// TestServeOutcomeLikeCLI: clearing a blocker on the page gives what `gad blockers update` gives.
+// TestServeOutcomeLikeCLI: resolving a blocker on the page gives what `gad blockers update` gives.
 func TestServeOutcomeLikeCLI(t *testing.T) {
 	var got [2]string
 	for i := range got {
 		db := storedDB(t)
-		out := mustRun(t, "blockers", "create", `{"task_id": "`+task2B1ID+`", "kind": "user", "title": "say yes"}`, "--db", db)
+		out := mustRun(t, "blockers", "create", `{"holds": ["`+task2B1ID+`"], "kind": "user_action", "title": "say yes"}`, "--db", db)
 		var b struct {
 			Blocker plan.StoredBlocker `json:"blocker"`
 		}
@@ -180,7 +179,7 @@ func TestServeOutcomeLikeCLI(t *testing.T) {
 		idOrTime := regexp.MustCompile(`"(?:[0-9a-f]{8}-[0-9a-f-]{27}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[^"]*)"`)
 		got[i] = idOrTime.ReplaceAllString(mustRun(t, "plans", "get", "basic", "--db", db), `"-"`)
 	}
-	if got[0] != got[1] || !strings.Contains(got[0], "blocker cleared (user: say yes): Yes") {
+	if got[0] != got[1] || !strings.Contains(got[0], "blocker resolved (user: say yes): Yes") {
 		t.Errorf("the CLI's:\n%s\nthe page's:\n%s", got[0], got[1])
 	}
 }

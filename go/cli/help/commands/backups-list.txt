@@ -1,0 +1,7 @@
+usage: gad backups list
+
+List the backups beside the database, newest first. name is what restore takes. kind is daily
+(made before the day's first write) or version (made before an upgrade or a restore).
+Works when the database itself is gone.
+
+see also: gad backups restore --help · gad schema backups

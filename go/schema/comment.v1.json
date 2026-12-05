@@ -49,7 +49,7 @@
         },
         "task_id": {
           "title": "the task it's on; a question is a task",
-          "description": "The task it's on. A question for the user is a task, of kind decision. Null when it's on a blocker.",
+          "description": "The task it's on. Null when it's on a blocker.",
           "oneOf": [
             {
               "$ref": "plan.v1.json#/$defs/uuidv7"
@@ -61,7 +61,7 @@
         },
         "blocker_id": {
           "title": "the blocker it's on, when that has no question",
-          "description": "The blocker it's on, of kind user, date or external. Null when it's on a task.",
+          "description": "The blocker it's on, such as a question. One of kind task has none. Null when it's on a task.",
           "oneOf": [
             {
               "$ref": "plan.v1.json#/$defs/uuidv7"

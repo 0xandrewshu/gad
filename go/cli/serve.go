@@ -128,13 +128,22 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 	var user plan.Comment
 	postedBy(env, &by, &user)
 
+	env.Logger = serveLog(env)
 	agents := env.agents(files)
 	defer agents.Close() // before the database: a run may be saving its reply
+	agents.WatchRequests(st)
+
+	var copyProblem func(context.Context) string
+	if c := env.copier(st, dbPath); c != nil {
+		w := &copyWatch{env: env, c: c}
+		st.SetSaved(w.saved)
+		copyProblem = w.Problem
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	srv := &http.Server{
-		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), Log: env.Logger}),
+		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), Log: env.Logger, CopyProblem: copyProblem}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	updated := make(chan string, 1)
@@ -202,6 +211,9 @@ func servedFiles(env Env, dir string) (api.Files, error) {
 	// A directory given by name is shown for any plan: an archive of plans is often a git repo of its own.
 	if r := env.repoAt(root); !given && r.Name != "" {
 		f.Repos = []string{r.Name, r.Folder}
+		if env.Config != nil && env.Config.PlansRepo != "" {
+			f.Copy = env.Config.PlansRepo
+		}
 	}
 	return f, nil
 }
@@ -220,8 +232,11 @@ func (env Env) agents(files api.Files) *api.Agents {
 	}
 	by := env.userChange()
 	by.Actor, by.Agent, by.Session = "agent", "claude-code", ""
-	by.Cwd = tildeHome(files.Root, env.Getenv("HOME"))
-	c := api.AgentConfig{Runner: agent.Claude{}, Change: by, Log: env.Logger}
+	by.Cwd, by.Place = tildeHome(files.Root, env.Getenv("HOME")), env.placeAt(files.Root)
+	c := api.AgentConfig{Runner: agent.Claude{}, Change: by, Log: env.Logger, MergedPRs: ghMergedPRs}
+	if env.MergedPRs != nil {
+		c.MergedPRs = func(ctx context.Context, _, branch string) ([]gitrepo.PR, error) { return env.MergedPRs(ctx, branch) }
+	}
 	postedBy(env, &by, &c.By)
 	if repo.Name != "" {
 		c.Dir = files.Root
@@ -235,5 +250,5 @@ func (env Env) agents(files api.Files) *api.Agents {
 // server, so its name and session aren't used.
 func (env Env) userChange() store.Change {
 	_, host, user, cwd, session := env.provenance(humanSession)
-	return store.Change{Actor: "user", Command: "serve", Host: host, User: user, Cwd: cwd, Session: session}
+	return store.Change{Actor: "user", Command: "serve", Host: host, User: user, Cwd: cwd, Session: session, Place: env.placeAt(".")}
 }

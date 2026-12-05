@@ -28,6 +28,7 @@ type StoredPlan struct {
 	Counts       TaskCounts `json:"counts"`
 	OpenBlockers int        `json:"open_blockers"`
 	Stale        bool       `json:"stale"`
+	CopyOf       *string    `json:"copy_of,omitempty"` // the slug of the plan it's a copy of (gad plans copy)
 }
 
 // MarkStale sets each plan's Stale: whether its UpdatedAt is at least days × 24 hours before now.
@@ -82,8 +83,20 @@ func (c *TaskCounts) Add(s Status, n int) {
 // contract is plan.v1.json#/$defs/storedTask. Plan documents hold plain Tasks, without them.
 type StoredTask struct {
 	Task
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	CreatedAt string    `json:"created_at"`
+	UpdatedAt string    `json:"updated_at"`
+	WorkedIn  *WorkedIn `json:"worked_in,omitempty"` // a finished task's or one in progress's; nil for the others
+}
+
+// WorkedIn is where a task was finished, or for one in progress where it was started: the change that gave it that status.
+// A task finished before gad kept workspaces has no branch, and one finished before it kept commits none either.
+type WorkedIn struct {
+	At        string  `json:"at"`        // when
+	Session   string  `json:"session"`   // who; "" when not known
+	Host      string  `json:"host"`      // the machine; "" when not known
+	Directory string  `json:"directory"` // the checkout, home written as ~; "" when not known
+	Branch    *string `json:"branch"`    // null on a detached HEAD, outside a git repo, or when not known
+	Commit    *string `json:"commit"`    // the commit that has the work; null when not known or with --no-code
 }
 
 // TaskList is the document `gad tasks list` prints: tasks in plan order, or in the order a bulk
@@ -194,13 +207,17 @@ func EncodeNote(w io.Writer, d NoteDocument) error {
 
 // StoredBlocker is a blocker as stored (schema/blocker.v1.json): its fields, its row's
 // timestamps, and two read-only fields: open (by the rule of the open_blockers view) and task_ref,
-// "<plan-slug>:<task-slug>" of the blocked task, so a list across plans names it.
+// "<plan-slug>:<task-slug>" of the blocked task, so a list across plans names it. For a user kind that's the blocker's
+// own name, "<plan-slug>:B1".
 type StoredBlocker struct {
 	Blocker
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 	Open      bool   `json:"open"`
 	TaskRef   string `json:"task_ref"`
+	// The user kinds, as IDs: the tasks that the blocker holds up, in any plan, and the tasks and blockers it waits on.
+	Holds   []string `json:"holds,omitempty"`
+	WaitsOn []string `json:"waits_on,omitempty"`
 }
 
 // BlockerList is the document `gad blockers list` prints (schema/blockers.v1.json).
@@ -256,18 +273,30 @@ func EncodeLinks(w io.Writer, ls []StoredLink, list bool) error {
 }
 
 // NextTask is the document `gad tasks next` prints (schema/next.v1.json): the task to work on
-// next under the plan's rule, or null when none is ready, and the open tasks it passed over.
+// next under the plan's rule, or null when none is ready, and the open tasks it passed over. When there's a
+// question to rework first, which the user sent back, that's in Question and Task is null.
 type NextTask struct {
-	Task    *StoredTask   `json:"task"`
-	Skipped []SkippedTask `json:"skipped"`
+	Task     *StoredTask    `json:"task"`
+	Question *StoredBlocker `json:"question"`
+	Skipped  []SkippedTask  `json:"skipped"`
 }
 
 // SkippedTask is a task `tasks next` passed over: reason "paused" (⏸️), "blocked" (🚫, or an
-// open blocker) or "decision" (a question waiting on the user), with its open blockers.
+// open blocker) or "started" (⌛ by another session), with its open blockers.
 type SkippedTask struct {
 	Task     StoredTask      `json:"task"`
 	Reason   string          `json:"reason"`
 	Blockers []StoredBlocker `json:"blockers"`
+	Run      *OthersRun      `json:"run,omitempty"`
+}
+
+// OthersRun is another session's start on a task that isn't finished. What isn't known is left out.
+type OthersRun struct {
+	Session     string `json:"session"`
+	Directory   string `json:"directory,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	StartedAt   string `json:"started_at"`
+	LastWriteAt string `json:"last_write_at,omitempty"` // when that session last wrote to the plan
 }
 
 // NextAll is the document `gad tasks next` prints with no plan ID (schema/next-all.v1.json): one

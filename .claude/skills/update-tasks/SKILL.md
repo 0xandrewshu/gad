@@ -14,7 +14,8 @@ the next session, which goes by the plan, loses it.
 This skill puts that work back in the plan. It adds tasks; it doesn't implement them.
 
 Plans live in the project's plans directory: use the one its AGENTS.md or CLAUDE.md names, else
-`plans/`. The examples below use `plans/`. If the project has plan conventions (check AGENTS.md,
+`plans/`. The examples below use `plans/`. **In a project that uses gad**, the plan is in gad's database and is changed there, not in a file:
+see "Plans in gad" in `/plan-create`'s `plan-conventions.md`. Where a step below says to edit the plan, use those commands. If the project has plan conventions (check AGENTS.md,
 CLAUDE.md, or `plans/AGENTS.md`), follow them, and let them win where they disagree with this
 skill. Otherwise the rules inlined here are enough. If the project's AGENTS.md or CLAUDE.md names a
 style guide for agent messages, follow it for the report.
@@ -36,9 +37,7 @@ this skill, with arguments like `plan=<path> source="PR review" items: 1. … 2.
   deploys that change, and an after-merge item must not sit before it.
 - **Step 7**: report only the `Plan:`, `Status:` and `Needs from you:` lines, the outcome table and
   any out-of-scope and sequencing decisions, each with its options and recommendation. Leave out
-  Your Choices, except in a project that uses gad: there, still ask Ready for next or Revise and
-  push on Ready for next (Step 7), since the caller showed the items but not where they landed. The
-  calling skill then shows its own table again with the new IDs and carries on from there.
+  Your Choices. The calling skill then shows its own table again with the new IDs and carries on from there.
 
 ## Step 1: Collect the candidate work
 
@@ -84,7 +83,8 @@ skip Steps 4 to 6 and report the table.
 ## Step 2: Find the active plan
 
 Active plans are the top-level `plans/*.md` files, not a conventions file such as
-`plans/AGENTS.md` and not the subfolders. Stop at the first rule that gives an answer:
+`plans/AGENTS.md` and not the subfolders. With gad, they're what `gad plans list --status active` prints, and
+rule 3 is the plans that `gad changes list --session <yours>` and `gad tasks list --status in_progress` name. Stop at the first rule that gives an answer:
 
 1. **The user named one** in the arguments: use it (match a partial name against `plans/*.md`).
 2. **This conversation worked on plans**, by reading, editing or citing them: if it was exactly
@@ -134,7 +134,7 @@ Name the chosen plan by its full path in every message after this.
 
 ## Step 3: Read the plan, then check what it already covers
 
-Read the plan in full: the Task List, the Task Breakdown and the Work Log. Don't work from your
+Read the plan in full (with gad, `gad plans render <plan>`): the Task List, the Task Breakdown and the Work Log. Don't work from your
 memory of it; a previous session may have renumbered, merged or dropped tasks. Then put each
 candidate in one of these buckets:
 
@@ -197,6 +197,11 @@ new tasks: place them by the rule instead, and say why the phase they named coul
 If a phase that was itself added for new tasks already sits where the rule puts a task, and it
 still has open tasks, add the task to it instead of making another.
 
+**In a project that uses gad**, make the phase (`gad phases create`), then send all its tasks in one `gad tasks create
+<plan>:<phase>`, as `### <title>` with **Priority**, **Waits on**, **Blocks** (the open tasks that need it), **Brief comments** and the
+Task Breakdown fields below. gad numbers them, and writes the rows, the `Waits on` of the others and `## Blockers`. Then add the Work Log
+entries with `gad notes create`, and the spec changes' comments with `gad tasks update`. What each part says is the same:
+
 1. **Task List.** Add a phase header where the rule puts it: after the last row with the next
    phase number (`**Phase 4: …**`, tasks `4.1`, `4.2`), or as an inserted phase labelled by the
    Numbering rule (`**Phase 2B: …**`, tasks `2B.1`, `2B.2`). Name the phase for what the tasks
@@ -226,7 +231,7 @@ still has open tasks, add the task to it instead of making another.
 
 ## Step 5: Re-read what you wrote
 
-Re-read the edited Task List and the new Breakdown entries. Check that every new ID in the
+Re-read the edited Task List and the new Breakdown entries (with gad, what `gad tasks get … --markdown` prints). Check that every new ID in the
 Task List has a Breakdown and a Work Log entry, that no existing row changed apart from Step
 4.4's comment and any `Waits on` the rule added, and that the table still renders (same column
 count on every row).
@@ -250,8 +255,8 @@ and the order it ships. For each new task, ask:
 
 If every new task can run where it landed, say so in one line in the report. Otherwise, raise
 each problem as a numbered decision: a highlighted question label, then Background, Options,
-Recommendation, Affects (the full form in "Questions and actions" of `plan-conventions.md`). When a decision goes in the plan, write it as
-"Decisions" in `/plan-create`'s `plan-conventions.md` says. Typical options:
+Recommendation, Affects (the full form in "Questions and actions" of `plan-conventions.md`). When a decision goes in the plan, it's a question under `## Blockers`:
+write it as "Questions and actions" in `/plan-create`'s `plan-conventions.md` says. Typical options:
 
 - A: move the new task right before the dependent task's phase, into an inserted phase labelled
   by the Numbering rule (Phase 3B before Phase 4), so it runs first, and name the task it
@@ -292,27 +297,15 @@ for example:
 - `Amend`: rewrite an existing task in place instead of the new one, for a spec change to a task
   that hasn't started.
 - `Implementation`: start the first new task.
-- `Ready for next` / `Revise` (only in a project that uses gad, when this run changed the plan): the
-  first choice, before the others. See below.
 
-**In a project that uses gad, the changed plan is a draft until the user says it's ready for next.**
-Follow "Plans in gad: draft, ready for next, push" in `/plan-create`'s `plan-conventions.md`. Before
-Your Choices, add a `Draft:` block: the plan's shape (phases, and tasks grouped as closed, in
-progress and open, with this run's additions and changes marked) and what `gad sync push <plan>
---dry-run` would store (created, updated and deleted counts, each row it would delete, and any
-conflict with how you'll settle it). Open decisions don't stop it being ready for next; the tasks
-waiting on them are stored as they are. Don't push or commit yet. On Revise, edit the draft and ask
-again. On Ready for next, run `gad sync push <plan>` (`bin/gad sync push …` when gad isn't on PATH; if
-neither runs, ask where the binary is rather than skip the push), fix what it reports and push
-again, and settle any conflict yourself as the conventions say, reporting each conflict and the
-value you kept. Then commit as below.
+**In a project that uses gad, the plan is changed at once**, since it's under way and other agents read it. Don't ask first
+for the rows this skill adds. In `Status:`, say that they're in gad, and that `gad changes undo <change-id>` takes them back.
+A decision that's still open is filed as a question that holds up the tasks it's about.
 
-Commit the change once it's settled, without asking: right away without gad, or after the push
-with gad (the file as gad rewrote it). Follow the project's commit style, with the plan name and what changed in the message, and give the short
-SHA in `Status:` (with gad, in a short follow-up after the push: the SHA, what gad stored, and each
-conflict settled). If the project says not to commit without asking, leave the change uncommitted
-and say so in `Status:` instead. A later `Amend` or decision answer is a new commit (and, with
-gad, a new push), never a git amend or rebase.
+**Without gad**, commit the change once it's settled, without asking. Follow the project's commit style, with the plan name and what changed in the message, and give the short
+SHA in `Status:`. If the project says not to commit without asking, leave the change uncommitted
+and say so in `Status:` instead. A later `Amend` or decision answer is a new commit, never a git amend or rebase. With gad
+there's nothing to commit, unless the project still keeps a file of each plan ("When the plan also has a file" in the conventions).
 
 ## Rules
 

@@ -27,6 +27,7 @@ func runCreatePlan(env Env, args []string) int {
 	dbPath := dbFlag(env, fs)
 	forceFlag(env, fs)
 	dryRun := dryRunFlag(fs)
+	slug := fs.String("slug", "", "with markdown on stdin, the plan's slug (default YYYY-MM-DD-<title>)")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -34,13 +35,26 @@ func runCreatePlan(env Env, args []string) int {
 	if len(pos) > 1 {
 		return usageError(env, "plans create: want at most one JSON document, or {\"title\": …}")
 	}
-	data, name, err := readInput(env, argAt(pos, 0))
+	md, err := markdownInput(&env, argAt(pos, 0))
 	if err != nil {
+		return fail(env, "read stdin: %v", err)
+	}
+	if md == nil && *slug != "" {
+		return usageError(env, "plans create: --slug is for markdown on stdin; JSON has its own slug")
+	}
+	var data []byte
+	var name string
+	var doc plan.Document
+	if md != nil {
+		name = "<stdin>"
+		if doc, code = planFromMarkdown(env, md, *slug); code != ExitOK {
+			return code
+		}
+	} else if data, name, err = readInput(env, argAt(pos, 0)); err != nil {
 		return fail(env, "%v", err)
 	}
-	var doc plan.Document
 	fromTitle := false
-	if jsonKind(data) == "an object" {
+	if md == nil && jsonKind(data) == "an object" {
 		obj, err := decodeObject(data)
 		if err != nil {
 			return fail(env, "%s: %v", name, err)
@@ -53,7 +67,7 @@ func runCreatePlan(env Env, args []string) int {
 			fromTitle = true
 		}
 	}
-	if !fromTitle {
+	if !fromTitle && md == nil {
 		if doc, err = fillDocument(env, data, name); err != nil {
 			return fail(env, "%v", err)
 		}
@@ -74,6 +88,9 @@ func runCreatePlan(env Env, args []string) int {
 			if fromTitle {
 				return "pass another \"slug\", or change the plan: gad plans update " + id
 			}
+			if md != nil {
+				return "pass another --slug, or change that plan: gad tasks update, gad notes update or gad plans replace (gad help markdown)"
+			}
 			if bySlug {
 				return "to re-import it:\n  gad plans update " + id + " < plan.json"
 			}
@@ -82,8 +99,11 @@ func runCreatePlan(env Env, args []string) int {
 		if res, err = createPlan(ctx, tx, doc, name, hint); err != nil {
 			return err
 		}
-		if err := setOrigin(ctx, tx, env, res.Doc.Plan.ID, "."); err != nil {
+		if err := storedNew(ctx, tx, env, res.Doc.Plan.ID, "."); err != nil {
 			return err
+		}
+		if md != nil {
+			warnNewQuestions(tx, nil, res.Doc)
 		}
 		out, err = encodePlan(res.Doc)
 		return err
@@ -92,6 +112,9 @@ func runCreatePlan(env Env, args []string) int {
 		return fail(env, "%v", err)
 	}
 	summary := saveSummary(res)
+	if md != nil {
+		summary += waitsSummary(res.Doc)
+	}
 	if fromTitle && !*dryRun {
 		// `plans create` only stores: say how to get the file.
 		summary += "; to write the file: gad sync pull " + res.Doc.Plan.ID
@@ -104,6 +127,50 @@ func runCreatePlan(env Env, args []string) int {
 		return dryRunNote(env, true)
 	}
 	return writeSaved(env, out, true, seePlan(res.Doc))
+}
+
+// planFromMarkdown reads a whole new plan sent as markdown, with the sections that a plan file has. On failure it has
+// printed the error, and returns the exit code.
+func planFromMarkdown(env Env, md []byte, slug string) (plan.Document, int) {
+	if slug != "" && strings.ContainsAny(slug, "/\\: \t\n\r") {
+		return plan.Document{}, fail(env, "slug %q: want no spaces, slashes or colons (2026-12-01-my-plan)", slug)
+	}
+	read := func(slug string) (plan.Document, int) {
+		return readMarkdown(env, "<stdin>", md, slug, "", mdplan.ParseNew)
+	}
+	if slug != "" {
+		return read(slug)
+	}
+	doc, code := read("new")
+	if code != ExitOK {
+		return doc, code
+	}
+	kebab := kebabCase(doc.Plan.Title)
+	if kebab == "" {
+		return doc, fail(env, "title %q has no letters or digits to make a slug from; pass --slug", doc.Plan.Title)
+	}
+	if doc.Plan.CreatedAt == nil {
+		today := time.Now().UTC().Format("2006-01-02")
+		doc.Plan.CreatedAt = &today
+	}
+	doc.Plan.Slug = *doc.Plan.CreatedAt + "-" + kebab
+	return doc, ExitOK
+}
+
+// waitsSummary says what each task of a new plan waits on, so that nobody has to read it again to check.
+func waitsSummary(doc plan.Document) string {
+	n := 0
+	var b strings.Builder
+	for _, t := range doc.Tasks {
+		var items []string
+		for _, w := range mdplan.TaskWaits(t, doc) {
+			items = append(items, w.Item)
+		}
+		if n += len(items); len(items) > 0 {
+			fmt.Fprintf(&b, "\n  %s waits on %s", t.Slug, strings.Join(items, ", "))
+		}
+	}
+	return ", " + countOf(n, "wait") + b.String()
 }
 
 // fillDocument decodes a whole plan document for `plans create`, first filling in what a new
@@ -196,24 +263,8 @@ func planFromTitle(env Env, obj object, name string) (plan.Document, error) {
 	return doc, nil
 }
 
-// kebabCase lowercases s, keeps ASCII letters and digits, and turns every other run of characters
-// into one "-", trimmed at both ends: "Plan authoring, part 2!" is "plan-authoring-part-2".
-func kebabCase(s string) string {
-	var b strings.Builder
-	dash := false
-	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			if dash && b.Len() > 0 {
-				b.WriteByte('-')
-			}
-			b.WriteRune(r)
-			dash = false
-		} else {
-			dash = true
-		}
-	}
-	return b.String()
-}
+// kebabCase is plan.KebabCase.
+func kebabCase(s string) string { return plan.KebabCase(s) }
 
 // createPlan stores doc as a new plan in tx: the core of `plans create`, which `sync push` shares
 // for a markdown plan that isn't stored yet. A plan whose ID or slug is already stored is an error,
@@ -341,6 +392,11 @@ func runUpdatePlan(env Env, args []string) int {
 	if len(pos) == 2 {
 		arg = pos[1]
 	}
+	if md, err := markdownInput(&env, arg); err != nil {
+		return fail(env, "read stdin: %v", err)
+	} else if md != nil {
+		return fail(env, "plans update takes JSON. With markdown, change the part you mean: gad tasks update, gad notes update or gad plans replace (gad help markdown)")
+	}
 	data, name, err := readInput(env, arg)
 	if err != nil {
 		return fail(env, "%v", err)
@@ -392,7 +448,7 @@ func runUpdatePlan(env Env, args []string) int {
 func updatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, obj object, name string) (store.SaveResult, error) {
 	// updated_at, counts and stale are `plans list`'s read-only fields: accepted, so a list item
 	// goes back in, and ignored.
-	if err := obj.checkKeys("id", "slug", "title", "objective", "created_at", "status", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree"); err != nil {
+	if err := obj.checkKeys("id", "slug", "title", "objective", "created_at", "status", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree", "copy_of"); err != nil {
 		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
 	}
 	p := &stored.Plan
@@ -438,6 +494,11 @@ func updatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, o
 func withStatus(ctx context.Context, tx *store.Tx, res store.SaveResult, status plan.PlanStatus) (store.SaveResult, error) {
 	if _, err := tx.SetPlanStatus(ctx, res.Doc.Plan.ID, status); err != nil {
 		return res, err
+	}
+	if status == plan.PlanArchived {
+		if err := warnPointing(ctx, tx, res.Doc.Plan); err != nil {
+			return res, err
+		}
 	}
 	res.Doc.Plan.Status = status
 	return res, nil
@@ -628,7 +689,7 @@ func flagSet(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
-// joinStatuses lists the plan statuses for a message: "active, completed or shelved".
+// joinStatuses lists the plan statuses for a message: "active, completed or archived".
 func joinStatuses() string {
 	s := make([]string, len(plan.PlanStatuses))
 	for i, v := range plan.PlanStatuses {

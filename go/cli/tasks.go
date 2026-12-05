@@ -59,7 +59,7 @@ func runListTasks(env Env, args []string) int {
 		*status = string(plan.StatusBlocked)
 	}
 	if *kind != "" && *kind != "all" && !plan.TaskKind(*kind).Valid() {
-		return usageError(env, "tasks list: unknown kind %q (want task, decision, todo or all)", *kind)
+		return usageError(env, "tasks list: unknown kind %q (want task, todo or all)", *kind)
 	}
 	if *status != "" && !plan.Status(*status).Valid() {
 		return usageError(env, "tasks list: %s", badStatus(*status))
@@ -114,7 +114,7 @@ func runListTasks(env Env, args []string) int {
 		for _, t := range p.doc.Tasks {
 			if (*phase == "" || string(t.PhaseID) == *phase) && (*status == "" || string(t.Status) == *status) &&
 				(*kind == "all" || string(t.Kind) == *kind || (*kind == "" && t.Kind.InTaskList())) &&
-				(!*ready || t.SentBack() || (t.Kind != plan.KindDecision && (t.Status == plan.StatusTodo || t.Status == plan.StatusInProgress))) {
+				(!*ready || t.Status == plan.StatusTodo || t.Status == plan.StatusInProgress) {
 				if !*withFields {
 					// About 1 KB a task: left out of lists unless asked for (get, next, create and
 					// update always print them).
@@ -168,6 +168,7 @@ func txPlans(ctx context.Context, tx *store.Tx, ids []string, planStatus string,
 func runGetTask(env Env, args []string) int {
 	fs := newFlagSet(env, "gad tasks get")
 	dbPath := dbFlag(env, fs)
+	markdown := markdownFlag(fs, "gad tasks update")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -186,11 +187,20 @@ func runGetTask(env Env, args []string) int {
 	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
 	ctx := context.Background()
 	var tasks []plan.StoredTask
+	var parts [][]byte
 	err = st.View(ctx, func(tx *store.Tx) error {
 		for _, id := range pos {
 			doc, i, err := txTask(ctx, tx, id)
 			if err != nil {
 				return err
+			}
+			if *markdown {
+				version, err := tx.PlanVersion(ctx, doc.Plan.ID)
+				if err != nil {
+					return err
+				}
+				parts = append(parts, mdplan.RenderTask(doc.Tasks[i], doc, version))
+				continue
 			}
 			stamps, err := tx.TaskStamps(ctx, doc.Plan.ID)
 			if err != nil {
@@ -203,7 +213,15 @@ func runGetTask(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "%v", err)
 	}
+	if *markdown {
+		return writeSaved(env, bytes.NewBuffer(bytes.Join(parts, []byte("\n"))), false, "")
+	}
 	return printTasks(env, in, tasks)
+}
+
+// markdownFlag adds --markdown to a get.
+func markdownFlag(fs *flag.FlagSet, update string) *bool {
+	return fs.Bool("markdown", false, "print markdown instead of JSON, to edit and send back to "+update)
 }
 
 // txTask loads, in tx, the plan holding the task with the given ID, and the task's index in it.
@@ -386,7 +404,20 @@ func runCreateTask(env Env, args []string) int {
 		return code
 	}
 	if len(pos) > 1 {
-		return usageError(env, "tasks create: want at most one JSON object")
+		return usageError(env, "tasks create: want at most one JSON object, or <plan>:<phase> and markdown on stdin")
+	}
+	if phase := argAt(pos, 0); phase == "" || !looksLikeInput(phase) {
+		md, err := markdownInput(&env, "")
+		switch {
+		case err != nil:
+			return fail(env, "read stdin: %v", err)
+		case md != nil && !plan.ValidID(phase):
+			return fail(env, "which phase? gad tasks create <plan>:<phase> < task.md (phase %q not found)", phase)
+		case md != nil:
+			return createTaskParts(env, *dbPath, *dryRun, phase, md)
+		case plan.ValidID(phase):
+			return fail(env, "with <plan>:<phase>, gad tasks create wants markdown on stdin, starting with ### <title>; JSON has its own phase_id")
+		}
 	}
 	in, err := readBulk(env, argAt(pos, 0), opCreate)
 	if err != nil {
@@ -439,6 +470,38 @@ func runCreateTask(env Env, args []string) int {
 	})
 }
 
+// createTaskParts adds the tasks that were sent as markdown to a phase.
+func createTaskParts(env Env, dbPath string, dryRun bool, phaseID string, md []byte) int {
+	in, err := readTaskParts(md)
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	return runBatch(env, dbPath, dryRun, "phase", phaseID, in, seeTasks, func(b *batch) ([]plan.StoredTask, error) {
+		ids := make([]string, len(in.parts))
+		for i := range in.parts {
+			id, err := b.createPart(i, phaseID)
+			if err != nil {
+				return nil, in.itemErr(i, err)
+			}
+			ids[i] = id
+		}
+		// After every task, so that one may name a task that a later one adds.
+		for i, id := range ids {
+			err := b.block(i, id)
+			if err == nil {
+				err = b.createdPart(i, id)
+			}
+			if err != nil {
+				return nil, in.itemErr(i, err)
+			}
+		}
+		if err := b.finish(); err != nil {
+			return nil, err
+		}
+		return b.result(ids)
+	})
+}
+
 // runUpdateTask changes the fields given for one task (`tasks update <task-id> [json]`), or for
 // every task in a wrapper body (`tasks update [body]`), and prints them.
 func runUpdateTask(env Env, args []string) int {
@@ -446,6 +509,7 @@ func runUpdateTask(env Env, args []string) int {
 	dbPath := dbFlag(env, fs)
 	forceFlag(env, fs)
 	dryRun := dryRunFlag(fs)
+	takeOver := takeOverFlag(fs)
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -463,7 +527,27 @@ func runUpdateTask(env Env, args []string) int {
 	case len(pos) == 1:
 		arg = pos[0]
 	}
-	in, err := readBulk(env, arg, opUpdate)
+	md, err := markdownInput(&env, arg)
+	if err != nil {
+		return fail(env, "read stdin: %v", err)
+	}
+	var in bulkInput
+	if md != nil {
+		if in, err = readTaskParts(md); err == nil {
+			for i, p := range in.parts {
+				switch {
+				case id != "" && len(in.parts) == 1 && p.ID != "" && p.ID != id:
+					err = fmt.Errorf("<stdin>: this is task %s, not %s", p.ID, id)
+				case id == "" && len(in.parts) == 1 && p.ID != "":
+					id = p.ID
+				case p.ID == "" && (id == "" || len(in.parts) > 1):
+					err = in.itemErr(i, errors.New("which task? Its first line has no ID. Read the task with gad tasks get <task> --markdown, and send that back with your changes"))
+				}
+			}
+		}
+	} else {
+		in, err = readBulk(env, arg, opUpdate)
+	}
 	if errors.Is(err, errNoInput) && id == "" {
 		return usageError(env, "tasks update: want <task-id> [json], or a body with several tasks on stdin")
 	}
@@ -483,8 +567,13 @@ func runUpdateTask(env Env, args []string) int {
 		first = in.ids[0]
 	}
 	return runBatch(env, *dbPath, *dryRun, "task", first, in, seeTasks, func(b *batch) ([]plan.StoredTask, error) {
+		b.takeOver = *takeOver
 		for i := range in.items {
-			if err := b.update(i); err != nil {
+			update := b.update
+			if in.parts != nil {
+				update = b.updatePart
+			}
+			if err := update(i); err != nil {
 				return nil, in.itemErr(i, err)
 			}
 		}
@@ -549,8 +638,10 @@ func runBatch(env Env, dbPath string, dryRun bool, what, id string, in bulkInput
 	ctx := context.Background()
 	var tasks []plan.StoredTask
 	var out *bytes.Buffer
+	var b *batch
 	err := transact(ctx, st, dryRun, func(tx *store.Tx) (err error) {
-		if tasks, err = fn(newBatch(ctx, tx, env, in)); err != nil {
+		b = newBatch(ctx, tx, env, in)
+		if tasks, err = fn(b); err != nil {
 			return err
 		}
 		out, err = encoded(encodeTasks(in, tasks))
@@ -558,6 +649,9 @@ func runBatch(env Env, dbPath string, dryRun bool, what, id string, in bulkInput
 	})
 	if err != nil {
 		return fail(env, "%v", err)
+	}
+	for _, say := range b.said {
+		fmt.Fprintln(env.Stderr, say()) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	if code := writeSaved(env, out, !dryRun, hint(tasks)); code != ExitOK {
 		return code

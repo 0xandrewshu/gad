@@ -211,7 +211,7 @@ func draft(d plan.Document) drafted {
 		}
 	}
 	for _, t := range order {
-		if t.Comments == nil || t.UserWrote() { // an answer stays where it is
+		if t.Comments == nil || oldAnswer(t) { // an answer stays where it is
 			continue
 		}
 		for _, c := range clauses(*t.Comments) {

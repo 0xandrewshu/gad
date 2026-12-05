@@ -38,7 +38,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "no_plan: its name starts with no plan's slug. plan_not_in_dir: its plan has no <slug>.md in the directory (archived, the file left behind). unlinked: its plan is there, but the file isn't one of its artifacts."
+            "description": "no_plan: its name starts with no plan's slug. plan_not_in_dir: its plan has no <slug>.md in the directory (closed, the file left behind). unlinked: its plan is there, but the file isn't one of its artifacts."
           }
         }
       }

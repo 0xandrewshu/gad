@@ -130,6 +130,84 @@ func (q *Queries) InsertPlan(ctx context.Context, arg InsertPlanParams) error {
 	return err
 }
 
+const listAgentSaves = `-- name: ListAgentSaves :many
+SELECT i.plan_id, CAST(MAX(c.created_at) AS TEXT) AS last_at FROM changes c JOIN change_items i ON i.change_id = c.id
+WHERE c.created_at >= ?1 AND c.session IS NOT NULL AND c.session <> 'human'
+GROUP BY i.plan_id
+`
+
+type ListAgentSavesRow struct {
+	PlanID string
+	LastAt string
+}
+
+// The last change that an agent, not a person, made to each plan since a time (RFC 3339).
+func (q *Queries) ListAgentSaves(ctx context.Context, since string) ([]ListAgentSavesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAgentSaves, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentSavesRow{}
+	for rows.Next() {
+		var i ListAgentSavesRow
+		if err := rows.Scan(&i.PlanID, &i.LastAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanWorkspaces = `-- name: ListPlanWorkspaces :many
+SELECT plan_id, workspace_id, CAST(MAX(at) AS TEXT) AS last_at FROM (
+  SELECT r.plan_id AS plan_id, r.workspace_id AS workspace_id, r.created_at AS at FROM runs r
+  WHERE r.plan_id IS NOT NULL AND r.workspace_id IS NOT NULL
+  UNION ALL
+  SELECT i.plan_id, c.workspace_id, c.created_at FROM changes c JOIN change_items i ON i.change_id = c.id
+  WHERE c.command IN ('tasks start', 'tasks finish') AND c.workspace_id IS NOT NULL AND i.entity = 'tasks'
+)
+GROUP BY plan_id, workspace_id
+ORDER BY plan_id, last_at DESC
+`
+
+type ListPlanWorkspacesRow struct {
+	PlanID      sql.NullString
+	WorkspaceID sql.NullString
+	LastAt      string
+}
+
+// The workspaces that worked on each plan: where an agent started on its tasks or questions, or started or finished a task
+// with gad tasks start or finish, with when it last did. Not where a plan was only stored or edited.
+func (q *Queries) ListPlanWorkspaces(ctx context.Context) ([]ListPlanWorkspacesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPlanWorkspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlanWorkspacesRow{}
+	for rows.Next() {
+		var i ListPlanWorkspacesRow
+		if err := rows.Scan(&i.PlanID, &i.WorkspaceID, &i.LastAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlans = `-- name: ListPlans :many
 SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree FROM plans ORDER BY created_at IS NULL, created_at, slug
 `
@@ -156,6 +234,53 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.Repo,
 			&i.Branch,
 			&i.Worktree,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listYours = `-- name: ListYours :many
+SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title FROM open_blockers b
+WHERE b.kind IN ('user_question', 'user_action')
+  AND NOT EXISTS (
+    SELECT 1 FROM blocker_waits w WHERE w.blocker_id = b.id AND (
+      w.blocking_blocker_id IN (SELECT o.id FROM open_blockers o)
+      OR w.blocking_task_id IN (SELECT t.id FROM tasks t WHERE t.status NOT IN ('completed', 'skipped'))))
+ORDER BY b.plan_id, b.slug
+`
+
+type ListYoursRow struct {
+	PlanID string
+	Slug   string
+	Kind   string
+	Title  string
+}
+
+// Each open question and action for the user whose turn it is: it doesn't wait on a task or another blocker that's
+// still open. By plan, then number.
+func (q *Queries) ListYours(ctx context.Context) ([]ListYoursRow, error) {
+	rows, err := q.db.QueryContext(ctx, listYours)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListYoursRow{}
+	for rows.Next() {
+		var i ListYoursRow
+		if err := rows.Scan(
+			&i.PlanID,
+			&i.Slug,
+			&i.Kind,
+			&i.Title,
 		); err != nil {
 			return nil, err
 		}
@@ -224,7 +349,7 @@ type UpdatePlanParams struct {
 }
 
 // Leaves status alone: the markdown has no line for it, so a push or a whole-document update
-// can't reset an archived plan to active. Only `plans update` with a status sets it.
+// can't reset a closed plan to active. Only `plans update` with a status sets it.
 func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) error {
 	_, err := q.db.ExecContext(ctx, updatePlan,
 		arg.Slug,

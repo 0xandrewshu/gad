@@ -1,9 +1,10 @@
-usage: gad tasks get <task>…
+usage: gad tasks get <task>… [--markdown]
 
 Print a task as JSON, with its Task Breakdown fields. Several tasks print a task list, in
 argument order; every one must exist.
+  --markdown   the task as markdown, to edit and send back to gad tasks update
 
 example:
   gad tasks get 2026-12-01-demo:1.2
 
-see also: gad help refs · concurrency
+see also: gad help refs · markdown · concurrency

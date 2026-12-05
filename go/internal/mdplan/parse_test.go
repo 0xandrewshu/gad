@@ -123,10 +123,3 @@ func TestNoTitle(t *testing.T) {
 		t.Errorf("got %v", e)
 	}
 }
-
-func deref(s *string) string {
-	if s == nil {
-		return "<nil>"
-	}
-	return *s
-}

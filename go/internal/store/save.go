@@ -95,8 +95,8 @@ type saver struct {
 	touched     map[string]bool   // tasks this save created or changed
 	statusFrom  map[string]string // tasks whose status this save changed -> the status before
 	existed     map[string]bool   // tasks that were stored before this save
-	newBlockers map[string]bool   // blockers this save created
-	wrote       []string          // blockers this save created or changed
+	newBlockers map[string]bool   // blockers this save created, and "<blocker>/<task>" for each new wait of a task
+	wrote       []string          // blockers this save created or changed, or that a task now waits on
 
 	warn func(format string, a ...any) // reported once the transaction commits
 }
@@ -110,6 +110,9 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	// from fillRefs; take it from there too, so a row that names its target by ID alone (or by a
 	// stale ref) derives the same slug as its stored row and the slug match finds it.
 	if err := fillTargetRefs(ctx, q, &doc); err != nil {
+		return "", err
+	}
+	if err := waitOnBlockers(ctx, q, &doc); err != nil {
 		return "", err
 	}
 	doc.DeriveSlugs()
@@ -212,7 +215,7 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	// would first turn them external or orphan (the schema's BEFORE DELETE triggers). Then notes, which
 	// frees their slugs. Then tasks, before their phases can cascade to tasks that only moved to
 	// another phase.
-	if err := sv.deleteDroppedRefs(ctx, refs); err != nil {
+	if err := sv.deleteDroppedRefs(ctx, refs, taskMatch.claimed); err != nil {
 		return "", err
 	}
 	if err := sv.deleteDroppedArtifacts(ctx, artifacts); err != nil {
@@ -349,6 +352,9 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 
 	// 4c. Blockers, links and artifacts, after tasks too; then loops through other plans.
 	if err := sv.saveBlockers(ctx, planID, doc.Blockers, refs, taskID); err != nil {
+		return "", err
+	}
+	if err := sv.saveWaits(ctx, planID, doc.Waits, refs, taskID); err != nil {
 		return "", err
 	}
 	if err := sv.saveLinks(ctx, planID, in.ID, doc.Links, refs, taskID); err != nil {
@@ -541,6 +547,10 @@ func loadRow(ctx context.Context, q *db.Queries, p db.Plan, err error) (plan.Doc
 	if err != nil {
 		return plan.Document{}, err
 	}
+	waits, err := q.ListBlockerWaitsByPlan(ctx, p.ID)
+	if err != nil {
+		return plan.Document{}, err
+	}
 	links, err := q.ListLinksByPlan(ctx, p.ID)
 	if err != nil {
 		return plan.Document{}, err
@@ -553,13 +563,13 @@ func loadRow(ctx context.Context, q *db.Queries, p db.Plan, err error) (plan.Doc
 	if err != nil {
 		return plan.Document{}, err
 	}
-	d := buildDoc(p, phases, tasks, notes, blockers, links, artifacts, ties)
+	d := buildDoc(p, phases, tasks, notes, blockers, waits, links, artifacts, ties)
 	return d, fillRefs(ctx, q, &d)
 }
 
 // buildDoc makes a plan document from its rows, in plan order.
 func buildDoc(
-	p db.Plan, phases []db.Phase, tasks []db.Task, notes []db.Note, blockers []db.Blocker, links []db.Link,
+	p db.Plan, phases []db.Phase, tasks []db.Task, notes []db.Note, blockers []db.Blocker, waits []db.BlockerWait, links []db.Link,
 	artifacts []db.Artifact, ties []db.ArtifactTask,
 ) plan.Document {
 	// Rank order first; Sort then groups by phase and kind, keeping it within a group.
@@ -586,7 +596,7 @@ func buildDoc(
 			Title: n.Title, Kind: plan.NoteKind(n.Kind), Body: n.Body,
 		})
 	}
-	buildRefs(&d, blockers, links)
+	buildRefs(&d, blockers, waits, links)
 	buildArtifacts(&d, artifacts, ties)
 	d.Sort()
 	return d
@@ -610,7 +620,11 @@ func (s *Store) List(ctx context.Context) ([]plan.StoredPlan, error) {
 	var rows []db.Plan
 	var counts []db.CountTasksByPlanRow
 	var open []db.CountOpenBlockersByPlanRow
+	var copies []db.ListCopiesRow
 	err := s.View(ctx, func(tx *Tx) (err error) {
+		if copies, err = tx.q.ListCopies(ctx); err != nil {
+			return err
+		}
 		if rows, err = tx.q.ListPlans(ctx); err != nil {
 			return err
 		}
@@ -634,6 +648,10 @@ func (s *Store) List(ctx context.Context) ([]plan.StoredPlan, error) {
 	for _, o := range open {
 		blockers[o.PlanID] = int(o.N)
 	}
+	copyOf := map[string]string{}
+	for _, c := range copies {
+		copyOf[c.PlanID] = c.CopyOf
+	}
 	out := make([]plan.StoredPlan, 0, len(rows))
 	for _, p := range rows {
 		sp := plan.StoredPlan{
@@ -647,7 +665,23 @@ func (s *Store) List(ctx context.Context) ([]plan.StoredPlan, error) {
 		if c := byPlan[p.ID]; c != nil {
 			sp.Counts = *c
 		}
+		if of, ok := copyOf[p.ID]; ok {
+			sp.CopyOf = &of
+		}
 		out = append(out, sp)
 	}
 	return out, nil
+}
+
+// Pointer is something in another plan that points at a plan: a blocker that waits on one of its tasks, or a link.
+type Pointer struct{ PlanSlug, What, Slug string }
+
+// PointingAt lists what other plans have that points at a plan or its tasks.
+func (t *Tx) PointingAt(ctx context.Context, planID string) ([]Pointer, error) {
+	rows, err := t.q.ListPointingAt(ctx, planID)
+	out := make([]Pointer, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Pointer{r.PlanSlug, r.What, r.Slug})
+	}
+	return out, err
 }

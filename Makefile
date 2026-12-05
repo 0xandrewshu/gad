@@ -20,6 +20,7 @@ gad:
 	go -C go build -o ../bin/gad .
 
 # Set up a new worktree or clone with its own database: build gad, then load every plans/*.md it doesn't
+# have (without plans/, every plan in the plans repo that plans.repo names)
 # have (a new database gets them all with `gad sync push --all`). Safe to run again.
 # For only some: `make dev PLAN="plans/a.md plans/b.md"`.
 dev: gad
@@ -92,7 +93,7 @@ ci:
 	@echo "== sql-check"; scripts/sql-check.sh
 	@echo "== sqlc diff"; $(MAKE) --no-print-directory check-generated
 	@echo "== migrations"; scripts/migration-check.sh
-	@echo "== go test -race"; go -C go test -race ./...
+	@echo "== go test -race"; go -C go test -race -timeout 25m ./... # gad/cli runs its tests one at a time: over 10 minutes on a CI runner
 
 # Create the database, or apply any pending migrations to it.
 db:

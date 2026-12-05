@@ -28,13 +28,14 @@ import (
 
 // bulkInput is a parsed tasks create, update or delete input.
 type bulkInput struct {
-	noun    string   // "tasks" or "notes": the wrapper key, and the name in item errors
-	name    string   // the input's name, for errors: <stdin>, <argument> or <arguments>
-	items   []object // one per task, in input order
-	ids     []string // each item's id, "" when it has none (a create without one)
-	wrapped bool     // the items came in the wrapper; output is a list
-	list    bool     // print the result as a task list (wrapped, or several IDs as arguments)
-	args    bool     // the items are task IDs given as arguments
+	noun    string            // "tasks" or "notes": the wrapper key, and the name in item errors
+	name    string            // the input's name, for errors: <stdin>, <argument> or <arguments>
+	items   []object          // one per task, in input order
+	ids     []string          // each item's id, "" when it has none (a create without one)
+	wrapped bool              // the items came in the wrapper; output is a list
+	list    bool              // print the result as a task list (wrapped, or several IDs as arguments)
+	args    bool              // the items are task IDs given as arguments
+	parts   []mdplan.TaskPart // tasks sent as markdown, one per item (parts.go); items are filled in from them
 }
 
 // itemErr describes the failure of item i, the same way for a single object and a bulk body:
@@ -204,16 +205,19 @@ func validateItem(s *jsonschema.Schema, raw json.RawMessage) error {
 // batch applies task items to the plans they touch, inside one store transaction. Each plan is
 // loaded once, edited by every item that touches it, and saved once by finish.
 type batch struct {
-	ctx    context.Context
-	tx     *store.Tx
-	in     bulkInput
-	newID  func() string
-	docs   map[string]*plan.Document
-	stamps map[string]map[string]store.Stamps // by plan ID, then task ID: as stored when loaded
-	order  []string                           // plan IDs, in the order items first touched them
-	claims []claim                            // items that set a slug, checked once every item has run
-	stored map[string]plan.StoredTask
-	items  map[string]int // task ID -> the item that created or updated it, to blame for a save error
+	ctx       context.Context
+	tx        *store.Tx
+	in        bulkInput
+	newID     func() string
+	docs      map[string]*plan.Document
+	stamps    map[string]map[string]store.Stamps // by plan ID, then task ID: as stored when loaded
+	order     []string                           // plan IDs, in the order items first touched them
+	claims    []claim                            // items that set a slug, checked once every item has run
+	stored    map[string]plan.StoredTask
+	takeOver  bool            // --take-over
+	said      []func() string // what each part did, for stderr once it's saved
+	savedDocs []plan.Document
+	items     map[string]int // task ID -> the item that created or updated it, to blame for a save error
 }
 
 type claim struct {
@@ -270,7 +274,7 @@ func (b *batch) task(id string) (*plan.Document, int, error) {
 // `list` print them.
 var taskFields = []string{
 	"id", "plan_id", "phase_id", "slug", "title", "kind", "status", "priority", "comments",
-	"design", "relevant_files", "unknowns", "verification", "created_at", "updated_at",
+	"design", "relevant_files", "unknowns", "verification", "created_at", "updated_at", "worked_in", // worked_in: as printed; ignored
 }
 
 // createFields are the keys a create item may have: taskFields, and blocks, which isn't stored on
@@ -284,7 +288,7 @@ func itemKind(obj object) (plan.TaskKind, error) {
 		return plan.KindTask, err
 	}
 	if !plan.TaskKind(k).Valid() {
-		return "", fmt.Errorf("unknown kind %q (want task, decision or todo)", k)
+		return "", badTaskKind(k)
 	}
 	return plan.TaskKind(k), nil
 }
@@ -402,6 +406,11 @@ func (b *batch) create(i int) (string, error) {
 	}
 	doc.Tasks = append(doc.Tasks, t)
 	b.items[t.ID] = i
+	if t.Status == plan.StatusInProgress {
+		if err := b.tx.StartRun(b.ctx, store.RunTask, t.ID, doc.Plan, false); err != nil {
+			return "", err
+		}
+	}
 	return t.ID, nil
 }
 
@@ -437,7 +446,7 @@ func (b *batch) block(i int, newID string) error {
 		}
 		held[doc.Tasks[at].ID] = true
 		doc.Blockers = append(doc.Blockers, plan.Blocker{
-			ID: b.newID(), PlanID: doc.Plan.ID, TaskID: doc.Tasks[at].ID,
+			ID: b.newID(), PlanID: doc.Plan.ID, TaskID: plan.NullID(doc.Tasks[at].ID),
 			Kind: plan.BlockerTask, BlockingTaskID: plan.NullID(newID),
 		})
 	}
@@ -524,8 +533,19 @@ func (b *batch) update(i int) error {
 	if err := changeKind(obj, *doc, t); err != nil {
 		return err
 	}
+	was, title := t.Status, t.Title
 	if err := applyTaskFields(obj, *doc, t); err != nil {
 		return err
+	}
+	doc.RenameHeading(*t, title)
+	// Saying that it's in progress is starting on it, also when it is already. A whole task as get prints it, with
+	// created_at, only says what it was.
+	_, says := obj["status"]
+	_, whole := obj["created_at"]
+	if says && t.Status == plan.StatusInProgress && (was != t.Status || !whole) {
+		if err := startRun(b.ctx, b.tx, store.RunTask, t.ID, doc.Plan, t.Slug, b.takeOver); err != nil {
+			return err
+		}
 	}
 	if _, ok := obj["slug"]; ok {
 		b.claims = append(b.claims, claim{i, t.PlanID, t.ID})
@@ -570,7 +590,7 @@ func (b *batch) remove(i int) (plan.StoredTask, error) {
 		return plan.StoredTask{}, err
 	}
 	doc.Tasks = slices.Delete(doc.Tasks, k, k+1)
-	return plan.StoredTask{Task: t, CreatedAt: st.CreatedAt, UpdatedAt: st.UpdatedAt}, nil
+	return plan.StoredTask{Task: t, CreatedAt: st.CreatedAt, UpdatedAt: st.UpdatedAt, WorkedIn: st.WorkedIn}, nil
 }
 
 // finish checks that no two tasks of a plan share a slug, now that every item has run (so two
@@ -608,41 +628,44 @@ func (b *batch) finish() error {
 		if err != nil {
 			return err
 		}
+		b.savedDocs = append(b.savedDocs, res.Doc)
 		for _, t := range res.Doc.Tasks {
 			b.stored[t.ID] = stored(t, stamps)
-			if i, ok := b.items[t.ID]; ok {
-				_, design := b.in.items[i]["design"]
-				if _, kind := b.in.items[i]["kind"]; design || kind {
-					warnQuestion(b.tx, res.Doc, t)
-				}
-			}
 		}
 	}
 	return nil
 }
 
-// warnQuestion warns about a decision that isn't written as a choice. It's saved anyway: the user can
+// warnQuestion warns about a question that isn't written as a choice. It's saved anyway: the user can
 // still answer it in words.
-func warnQuestion(tx *store.Tx, doc plan.Document, t plan.Task) {
-	for _, msg := range questionWarnings(doc, t) {
+func warnQuestion(tx *store.Tx, doc plan.Document, b plan.Blocker) {
+	for _, msg := range questionWarnings(doc, b) {
 		tx.Warn("%s %s", doc.Plan.Slug, msg)
 	}
 }
 
-func questionWarnings(doc plan.Document, t plan.Task) []string {
+func questionWarnings(doc plan.Document, b plan.Blocker) []string {
 	var out []string
-	if ps := mdplan.QuestionProblems(t); len(ps) > 0 {
-		out = append(out, fmt.Sprintf("%s: the question %s. Write %s", t.Slug, strings.Join(ps, ", and "), mdplan.QuestionFormat))
+	if ps := mdplan.QuestionProblems(b); len(ps) > 0 {
+		out = append(out, fmt.Sprintf("%s: the question %s. Write %s", b.Slug, strings.Join(ps, ", and "), mdplan.QuestionFormat))
 	}
-	if p := mdplan.NothingToApprove(doc, t); p != "" {
-		out = append(out, t.Slug+": the question "+p)
+	if p := mdplan.NothingToApprove(doc, b); p != "" {
+		out = append(out, b.Slug+": the question "+p)
 	}
 	return out
 }
 
-// changeKind changes a task's kind, when an update gives a new one. A todo that becomes a task or
-// a decision needs a phase_id in the same update; its slug becomes the phase's next number unless
-// the update gives one. A task and a decision turn into each other in place. A new todo loses its
+// badTaskKind is the error for a kind that no task has.
+func badTaskKind(k string) error {
+	if plan.TaskKind(k) == plan.KindDecision {
+		return errors.New(plan.NoDecisions)
+	}
+	return fmt.Errorf("unknown kind %q (want task or todo)", k)
+}
+
+// changeKind changes a task's kind, when an update gives a new one. A todo that becomes a task
+// needs a phase_id in the same update; its slug becomes the phase's next number unless
+// the update gives one. A new todo loses its
 // phase, and its slug becomes the next todo-<n> unless given.
 func changeKind(obj object, doc plan.Document, t *plan.Task) error {
 	k, ok, err := obj.str("kind")
@@ -651,12 +674,10 @@ func changeKind(obj object, doc plan.Document, t *plan.Task) error {
 	}
 	kind := plan.TaskKind(k)
 	if !kind.Valid() {
-		return fmt.Errorf("unknown kind %q (want task, decision or todo)", k)
+		return badTaskKind(k)
 	}
 	_, hasSlug := obj["slug"]
 	switch {
-	case kind.InTaskList() && t.Kind.InTaskList():
-		t.Kind = kind
 	case kind.InTaskList():
 		phaseID, ok, err := obj.str("phase_id")
 		if err != nil || !ok {
@@ -697,7 +718,7 @@ func nullIfEmpty(s string) *string {
 // stored pairs a task with its row's timestamps.
 func stored(t plan.Task, stamps map[string]store.Stamps) plan.StoredTask {
 	st := stamps[t.ID]
-	return plan.StoredTask{Task: t, CreatedAt: st.CreatedAt, UpdatedAt: st.UpdatedAt}
+	return plan.StoredTask{Task: t, CreatedAt: st.CreatedAt, UpdatedAt: st.UpdatedAt, WorkedIn: st.WorkedIn}
 }
 
 // result returns the stored tasks with the given IDs, in order.

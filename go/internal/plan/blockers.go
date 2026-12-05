@@ -1,6 +1,9 @@
 package plan
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"slices"
@@ -10,18 +13,21 @@ import (
 
 // Blocker is something that stops a task from starting: another task (in this plan or any other),
 // the user, a date, or something outside gad. The task is blocked while any of its blockers is
-// open. Fields are in the blockers table's column order.
+// open. What only the user can do is a blocker of its own, with a number; the document's waits say
+// which tasks it holds up. Fields are in the blockers table's column order.
 type Blocker struct {
 	ID             string      `json:"id"`
 	PlanID         string      `json:"plan_id"`
-	TaskID         string      `json:"task_id"`          // the blocked task, in this document
+	TaskID         NullID      `json:"task_id"`          // the blocked task, in this document; null for the user kinds
 	BlockingTaskID NullID      `json:"blocking_task_id"` // kind task: the task it waits on, in any plan
-	Slug           string      `json:"slug"`             // task_1.2_1.1, user_1.4_1: derived by gad at every save
+	Slug           string      `json:"slug"`             // task_1.2_1.1: derived by gad at every save. For the user kinds its number, B1, or 1.2 for a question that was in the Task List: "" when new, then it never changes
 	Title          string      `json:"title"`            // what it waits for; "" for a task blocker
 	Kind           BlockerKind `json:"kind"`
-	NotBefore      *string     `json:"not_before"` // kind date: YYYY-MM-DD, the day it opens by itself
-	Outcome        *string     `json:"outcome"`    // how it was cleared; only with cleared_at
-	ClearedAt      *string     `json:"cleared_at"` // when someone cleared it (RFC 3339, UTC)
+	Body           *string     `json:"body,omitempty"`           // the user kinds: the question with its options, or the steps to take, as markdown
+	RelevantFiles  *string     `json:"relevant_files,omitempty"` // the user kinds: what to look at first, as markdown
+	NotBefore      *string     `json:"not_before"`               // kind date: YYYY-MM-DD, the day it opens by itself
+	Outcome        *string     `json:"outcome"`                  // how it was resolved: a question's answer. On an open question, why the user sent it back
+	ResolvedAt     *string     `json:"resolved_at"`              // when someone resolved it (RFC 3339, UTC)
 
 	// BlockingTaskRef is "<plan-slug>:<task-slug>" for a blocking task in another plan. gad
 	// fills it when it loads the plan, so render can name the task without the database, and
@@ -38,17 +44,134 @@ type Blocker struct {
 type BlockerKind string
 
 const (
-	BlockerTask     BlockerKind = "task"     // a task, until it's completed or skipped
-	BlockerUser     BlockerKind = "user"     // a decision or action by the user, until cleared
-	BlockerDate     BlockerKind = "date"     // a day, until it arrives (local time)
-	BlockerExternal BlockerKind = "external" // anything else, until cleared
+	BlockerTask     BlockerKind = "task"          // a task, until it's completed or skipped
+	BlockerQuestion BlockerKind = "user_question" // an answer that only the user can give, until resolved
+	BlockerAction   BlockerKind = "user_action"   // something only the user can do, until resolved
+	BlockerDate     BlockerKind = "date"          // a day, until it arrives (local time)
+	BlockerExternal BlockerKind = "external"      // anything else, until resolved
 )
 
 // BlockerKinds lists the blocker kinds.
-var BlockerKinds = []BlockerKind{BlockerTask, BlockerUser, BlockerDate, BlockerExternal}
+var BlockerKinds = []BlockerKind{BlockerTask, BlockerQuestion, BlockerAction, BlockerDate, BlockerExternal}
 
 // Valid reports whether k is one of the BlockerKind constants.
 func (k BlockerKind) Valid() bool { return slices.Contains(BlockerKinds, k) }
+
+// OnUser reports whether k waits on the user: a blocker with a number, whose tasks are in the document's waits.
+func (k BlockerKind) OnUser() bool { return k == BlockerQuestion || k == BlockerAction }
+
+// What starts the outcome of an open question that the user sent back instead of answering. The rest of the
+// line is what they wrote. It stays open, and is an agent's to work on until its outcome is empty again.
+const (
+	MarkClarify = "Clarify:"         // the question isn't clear: rewrite it
+	MarkChanges = "Request changes:" // not approved: make the changes, then ask again
+)
+
+// MarkDropped starts the outcome of a question or an action that's resolved because nobody needs it anymore.
+const MarkDropped = "Dropped:"
+
+// SentBack reports whether b is a question that the user sent back.
+func (b Blocker) SentBack() bool {
+	return b.Kind == BlockerQuestion && b.ResolvedAt == nil && b.Outcome != nil && IsSendBack(*b.Outcome)
+}
+
+// IsSendBack reports whether an outcome sends a question back. It's the one place that reads the marks.
+func IsSendBack(outcome string) bool {
+	return strings.HasPrefix(outcome, MarkClarify) || strings.HasPrefix(outcome, MarkChanges)
+}
+
+// Dropped reports whether b was resolved because nobody needs it anymore.
+func (b Blocker) Dropped() bool {
+	return b.ResolvedAt != nil && b.Outcome != nil && strings.HasPrefix(*b.Outcome, MarkDropped)
+}
+
+// UserWrote reports whether b is a question whose outcome is the user's words: an answer, or why they sent it back.
+func (b Blocker) UserWrote() bool {
+	return b.SentBack() || (b.Kind == BlockerQuestion && b.ResolvedAt != nil && b.Outcome != nil && !b.Dropped())
+}
+
+// Wait says that a task or a blocker waits on another one, where at least one of the two is a blocker of a user
+// kind. (A task that waits on a task is a Blocker of kind task.) What waits is in this document, and what it waits on
+// in this plan or any other. Fields are in the blocker_waits table's column order.
+type Wait struct {
+	ID                string `json:"id"`
+	PlanID            string `json:"plan_id"`
+	TaskID            NullID `json:"task_id"`             // what waits, when it's a task
+	BlockerID         NullID `json:"blocker_id"`          // what waits, when it's a blocker: it isn't the user's turn yet
+	BlockingTaskID    NullID `json:"blocking_task_id"`    // what it waits on, when that's a task
+	BlockingBlockerID NullID `json:"blocking_blocker_id"` // what it waits on, when that's a blocker
+
+	// BlockingRef is "<plan-slug>:<slug>" for what it waits on in another plan, and BlockingOpen whether that still
+	// holds it up. Like Blocker.BlockingTaskRef, gad fills them on load, and the store looks the target up by the ref
+	// when a document from markdown has no ID for it.
+	BlockingRef  *string `json:"blocking_ref,omitempty"`
+	BlockingOpen *bool   `json:"blocking_open,omitempty"`
+	// BlockingKind is the kind of a blocker in another plan, for a question that the markdown and the page name.
+	BlockingKind *BlockerKind `json:"blocking_kind,omitempty"`
+}
+
+// WaitID is the ID of a new wait, made from its two ends (an ID, or the "<plan-slug>:<slug>" of what it waits on in
+// another plan). The markdown has no ID for a wait, so reading it twice has to give the same one.
+func WaitID(waiting, on string) string {
+	sum := sha256.Sum256([]byte(waiting + " " + on))
+	h := hex.EncodeToString(sum[:])
+	return waiting[:13] + "-7" + h[:3] + "-8" + h[3:6] + "-" + h[6:18]
+}
+
+// OldWaitID is the ID of the wait that a blocker of the old kind user became (migration 00009): the blocker's, with
+// its last digit one higher.
+func OldWaitID(blockerID string) string {
+	const digits = "0123456789abcdef"
+	n := len(blockerID) - 1
+	i := strings.IndexByte(digits, blockerID[n])
+	return blockerID[:n] + string(digits[(i+1)%16])
+}
+
+// Waiting is the ID of what waits, and On of what it waits on ("" when only BlockingRef names it).
+func (w Wait) Waiting() string { return string(w.TaskID + w.BlockerID) }
+
+// On is the ID of what w waits on.
+func (w Wait) On() string { return string(w.BlockingTaskID + w.BlockingBlockerID) }
+
+// BlockerFilesLabel starts a user blocker's relevant files in the markdown.
+const BlockerFilesLabel = "**Relevant files**:"
+
+// unfit says why text can't be the body of a user blocker, whose markdown entry ends at the next heading, or "".
+func unfit(text string) string {
+	fence := ""
+	for _, l := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(l)
+		switch {
+		case fence != "":
+			// A closing fence is only fence characters, at least as many as opened it (CommonMark).
+			if strings.HasPrefix(t, fence) && strings.Trim(t, fence[:1]) == "" {
+				fence = ""
+			}
+		case strings.HasPrefix(t, "```"), strings.HasPrefix(t, "~~~"):
+			fence = t[:len(t)-len(strings.TrimLeft(t, t[:1]))]
+		case shallowHeadingRe.MatchString(l):
+			return "has a heading; use bold text, or a heading of level 4 or more"
+		case strings.HasPrefix(l, BlockerFilesLabel):
+			return "has a line that starts with " + BlockerFilesLabel + "; put that in relevant_files"
+		}
+	}
+	if fence != "" { // it would run on to the end of the plan, and take what follows with it
+		return "has a code block that isn't closed; close it with a matching fence"
+	}
+	return ""
+}
+
+// shallowHeadingRe matches a heading of level 1 to 3, which would end a user blocker's markdown entry.
+var shallowHeadingRe = regexp.MustCompile(`^#{1,3}[ \t]`)
+
+var blockerNumberRe = regexp.MustCompile(`^B[1-9][0-9]*$`)
+
+// ValidBlockerNumber reports whether slug is the number of a blocker that waits on the user: B1.
+func ValidBlockerNumber(slug string) bool { return blockerNumberRe.MatchString(slug) }
+
+// ValidUserSlug reports whether slug can be the number of a blocker that waits on the user: B1, or the task number of
+// one that was in the Task List, 1.2.
+func ValidUserSlug(slug string) bool { return ValidBlockerNumber(slug) || taskSlugRe.MatchString(slug) }
 
 // Link is a record that never blocks: where a plan came from (origin), what it relates to
 // (related), or where a plan's or task's work went (replaced_by). Its target is a stored plan or
@@ -108,14 +231,48 @@ func (d Document) refs(add func(string, ...any), checkID func(where, id string),
 		}
 	}
 
-	// Blocker and link slugs aren't checked: the store derives them, and ignores the document's.
+	// Blocker and link slugs aren't checked, but for the numbers of the user kinds: the store derives the others, and
+	// ignores the document's.
+	numbers := map[string]bool{}
+	blockers := map[string]Blocker{}
+	for _, b := range d.Blockers {
+		blockers[b.ID] = b
+	}
 	for i, b := range d.Blockers {
 		where := fmt.Sprintf("blocker %d (%q)", i, b.Slug)
 		checkID(where, b.ID)
 		if b.PlanID != p.ID {
 			add("%s: plan_id %q is not the plan's id %q", where, b.PlanID, p.ID)
 		}
-		if _, ok := tasks[b.TaskID]; !ok {
+		if b.Kind.OnUser() {
+			if b.TaskID != "" {
+				add("%s: a %s blocker has no task_id; what it holds up is in waits", where, b.Kind)
+			}
+			if b.Slug != "" && !ValidUserSlug(b.Slug) {
+				add("%s: slug %q doesn't look like B1", where, b.Slug)
+			}
+			for _, t := range tasks {
+				if b.Slug != "" && t.Slug == b.Slug {
+					add("%s: number %s is taken by task %q", where, b.Slug, t.Title)
+				}
+			}
+			if b.Slug != "" && numbers[b.Slug] {
+				add("%s: duplicate blocker number %q", where, b.Slug)
+			}
+			numbers[b.Slug] = true
+			for _, f := range []struct {
+				name string
+				text *string
+			}{{"body", b.Body}, {"relevant_files", b.RelevantFiles}} {
+				if f.text != nil && strings.TrimSpace(*f.text) == "" {
+					add("%s: %s is empty; use null when there's none", where, f.name)
+				} else if f.text != nil && unfit(*f.text) != "" {
+					add("%s: %s %s", where, f.name, unfit(*f.text))
+				}
+			}
+		} else if b.Body != nil || b.RelevantFiles != nil {
+			add("%s: only a blocker that waits on the user has body and relevant_files", where)
+		} else if _, ok := tasks[string(b.TaskID)]; !ok {
 			add("%s: task_id %q is not a task in this document", where, b.TaskID)
 		}
 		title := b.Title
@@ -128,19 +285,19 @@ func (d Document) refs(add func(string, ...any), checkID func(where, id string),
 		case BlockerTask:
 			if _, _, ok := SplitTaskRef(deref(b.BlockingTaskRef)); b.BlockingTaskID == "" && !ok {
 				add("%s: a task blocker needs blocking_task_id (the task it waits on), or blocking_task_ref (\"<plan-slug>:<task-slug>\")", where)
-			} else if string(b.BlockingTaskID) == b.TaskID {
+			} else if b.BlockingTaskID == b.TaskID {
 				add("%s: a task can't wait on itself", where)
 			}
-		case BlockerUser, BlockerExternal:
+		case BlockerQuestion, BlockerAction, BlockerExternal:
 			if strings.TrimSpace(b.Title) == "" {
-				add("%s: %s %s blocker needs a title (what it waits for)", where, map[BlockerKind]string{BlockerUser: "a", BlockerExternal: "an"}[b.Kind], b.Kind)
+				add("%s: %s %s blocker needs a title (what it waits for)", where, map[bool]string{true: "a", false: "an"}[b.Kind.OnUser()], b.Kind)
 			}
 		case BlockerDate:
 			if b.NotBefore == nil {
 				add("%s: a date blocker needs not_before (YYYY-MM-DD)", where)
 			}
 		default:
-			add("%s: unknown kind %q (want task, user, date or external)", where, b.Kind)
+			add("%s: unknown kind %q (want task, user_question, user_action, date or external)", where, b.Kind)
 		}
 		if b.Kind != BlockerTask && b.BlockingTaskID != "" {
 			add("%s: only a task blocker has blocking_task_id", where)
@@ -158,14 +315,18 @@ func (d Document) refs(add func(string, ...any), checkID func(where, id string),
 				add("%s: not_before %q is not a day written YYYY-MM-DD", where, *b.NotBefore)
 			}
 		}
-		if b.ClearedAt != nil && !validTimestamp(*b.ClearedAt) {
-			add("%s: cleared_at %q is not an RFC 3339 UTC timestamp", where, *b.ClearedAt)
+		if b.ResolvedAt != nil && !validTimestamp(*b.ResolvedAt) {
+			add("%s: resolved_at %q is not an RFC 3339 UTC timestamp", where, *b.ResolvedAt)
 		}
-		if b.Outcome != nil && b.ClearedAt == nil {
-			add("%s: outcome is set but cleared_at isn't; an outcome says how it was cleared", where)
+		if b.Kind == BlockerQuestion && b.ResolvedAt != nil && strings.TrimSpace(deref(b.Outcome)) == "" {
+			add("%s: a resolved question needs its answer in outcome", where)
+		}
+		if b.Outcome != nil && b.ResolvedAt == nil && !b.SentBack() {
+			add("%s: outcome is set but resolved_at isn't; an outcome says how it was resolved", where)
 		}
 	}
-	if loop := d.blockerLoop(tasks); loop != "" {
+	d.checkWaits(add, checkID, tasks, blockers)
+	if loop := d.blockerLoop(tasks, blockers); loop != "" {
 		add("blockers: a blocker would close a loop: %s", loop)
 	}
 
@@ -219,19 +380,92 @@ func (d Document) refs(add func(string, ...any), checkID func(where, id string),
 	}
 }
 
-// blockerLoop finds a loop among the document's task blockers that aren't cleared, and returns it
-// as "plan 2.1 → plan 2.2 → plan 2.1" (each task waits on the next), or "" when there's none.
-// Blockers on tasks in other plans can only close a loop through the store, which checks those.
-func (d Document) blockerLoop(tasks map[string]Task) string {
-	waits := map[string][]string{} // task id -> the tasks in this document it waits on, in order
+// checkWaits checks the document's waits. What one waits on in another plan is only checked to be an ID here; the
+// store checks that it exists.
+func (d Document) checkWaits(add func(string, ...any), checkID func(where, id string), tasks map[string]Task, blockers map[string]Blocker) {
+	once := map[[2]string]bool{}
+	for i, w := range d.Waits {
+		where := fmt.Sprintf("wait %d", i)
+		checkID(where, w.ID)
+		if w.PlanID != d.Plan.ID {
+			add("%s: plan_id %q is not the plan's id %q", where, w.PlanID, d.Plan.ID)
+		}
+		if (w.TaskID == "") == (w.BlockerID == "") {
+			add("%s: set task_id or blocker_id (what waits), and not both", where)
+			continue
+		}
+		if _, ok := tasks[string(w.TaskID)]; w.TaskID != "" && !ok {
+			add("%s: task_id %q is not a task in this document", where, w.TaskID)
+		}
+		if b, ok := blockers[string(w.BlockerID)]; w.BlockerID != "" && (!ok || !b.Kind.OnUser()) {
+			add("%s: blocker_id %q is not a blocker in this document that waits on the user", where, w.BlockerID)
+		}
+		switch {
+		case w.BlockingTaskID != "" && w.BlockingBlockerID != "":
+			add("%s: set blocking_task_id or blocking_blocker_id (what it waits on), and not both", where)
+		case w.On() == "":
+			if _, _, ok := SplitTaskRef(deref(w.BlockingRef)); !ok {
+				add("%s: needs blocking_task_id or blocking_blocker_id (what it waits on), or blocking_ref (\"<plan-slug>:<slug>\")", where)
+			}
+			continue
+		case !ValidID(w.On()):
+			add("%s: what it waits on, %q, is not a lowercase UUIDv7", where, w.On())
+		case w.On() == w.Waiting():
+			add("%s: a blocker can't wait on itself", where)
+		}
+		if w.TaskID != "" && w.BlockingTaskID != "" {
+			add("%s: a task that waits on a task is a blocker of kind task, not a wait", where)
+		}
+		if b, ok := blockers[string(w.BlockingBlockerID)]; ok && !b.Kind.OnUser() {
+			add("%s: blocking_blocker_id %q is a %s blocker; only one that waits on the user can be waited on", where, w.BlockingBlockerID, b.Kind)
+		}
+		ends := [2]string{w.Waiting(), w.On()}
+		if once[ends] {
+			add("%s: the same wait is there twice", where)
+		}
+		once[ends] = true
+	}
+}
+
+// Holds returns the IDs of the document's tasks that blocker b holds up, or would if it were open, in document order.
+func (d Document) Holds(b Blocker) []string {
+	if !b.Kind.OnUser() {
+		return []string{string(b.TaskID)}
+	}
+	held := map[string]bool{}
+	for _, w := range d.Waits {
+		if string(w.BlockingBlockerID) == b.ID && w.TaskID != "" {
+			held[string(w.TaskID)] = true
+		}
+	}
+	var out []string
+	for _, t := range d.Tasks {
+		if held[t.ID] {
+			out = append(out, t.ID)
+		}
+	}
+	return out
+}
+
+// blockerLoop finds a loop among what the document's tasks and blockers wait on, leaving out blockers
+// that are resolved, and returns it as "plan:2.1 → plan:B1 → plan:2.1" (each waits on the next), or ""
+// when there's none. What's in other plans can only close a loop through the store, which checks those.
+func (d Document) blockerLoop(tasks map[string]Task, blockers map[string]Blocker) string {
+	waits := map[string][]string{} // task or blocker id -> what it waits on in this document, in order
+	known := func(id string) bool {
+		_, isTask := tasks[id]
+		b, isBlocker := blockers[id]
+		return isTask || isBlocker && b.ResolvedAt == nil
+	}
 	for _, b := range d.Blockers {
-		if b.Kind != BlockerTask || b.ClearedAt != nil {
-			continue
+		if b.Kind == BlockerTask && b.ResolvedAt == nil && known(string(b.BlockingTaskID)) {
+			waits[string(b.TaskID)] = append(waits[string(b.TaskID)], string(b.BlockingTaskID))
 		}
-		if _, ok := tasks[string(b.BlockingTaskID)]; !ok {
-			continue
+	}
+	for _, w := range d.Waits {
+		if known(w.Waiting()) && known(w.On()) {
+			waits[w.Waiting()] = append(waits[w.Waiting()], w.On())
 		}
-		waits[b.TaskID] = append(waits[b.TaskID], string(b.BlockingTaskID))
 	}
 	const (
 		unseen = iota
@@ -259,14 +493,25 @@ func (d Document) blockerLoop(tasks map[string]Task) string {
 		state[id] = done
 		return nil
 	}
-	for _, t := range d.Tasks { // in document order, so the same loop is reported the same way
-		if state[t.ID] != unseen {
+	var ids []string // in document order, so the same loop is reported the same way
+	for _, t := range d.Tasks {
+		ids = append(ids, t.ID)
+	}
+	for _, b := range d.Blockers {
+		ids = append(ids, b.ID)
+	}
+	for _, id := range ids {
+		if state[id] != unseen {
 			continue
 		}
-		if loop := visit(t.ID); loop != nil {
+		if loop := visit(id); loop != nil {
 			names := make([]string, len(loop))
 			for i, id := range loop {
-				names[i] = TaskRef(d.Plan.Slug, tasks[id].Slug)
+				slug := tasks[id].Slug
+				if b, ok := blockers[id]; ok {
+					slug = cmp.Or(b.Slug, b.Title) // a new one has no number yet
+				}
+				names[i] = TaskRef(d.Plan.Slug, slug)
 			}
 			return strings.Join(names, " → ")
 		}

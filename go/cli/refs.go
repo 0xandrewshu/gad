@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -117,6 +118,9 @@ func updateArgs(env Env, pos []string, noun, one string) (bulkInput, string, int
 	case len(pos) == 1:
 		arg = pos[0]
 	}
+	if env.refs != nil {
+		env.refs.item = id
+	}
 	in, err := readItems(env, arg, noun, one)
 	if errors.Is(err, errNoInput) && id == "" {
 		return in, "", usageError(env, "%s on stdin", usage)
@@ -180,18 +184,18 @@ func ignoreSlug(obj object) error {
 // blockerFields are the keys a blocker item may have: a stored blocker's fields, as `blockers get`
 // prints them. blocking_task_ref, blocking_task_status, open and task_ref are read-only and ignored.
 var blockerFields = []string{
-	"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "not_before",
-	"outcome", "cleared_at", "blocking_task_ref", "blocking_task_status", "created_at", "updated_at", "open", "task_ref",
+	"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "holds", "waits_on", "not_before",
+	"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status", "created_at", "updated_at", "open", "task_ref",
 }
 
 // runListBlockers prints a plan's blockers, or every plan's with no plan ID, oldest first.
-// --kind user --open is the "waiting on me" list.
+// --kind user --open is the "waiting on me" list: user means every kind that waits on the user.
 func runListBlockers(env Env, args []string) int {
 	fs := newFlagSet(env, "gad blockers list")
 	dbPath := dbFlag(env, fs)
-	kind := fs.String("kind", "", "only blockers of this kind (task, user, date, external)")
-	open := fs.Bool("open", false, "only open blockers (not cleared; a blocking task not yet ✅ or ⏩; a date not yet reached)")
-	task := fs.String("task", "", "only the blockers the task with this ID holds")
+	kind := fs.String("kind", "", "only blockers of this kind (task, user_action, date, external), or user for all that wait on the user")
+	open := fs.Bool("open", false, "only open blockers (not resolved; a blocking task not yet ✅ or ⏩; a date not yet reached)")
+	task := fs.String("task", "", "only the blockers of the task with this ID")
 	allRepos := allReposFlag(fs)
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
@@ -203,7 +207,7 @@ func runListBlockers(env Env, args []string) int {
 	if len(pos) == 1 && *allRepos {
 		return usageError(env, "blockers list: --all-repos is for listing across plans; drop it, or the <plan-id>")
 	}
-	if *kind != "" && !plan.BlockerKind(*kind).Valid() {
+	if *kind != "" && *kind != kindOnUser && !plan.BlockerKind(*kind).Valid() {
 		return usageError(env, "blockers list: %v", badKind(plan.BlockerKinds, *kind))
 	}
 	var st *store.Store
@@ -242,7 +246,8 @@ func runListBlockers(env Env, args []string) int {
 				return err
 			}
 			for _, b := range bs {
-				if (*kind == "" || string(b.Kind) == *kind) && (!*open || b.Open) && (*task == "" || b.TaskID == *task) {
+				if (*kind == "" || string(b.Kind) == *kind || *kind == kindOnUser && b.Kind.OnUser()) && (!*open || b.Open) &&
+					(*task == "" || string(b.TaskID) == *task || slices.Contains(b.Holds, *task)) {
 					out = append(out, b)
 				}
 			}
@@ -272,7 +277,26 @@ func storedBlockers(ctx context.Context, tx *store.Tx, doc plan.Document) ([]pla
 	for i, b := range doc.Blockers {
 		out[i] = plan.StoredBlocker{
 			Blocker: b, CreatedAt: stamps[b.ID].CreatedAt, UpdatedAt: stamps[b.ID].UpdatedAt,
-			Open: open[b.ID], TaskRef: plan.TaskRef(doc.Plan.Slug, taskSlugIn(doc, b.TaskID)),
+			Open: open[b.ID], TaskRef: plan.TaskRef(doc.Plan.Slug, taskSlugIn(doc, string(b.TaskID))),
+		}
+		if !b.Kind.OnUser() {
+			continue
+		}
+		out[i].TaskRef = plan.TaskRef(doc.Plan.Slug, b.Slug)
+		held, err := tx.HeldTasks(ctx, b.ID)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Holds = doc.Holds(b)
+		for _, id := range slices.Sorted(maps.Keys(held)) {
+			if held[id] != doc.Plan.ID {
+				out[i].Holds = append(out[i].Holds, id)
+			}
+		}
+		for _, w := range doc.Waits {
+			if string(w.BlockerID) == b.ID {
+				out[i].WaitsOn = append(out[i].WaitsOn, w.On())
+			}
 		}
 	}
 	return out, nil
@@ -336,6 +360,9 @@ func runCreateBlocker(env Env, args []string) int {
 	id := ""
 	if len(in.items) > 0 {
 		id, _, _ = in.items[0].str("task_id")
+		if held, _, _ := in.items[0].list("holds"); id == "" && len(held) > 0 {
+			id = held[0]
+		}
 	}
 	return refsCommand(env, *dbPath, *dryRun, "task", id, "to see the result: gad blockers list <plan-id>",
 		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
@@ -352,8 +379,8 @@ func runCreateBlocker(env Env, args []string) int {
 		})
 }
 
-// runUpdateBlocker changes the fields given. Sending an outcome clears the blocker (cleared_at:
-// now) and adds a Work Log entry for its task; cleared_at: null opens it again.
+// runUpdateBlocker changes the fields given. Sending an outcome clears the blocker (resolved_at:
+// now) and adds a Work Log entry for its task; resolved_at: null opens it again.
 func runUpdateBlocker(env Env, args []string) int {
 	fs := newFlagSet(env, "gad blockers update")
 	dbPath := dbFlag(env, fs)
@@ -412,15 +439,16 @@ func runDeleteBlocker(env Env, args []string) int {
 
 type blockerBatch struct {
 	refPlans
-	in      bulkInput
-	newID   func() string
-	claims  []claim
-	cleared []string       // blockers this batch cleared: each gets a Work Log entry
-	removed []plan.Blocker // blockers this batch deleted
+	in       bulkInput
+	newID    func() string
+	claims   []claim
+	resolved []string       // blockers this batch resolved: each gets a Work Log entry
+	removed  []plan.Blocker // blockers this batch deleted
+	person   bool           // run by the user, not an agent
 }
 
 func newBlockerBatch(ctx context.Context, tx *store.Tx, env Env, in bulkInput) *blockerBatch {
-	return &blockerBatch{refPlans: refPlans{ctx: ctx, tx: tx, docs: map[string]*plan.Document{}}, in: in, newID: env.newID}
+	return &blockerBatch{refPlans: refPlans{ctx: ctx, tx: tx, docs: map[string]*plan.Document{}}, in: in, newID: env.newID, person: env.change != nil && env.change.Session == humanSession}
 }
 
 // blocker returns the batch's copy of the plan holding a stored blocker, and its index there.
@@ -490,25 +518,55 @@ func (b *blockerBatch) create(i int) (string, error) {
 	if err := obj.checkKeys(blockerFields...); err != nil {
 		return "", err
 	}
-	for _, f := range []string{"task_id", "kind"} {
-		if _, ok := obj[f]; !ok {
-			return "", fmt.Errorf("%s is required", f)
+	kind, ok, err := obj.str("kind")
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", errors.New("kind is required")
+	}
+	onUser := plan.BlockerKind(kind).OnUser()
+	field := "task_id"
+	var taskID string
+	if onUser {
+		field = "holds"
+		held, _, err := obj.list("holds")
+		if err != nil {
+			return "", err
 		}
+		if _, ok := obj["task_id"]; ok && string(obj["task_id"]) != "null" {
+			return "", fmt.Errorf("a %s blocker takes no task_id: list the tasks that wait on it in holds", kind)
+		}
+		if len(held) > 0 {
+			taskID = held[0]
+		}
+	} else if _, ok := obj["task_id"]; !ok {
+		return "", errors.New("task_id is required")
+	} else if taskID, _, err = obj.str("task_id"); err != nil {
+		return "", err
 	}
-	taskID, _, err := obj.str("task_id")
+	var doc *plan.Document
+	pid, named, err := obj.str("plan_id")
+	switch {
+	case err != nil:
+		return "", err
+	case onUser && named: // it can hold up tasks of other plans too, or none
+		doc, err = b.plan(pid)
+	case onUser && taskID == "":
+		return "", errors.New("give holds (the tasks that wait on it), or plan_id")
+	default:
+		doc, _, err = b.taskOf(field, taskID)
+	}
 	if err != nil {
 		return "", err
 	}
-	doc, _, err := b.taskOf("task_id", taskID)
-	if err != nil {
-		return "", err
-	}
-	if pid, ok, err := obj.str("plan_id"); err != nil {
-		return "", err
-	} else if ok && pid != doc.Plan.ID {
+	if named && pid != doc.Plan.ID {
 		return "", fmt.Errorf("plan_id %s is not the plan of task_id %s (%s)", pid, taskID, doc.Plan.ID)
 	}
-	bl := plan.Blocker{PlanID: doc.Plan.ID, TaskID: taskID}
+	bl := plan.Blocker{PlanID: doc.Plan.ID, Kind: plan.BlockerKind(kind)}
+	if !onUser {
+		bl.TaskID = plan.NullID(taskID)
+	}
 	if id, ok, err := obj.str("id"); err != nil {
 		return "", err
 	} else if ok {
@@ -527,13 +585,19 @@ func (b *blockerBatch) create(i int) (string, error) {
 	if _, err := b.apply(obj, doc, &bl); err != nil {
 		return "", err
 	}
-	if err := ignoreSlug(obj); err != nil {
+	// A number is kept, so that delete output restores the blocker under the one it had.
+	if slug, _, err := obj.str("slug"); err != nil {
 		return "", err
+	} else if onUser {
+		bl.Slug = slug
 	}
 	if err := b.backstop(i, opCreate); err != nil {
 		return "", err
 	}
 	doc.Blockers = append(doc.Blockers, bl)
+	if err := b.setWaits(obj, doc, bl); err != nil {
+		return "", err
+	}
 	return bl.ID, doc.Validate()
 }
 
@@ -568,12 +632,20 @@ func (b *blockerBatch) update(i int) error {
 			return err
 		}
 	}
-	cleared, err := b.apply(obj, doc, bl)
+	_, read := obj["updated_at"]
+	sentBack := bl.SentBack()
+	resolved, err := b.apply(obj, doc, bl)
 	if err != nil {
 		return err
 	}
-	if cleared {
-		b.cleared = append(b.cleared, id)
+	if sentBack && !read && bl.ResolvedAt == nil && !bl.SentBack() && !b.person {
+		return errors.New("the user sent this question back, so asking it again needs the updated_at that you read: without it, you could overwrite what someone else made of it since")
+	}
+	if resolved {
+		b.resolved = append(b.resolved, id)
+	}
+	if err := b.setWaits(obj, doc, *bl); err != nil {
+		return err
 	}
 	if err := b.backstop(i, opUpdate); err != nil {
 		return err
@@ -602,7 +674,7 @@ func (b *blockerBatch) remove(i int) (plan.StoredBlocker, error) {
 	if err := checkStale(obj, store.Stamps{CreatedAt: was.CreatedAt, UpdatedAt: was.UpdatedAt}); err != nil {
 		return plan.StoredBlocker{}, err
 	}
-	for _, f := range []struct{ key, stored string }{{"plan_id", was.PlanID}, {"task_id", was.TaskID}} {
+	for _, f := range []struct{ key, stored string }{{"plan_id", was.PlanID}, {"task_id", string(was.TaskID)}} {
 		if got, ok, err := obj.str(f.key); err != nil {
 			return plan.StoredBlocker{}, err
 		} else if ok && got != f.stored {
@@ -614,6 +686,7 @@ func (b *blockerBatch) remove(i int) (plan.StoredBlocker, error) {
 	}
 	b.removed = append(b.removed, doc.Blockers[k])
 	doc.Blockers = slices.Delete(doc.Blockers, k, k+1)
+	doc.Waits = slices.DeleteFunc(doc.Waits, func(w plan.Wait) bool { return w.Waiting() == id || w.On() == id })
 	return was, nil
 }
 
@@ -622,18 +695,18 @@ func (b *blockerBatch) stamps(planID, id string) (store.Stamps, error) {
 	return m[id], err
 }
 
-// apply sets the fields obj gives on bl. Sending an outcome to a blocker that isn't cleared clears
-// it now; cleared_at: null opens it again (and drops the outcome). It reports whether bl went
-// from open to cleared.
+// apply sets the fields obj gives on bl. Sending an outcome to a blocker that isn't resolved resolves
+// it now; resolved_at: null opens it again (and drops the outcome). It reports whether bl went
+// from open to resolved.
 func (b *blockerBatch) apply(obj object, doc *plan.Document, bl *plan.Blocker) (bool, error) {
-	wasCleared, storedOutcome := bl.ClearedAt != nil, bl.Outcome
-	if v, ok, err := obj.str("task_id"); err != nil {
+	wasResolved, storedOutcome := bl.ResolvedAt != nil, bl.Outcome
+	if v, ok, err := obj.nullable("task_id"); err != nil {
 		return false, err
-	} else if ok && v != bl.TaskID {
-		if taskSlugIn(*doc, v) == "" {
-			return false, fmt.Errorf("task_id %s is not a task of plan %s (a blocker can move only within its plan)", v, doc.Plan.ID)
+	} else if ok && v != nil && *v != string(bl.TaskID) {
+		if taskSlugIn(*doc, *v) == "" {
+			return false, fmt.Errorf("task_id %s is not a task of plan %s (a blocker can move only within its plan)", *v, doc.Plan.ID)
 		}
-		bl.TaskID = v
+		bl.TaskID = plan.NullID(*v)
 	}
 	if v, ok, err := obj.nullable("blocking_task_id"); err != nil {
 		return false, err
@@ -657,34 +730,118 @@ func (b *blockerBatch) apply(obj object, doc *plan.Document, bl *plan.Blocker) (
 		if !plan.BlockerKind(v).Valid() {
 			return false, badKind(plan.BlockerKinds, v)
 		}
+		if k := plan.BlockerKind(v); k.OnUser() != bl.Kind.OnUser() && bl.Kind != "" {
+			return false, fmt.Errorf("kind can't change from %s to %s: delete it and add it again", bl.Kind, v)
+		}
 		bl.Kind = plan.BlockerKind(v)
 	}
 	for _, f := range []struct {
 		key string
 		dst **string
-	}{{"not_before", &bl.NotBefore}, {"outcome", &bl.Outcome}, {"cleared_at", &bl.ClearedAt}} {
+	}{{"body", &bl.Body}, {"relevant_files", &bl.RelevantFiles}, {"not_before", &bl.NotBefore}, {"outcome", &bl.Outcome}, {"resolved_at", &bl.ResolvedAt}} {
 		if v, ok, err := obj.nullable(f.key); err != nil {
 			return false, err
 		} else if ok {
 			*f.dst = v
 		}
 	}
-	// A new outcome clears it now, even beside the "cleared_at": null of list or get output;
-	// cleared_at: null with the outcome unchanged opens it again.
-	_, hasCleared := obj["cleared_at"]
+	// An outcome that sends a question back leaves it open. Any other new outcome resolves it now, even beside the "resolved_at": null of list or get output;
+	// resolved_at: null with the outcome unchanged opens it again.
+	_, hasResolved := obj["resolved_at"]
 	outcomeChanged := !eqStr(bl.Outcome, storedOutcome)
 	switch {
-	case outcomeChanged && bl.Outcome != nil && bl.ClearedAt == nil:
+	case bl.Kind == plan.BlockerQuestion && bl.Outcome != nil && plan.IsSendBack(*bl.Outcome):
+		bl.ResolvedAt = nil
+	case outcomeChanged && bl.Outcome != nil && bl.ResolvedAt == nil:
 		now := b.tx.Now()
-		bl.ClearedAt = &now
-	case hasCleared && bl.ClearedAt == nil:
+		bl.ResolvedAt = &now
+	case hasResolved && bl.ResolvedAt == nil:
 		bl.Outcome = nil
 	}
-	return !wasCleared && bl.ClearedAt != nil, nil
+	return !wasResolved && bl.ResolvedAt != nil, nil
+}
+
+// kindOnUser is --kind for every kind that waits on the user.
+const kindOnUser = "user"
+
+// setWaits makes the tasks that a user blocker holds up, and what it waits on, those of obj's holds and waits_on. One
+// that isn't given stays as it is. A wait is in the plan of what waits, which can be another one.
+func (b *blockerBatch) setWaits(obj object, doc *plan.Document, bl plan.Blocker) error {
+	holds, hasHolds, err := obj.list("holds")
+	if err != nil {
+		return err
+	}
+	on, hasOn, err := obj.list("waits_on")
+	if err != nil {
+		return err
+	}
+	if !bl.Kind.OnUser() {
+		if hasHolds || hasOn {
+			return fmt.Errorf("a %s blocker has no holds or waits_on: it's on one task, task_id", bl.Kind)
+		}
+		return nil
+	}
+	if hasHolds {
+		held, err := b.tx.HeldTasks(b.ctx, bl.ID)
+		if err != nil {
+			return err
+		}
+		for _, pid := range held {
+			if _, err := b.plan(pid); err != nil {
+				return err
+			}
+		}
+		want := map[string]*plan.Document{}
+		for _, id := range holds {
+			if want[id], _, err = b.taskOf("holds", id); err != nil {
+				return err
+			}
+		}
+		for _, d := range b.docs {
+			d.Waits = slices.DeleteFunc(d.Waits, func(w plan.Wait) bool {
+				if string(w.BlockingBlockerID) != bl.ID || w.TaskID == "" {
+					return false
+				}
+				_, stays := want[string(w.TaskID)]
+				delete(want, string(w.TaskID))
+				return !stays
+			})
+		}
+		for _, id := range holds {
+			if d, ok := want[id]; ok {
+				d.Waits = append(d.Waits, plan.Wait{ID: plan.WaitID(id, bl.ID), PlanID: d.Plan.ID, TaskID: plan.NullID(id), BlockingBlockerID: plan.NullID(bl.ID)})
+				delete(want, id)
+			}
+		}
+	}
+	if hasOn {
+		doc.Waits = slices.DeleteFunc(doc.Waits, func(w plan.Wait) bool {
+			if string(w.BlockerID) != bl.ID {
+				return false
+			}
+			i := slices.Index(on, w.On())
+			if i >= 0 {
+				on = slices.Delete(slices.Clone(on), i, i+1)
+			}
+			return i < 0
+		})
+		for _, id := range on {
+			w := plan.Wait{ID: plan.WaitID(bl.ID, id), PlanID: doc.Plan.ID, BlockerID: plan.NullID(bl.ID)}
+			if _, _, err := b.taskOf("waits_on", id); err == nil {
+				w.BlockingTaskID = plan.NullID(id)
+			} else if _, _, err := b.blocker(id); err == nil {
+				w.BlockingBlockerID = plan.NullID(id)
+			} else {
+				return fmt.Errorf("waits_on %s is not a stored task or blocker", id)
+			}
+			doc.Waits = append(doc.Waits, w)
+		}
+	}
+	return nil
 }
 
 // finish checks slugs given on create, saves each touched plan once (the store's 🚫 sync runs
-// there), then adds a Work Log entry for each blocker cleared, warns about tasks a delete leaves
+// there), then adds a Work Log entry for each blocker resolved, warns about tasks a delete leaves
 // 🚫 with no open blocker, and returns the blockers with the given IDs as stored.
 func (b *blockerBatch) finish(ids []string) (func(io.Writer) error, error) {
 	for c := len(b.claims) - 1; c >= 0; c-- {
@@ -703,20 +860,34 @@ func (b *blockerBatch) finish(ids []string) (func(io.Writer) error, error) {
 		}
 	}
 	for _, id := range b.order {
-		saved, err := b.tx.SaveCleared(b.ctx, *b.docs[id], b.cleared, b.newID)
+		saved, err := b.tx.SaveResolved(b.ctx, *b.docs[id], b.resolved, b.newID)
 		if err != nil {
 			return nil, err
 		}
 		*b.docs[id] = saved
+	}
+	for i, id := range ids {
+		_, body := b.in.items[i]["body"]
+		_, kind := b.in.items[i]["kind"]
+		if !body && !kind {
+			continue
+		}
+		for _, d := range b.docs {
+			for _, x := range d.Blockers {
+				if x.ID == id {
+					warnQuestion(b.tx, *d, x)
+				}
+			}
+		}
 	}
 	for _, x := range b.removed {
 		bad, err := b.tx.InvalidBlocked(b.ctx, x.PlanID)
 		if err != nil {
 			return nil, err
 		}
-		if slices.Contains(bad, x.TaskID) {
+		if slices.Contains(bad, string(x.TaskID)) {
 			doc := b.docs[x.PlanID]
-			b.tx.Warn("%s %s: stays 🚫 with no open blocker; set its status with gad tasks update", doc.Plan.Slug, taskSlugIn(*doc, x.TaskID))
+			b.tx.Warn("%s %s: stays 🚫 with no open blocker; set its status with gad tasks update", doc.Plan.Slug, taskSlugIn(*doc, string(x.TaskID)))
 		}
 	}
 	if ids == nil {

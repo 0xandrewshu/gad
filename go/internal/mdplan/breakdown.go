@@ -3,6 +3,7 @@ package mdplan
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gad/internal/plan"
@@ -45,17 +46,17 @@ func fieldIndex(label string) int {
 	return -1
 }
 
-// splitFields reads a Breakdown entry's body as fields. ok is false unless the body is only the
-// known labels, each once, in order, each with a value, starting at its first non-blank line,
-// with no other bold label and no heading at the start of a line outside fenced code.
-func splitFields(body string) (fields [4]*string, ok bool) {
+// splitFields reads a Breakdown entry's body as fields. why says what keeps it text instead, unless the body is only the
+// known labels, each once, in any order, starting at its first non-blank line,
+// with no other bold label and no heading at the start of a line outside fenced code. A label with no text is no field.
+func splitFields(body string) (fields [4]*string, why string) {
 	lines := strings.Split(body, "\n")
 	start := 0
 	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
 		start++
 	}
 	if start == len(lines) || !fieldLabelRe.MatchString(lines[start]) {
-		return fields, false // empty, or text or code before the first label
+		return fields, "it has text before the first label"
 	}
 	type field struct{ idx, line int }
 	var found []field
@@ -79,12 +80,13 @@ func splitFields(body string) (fields [4]*string, ok bool) {
 			continue
 		}
 		if otherLabelRe.MatchString(l) || headingLineRe.MatchString(l) {
-			return fields, false
+			return fields, fmt.Sprintf("%q starts something that isn't one of the four fields", clip(l))
 		}
 	}
+	some := false
 	for k, f := range found {
-		if k > 0 && f.idx <= found[k-1].idx {
-			return fields, false // repeated, or out of order
+		if slices.ContainsFunc(found[:k], func(o field) bool { return o.idx == f.idx }) {
+			return [4]*string{}, fmt.Sprintf("it has **%s** twice", fieldLabels[f.idx])
 		}
 		stop := len(lines)
 		if k+1 < len(found) {
@@ -92,12 +94,28 @@ func splitFields(body string) (fields [4]*string, ok bool) {
 		}
 		first := strings.TrimPrefix(fieldLabelRe.FindStringSubmatch(lines[f.line])[2], " ")
 		value := strings.Join(trimBlank(append([]string{first}, lines[f.line+1:stop]...)), "\n")
-		if strings.TrimSpace(value) == "" {
-			return fields, false
+		if strings.TrimSpace(value) != "" {
+			fields[f.idx], some = &value, true
 		}
-		fields[f.idx] = &value
 	}
-	return fields, true
+	if !some {
+		return fields, "none of its labels has text"
+	}
+	return fields, ""
+}
+
+// anyLabel reports whether a line of body, outside fenced code, starts with one of the four labels, so that the entry
+// looks like one with fields.
+func anyLabel(body string) bool {
+	in := false
+	for _, l := range strings.Split(body, "\n") {
+		if fenceRun(l) != "" {
+			in = !in
+		} else if !in && fieldLabelRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckField refuses a field value that wouldn't read back from the markdown renderFields writes:
@@ -143,8 +161,9 @@ func clip(l string) string {
 
 // splitBreakdown moves each splittable Breakdown entry into its task's fields, leaving the note
 // with its heading and an empty body. An entry is split only when its heading names exactly one
-// task and no other Breakdown note names that task.
-func splitBreakdown(d *plan.Document) {
+// task and no other Breakdown note names that task. keep is told of each entry of one task that has fields' labels and
+// isn't split: its text is safe, but the task has no design for `gad tasks get`.
+func splitBreakdown(d *plan.Document, keep func(t plan.Task, why string)) {
 	entries := map[plan.NullID]int{}
 	for _, n := range d.Notes {
 		if n.Kind == plan.NoteBreakdown && n.TaskID != "" {
@@ -153,20 +172,26 @@ func splitBreakdown(d *plan.Document) {
 	}
 	for i := range d.Notes {
 		n := &d.Notes[i]
-		if n.Kind != plan.NoteBreakdown || n.TaskID == "" || entries[n.TaskID] != 1 {
+		if n.Kind != plan.NoteBreakdown || n.TaskID == "" {
 			continue
 		}
 		m := oneTaskRe.FindStringSubmatch(n.Title)
 		if m == nil || moreTasksRe.MatchString(m[2]) {
 			continue
 		}
-		fields, ok := splitFields(n.Body)
-		if !ok {
-			continue
+		fields, why := splitFields(n.Body)
+		if entries[n.TaskID] != 1 {
+			why = "the task has several entries"
 		}
 		for j := range d.Tasks {
 			t := &d.Tasks[j]
 			if plan.NullID(t.ID) != n.TaskID || !t.Kind.InTaskList() || t.HasFields() {
+				continue
+			}
+			if why != "" {
+				if anyLabel(n.Body) {
+					keep(*t, why)
+				}
 				continue
 			}
 			t.Design, t.RelevantFiles, t.Unknowns, t.Verification = fields[0], fields[1], fields[2], fields[3]

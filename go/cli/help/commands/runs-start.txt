@@ -1,0 +1,21 @@
+usage: gad runs start <task>|<question> [--take-over] [--dry-run]
+
+Say that you start on a task, or on a question that the user sent back, before you work on it.
+gad logs your session and workspace, and puts a task in progress. It first looks at the last start
+on the same thing:
+  none, or finished              go on; your start is logged
+  yours                          go on; nothing new is logged
+  another session's, unfinished  refused, with who, where and when, and nothing is saved:
+    at most 5 minutes ago        leave it, and take something else: gad tasks next <plan>
+    longer ago                   stop, and ask the user if you should take it over
+A task that's blocked, paused or done can't be started. For a task, gad tasks start does the same
+and prints what to do.
+  --take-over   start anyway. Only when the user said so
+  --dry-run     run every check and print the result; save nothing
+Prints {"run": {…}}.
+
+example:
+  gad runs start 2026-12-01-demo:1.2
+  gad runs start 2026-12-01-demo:B1
+
+see also: gad tasks start --help · gad help refs · session

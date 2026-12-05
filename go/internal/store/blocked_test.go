@@ -29,7 +29,7 @@ func statusOf(t *testing.T, s *Store, planSlug, taskSlug string) plan.Status {
 func waits(d plan.Document, taskSlug, onSlug string) plan.Document {
 	d = clone(d)
 	d.Blockers = append(append([]plan.Blocker(nil), d.Blockers...), plan.Blocker{
-		ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: task(d, taskSlug).ID,
+		ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: plan.NullID(task(d, taskSlug).ID),
 		BlockingTaskID: plan.NullID(task(d, onSlug).ID), Slug: fmt.Sprintf("blocker-%d", len(d.Blockers)+1), Kind: plan.BlockerTask,
 	})
 	return d
@@ -83,6 +83,8 @@ func TestBlockerAcrossPlansUnblocks(t *testing.T) {
 	s, _, warns := blockedFixture(t)
 	save(t, s, refsFixture(t)) // blockers-links:1.3 (🚫) waits on plan-b:1.1, among others
 	a := load(t, s, "blockers-links")
+	a.Waits = nil
+	a = save(t, s, a).Doc
 	a.Blockers = []plan.Blocker{a.Blockers[2]} // keep only the one on plan-b:1.1
 	a.Links = nil
 	save(t, s, a)
@@ -100,22 +102,21 @@ func TestBlockerAcrossPlansUnblocks(t *testing.T) {
 func TestApprovalWithNothingToLookAt(t *testing.T) {
 	for _, linked := range []bool{false, true} {
 		s, d, warns := blockedFixture(t)
-		d = waits(d, "1.2", "1.1")
-		for i := range d.Tasks {
-			if d.Tasks[i].Slug == "1.2" {
-				design := "Look.\n\n- Approve: go.\n- Request changes: say so."
-				d.Tasks[i].Kind, d.Tasks[i].Design = plan.KindDecision, &design
-				if linked {
-					d.Artifacts = []plan.Artifact{{ID: plan.NewID(), PlanID: d.Plan.ID, Title: "Mock", Kind: plan.ArtifactLink, Target: "https://example.com", TaskIDs: []string{d.Tasks[i].ID}}}
-				}
-			}
+		d = clone(d)
+		body := "Look.\n\n- Approve: go.\n- Request changes: say so."
+		q := plan.Blocker{ID: plan.NewID(), PlanID: d.Plan.ID, Kind: plan.BlockerQuestion, Slug: "1.9", Title: "Approve?", Body: &body}
+		if linked {
+			files := "- [Mock](https://example.com)"
+			q.RelevantFiles = &files
 		}
+		d.Blockers = append(d.Blockers, q)
+		d.Waits = append(d.Waits, plan.Wait{ID: plan.WaitID(q.ID, task(d, "1.1").ID), PlanID: d.Plan.ID, BlockerID: plan.NullID(q.ID), BlockingTaskID: plan.NullID(task(d, "1.1").ID)})
 		d = save(t, s, d).Doc
 		if strings.Contains(strings.Join(*warns, "\n"), "approval") {
 			t.Errorf("while it waits: %q", *warns)
 		}
 		save(t, s, withStatus(d, "1.1", plan.StatusCompleted))
-		if got := strings.Contains(strings.Join(*warns, "\n"), "plan-b:1.2: the question asks for an approval and links nothing"); got == linked {
+		if got := strings.Contains(strings.Join(*warns, "\n"), "plan-b:1.9: the question asks for an approval and links nothing"); got == linked {
 			t.Errorf("linked %v: %q", linked, *warns)
 		}
 	}
@@ -127,7 +128,7 @@ func TestDateBlockerUnblocksOnWrite(t *testing.T) {
 	s, d, _ := blockedFixture(t)
 	d = clone(d)
 	d.Blockers = []plan.Blocker{{
-		ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: task(d, "1.2").ID,
+		ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: plan.NullID(task(d, "1.2").ID),
 		Slug: "blocker-1", Kind: plan.BlockerDate, NotBefore: str("2999-01-01"),
 	}}
 	save(t, s, d)
@@ -152,7 +153,7 @@ func TestEditTaskWithExpiredBlocker(t *testing.T) {
 	s, d, _ := blockedFixture(t)
 	d = clone(d)
 	d.Blockers = []plan.Blocker{{
-		ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: task(d, "1.2").ID,
+		ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: plan.NullID(task(d, "1.2").ID),
 		Slug: "blocker-1", Kind: plan.BlockerDate, NotBefore: str("2999-01-01"),
 	}}
 	save(t, s, d)
@@ -190,7 +191,7 @@ func TestStatusRefusalsAndForce(t *testing.T) {
 	// ⌛ by hand while a blocker it had is open.
 	d = save(t, s, waits(d, "1.2", "1.1")).Doc // 1.2 ⬜ → 🚫
 	_, err = s.Save(ctx, withStatus(d, "1.2", plan.StatusInProgress))
-	wantStatusError(t, err, "1.2: status in_progress while blockers are open: task_1.2_1.1: waits on 1.1; clear them first")
+	wantStatusError(t, err, "1.2: status in_progress while blockers are open: task_1.2_1.1: waits on 1.1; resolve them first")
 
 	// Both pass with --force, and the forced ⌛ sticks through a later write.
 	s.SetForce(true)

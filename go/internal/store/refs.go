@@ -67,9 +67,16 @@ func (sv *saver) matchRefs(ctx context.Context, planID string, doc plan.Document
 }
 
 // deleteDropped deletes the stored blockers and links the document no longer has.
-func (sv *saver) deleteDroppedRefs(ctx context.Context, r refRows) error {
-	for id := range r.blockers {
+// keptTasks are the stored tasks that stay. One that waits on an open question or action keeps it: deleting
+// that would free the task without an answer.
+func (sv *saver) deleteDroppedRefs(ctx context.Context, r refRows, keptTasks map[string]bool) error {
+	for id, b := range r.blockers {
 		if !r.blockerMatch.claimed[id] {
+			if plan.BlockerKind(b.Kind).OnUser() && !b.ResolvedAt.Valid {
+				if err := sv.refuseHeld(ctx, b, r, keptTasks); err != nil {
+					return err
+				}
+			}
 			if err := sv.q.DeleteBlocker(ctx, id); err != nil {
 				return err
 			}
@@ -134,26 +141,35 @@ func (sv *saver) saveBlockers(ctx context.Context, planID string, blockers []pla
 			}
 		}
 		row := db.Blocker{
-			TaskID: taskID[b.TaskID], BlockingTaskID: blocking, Title: title, Kind: string(kind),
-			NotBefore: nullStr(b.NotBefore), Outcome: nullStr(b.Outcome), ClearedAt: nullStr(b.ClearedAt),
+			TaskID: nullID(taskID[string(b.TaskID)]), BlockingTaskID: blocking, Title: title, Kind: string(kind),
+			Body: nullStr(b.Body), RelevantFiles: nullStr(b.RelevantFiles), NotBefore: nullStr(b.NotBefore), Outcome: nullStr(b.Outcome), ResolvedAt: nullStr(b.ResolvedAt),
 		}
 		st, ok := r.blockers[id]
-		if ok && sameDay(st.ClearedAt, row.ClearedAt) {
-			row.ClearedAt = st.ClearedAt // markdown carries only the day
+		if ok && sameDay(st.ResolvedAt, row.ResolvedAt) {
+			row.ResolvedAt = st.ResolvedAt // markdown carries only the day
+		}
+		slug := tempSlug(id)
+		if kind.OnUser() {
+			if slug = b.Slug; slug == "" && !ok {
+				var err error
+				if slug, err = sv.nextNumber(ctx, planID, blockers); err != nil {
+					return err
+				}
+			}
 		}
 		var err error
 		switch {
 		case !ok:
 			err = sv.q.InsertBlocker(ctx, db.InsertBlockerParams{
 				ID: id, PlanID: planID, TaskID: row.TaskID, BlockingTaskID: row.BlockingTaskID,
-				Slug: tempSlug(id), Title: row.Title, Kind: row.Kind, NotBefore: row.NotBefore,
-				Outcome: row.Outcome, ClearedAt: row.ClearedAt, CreatedAt: sv.now, UpdatedAt: sv.now,
+				Slug: slug, Title: row.Title, Kind: row.Kind, Body: row.Body, RelevantFiles: row.RelevantFiles, NotBefore: row.NotBefore,
+				Outcome: row.Outcome, ResolvedAt: row.ResolvedAt, CreatedAt: sv.now, UpdatedAt: sv.now,
 			})
 		case st.TaskID != row.TaskID || st.BlockingTaskID != row.BlockingTaskID || st.Title != row.Title ||
-			st.Kind != row.Kind || st.NotBefore != row.NotBefore || st.Outcome != row.Outcome || st.ClearedAt != row.ClearedAt:
+			st.Kind != row.Kind || st.Body != row.Body || st.RelevantFiles != row.RelevantFiles || st.NotBefore != row.NotBefore || st.Outcome != row.Outcome || st.ResolvedAt != row.ResolvedAt:
 			err = sv.q.UpdateBlocker(ctx, db.UpdateBlockerParams{
 				TaskID: row.TaskID, BlockingTaskID: row.BlockingTaskID, Title: row.Title, Kind: row.Kind,
-				NotBefore: row.NotBefore, Outcome: row.Outcome, ClearedAt: row.ClearedAt, UpdatedAt: sv.now, ID: id,
+				Body: row.Body, RelevantFiles: row.RelevantFiles, NotBefore: row.NotBefore, Outcome: row.Outcome, ResolvedAt: row.ResolvedAt, UpdatedAt: sv.now, ID: id,
 			})
 		default:
 			continue
@@ -249,93 +265,6 @@ func (sv *saver) saveLinks(ctx context.Context, planID, docPlanID string, links 
 	return nil
 }
 
-// checkLoops refuses a task blocker of this plan that closes a loop through another plan.
-// (Validate already refused loops within the document.) It runs after the blockers are saved,
-// so it reads every plan's blockers as they will be. Cleared blockers don't wait, so they're
-// skipped, as in Validate.
-func (sv *saver) checkLoops(ctx context.Context, planID string) error {
-	bs, err := sv.q.ListBlockersByPlan(ctx, planID)
-	if err != nil {
-		return err
-	}
-	waitsOn := func(taskID string) ([]string, error) {
-		rows, err := sv.q.ListBlockersByTask(ctx, taskID)
-		if err != nil {
-			return nil, err
-		}
-		var out []string
-		for _, b := range rows {
-			if b.Kind == string(plan.BlockerTask) && !b.ClearedAt.Valid && b.BlockingTaskID.Valid {
-				out = append(out, b.BlockingTaskID.String)
-			}
-		}
-		return out, nil
-	}
-	for _, b := range bs {
-		if b.Kind != string(plan.BlockerTask) || b.ClearedAt.Valid || !b.BlockingTaskID.Valid {
-			continue
-		}
-		target, err := sv.q.GetTaskByID(ctx, b.BlockingTaskID.String)
-		if err != nil {
-			return err
-		}
-		if target.PlanID == planID {
-			continue // a loop through this plan alone was caught by Validate
-		}
-		// Is there a path from the blocking task back to the blocked one?
-		seen := map[string]bool{}
-		var path []string
-		var find func(id string) (bool, error)
-		find = func(id string) (bool, error) {
-			path = append(path, id)
-			if id == b.TaskID {
-				return true, nil
-			}
-			if seen[id] {
-				path = path[:len(path)-1]
-				return false, nil
-			}
-			seen[id] = true
-			next, err := waitsOn(id)
-			if err != nil {
-				return false, err
-			}
-			for _, n := range next {
-				if ok, err := find(n); ok || err != nil {
-					return ok, err
-				}
-			}
-			path = path[:len(path)-1]
-			return false, nil
-		}
-		found, err := find(target.ID)
-		if err != nil {
-			return err
-		}
-		if found {
-			names, err := sv.taskNames(ctx, append([]string{b.TaskID}, path...))
-			if err != nil {
-				return err
-			}
-			return fmt.Errorf("blocker %s would close a loop: %s", b.Slug, strings.Join(names, " → "))
-		}
-	}
-	return nil
-}
-
-// taskNames names tasks "<plan-slug>:<task-slug>", for errors.
-func (sv *saver) taskNames(ctx context.Context, ids []string) ([]string, error) {
-	out := make([]string, len(ids))
-	for i, id := range ids {
-		ref, err := taskRef(ctx, sv.q, id)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = ref
-	}
-	return out, nil
-}
-
 // taskRef names a stored task "<plan-slug><sep><task-slug>".
 func taskRef(ctx context.Context, q *db.Queries, id string) (string, error) {
 	t, err := q.GetTaskByID(ctx, id)
@@ -350,7 +279,7 @@ func taskRef(ctx context.Context, q *db.Queries, id string) (string, error) {
 }
 
 // buildRefs converts blockers and links rows to the document's, oldest first.
-func buildRefs(d *plan.Document, blockers []db.Blocker, links []db.Link) {
+func buildRefs(d *plan.Document, blockers []db.Blocker, waits []db.BlockerWait, links []db.Link) {
 	slices.SortFunc(blockers, func(a, b db.Blocker) int {
 		return cmp.Or(strings.Compare(a.CreatedAt, b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
@@ -360,9 +289,19 @@ func buildRefs(d *plan.Document, blockers []db.Blocker, links []db.Link) {
 	d.Blockers = make([]plan.Blocker, 0, len(blockers))
 	for _, b := range blockers {
 		d.Blockers = append(d.Blockers, plan.Blocker{
-			ID: b.ID, PlanID: b.PlanID, TaskID: b.TaskID, BlockingTaskID: plan.NullID(b.BlockingTaskID.String),
-			Slug: b.Slug, Title: b.Title, Kind: plan.BlockerKind(b.Kind), NotBefore: strPtr(b.NotBefore),
-			Outcome: strPtr(b.Outcome), ClearedAt: strPtr(b.ClearedAt),
+			ID: b.ID, PlanID: b.PlanID, TaskID: plan.NullID(b.TaskID.String), BlockingTaskID: plan.NullID(b.BlockingTaskID.String),
+			Slug: b.Slug, Title: b.Title, Kind: plan.BlockerKind(b.Kind), Body: strPtr(b.Body), RelevantFiles: strPtr(b.RelevantFiles), NotBefore: strPtr(b.NotBefore),
+			Outcome: strPtr(b.Outcome), ResolvedAt: strPtr(b.ResolvedAt),
+		})
+	}
+	slices.SortFunc(waits, func(a, b db.BlockerWait) int {
+		return cmp.Or(strings.Compare(a.CreatedAt, b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
+	d.Waits = make([]plan.Wait, 0, len(waits))
+	for _, w := range waits {
+		d.Waits = append(d.Waits, plan.Wait{
+			ID: w.ID, PlanID: w.PlanID, TaskID: plan.NullID(w.TaskID.String), BlockerID: plan.NullID(w.BlockerID.String),
+			BlockingTaskID: plan.NullID(w.BlockingTaskID.String), BlockingBlockerID: plan.NullID(w.BlockingBlockerID.String),
 		})
 	}
 	d.Links = make([]plan.Link, 0, len(links))
@@ -410,6 +349,9 @@ func fillRefs(ctx context.Context, q *db.Queries, d *plan.Document) error {
 			st := plan.Status(t.Status)
 			b.BlockingTaskStatus = &st
 		}
+	}
+	if err := fillWaits(ctx, q, d); err != nil {
+		return err
 	}
 	for i := range d.Links {
 		l := &d.Links[i]
@@ -463,7 +405,7 @@ func fillTargetRefs(ctx context.Context, q *db.Queries, d *plan.Document) error 
 	return nil
 }
 
-// sameDay reports that in is a markdown cleared_at (a day, at 00:00:00Z) on the day of stored.
+// sameDay reports that in is a markdown resolved_at (a day, at 00:00:00Z) on the day of stored.
 func sameDay(stored, in sql.NullString) bool {
 	return stored.Valid && in.Valid && strings.HasSuffix(in.String, "T00:00:00Z") &&
 		len(stored.String) >= 10 && stored.String[:10] == in.String[:10]

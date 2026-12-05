@@ -1,0 +1,14 @@
+usage: gad plans search [<plan>] "<text>" [--limit n]
+
+Find text in a plan, or with no <plan> in every active plan of this repo. Upper and lower case are
+the same. Covers everything that gad stores: tasks, notes, blockers, links and the rest.
+  --limit n        print at most n lines (default 50; 0 for all)
+  --plan-status s  with no <plan>: plans with this status, or all
+  --all-repos      with no <plan>: every repo's plans
+Prints each line that has the text, with its entity (task, note, blocker…), ref and field. To read
+the whole of it: gad tasks get <ref> --markdown, gad notes get <ref> --markdown.
+
+example:
+  gad plans search 2026-12-01-demo "archive folder"
+
+see also: gad help markdown · refs

@@ -1,9 +1,13 @@
-usage: gad plans render <plan>
+usage: gad plans render <plan> [--section "<title>"]
        gad plans render [json]
 
 Print a stored plan, or a plan document (inline or on stdin), as markdown. Saves nothing. To
 write a plan's file with its ID comments and hidden files, use gad sync pull.
+  --section   only that section (Project Background, Work Log, Blockers…), to edit and send back to
+              gad notes update. One task: gad tasks get <task> --markdown
 
 example:
-  gad plans render 2026-12-01-demo
+  gad plans render 2026-12-01-demo --section "Project Background"
   gad plans get 2026-12-01-demo | gad plans render
+
+see also: gad help markdown

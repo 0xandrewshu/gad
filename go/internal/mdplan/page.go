@@ -3,6 +3,7 @@ package mdplan
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"html"
 	"net/url"
@@ -36,6 +37,8 @@ type Page struct {
 	IntroHTML string          `json:"intro_html"` // the header list and the objective
 	Sections  []PageSection   `json:"sections"`
 	Phases    []PagePhase     `json:"phases"`
+	Questions []PageTask      `json:"questions"` // what the user has to answer, or has answered
+	Actions   []PageAction    `json:"actions"`   // what only the user can do, or has done
 	Artifacts int             `json:"artifacts"` // how many it has
 }
 
@@ -72,7 +75,8 @@ type PagePhase struct {
 	Tasks     []PageTask `json:"tasks"`
 }
 
-// PageTask is a row of the Task List, and where the plan says more about it.
+// PageTask is a row of the Task List, and where the plan says more about it. A question for the user has the same
+// shape, so that the page can show what it waits on and where it stands like a task's. It has no priority.
 type PageTask struct {
 	Slug         string        `json:"slug"`
 	Title        string        `json:"title"`
@@ -80,13 +84,16 @@ type PageTask struct {
 	Kind         plan.TaskKind `json:"kind"`
 	Status       plan.Status   `json:"status"`
 	Priority     plan.Priority `json:"priority"`
-	CommentsHTML string        `json:"comments_html"` // Brief comments: a decision's answer, once it's completed
-	Anchor       string        `json:"anchor"`        // its Task List row
+	CommentsHTML string        `json:"comments_html"` // Brief comments; a question's answer
+	Anchor       string        `json:"anchor"`        // its Task List row; a question's is its address in the Blockers tab
 	Breakdown    []string      `json:"breakdown"`     // its Task Breakdown entries' anchors
 	Log          []string      `json:"log"`           // its Work Log entries' anchors
 	LinksHTML    string        `json:"links_html"`    // its short links to artifacts
 	WaitsOn      []PageWaitOn  `json:"waits_on"`
-	Question     *PageQuestion `json:"question"` // null unless it's a decision
+	Question     *PageQuestion `json:"question"` // null for a task
+	// WorkedIn is where a finished task was finished, or one in progress started. Null for the others, and until the
+	// server fills it in from the history.
+	WorkedIn *plan.WorkedIn `json:"worked_in"`
 }
 
 // PageWaitOn is an open blocker.
@@ -94,12 +101,37 @@ type PageWaitOn struct {
 	ID        string           `json:"id"`
 	UpdatedAt string           `json:"updated_at"`
 	Kind      plan.BlockerKind `json:"kind"`
-	Task      string           `json:"task"` // the number of the task it waits on, when that's in this plan
-	Text      string           `json:"text"` // a task's number, a day, or what it waits for
+	Yours     bool             `json:"yours"` // it's one of the page's actions
+	Task      string           `json:"task"`  // the number of the task or question it waits on, when that's in this plan
+	Text      string           `json:"text"`  // a task's number, a day, or what it waits for
 	TextHTML  string           `json:"text_html"`
 	Href      string           `json:"href"`    // the blocking task; "" for the other kinds
 	Request   *PageRequest     `json:"request"` // what the user asked an agent to do about it; null for a user blocker, and for a task of this plan
 }
+
+// PageAction is something that only the user can do.
+type PageAction struct {
+	ID        string       `json:"id"`
+	UpdatedAt string       `json:"updated_at"`
+	Number    string       `json:"number"` // B1
+	Text      string       `json:"text"`
+	TextHTML  string       `json:"text_html"`
+	BodyHTML  string       `json:"body_html"` // the steps to take
+	FilesHTML string       `json:"files_html"`
+	Holds     []string     `json:"holds"`    // the numbers of this plan's tasks that wait on it
+	WaitsOn   []PageWaitOn `json:"waits_on"` // what has to happen before it's the user's turn
+	State     string       `json:"state"`    // ActionOpen, ActionDone or ActionDropped
+	DoneAt    string       `json:"done_at"`  // when it was done or dropped
+	// OutcomeHTML is how it went, or why nobody needs it anymore.
+	OutcomeHTML string `json:"outcome_html"`
+}
+
+// The states of a PageAction.
+const (
+	ActionOpen    = "open"
+	ActionDone    = "done"
+	ActionDropped = "dropped"
+)
 
 // pageMD renders with raw HTML off and unsafe links dropped (goldmark's default), so a plan's text
 // can't run a script in the page. Alignment is an attribute because the page's security policy
@@ -208,7 +240,7 @@ type pageBuilder struct {
 }
 
 func (b *pageBuilder) build() (Page, error) {
-	p := Page{Slug: b.doc.Plan.Slug, Title: b.doc.Plan.Title, Status: b.doc.Plan.Status, Sections: []PageSection{}, Phases: []PagePhase{}, Artifacts: len(b.doc.Artifacts)}
+	p := Page{Slug: b.doc.Plan.Slug, Title: b.doc.Plan.Title, Status: b.doc.Plan.Status, Sections: []PageSection{}, Phases: []PagePhase{}, Questions: []PageTask{}, Actions: []PageAction{}, Artifacts: len(b.doc.Artifacts)}
 	rows := b.placeIDs()
 	b.findEntries()
 	for _, r := range rows {
@@ -239,6 +271,18 @@ func (b *pageBuilder) build() (Page, error) {
 			}
 		}
 		p.Phases = append(p.Phases, pp)
+	}
+	if err := b.actions(&p); err != nil {
+		return Page{}, fmt.Errorf("render the actions of plan %s: %w", p.Slug, err)
+	}
+	for _, bl := range b.doc.Blockers {
+		if bl.Kind == plan.BlockerQuestion {
+			q, err := b.pageQuestion(bl)
+			if err != nil {
+				return Page{}, fmt.Errorf("render question %s of plan %s: %w", bl.Slug, p.Slug, err)
+			}
+			p.Questions = append(p.Questions, q)
+		}
 	}
 	b.headerFirst()
 	logGroups, logEntries := b.groupLog(p.Phases, first)
@@ -420,17 +464,20 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 		}
 	}
 	for _, bl := range b.doc.Blockers {
-		if bl.TaskID != t.ID || state(bl, b.doc, today()) != "open" {
+		if !slices.Contains(b.doc.Holds(bl), t.ID) || !strings.HasPrefix(state(bl, b.doc, today()), "open") {
 			continue
 		}
-		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.updated[bl.ID], Kind: bl.Kind, Text: bl.Title, Href: b.blockerHref(bl)}
+		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.updated[bl.ID], Kind: bl.Kind, Yours: bl.Kind == plan.BlockerAction, Text: bl.Title, Href: b.blockerHref(bl)}
 		if bl.Kind == plan.BlockerTask || bl.Kind == plan.BlockerDate {
 			w.Text = waitsOn(bl, b.doc)
 		}
 		if on, ok := taskByID(b.doc, string(bl.BlockingTaskID)); ok {
 			w.Task = on.Slug
 		}
-		if w.Task == "" && bl.Kind != plan.BlockerUser {
+		if bl.Kind == plan.BlockerQuestion {
+			w.Task, w.Text, w.Href = bl.Slug, bl.Slug, questionHref(bl)
+		}
+		if w.Task == "" && !bl.Kind.OnUser() {
 			w.Request = requestFor(b.doc, b.updated, w.Text)
 		}
 		if w.TextHTML, err = fieldInline(w.Text, b.pages); err != nil {
@@ -438,10 +485,129 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 		}
 		pt.WaitsOn = append(pt.WaitsOn, w)
 	}
-	if t.Kind == plan.KindDecision {
-		pt.Question, err = b.question(t, b.updated[t.ID])
+	for _, wait := range b.doc.Waits {
+		if string(wait.TaskID) == t.ID && outside(wait, b.doc) && waitOpen(wait, b.doc) {
+			w, err := b.waitOn(wait)
+			if err != nil {
+				return pt, err
+			}
+			w.Request = requestFor(b.doc, b.updated, w.Text)
+			pt.WaitsOn = append(pt.WaitsOn, w)
+		}
 	}
-	return pt, err
+	return pt, nil
+}
+
+// questionHref is a question's address in the Blockers tab.
+func questionHref(bl plan.Blocker) string { return "#blockers-" + bl.Slug }
+
+func (b *pageBuilder) pageQuestion(bl plan.Blocker) (PageTask, error) {
+	title, err := fieldInline(bl.Title, b.pages)
+	if err != nil {
+		return PageTask{}, err
+	}
+	one := pageBuilder{src: []byte(bl.Title)}
+	one.root = pageMD.Parser().Parse(text.NewReader(one.src))
+	plain := one.inline(one.root)
+	q := PageTask{
+		Slug: bl.Slug, Title: plainText(plain), TitleHTML: plain, Kind: "question", Status: plan.StatusTodo,
+		Anchor: strings.TrimPrefix(questionHref(bl), "#"), Breakdown: []string{}, Log: append([]string{}, b.log[bl.ID]...), WaitsOn: []PageWaitOn{},
+	}
+	if bl.Outcome != nil {
+		if q.CommentsHTML, err = fieldInline(*bl.Outcome, b.pages); err != nil {
+			return q, err
+		}
+	}
+	switch {
+	case bl.Dropped():
+		q.Status = plan.StatusSkipped
+	case bl.ResolvedAt != nil:
+		q.Status = plan.StatusCompleted
+	default:
+		if q.WaitsOn, err = b.waitsOf(bl); err != nil {
+			return q, err
+		}
+		if len(q.WaitsOn) > 0 {
+			q.Status = plan.StatusBlocked
+		}
+	}
+	q.Question, err = b.question(bl, title)
+	return q, err
+}
+
+// waitsOf is what a blocker waits on before it's the user's turn.
+func (b *pageBuilder) waitsOf(bl plan.Blocker) ([]PageWaitOn, error) {
+	out := []PageWaitOn{}
+	for _, wait := range b.doc.Waits {
+		if string(wait.BlockerID) == bl.ID && waitOpen(wait, b.doc) {
+			w, err := b.waitOn(wait)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+// waitOn is a wait on another plan's blocker, or one of an action.
+func (b *pageBuilder) waitOn(wait plan.Wait) (PageWaitOn, error) {
+	w := PageWaitOn{ID: wait.ID, UpdatedAt: b.updated[wait.ID], Kind: plan.BlockerTask, Text: waitName(wait, b.doc)}
+	if wait.BlockingBlockerID != "" {
+		w.Kind = waitKind(wait)
+	}
+	if t, ok := taskByID(b.doc, string(wait.BlockingTaskID)); ok {
+		w.Task, w.Href = t.Slug, b.taskHref(t)
+	} else if bl, ok := blockerByID(b.doc, string(wait.BlockingBlockerID)); ok {
+		w.Kind, w.Yours, w.Href = bl.Kind, true, "#blockers-"+bl.ID
+		if bl.Kind == plan.BlockerQuestion {
+			w.Yours, w.Task, w.Href = false, bl.Slug, questionHref(bl)
+		}
+	} else if ps, _, ok := plan.SplitTaskRef(w.Text); ok && wait.BlockingBlockerID != "" {
+		at := string(wait.BlockingBlockerID)
+		if w.Kind == plan.BlockerQuestion {
+			_, at, _ = plan.SplitTaskRef(w.Text)
+		}
+		w.Href = "/plans/" + url.PathEscape(ps) + "#blockers-" + at
+	} else {
+		w.Href = refHref(w.Text)
+	}
+	var err error
+	w.TextHTML, err = fieldInline(w.Text, b.pages)
+	return w, err
+}
+
+func (b *pageBuilder) actions(p *Page) error {
+	for _, bl := range b.doc.Blockers {
+		if bl.Kind != plan.BlockerAction {
+			continue
+		}
+		a := PageAction{ID: bl.ID, UpdatedAt: b.updated[bl.ID], Number: bl.Slug, Text: bl.Title, Holds: []string{}, WaitsOn: []PageWaitOn{}, State: ActionOpen}
+		for _, id := range b.doc.Holds(bl) {
+			if t, ok := taskByID(b.doc, id); ok {
+				a.Holds = append(a.Holds, t.Slug)
+			}
+		}
+		var errs [5]error
+		if bl.ResolvedAt == nil {
+			a.WaitsOn, errs[3] = b.waitsOf(bl)
+		} else {
+			if a.State, a.DoneAt = ActionDone, *bl.ResolvedAt; bl.Dropped() {
+				a.State = ActionDropped
+			}
+			if bl.Outcome != nil {
+				a.OutcomeHTML, errs[4] = fieldInline(strings.TrimSpace(strings.TrimPrefix(*bl.Outcome, plan.MarkDropped)), b.pages)
+			}
+		}
+		a.TextHTML, errs[0] = fieldInline(bl.Title, b.pages)
+		a.BodyHTML, errs[1] = fieldHTML(bl.Body, b.pages)
+		a.FilesHTML, errs[2] = fieldHTML(bl.RelevantFiles, b.pages)
+		if err := errors.Join(errs[:]...); err != nil {
+			return err
+		}
+		p.Actions = append(p.Actions, a)
+	}
+	return nil
 }
 
 // pageRow is a table row that carries an ID comment.
@@ -536,6 +702,11 @@ func (b *pageBuilder) findEntries() {
 				entries[t.ID] = append(entries[t.ID], a)
 			}
 		}
+		for _, bl := range b.doc.Blockers {
+			if bl.Kind == plan.BlockerQuestion && slices.Contains(named, bl.Slug) {
+				entries[bl.ID] = append(entries[bl.ID], a)
+			}
+		}
 	}
 }
 
@@ -564,7 +735,7 @@ func (b *pageBuilder) linkRow(r pageRow) {
 	case idBlocker:
 		for _, bl := range b.doc.Blockers {
 			if bl.ID == r.id {
-				if t, ok := taskByID(b.doc, bl.TaskID); ok {
+				if t, ok := taskByID(b.doc, string(bl.TaskID)); ok {
 					linkCell(cells[0], b.taskHref(t))
 				}
 				linkCell(cells[1], b.blockerHref(bl))
@@ -712,5 +883,8 @@ func refHref(ref string) string {
 	if p, t, ok := plan.SplitTaskRef(ref); ok {
 		return "/plans/" + url.PathEscape(p) + "#" + taskAnchor(t)
 	}
-	return "/plans/" + url.PathEscape(ref)
+	return PlanHref(ref)
 }
+
+// PlanHref is the address of a plan's page.
+func PlanHref(slug string) string { return "/plans/" + url.PathEscape(slug) }

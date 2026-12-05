@@ -99,10 +99,10 @@ func TestHelpSizes(t *testing.T) {
 func TestTopHelpVerbs(t *testing.T) {
 	top := topHelp()
 	for _, want := range []string{
-		"[Verbs: list get create update delete convert files render validate]",
-		"[Verbs: push pull]",
-		"[Verbs: list get create update delete move next]",
-		"[Verbs: list]",
+		"[Verbs: list get create update delete convert copy files render replace search validate]",
+		"[Verbs: push pull copy]",
+		"[Verbs: list get create update delete next start finish check move]",
+		"[Verbs: list undo]",
 	} {
 		if !strings.Contains(top, want) {
 			t.Errorf("top-level help lacks %q:\n%s", want, top)

@@ -59,8 +59,8 @@ Did three.
 
 | Task | Waits on | Kind | Note | State |
 |------|----------|------|------|-------|
-| 1.3 | user | user | first ask | cleared 2026-12-01: done |
-| 1.3 | user | user | third ask | cleared 2026-12-01: done |
+| 1.3 | — | external | first ask | resolved 2026-12-01: done |
+| 1.3 | — | external | third ask | resolved 2026-12-01: done |
 
 ## Links
 
@@ -78,7 +78,7 @@ func TestSyncMidSection(t *testing.T) {
 		{"breakdown", "Design one.", "Design one.\n\n### Task 1.2 — Second\n\nDesign two.", "breakdown_task_1.2"},
 		{"log", "Did one.", "Did one.\n\n### Task 1.2 — Second ✅\n\nDid two.", "log_task_1.2"},
 		{"todo", "- [ ] First to-do", "- [ ] First to-do\n- [ ] Second to-do", "todo-3"},
-		{"blocker", "| first ask | cleared 2026-12-01: done", "| first ask | cleared 2026-12-01: done\n| 1.3 | user | user | second ask | cleared 2026-12-01: done", "user_1.3_3"},
+		{"blocker", "| first ask | resolved 2026-12-01: done", "| first ask | resolved 2026-12-01: done\n| 1.3 | — | external | second ask | resolved 2026-12-01: done", "external_1.3_3"},
 		{"link", "| PR #1 | first", "| PR #1 | first\n| plan | related | PR #2 | second", "related_plan_pr-2"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

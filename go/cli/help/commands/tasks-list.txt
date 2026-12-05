@@ -1,15 +1,14 @@
-usage: gad tasks list [<plan>] [--phase p] [--status s] [--kind task|decision|todo|all] [--blocked]
-                      [--ready] [--fields] [--plan-status active|completed|shelved|all]
+usage: gad tasks list [<plan>] [--phase p] [--status s] [--kind task|todo|all] [--blocked]
+                      [--ready] [--fields] [--plan-status active|completed|archived|all]
                       [--all-repos]
 
 List a plan's tasks in plan order (to-dos last with --kind all). With no <plan>, every active
 plan's of the git repo you're in, plan by plan in plans list order.
   --phase     only tasks in this phase; needs <plan>
   --status    only this status: todo, in_progress, completed, skipped, paused, blocked
-  --kind      task, decision (questions for the user), todo (Future to-dos) or all; the
-              default is the Task List: tasks and decisions
+  --kind      task (the Task List, and the default), todo (Future to-dos) or all
   --blocked   only 🚫 tasks
-  --ready     only ⬜ and ⌛ tasks, and decisions the user sent back, also 🚫 ones
+  --ready     only ⬜ and ⌛ tasks
   --fields    add the Task Breakdown fields (design, relevant_files, unknowns,
               verification); get always has them
   --plan-status   with no <plan>: the plans to cover (default active)
@@ -19,5 +18,4 @@ The output is a delete body: gad tasks list <plan> --status todo | gad tasks del
 
 example:
   gad tasks list 2026-12-01-demo --ready
-  gad tasks list --kind decision --status todo --all-repos   (questions waiting on you)
   gad tasks list --status in_progress

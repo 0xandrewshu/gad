@@ -1,0 +1,19 @@
+usage: gad tasks finish <task> --log "…" [--commit <c> | --no-code] [--take-over] [--dry-run]
+
+Complete a task once its work is checked and committed. Adds its Work Log entry, and prints
+{"task", "log", "next"}: next is what gad tasks next would pick. The task needn't have been started.
+  --log       what changed, how you checked it, and what the next agent has to know. Bullets, or
+              text that becomes one with the date. --log - reads it from stdin, which spares you
+              the shell's quoting
+  --commit    the commit that has the work (a hash, HEAD). Without it, the one checked out, and
+              it's refused while the checkout has uncommitted changes
+  --no-code   the task has no code in this repo, so there's no commit to record
+  --take-over finish one that another session has. Only when the user said so
+  --dry-run   run every check and print the result; save nothing
+
+example:
+  git commit -m "Cache the results" && gad tasks finish 2026-12-01-demo:1.2 --log - <<'END'
+  - Results are cached for 5 minutes. The new test in cache_test.go passes.
+  END
+
+see also: gad tasks start --help · gad help session

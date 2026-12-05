@@ -35,8 +35,8 @@ How these work together: `docs/plan-skills.md`.
 
 ## Answering questions later
 
-Agents file their questions in gad, as tasks of the kind `decision`, and keep working, and the user answers in another
-session.
+Agents file their questions in gad, as blockers of the kind `user_question`, and keep working, and the
+user answers on the plan's Blockers page.
 
 | Skill | What it does |
 |---|---|

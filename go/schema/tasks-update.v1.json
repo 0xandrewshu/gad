@@ -82,6 +82,9 @@
         "updated_at": {
           "$ref": "plan.v1.json#/$defs/timestamp",
           "description": "Optional stale-write check: the batch fails if the stored value differs."
+        },
+        "worked_in": {
+          "description": "Accepted and ignored, as tasks get prints it; gad sets it."
         }
       }
     }

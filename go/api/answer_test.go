@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ Do it.
 |---|------|--------|----------|----------------|
 || **Phase 1: First** ||||
 | 1.1 | **Decision:** Keep it? | ⬜ TODO | High | |
-| 1.2 | **Decision:** Cut the release | ⬜ TODO | High | |
+| 1.2 | **Decision:** Which version? | ⬜ TODO | High | |
 | 1.3 | Build it | 🚫 Blocked | Medium | |
 | 1.4 | **Decision:** Approve it? | 🚫 Blocked | High | |
 | 1.5 | Ship it | 🚫 Blocked | Medium | |
@@ -88,6 +89,11 @@ func (f fixture) page() mdplan.Page {
 	return p
 }
 
+// stored is the question with the number.
+func stored(doc plan.Document, number string) plan.Blocker {
+	return doc.Blockers[slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number })]
+}
+
 func (f fixture) task(number string) mdplan.PageTask { f.t.Helper(); return findTask(f.page(), number) }
 
 type header map[string]string
@@ -114,7 +120,7 @@ func (f fixture) answer(number, option, note string) *httptest.ResponseRecorder 
 		at = q.UpdatedAt
 	}
 	body, _ := json.Marshal(map[string]string{"option": option, "note": note, "updated_at": at})
-	return f.post("/api/plans/demo/tasks/"+number+"/answer", string(body))
+	return f.post("/api/plans/demo/questions/"+number+"/answer", string(body))
 }
 
 func TestAnswer(t *testing.T) {
@@ -136,9 +142,9 @@ func TestAnswer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, task := range doc.Tasks {
-				if task.Slug == tc.number && (task.Status != plan.StatusCompleted || task.Comments == nil || *task.Comments != tc.want) {
-					t.Errorf("stored %s, %q; want %q", task.Status, *task.Comments, tc.want)
+			for _, b := range doc.Blockers {
+				if b.Slug == tc.number && (b.ResolvedAt == nil || b.Outcome == nil || *b.Outcome != tc.want) {
+					t.Errorf("stored %+v; want %q", b, tc.want)
 				}
 			}
 			if got := findTask(sent, tc.number); got.Status != plan.StatusCompleted || strings.Contains(got.CommentsHTML, "<b>") {
@@ -164,7 +170,7 @@ func TestAnswerKeepsComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.st.Update(ctx, func(tx *store.Tx) error {
-		_, err := tx.AddComment(ctx, plan.Comment{TaskID: plan.NullID(doc.Tasks[0].ID), Kind: plan.CommentPlain, Actor: "agent", Body: "Hi"})
+		_, err := tx.AddComment(ctx, plan.Comment{BlockerID: plan.NullID(stored(doc, "1.1").ID), Kind: plan.CommentPlain, Actor: "agent", Body: "Hi"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -239,7 +245,7 @@ func TestAnswerStarted(t *testing.T) {
 			t.Errorf("%s: %s", status, got.CommentsHTML)
 		}
 		body := `{"option": "B", "updated_at": "` + f.task("1.1").Question.UpdatedAt + `", "started": ["1.3"]}`
-		if w := f.post("/api/plans/demo/tasks/1.1/answer", body); w.Code != http.StatusOK {
+		if w := f.post("/api/plans/demo/questions/1.1/answer", body); w.Code != http.StatusOK {
 			t.Errorf("%s, known: %d %.200s", status, w.Code, w.Body)
 		}
 	}
@@ -271,7 +277,7 @@ func TestReset(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	f := newFixture(t)
 	at, bl := f.task("1.1").Question.UpdatedAt, f.task("1.5").WaitsOn[0]
-	const q = "/api/plans/demo/tasks/1.1/answer"
+	const q = "/api/plans/demo/questions/1.1/answer"
 	ok := `{"option": "A", "updated_at": "` + at + `"}`
 	outcome := "/api/plans/demo/blockers/" + bl.ID + "/outcome"
 	for _, tc := range []struct {
@@ -285,10 +291,10 @@ func TestRefusals(t *testing.T) {
 		{"no option", q, `{"note": "x", "updated_at": "` + at + `"}`, nil, 400, "pick an option"},
 		{"unknown option", q, `{"option": "C", "updated_at": "` + at + `"}`, nil, 400, `no option \"C\"`},
 		{"new with no note", q, `{"option": "new", "note": " \n", "updated_at": "` + at + `"}`, nil, 400, "describe your option"},
-		{"blocked", "/api/plans/demo/tasks/1.4/answer", `{"option": "Approve", "updated_at": "` + f.task("1.4").Question.UpdatedAt + `"}`, nil, 409, "can't be answered yet"},
-		{"no options and no note", "/api/plans/demo/tasks/1.2/answer", `{"updated_at": "` + f.task("1.2").Question.UpdatedAt + `"}`, nil, 400, "write an answer"},
-		{"not a decision", "/api/plans/demo/tasks/1.3/answer", ok, nil, 404, "no decision 1.3"},
-		{"no plan", "/api/plans/nope/tasks/1.1/answer", ok, nil, 404, "no plan"},
+		{"blocked", "/api/plans/demo/questions/1.4/answer", `{"option": "Approve", "updated_at": "` + f.task("1.4").Question.UpdatedAt + `"}`, nil, 409, "can't be answered yet"},
+		{"no options and no note", "/api/plans/demo/questions/1.2/answer", `{"updated_at": "` + f.task("1.2").Question.UpdatedAt + `"}`, nil, 400, "write an answer"},
+		{"not a question", "/api/plans/demo/questions/1.3/answer", ok, nil, 404, "no question 1.3"},
+		{"no plan", "/api/plans/nope/questions/1.1/answer", ok, nil, 404, "no plan"},
 		{"not JSON", q, "option=A", nil, 400, "invalid body"},
 		{"two values", q, ok + ok, nil, 400, "invalid body"},
 		{"unknown field", q, `{"status": "completed"}`, nil, 400, "invalid body"},
@@ -321,7 +327,7 @@ func TestRefusals(t *testing.T) {
 // TestProxy: the proxy of ui/dev.js sends gad its own Host, but the browser's Origin.
 func TestProxy(t *testing.T) {
 	f := newFixture(t)
-	w := f.post("/api/plans/demo/tasks/1.1/answer", `{"option": "A", "updated_at": "`+f.task("1.1").Question.UpdatedAt+`"}`,
+	w := f.post("/api/plans/demo/questions/1.1/answer", `{"option": "A", "updated_at": "`+f.task("1.1").Question.UpdatedAt+`"}`,
 		header{"Origin": "http://127.0.0.1:5000", "Sec-Fetch-Site": "same-origin"})
 	if w.Code != http.StatusOK {
 		t.Errorf("%d %s", w.Code, w.Body)
@@ -340,7 +346,7 @@ func TestOutcome(t *testing.T) {
 	if task.Status != plan.StatusTodo || len(task.WaitsOn) != 0 || len(task.Log) != 1 {
 		t.Errorf("%+v", task)
 	}
-	if !strings.Contains(w.Body.String(), "blocker cleared (user: say \\u003ccode\\u003eyes\\u003c/code\\u003e): Yes, ship it") {
+	if !strings.Contains(w.Body.String(), "blocker resolved (user: say \\u003ccode\\u003eyes\\u003c/code\\u003e): Yes, ship it") {
 		t.Errorf("no Work Log entry in %s", w.Body)
 	}
 	if all, got := f.comments(); got != "answer: Yes, ship it" || string(all[0].BlockerID) != bl.ID {
@@ -348,6 +354,57 @@ func TestOutcome(t *testing.T) {
 	}
 	if w := f.post("/api/plans/demo/blockers/"+bl.ID+"/outcome", body); w.Code != http.StatusConflict {
 		t.Errorf("twice: %d %s", w.Code, w.Body)
+	}
+}
+
+// TestActionTakenBack: a finished action stays on the page, and can be taken back until a task has started on it.
+func TestActionTakenBack(t *testing.T) {
+	f := newFixture(t)
+	id := f.task("1.5").WaitsOn[0].ID
+	action := func() mdplan.PageAction { return f.page().Actions[0] }
+	send := func(body string) *httptest.ResponseRecorder {
+		return f.post("/api/plans/demo/blockers/"+id+"/outcome", body+`, "updated_at": "`+action().UpdatedAt+`"}`)
+	}
+	if w := send(`{"reset": true`); w.Code != http.StatusConflict || action().State != mdplan.ActionOpen {
+		t.Errorf("an open one: %d %s", w.Code, action().State)
+	}
+	// Twice, since a Work Log line that stays would make the task look started the second time.
+	for range 2 {
+		if w := send(`{"outcome": "Released as ` + "`1.4`" + `"`); w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		if a := action(); a.State != mdplan.ActionDone || a.OutcomeHTML != "Released as <code>1.4</code>" || a.DoneAt == "" || len(a.Holds) != 1 || f.task("1.5").Status != plan.StatusTodo {
+			t.Fatalf("done: %+v, and 1.5 is %s", a, f.task("1.5").Status)
+		}
+		if w := send(`{"reset": true`); w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		held := f.task("1.5")
+		if _, short := f.comments(); action().State != mdplan.ActionOpen || held.Status != plan.StatusBlocked || len(held.Log) != 0 || short != "" {
+			t.Fatalf("taken back: %+v, comments %q, %+v", action(), short, held)
+		}
+	}
+	send(`{"outcome": "yes"`)
+	f.edit("1.5", func(t *plan.Task) { t.Status = plan.StatusInProgress })
+	if w := send(`{"reset": true`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Task 1.5 waited for this, and has started") {
+		t.Errorf("after a start: %d %.200s", w.Code, w.Body)
+	}
+}
+
+// TestActionDropped: one that nobody needs anymore says why, and isn't the user's to take back.
+func TestActionDropped(t *testing.T) {
+	f := newFixture(t)
+	id := f.task("1.5").WaitsOn[0].ID
+	f.ask(f.page().Actions[0].Number, func(b *plan.Blocker) {
+		why, at := "Dropped: no release", "2026-12-04T10:00:00.000000Z"
+		b.Outcome, b.ResolvedAt = &why, &at
+	})
+	a := f.page().Actions[0]
+	if a.State != mdplan.ActionDropped || a.OutcomeHTML != "no release" {
+		t.Errorf("%+v", a)
+	}
+	if w := f.post("/api/plans/demo/blockers/"+id+"/outcome", `{"reset": true, "updated_at": "`+a.UpdatedAt+`"}`); w.Code != http.StatusConflict {
+		t.Errorf("%d", w.Code)
 	}
 }
 
@@ -434,7 +491,7 @@ func TestRequest(t *testing.T) {
 		for _, number := range []string{"1.3", "1.5"} {
 			for _, task := range doc.Tasks {
 				if task.Slug == number {
-					doc.Blockers = append(doc.Blockers, plan.Blocker{ID: plan.NewID(), PlanID: doc.Plan.ID, TaskID: task.ID, Kind: plan.BlockerExternal, Title: "`v2` | out"})
+					doc.Blockers = append(doc.Blockers, plan.Blocker{ID: plan.NewID(), PlanID: doc.Plan.ID, TaskID: plan.NullID(task.ID), Kind: plan.BlockerExternal, Title: "`v2` | out"})
 				}
 			}
 		}
@@ -662,7 +719,11 @@ func TestAnswerOtherwise(t *testing.T) {
 			return err
 		}
 		said := "Neither: *drop* both"
-		doc.Tasks[0].Comments = &said
+		for i := range doc.Blockers {
+			if doc.Blockers[i].Slug == "1.1" {
+				doc.Blockers[i].Outcome = &said
+			}
+		}
 		_, err = tx.SaveByID(ctx, doc)
 		return err
 	}); err != nil {

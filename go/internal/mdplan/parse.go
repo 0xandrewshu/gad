@@ -45,13 +45,15 @@ var md = goldmark.New(goldmark.WithExtensions(extension.Table))
 
 // parser holds one Parse call's state.
 type parser struct {
-	src      []byte
-	gen      plan.IDGen
-	warnings []Warning
-	errors   []Warning
-	objEnd   int            // byte offset just past the objective, or the H1 when there's none
-	slots    bool           // both appendices are present: the header's Origin and Related values are summaries
-	rowAt    map[string]int // task ID -> offset of its Task List row
+	src       []byte
+	gen       plan.IDGen
+	warnings  []Warning
+	errors    []Warning
+	objEnd    int            // byte offset just past the objective, or the H1 when there's none
+	slots     bool           // both appendices are present: the header's Origin and Related values are summaries
+	rowAt     map[string]int // task ID -> offset of its Task List row
+	readWaits bool           // "Waits on …" in Brief comments adds what the Blockers section doesn't have (ParseNew)
+	rows      []waitRow      // rows of the Blockers table that wait on an entry under it
 }
 
 func (p *parser) line(offset int) int { return bytes.Count(p.src[:offset], []byte("\n")) + 1 }
@@ -89,7 +91,11 @@ func Parse(src []byte, slug string, gen plan.IDGen) (plan.Document, []Warning, e
 
 // parseOpts is Parse; allowMissing reads a plan without appendices as having none, for Draft.
 func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan.Document, []Warning, error) {
-	p := &parser{src: src, gen: gen}
+	return parseWith(&parser{src: src, gen: gen}, slug, allowMissing)
+}
+
+func parseWith(p *parser, slug string, allowMissing bool) (plan.Document, []Warning, error) {
+	src, gen := p.src, p.gen
 	root := md.Parser().Parse(text.NewReader(src))
 
 	lines := strings.Split(strings.TrimSuffix(string(src), "\n"), "\n")
@@ -116,7 +122,7 @@ func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan
 	d := plan.Document{Plan: plan.Plan{
 		ID:   planID,
 		Slug: slug,
-	}, Phases: []plan.Phase{}, Tasks: []plan.Task{}, Notes: []plan.Note{}, Blockers: []plan.Blocker{}, Links: []plan.Link{}, Artifacts: []plan.Artifact{}}
+	}, Phases: []plan.Phase{}, Tasks: []plan.Task{}, Notes: []plan.Note{}, Blockers: []plan.Blocker{}, Waits: []plan.Wait{}, Links: []plan.Link{}, Artifacts: []plan.Artifact{}}
 	if slug == "" {
 		p.fail(0, "plan slug is empty")
 	}
@@ -125,7 +131,7 @@ func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan
 	p.taskList(root, &d)
 	var hasBlockers, hasLinks, hasArtifacts bool
 	if len(p.errors) == 0 {
-		found := p.appendices(root, &d)
+		found := p.appendices(root, lines, fence, &d)
 		hasBlockers, hasLinks, hasArtifacts = found[blockersHeading], found[linksHeading], found[artifactsHeading]
 		p.slots = hasBlockers && hasLinks
 	}
@@ -167,10 +173,13 @@ func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan
 				c := p.stripShortLinks(*t, d)
 				t.Comments = &c
 			}
+			if p.readWaits {
+				p.addWaits(t, &d)
+			}
 			sum := summary(*t, d)
 			items, _ := blockerItems(*t, d)
 			c := stripListed(stripSummary(*t.Comments, sum), items)
-			if c == *t.Comments && !t.UserWrote() { // an answer can read like a summary: "Replaced by 1.2"
+			if c == *t.Comments && !oldAnswer(*t) { // an answer can read like a summary: "Replaced by 1.2"
 				// A summary rendered before the appendices changed: drop it, the tables win.
 				var stale []string
 				c, stale = stripStale(c, sum)
@@ -196,12 +205,21 @@ func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan
 		}
 	}
 	d.SortArtifacts()
-	splitBreakdown(&d)
+	splitBreakdown(&d, func(t plan.Task, why string) {
+		p.warn(p.rowAt[t.ID], "task %s: its Task Breakdown entry is kept as text, and not read as Design, Relevant files, Unknowns / risks and Verification: %s", t.Slug, why)
+	})
+	d.ConvertDecisions()
+	sortUserBlockers(&d)
 	d.DeriveSlugs()
 	if err := d.Validate(); err != nil {
 		return plan.Document{}, p.warnings, err
 	}
 	return d, p.warnings, nil
+}
+
+// oldAnswer reports whether the comments of a row are the user's words, in a plan from before questions were blockers.
+func oldAnswer(t plan.Task) bool {
+	return t.Kind == plan.KindDecision && t.Comments != nil && (t.Status == plan.StatusCompleted || !t.Status.Done() && plan.IsSendBack(*t.Comments))
 }
 
 // blockSource returns the source of a block from its first line's start to its last line's end.

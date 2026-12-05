@@ -43,7 +43,7 @@ jobs:
   check:
     name: check
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35 # make ci's go test -race takes about 20 minutes here
     steps:
       # Full history: the size check and gitleaks scan the PR's commit range.
       - name: Checkout code
@@ -172,13 +172,19 @@ jobs:
       - name: gad plans validate
         if: ${{ !cancelled() }}
         run: |
+          shopt -s nullglob
+          plans=(plans/[0-9]*-*.md)
+          if ((${#plans[@]} == 0)); then
+            echo "No plans in plans/: they're in the plans repo, which checks them itself."
+            exit 0
+          fi
           go -C go build -o "$RUNNER_TEMP/gad" .
           # stderr can quote plan text (a missing-appendix draft), so workflow commands are off
           # while it prints: a plan line starting with "::" can't add annotations or mask logs.
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           status=0
-          "$RUNNER_TEMP/gad" plans validate plans/[0-9]*-*.md > "$RUNNER_TEMP/validate.json" || status=$?
+          "$RUNNER_TEMP/gad" plans validate "${plans[@]}" > "$RUNNER_TEMP/validate.json" || status=$?
           echo "::$token::"
           # The annotations themselves, with data escaped per GitHub's workflow-command rules:
           # % CR LF in the message, and also : and , in the file property.

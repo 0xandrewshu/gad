@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/tasks-start.v1.json",
+  "title": "gad tasks start, version 1",
+  "description": "Output of `gad tasks start`: the task, now in progress, and what to do.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task", "notes", "artifacts", "waited_on", "steps"],
+  "properties": {
+    "task": {"$ref": "plan.v1.json#/$defs/storedTask"},
+    "notes": {
+      "description": "What the plan's text has on the task outside its fields: its Task Breakdown entry, when that has labels of its own, and its Work Log entries.",
+      "type": "array",
+      "items": {"$ref": "plan.v1.json#/$defs/storedNote"}
+    },
+    "artifacts": {
+      "description": "The files and pages that matter to the task, such as a mockup.",
+      "type": "array",
+      "items": {"$ref": "plan.v1.json#/$defs/storedArtifact"}
+    },
+    "waited_on": {
+      "description": "The tasks it waits on, in any plan, without their Task Breakdown fields. A finished one's worked_in says where the code it builds on is: the branch, the commit and the checkout.",
+      "type": "array",
+      "items": {
+        "description": "A stored task's fields, with its ref. Closed here, since storedTask closes itself without ref.",
+        "$ref": "plan.v1.json#/$defs/taskFields",
+        "required": ["ref", "created_at", "updated_at"],
+        "properties": {
+          "ref": {"description": "The task, as <plan>:<task>.", "type": "string"},
+          "created_at": {"$ref": "plan.v1.json#/$defs/storedTask/properties/created_at"},
+          "updated_at": {"$ref": "plan.v1.json#/$defs/storedTask/properties/updated_at"},
+          "worked_in": {"$ref": "plan.v1.json#/$defs/storedTask/properties/worked_in"}
+        },
+        "unevaluatedProperties": false
+      }
+    },
+    "steps": {
+      "description": "What to do now, in order. The last is the command that finishes the task.",
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { useGet } from './api'
 import { Html } from './Html'
+import { Stale } from './Stale'
 
 // GET /api/plans/{slug}/artifacts/{artifact}: artifactPage in go/api/files.go. The two *html fields are
 // safe to insert, as a plan's are.
@@ -23,7 +24,7 @@ type Artifact = {
 /** One file of a plan, read from the checkout gad serve runs in. */
 export function ArtifactPage({ plan, slug }: { plan: string; slug: string }) {
   const address = `/api/plans/${encodeURIComponent(plan)}/artifacts/${encodeURIComponent(slug)}`
-  const { data: a, error } = useGet<Artifact>(address)
+  const { data: a, error, copy } = useGet<Artifact>(address)
   useEffect(() => {
     if (a) document.title = `${a.label}: ${a.title} · gad`
   }, [a])
@@ -41,6 +42,7 @@ export function ArtifactPage({ plan, slug }: { plan: string; slug: string }) {
             <p className="soft">{a.tasks.length ? <>For {links(a.tasks, planPage)}</> : 'For the whole plan'}</p>
           </header>
           <Contents a={a} raw={`${address}/raw`} />
+          <Stale error={error} copy={copy} />
         </>
       ) : (
         <p role={error && 'alert'}>{error ? `Can't load this file: ${error}` : 'Loading…'}</p>
@@ -104,8 +106,8 @@ function Contents({ a, raw }: { a: Artifact; raw: string }) {
 }
 
 function WhereToLook({ a }: { a: Artifact }) {
-  if (a.plan_status === 'completed' || a.plan_status === 'shelved')
-    return <>The plan is {a.plan_status}, so look for it where the plan's file was archived.</>
+  if (a.plan_status === 'completed' || a.plan_status === 'archived')
+    return <>The plan is {a.plan_status}, so look for it where the plan's file was moved.</>
   if (!a.branch && !a.worktree) return <>It may be on another branch, or in another checkout.</>
   return (
     <>

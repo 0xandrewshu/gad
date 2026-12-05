@@ -1,16 +1,16 @@
 import { CopyPrompt } from './CopyPrompt'
 import { Bits, Html } from './Html'
-import { allTasks, blockersOf, headline, startPrompt, stateOf } from './needs'
-import { isDone, taskHref, type Page } from './plan'
+import { blockersOf, headline, startPrompt, stateOf, workOf } from './needs'
+import { isClosed, isDone, taskHref, type Page } from './plan'
 
 /** Where the plan stands: its counts, what would get it going, and what's in progress. */
 export function Summary({ page }: { page: Page }) {
-  const tasks = allTasks(page)
-  if (tasks.length === 0) return null
+  const tasks = workOf(page)
+  if (tasks.length + page.questions.length === 0) return null
   const blockers = blockersOf(page).open
   const ready = tasks.filter((t) => stateOf(t) === 'ready').length
   const section = (title: string) => page.sections.find((s) => s.title === title)?.anchor
-  const doing = tasks.filter((t) => t.status === 'in_progress' && !t.question)
+  const doing = tasks.filter((t) => t.status === 'in_progress')
   const lead = headline(page)
   return (
     <>
@@ -20,6 +20,11 @@ export function Summary({ page }: { page: Page }) {
         <Card n={ready} label={`${plural(ready, 'task')} ready`} to={section('Task List')} title="To do, with nothing holding them up" />
         <Card n={page.artifacts} label={plural(page.artifacts, 'artifact')} to={section('Artifacts')} title="The plan's files and web pages" />
       </div>
+      {isClosed(page) && (
+        <p className="lead">
+          This plan is {page.status}. <GoesOn page={page} />
+        </p>
+      )}
       {lead.length > 0 && (
         <p className="lead">
           <Bits bits={lead} />
@@ -37,7 +42,7 @@ export function Summary({ page }: { page: Page }) {
           </ul>
         </>
       )}
-      {page.status === 'active' && !tasks.every(isDone) && (
+      {page.status === 'active' && tasks.some((t) => !isDone(t)) && (
         <CopyPrompt prompt={startPrompt(page)}>
           <span className="soft">To start an agent on this plan, paste this into a new session:</span>
         </CopyPrompt>
@@ -45,6 +50,14 @@ export function Summary({ page }: { page: Page }) {
     </>
   )
 }
+
+/** "It goes on in Move the product pages 2." */
+export const GoesOn = ({ page: { next } }: { page: Page }) =>
+  next && (
+    <>
+      It goes on in <a href={next.href}>{next.title}</a>.
+    </>
+  )
 
 const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`)
 

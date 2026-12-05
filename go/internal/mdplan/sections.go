@@ -136,8 +136,11 @@ func (p *parser) sections(lines []string, fence []bool, objEnd int, d *plan.Docu
 		_, text := heading(lines[start])
 		title, id := cutID(text)
 		if appendixKind(title) != "" {
-			// Read by appendices; anything but its table isn't kept.
+			// Read by appendices; anything but its table, and the entries under that of ## Blockers, isn't kept.
 			for i, l := range lines[start+1 : stop] {
+				if lv, _ := headingAt(lines, fence, start+1+i); lv == 3 && appendixKind(title) == blockersHeading {
+					break
+				}
 				// Fenced lines too: a code block here isn't kept either.
 				if !isBlank(l) && (fence[start+1+i] || !strings.HasPrefix(strings.TrimLeft(l, " "), "|")) {
 					p.warn(p.offsetOf(start+1+i), "text in ## %s outside its table isn't kept", appendixKind(title))

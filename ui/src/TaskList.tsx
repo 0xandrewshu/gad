@@ -1,6 +1,7 @@
 import { Bits, Html } from './Html'
-import { blockerHref, labelOf, needsOf, STATE, stateOf } from './needs'
-import { taskHref, type Page, type Task } from './plan'
+import { labelOf, needsOf, STATE, stateOf } from './needs'
+import { taskHref, type Page, type Task, type WorkedIn } from './plan'
+import { when } from './time'
 
 /** The Task List's table. The last column is worked out, and then the task's own Brief comments. */
 export const TaskList = ({ page }: { page: Page }) => (
@@ -38,13 +39,11 @@ function Row({ page, task: t }: { page: Page; task: Task }) {
     <tr id={t.anchor}>
       <td>{t.breakdown.length > 0 ? <a href={taskHref(t)}>{t.slug}</a> : t.slug}</td>
       <td>
-        {t.question && <strong>Decision: </strong>}
-        <Html as="span" html={t.question?.title_html ?? t.title_html} />
+        <Html as="span" html={t.title_html} />
       </td>
-      <td>{state === 'you' ? <a className="tag" href={blockerHref(t.slug)}>Needs you</a> : `${STATE[state].mark} ${labelOf(t)}`}</td>
+      <td>{STATE[state].mark} {labelOf(t)}</td>
       <td>{t.priority[0].toUpperCase() + t.priority.slice(1)}</td>
       <td>
-        {state === 'you' && <a href={blockerHref(t.slug)}>Answer</a>}
         {needs.length > 0 && (
           <div>
             <Bits bits={needs} />
@@ -52,7 +51,21 @@ function Row({ page, task: t }: { page: Page; task: Task }) {
         )}
         {t.comments_html && <Html html={t.comments_html} />}
         {t.links_html && <Html className="arts" html={t.links_html} />}
+        {t.worked_in && <Worked w={t.worked_in} done={t.status === 'completed'} />}
       </td>
     </tr>
+  )
+}
+
+/** When and where the task was finished, or started: the branch and commit, with the checkout, host and session in its
+ * tooltip. A task from before gad kept these shows what there is. */
+function Worked({ w, done }: { w: WorkedIn; done: boolean }) {
+  const where = [w.branch, w.commit?.slice(0, 7)].filter(Boolean).join(' · ')
+  const who = [w.directory && `in ${w.directory}`, w.host && `on ${w.host}`, w.session && `by ${w.session}`].filter(Boolean).join(' ')
+  return (
+    <div className="worked" title={who || undefined}>
+      {done ? 'Finished' : 'Started'} {when(w.at)}
+      {where && <>: <code>{where}</code></>}
+    </div>
   )
 }

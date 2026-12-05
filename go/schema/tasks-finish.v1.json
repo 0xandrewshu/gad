@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/tasks-finish.v1.json",
+  "title": "gad tasks finish, version 1",
+  "description": "Output of `gad tasks finish`: the task, now completed, its new Work Log entry, and the plan's next task as `gad tasks next` picks it. Tasks are without their Task Breakdown fields, which `gad tasks start` prints.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task", "log", "next"],
+  "properties": {
+    "task": {"$ref": "plan.v1.json#/$defs/storedTask"},
+    "log": {"$ref": "plan.v1.json#/$defs/storedNote"},
+    "next": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task", "question"],
+      "properties": {
+        "task": {
+          "description": "null when no task is ready, and when there's a question to rework first.",
+          "oneOf": [{"$ref": "plan.v1.json#/$defs/storedTask"}, {"type": "null"}]
+        },
+        "question": {
+          "description": "A question that the user sent back, as in next.v1.json.",
+          "oneOf": [{"$ref": "plan.v1.json#/$defs/storedBlocker"}, {"type": "null"}]
+        }
+      }
+    }
+  }
+}

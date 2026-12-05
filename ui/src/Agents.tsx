@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { stop, submit } from './api'
 import type { Blockers } from './needs'
 import type { Live } from './live'
-import type { Run } from './plan'
+import type { Run, Started, Task } from './plan'
 import { isLive, problemText, sends, statusOf, statusText, toSubmit } from './status'
-import { clock } from './time'
+import { clock, when } from './time'
 
 /** How long an agent has worked, and counting. */
 export function Clock({ since }: { since: string }) {
@@ -26,7 +26,7 @@ export async function stopAgents(live: Live, task?: string) {
   await live.reload().catch(() => live.put({ ...live.latest(), agent }))
 }
 
-/** Right after the list of blockers: the agents at work, and the button that sends what was saved to them. */
+/** Right after the list of blockers: the agents at work, and the button that has them check or rewrite what was saved. */
 export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live['page']) => Blockers }) {
   const { page } = live
   const [sending, setSending] = useState(false)
@@ -34,6 +34,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
   const { off, where, max, runs } = page.agent
   const blockers = blockersOf(page)
   const news = useNews(page, blockers)
+  const { label, text } = sends(page, blockers)
 
   async function send() {
     setSending(true)
@@ -76,7 +77,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
             </>
           )}
         </p>
-        <small>The next agent that looks for work on this plan picks up what you sent back.</small>
+        <small>Your answers count without it. The next agent on this plan picks up what you sent back.</small>
       </>
     )
   } else {
@@ -113,10 +114,10 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
             {error}
           </p>
         )}
-        <button type="button" className="btn go" disabled={sending || toSubmit(page, blockers).length === 0} onClick={send}>
-          Submit to agent
+        <button type="button" className="btn" disabled={sending || toSubmit(page, blockers).length === 0} onClick={send}>
+          {label}
         </button>
-        <small>{sends(page, blockers)}</small>
+        <small>{text}</small>
       </>
     )
   }
@@ -145,6 +146,49 @@ function useNews(page: Live['page'], blockers: Blockers) {
   return news
 }
 
+/** An agent in another session has the question. It may have stopped without a word, so the user can start another. */
+export function StartedBox({ live, started: s, task }: { live: Live; started: Started; task: Task }) {
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const { off } = live.page.agent
+  async function start() {
+    setSending(true)
+    setError('')
+    try {
+      const done = await submit(live.page.slug, [{ task: s.task, updated_at: task.question!.updated_at, take_over: true }])
+      await live.reload().catch(() => live.put(done.page))
+      if (done.refused.length > 0) setError(`Not started: ${done.refused[0].error}.`)
+    } catch (err) {
+      setError(`Not started: ${(err as Error).message.replace(/\.$/, '')}.`)
+    }
+    setSending(false)
+  }
+  return (
+    <div className="agent">
+      <header>
+        <b>An agent in another session started on this</b>
+        <span>{when(s.started_at)}</span>
+      </header>
+      <p>
+        {s.where && (
+          <>
+            It runs in <code>{s.where}</code>.{' '}
+          </>
+        )}
+        It hasn’t finished. {!off && task.question!.submit ? 'If it has stopped, start another one. ' : ''}You can still answer the question yourself.
+      </p>
+      {!off && task.question!.submit && (
+        <div className="actions">
+          <button type="button" className="btn" disabled={sending} onClick={start}>
+            Start another agent
+          </button>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  )
+}
+
 /** What an agent is doing with a question, or why it didn't reply, under what the user wrote on it. */
 export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; back: boolean; waiting: boolean }) {
   const [error, setError] = useState('')
@@ -166,11 +210,11 @@ export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; 
       </button>
     </div>
   )
-  const kept = `${back ? 'It’s still sent back, with your comment.' : 'Your answer is saved, and still counts.'} “Submit to agent”, under the list of blockers, sends it again.`
+  const kept = `${back ? 'It’s still sent back, with your comment.' : 'Your answer still counts.'} The button under the list of blockers asks again.`
   switch (r.state) {
     case 'running':
       return box(
-        back ? 'An agent is rewriting this question' : 'An agent is reviewing your answer',
+        back ? 'An agent is rewriting this question' : 'An agent is checking your answer',
         <>
           <p>{!back ? 'Your answer already counts. Changing it stops the agent. ' : waiting ? '' : 'Answering it yourself stops the agent. '}You can leave this page, and the agent goes on.</p>
           {stopButton('Stop')}
@@ -197,7 +241,7 @@ export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; 
       )
     case 'failed':
       return box(
-        back ? 'The question wasn’t rewritten' : 'Your answer wasn’t reviewed',
+        back ? 'The question wasn’t rewritten' : 'Your answer wasn’t checked',
         <>
           <p>
             <Coded text={problemText(r)} />

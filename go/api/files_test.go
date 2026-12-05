@@ -29,6 +29,9 @@ func filesServer(t *testing.T, files Files, targets ...string) (http.Handler, fu
 		"repo/docs/d.md":             "docs",
 		"secret.md":                  "SECRET",
 		"out/s.md":                   "SECRET",
+		"copy/notes/shared.md":       "# Shared\n",
+		"copy/notes/a.md":            "an older one",
+		"copy/.git/config":           "SECRET",
 	} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
@@ -38,7 +41,10 @@ func filesServer(t *testing.T, files Files, targets ...string) (http.Handler, fu
 			t.Fatal(err)
 		}
 	}
-	for link, to := range map[string]string{"plans/notes/link.md": "../../../secret.md", "plans/away": filepath.Join(dir, "out")} {
+	for link, to := range map[string]string{
+		"plans/notes/link.md": "../../../secret.md", "plans/away": filepath.Join(dir, "out"),
+		"../copy/notes/linked.md": "../.git/config", "../copy/git": ".git",
+	} { // links in the plans repo that stay in it
 		if err := os.Symlink(to, filepath.Join(root, link)); err != nil {
 			t.Fatal(err)
 		}
@@ -60,6 +66,9 @@ func filesServer(t *testing.T, files Files, targets ...string) (http.Handler, fu
 		t.Fatal(err)
 	}
 	files.Root, files.Plans = root, "plans"
+	if files.Copy != "" {
+		files.Copy = filepath.Join(dir, files.Copy)
+	}
 	slug := func(target string) string {
 		i := slices.IndexFunc(d.Artifacts, func(a plan.Artifact) bool { return a.Target == target })
 		return d.Artifacts[i].Slug
@@ -140,6 +149,18 @@ func TestArtifactOtherRepo(t *testing.T) {
 		h, slug := filesServer(t, Files{Repos: tc.repos}, "notes/a.md")
 		if w := request(h, "GET", "/api/plans/demo/artifacts/"+slug("notes/a.md")+"/raw", "localhost"); w.Code != tc.code {
 			t.Errorf("served from %v: %d, want %d", tc.repos, w.Code, tc.code)
+		}
+	}
+}
+
+// TestArtifactFromCopy: a file that isn't in the checkout is read from the plans repo, which every checkout shares; one that is
+// comes from the checkout. Nothing hidden there is served.
+func TestArtifactFromCopy(t *testing.T) {
+	h, slug := filesServer(t, Files{Repos: []string{"github.com/acme/shop"}, Copy: "copy"}, "notes/shared.md", "notes/a.md", ".git/config", "notes/linked.md", "git/config")
+	for target, want := range map[string]string{"notes/shared.md": "# Shared", "notes/a.md": "# Note", ".git/config": "", "notes/linked.md": "", "git/config": ""} {
+		w := request(h, "GET", "/api/plans/demo/artifacts/"+slug(target)+"/raw", "localhost")
+		if want == "" && (w.Code == http.StatusOK || strings.Contains(w.Body.String(), "SECRET")) || want != "" && !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s: %d %s", target, w.Code, w.Body)
 		}
 	}
 }

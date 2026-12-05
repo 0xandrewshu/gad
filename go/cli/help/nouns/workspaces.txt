@@ -1,0 +1,6 @@
+workspaces (where gad was run: one branch, checked out in one directory of one machine):
+  list [--all-repos]     the ones of this repo, last used first
+  get <workspace>…       by ID or slug
+gad adds one at the first write from there, so there's no create, update or delete.
+to see what was changed in one: gad changes list --workspace <workspace>
+details: gad workspaces <verb> --help

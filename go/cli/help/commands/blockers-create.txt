@@ -3,13 +3,24 @@ usage: gad blockers create [json] [--dry-run]
 
 Add something a task waits on. An open blocker marks its task 🚫.
   {"task_id", "kind": "task", "blocking_task_id"}   another task, in any plan
-  {"task_id", "kind": "user", "title"}              a decision or action of the user's
+  {"holds": […], "kind": "user_question", "title", "body"}   an answer only the user can give
+  {"holds": […], "kind": "user_action", "title", "body"}     something only the user can do
   {"task_id", "kind": "external", "title"}          anything else
   {"task_id", "kind": "date", "not_before": "YYYY-MM-DD"}
   --dry-run   run every check and print the result; save nothing
-The slug is derived (task_2.1_1.1). Prints the blocker as get does.
+A question or an action can have:
+  holds            the tasks that wait on it, in any plan; with none, give plan_id
+  waits_on         the tasks and blockers (B1) it waits on itself, before it's the user's turn
+  body             an action's steps, or the question: its background first, then a line
+                   "- A: <option>. Cost: <cost>" for each option, then "Recommendation: A, …"
+  relevant_files   what to look at first, as markdown
+gad numbers both B1, B2 and so on, for good. The others' slugs are derived (task_2.1_1.1).
+Prints the blocker as get does.
 
 example:
   gad blockers create '{"task_id": "<plan>:2.1", "kind": "task", "blocking_task_id": "1.1"}'
+  gad blockers create '{"holds": ["<plan>:2.1"], "kind": "user_action", "title": "Merge it"}'
+  gad blockers create '{"holds": ["<plan>:2.1"], "kind": "user_question",
+    "title": "Keep the old URLs?", "body": "…"}'
 
 see also: gad help refs · json-input · session

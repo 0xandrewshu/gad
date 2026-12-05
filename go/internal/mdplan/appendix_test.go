@@ -35,7 +35,7 @@ Do it.
 | 1.3 | user | user | approve the schema | open |
 | 1.3 | 2099-12-04 | date | | open |
 | 1.3 | — | external | vendor quota | open |
-| 1.3 | 1.2 | task | | cleared 2026-11-29: done by hand |
+| 1.3 | 1.2 | task | | resolved 2026-11-29: done by hand |
 
 ## Links
 
@@ -59,14 +59,15 @@ func TestAppendicesParse(t *testing.T) {
 	for _, tk := range d.Tasks {
 		slugOf[tk.ID] = tk.Slug
 	}
-	b := d.Blockers
-	if b[0].Slug != "task_1.2_1.1" || slugOf[b[0].TaskID] != "1.2" || slugOf[string(b[0].BlockingTaskID)] != "1.1" {
+	// What waits on the user comes after the rows of the table, whatever its place there was.
+	b := []plan.Blocker{d.Blockers[0], d.Blockers[1], d.Blockers[5], d.Blockers[2], d.Blockers[3], d.Blockers[4]}
+	if b[0].Slug != "task_1.2_1.1" || slugOf[string(b[0].TaskID)] != "1.2" || slugOf[string(b[0].BlockingTaskID)] != "1.1" {
 		t.Errorf("blocker 1: %+v", b[0])
 	}
 	if b[1].BlockingTaskID != "" || deref(b[1].BlockingTaskRef) != "plan-b:2.1" {
 		t.Errorf("blocker 2 (another plan): %+v", b[1])
 	}
-	if b[2].Kind != plan.BlockerUser || b[2].Title != "approve the schema" {
+	if b[2].Kind != plan.BlockerAction || b[2].Title != "approve the schema" || b[2].TaskID != "" || len(d.Waits) != 1 || slugOf[string(d.Waits[0].TaskID)] != "1.3" || d.Waits[0].On() != b[2].ID {
 		t.Errorf("blocker 3 (user): %+v", b[2])
 	}
 	if b[3].Kind != plan.BlockerDate || deref(b[3].NotBefore) != "2099-12-04" {
@@ -75,8 +76,8 @@ func TestAppendicesParse(t *testing.T) {
 	if b[4].Kind != plan.BlockerExternal || b[4].Title != "vendor quota" {
 		t.Errorf("blocker 5 (external): %+v", b[4])
 	}
-	if deref(b[5].ClearedAt) != "2026-11-29T00:00:00Z" || deref(b[5].Outcome) != "done by hand" {
-		t.Errorf("blocker 6 (cleared): %+v", b[5])
+	if deref(b[5].ResolvedAt) != "2026-11-29T00:00:00Z" || deref(b[5].Outcome) != "done by hand" {
+		t.Errorf("blocker 6 (resolved): %+v", b[5])
 	}
 
 	l := d.Links
@@ -122,11 +123,11 @@ func TestAppendicesRender(t *testing.T) {
 		"- **Origin**: plan-a\n",
 		"- **Related Plans**: PR #12 (the API change)\n",
 		"| Waits on 1.1, plan-b:2.1; check the logs <!-- gad:",
-		"| 3 blockers <!-- gad:", // blocker-6 is cleared, so 3 of 4
+		"| 3 blockers <!-- gad:", // blocker-6 is resolved, so 3 of 4
 		"| Moved to plan-b:3.2 <!-- gad:",
 		"| 1.2 | plan-b:2.1 | task | | open <!-- gad:",
 		"| 1.3 | — | external | vendor quota | open <!-- gad:",
-		"| 1.3 | 1.2 | task | | cleared 2026-11-29: done by hand <!-- gad:",
+		"| 1.3 | 1.2 | task | | resolved 2026-11-29: done by hand <!-- gad:",
 		"| 1.2 | 1.1 | task | | satisfied <!-- gad:",
 		"| 1.3 | related | 1.1 | <!-- gad:",
 	} {
@@ -149,9 +150,9 @@ func TestAppendixSummaryShapes(t *testing.T) {
 	// Three or more in another plan: counted, naming the plans.
 	ref := "plan-c:1.1"
 	for i := 0; i < 2; i++ {
-		d.Blockers = append(d.Blockers, plan.Blocker{TaskID: byslug["1.4"].ID, Kind: plan.BlockerTask, BlockingTaskRef: &ref})
+		d.Blockers = append(d.Blockers, plan.Blocker{TaskID: plan.NullID(byslug["1.4"].ID), Kind: plan.BlockerTask, BlockingTaskRef: &ref})
 	}
-	d.Blockers = append(d.Blockers, plan.Blocker{TaskID: byslug["1.4"].ID, Kind: plan.BlockerUser, Title: "ok?"})
+	d.Blockers = append(d.Blockers, plan.Blocker{TaskID: plan.NullID(byslug["1.4"].ID), Kind: plan.BlockerExternal, Title: "ok?"})
 	if got := summary(byslug["1.4"], d); got != "3 blockers, incl. plan-c; Moved to plan-b:3.2" {
 		t.Errorf("summary = %q", got)
 	}
@@ -159,8 +160,48 @@ func TestAppendixSummaryShapes(t *testing.T) {
 	if got := stripSummary("Waits on 2.10", "Waits on 2.1"); got != "Waits on 2.10" {
 		t.Errorf("stripSummary = %q", got)
 	}
-	if got := stripSummary("Waits on 2.1, which is skipped", "Waits on 2.1"); got != ", which is skipped" {
+	if got := stripSummary("Waits on 2.1, which is skipped", "Waits on 2.1"); got != "which is skipped" {
 		t.Errorf("stripSummary kept %q", got)
+	}
+}
+
+// TestWaitsInWords: a list of what a task waits on is read with "and" in it, and with words after it, which stay as the
+// comment.
+func TestWaitsInWords(t *testing.T) {
+	const src = "# P\n\n## Task List\n\n| # | Task | Status | Priority | Brief comments |\n|---|---|---|---|---|\n|| **Phase 1: One** ||||\n" +
+		"| 1.1 | A | ⬜ TODO | High | |\n| 1.2 | B | ⬜ TODO | High | |\n| 1.3 | C | 🚫 Blocked | High | CELL |\n\n" +
+		"## Blockers\n\n| Task | Waits on | Kind | Note | State |\n|---|---|---|---|---|\nROWS\n## Links\n\n| From | Kind | To | Note |\n|---|---|---|---|\n"
+	one, both := "| 1.3 | 1.1 | task | | open |\n", "| 1.3 | 1.1 | task | | open |\n| 1.3 | 1.2 | task | | open |\n"
+	for _, c := range []struct{ rows, cell, want string }{
+		{both, "Waits on 1.1, 1.2", ""},
+		{both, "Waits on 1.1 and 1.2", ""},
+		{both, "Waits on 1.2 and 1.1; small", "small"},
+		{both, "Waits on 1.1, and 1.2, only for the size; small", "only for the size; small"},
+		{one, "Waits on 1.1, only for the size", "only for the size"},
+		{one, "Waits on 1.1 (the size)", "(the size)"},
+	} {
+		for _, isNew := range []bool{false, true} {
+			rows := c.rows
+			if isNew {
+				rows = "" // a new plan's waits are read from the comments
+			}
+			md := []byte(strings.NewReplacer("CELL", c.cell, "ROWS\n", rows).Replace(src))
+			d, w, err := Parse(md, "p", plan.SeqIDs())
+			if isNew {
+				d, w, err = ParseNew(md, "p", plan.SeqIDs())
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := comments(d.Tasks[2]); got != c.want || len(d.Blockers) != strings.Count(c.rows, "\n") || hasWarning(w, "task 1.3") {
+				t.Errorf("%q (new: %v): comments %q, want %q; %d blockers; %v", c.cell, isNew, got, c.want, len(d.Blockers), w)
+			}
+		}
+	}
+	// A list that names more than the table isn't a list with words after it.
+	d, w, err := Parse([]byte(strings.NewReplacer("CELL", "Waits on 1.1, 1.2", "ROWS\n", one).Replace(src)), "p", plan.SeqIDs())
+	if err != nil || comments(d.Tasks[2]) != "" || !hasWarning(w, `dropped "Waits on 1.1, 1.2"`) {
+		t.Errorf("a longer list: %v, %q, %v", err, comments(d.Tasks[2]), w)
 	}
 }
 
@@ -432,5 +473,12 @@ func TestOldCrossPlanFormRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want %q", tc.to, err, tc.want)
 		}
+	}
+}
+
+// TestClearedIsResolved: a plan's file from before blockers were "resolved" reads as it did.
+func TestClearedIsResolved(t *testing.T) {
+	if m := resolvedRe.FindStringSubmatch("cleared 2026-12-01: yes"); m == nil || m[1] != "2026-12-01" || m[2] != "yes" {
+		t.Errorf("%q", m)
 	}
 }

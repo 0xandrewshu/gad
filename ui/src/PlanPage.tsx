@@ -1,22 +1,29 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { useGet } from './api'
-import { BlockersTab, useForgetSent, type Drafts } from './BlockersTab'
+import { useGet, type SetData } from './api'
+import { BlockersTab, useForgetSent } from './BlockersTab'
 import { startOpen } from './Columns'
 import { Html } from './Html'
 import { useLive } from './live'
-import { blockersOf } from './needs'
+import { blockersOf, dropPicks, type Drafts } from './needs'
 import { PlanTab } from './PlanTab'
 import type { Page } from './plan'
+import { Stale } from './Stale'
+import { countOnYou } from './status'
 import { setUnsaved } from './Updated'
 
 export function PlanPage({ slug }: { slug: string }) {
-  const { data, error } = useGet<Page>(`/api/plans/${encodeURIComponent(slug)}`)
-  const [saved, setSaved] = useState<Page>() // the plan as the last answer left it
-  const page = saved ?? data
+  const [drafts, setDrafts] = useState<Drafts>({})
+  const { data: page, error, copy, set, hold } = useGet<Page>(`/api/plans/${encodeURIComponent(slug)}`, (was, now) => setDrafts((d) => dropPicks(d, was, now)))
   useEffect(() => {
     if (page) document.title = `${page.title} · gad`
   }, [page])
-  if (page) return <Plan page={page} setPage={setSaved} />
+  if (page)
+    return (
+      <>
+        <Plan page={page} setPage={set} hold={hold} drafts={drafts} setDrafts={setDrafts} />
+        <Stale error={error} copy={copy} />
+      </>
+    )
   return (
     <main className="page">
       <Crumb slug={slug} />
@@ -49,14 +56,20 @@ function useAnchor(): string {
 
 // The address says what's open: #blockers is that tab, #blockers-1.3 one question in it, and anything
 // else is a place in the Plan tab.
-function Plan({ page, setPage }: { page: Page; setPage: (p: Page) => void }) {
+function Plan({ page, setPage, hold, drafts, setDrafts }: {
+  page: Page
+  setPage: SetData<Page>
+  hold: (save: Promise<unknown>) => void
+  drafts: Drafts
+  setDrafts: (change: (d: Drafts) => Drafts) => void
+}) {
   const anchor = useAnchor()
   const [open, setOpen] = useState(startOpen)
-  const [drafts, setDrafts] = useState<Drafts>({})
-  const live = useLive(page, setPage)
+  const live = useLive(page, setPage, hold)
   useForgetSent(page, drafts, setDrafts)
   useEffect(() => setUnsaved(Object.values(drafts).some(Boolean)), [drafts])
   const blockers = blockersOf(page)
+  const onYou = countOnYou(page, blockers)
   const any = blockers.you.length + blockers.later.length + blockers.outside.length > 0
   const [, key] = any ? (anchor.match(/^blockers(?:-(.+))?$/) ?? []) : []
   const onBlockers = any && /^blockers(-|$)/.test(anchor)
@@ -71,7 +84,7 @@ function Plan({ page, setPage }: { page: Page; setPage: (p: Page) => void }) {
           </a>
           {any && (
             <a href="#blockers" aria-current={onBlockers ? 'page' : undefined}>
-              Blockers{blockers.open > 0 && ` (${blockers.open})`}
+              Blockers{onYou > 0 && ` (${onYou})`}
             </a>
           )}
         </nav>

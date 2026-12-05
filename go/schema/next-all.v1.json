@@ -12,7 +12,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["plan_id", "slug", "task", "skipped"],
+        "required": ["plan_id", "slug", "task", "question", "skipped"],
         "properties": {
           "plan_id": {"$ref": "plan.v1.json#/$defs/uuidv7"},
           "slug": {
@@ -21,6 +21,7 @@
             "minLength": 1
           },
           "task": {"$ref": "next.v1.json#/properties/task"},
+          "question": {"$ref": "next.v1.json#/properties/question"},
           "skipped": {"$ref": "next.v1.json#/properties/skipped"}
         }
       }

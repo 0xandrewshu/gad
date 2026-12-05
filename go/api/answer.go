@@ -34,11 +34,11 @@ func refuse(status int, format string, a ...any) error {
 	return refusal{status, fmt.Sprintf(format, a...)}
 }
 
-// answerDecision is POST /api/plans/{slug}/tasks/{number}/answer. option is an option's key,
+// answerQuestion is POST /api/plans/{slug}/questions/{number}/answer. option is an option's key,
 // mdplan.OptionNew, OptionClarify or OptionReset, or "" when the question has no options; updated_at is
 // the question's, as read. started has the numbers of the tasks that rely on the saved answer and that the
 // user knows have started: an answer isn't replaced under any other, since its agent isn't told.
-func (c Config) answerDecision(w http.ResponseWriter, r *http.Request) {
+func (c Config) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Option    string   `json:"option"`
 		Note      string   `json:"note"`
@@ -47,24 +47,23 @@ func (c Config) answerDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	c.save(w, r, &in, func(tx *store.Tx, doc *plan.Document, page mdplan.Page) error {
 		number := r.PathValue("number")
-		i := slices.IndexFunc(doc.Tasks, func(t plan.Task) bool { return t.Slug == number && t.Kind == plan.KindDecision })
+		i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number && b.Kind == plan.BlockerQuestion })
 		if i < 0 {
-			return refuse(http.StatusNotFound, "plan %s has no decision %s", doc.Plan.Slug, number)
+			return refuse(http.StatusNotFound, "plan %s has no question %s", doc.Plan.Slug, number)
 		}
-		t, shown := &doc.Tasks[i], findTask(page, number)
-		before := *t
+		q, shown := &doc.Blockers[i], findTask(page, number)
+		before := *q
 		if err := unchanged(shown.Question.UpdatedAt, in.UpdatedAt, "question"); err != nil {
 			return err
 		}
 		// What it's about may not exist yet, but it can be unclear already.
-		waits := len(shown.WaitsOn) > 0 || t.Status == plan.StatusBlocked || t.Status == plan.StatusPaused
-		if waits && in.Option != mdplan.OptionClarify && (in.Option != mdplan.OptionReset || !t.SentBack()) {
+		if len(shown.WaitsOn) > 0 && in.Option != mdplan.OptionClarify && (in.Option != mdplan.OptionReset || !q.SentBack()) {
 			return refuse(http.StatusConflict, "%s can't be answered yet: it waits on something else", number)
 		}
-		if t.Status == plan.StatusSkipped {
-			return refuse(http.StatusConflict, "%s was skipped, so there's nothing to answer", number)
+		if q.Dropped() {
+			return refuse(http.StatusConflict, "%s was dropped, so there's nothing to answer", number)
 		}
-		if t.Status == plan.StatusCompleted {
+		if q.ResolvedAt != nil {
 			for _, held := range shown.Question.Holds {
 				s := findTask(page, held).Status
 				if (s == plan.StatusInProgress || s == plan.StatusCompleted) && !slices.Contains(in.Started, held) {
@@ -72,26 +71,20 @@ func (c Config) answerDecision(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		was := t.Status
-		if in.Option == mdplan.OptionReset {
-			t.Status, t.Comments = plan.StatusTodo, nil
-		} else {
+		// Saving an open one blocks the tasks it holds up again, but for those that have started.
+		q.Outcome, q.ResolvedAt = nil, nil
+		if in.Option != mdplan.OptionReset {
 			answer, open, err := shown.Question.AnswerLine(in.Option, in.Note)
 			if err != nil {
 				return refuse(http.StatusBadRequest, "%s", err)
 			}
-			t.Status, t.Comments = plan.StatusCompleted, &answer
-			if open {
-				t.Status = plan.StatusTodo
+			q.Outcome = &answer
+			if !open {
+				now := tx.Now()
+				q.ResolvedAt = &now
 			}
 		}
-		if waits {
-			t.Status = was
-		}
-		if t.Status == plan.StatusTodo {
-			blockHeld(doc, t.ID)
-		}
-		after := *t
+		after := *q
 		if _, err := tx.SaveByID(r.Context(), *doc); err != nil {
 			return err
 		}
@@ -105,16 +98,17 @@ func (c Config) answerDecision(w http.ResponseWriter, r *http.Request) {
 	}, nil)
 }
 
-// clearBlocker is POST /api/plans/{slug}/blockers/{id}/outcome, for a blocker of the kind user: a
-// line of text with no options.
-func (c Config) clearBlocker(w http.ResponseWriter, r *http.Request) {
+// resolveBlocker is POST /api/plans/{slug}/blockers/{id}/outcome, for what only the user can do: an
+// action with no options. With reset, it takes back that it's done, until a task that waited on it has started.
+func (c Config) resolveBlocker(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Outcome   string `json:"outcome"`
 		UpdatedAt string `json:"updated_at"`
+		Reset     bool   `json:"reset"`
 	}
-	c.save(w, r, &in, func(tx *store.Tx, doc *plan.Document, _ mdplan.Page) error {
+	c.save(w, r, &in, func(tx *store.Tx, doc *plan.Document, page mdplan.Page) error {
 		id := r.PathValue("id")
-		i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == id && b.Kind == plan.BlockerUser })
+		i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == id && b.Kind == plan.BlockerAction })
 		if i < 0 {
 			return refuse(http.StatusNotFound, "plan %s has no blocker %s that waits on you", doc.Plan.Slug, id)
 		}
@@ -126,7 +120,10 @@ func (c Config) clearBlocker(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		b := &doc.Blockers[i]
-		if b.ClearedAt != nil {
+		if in.Reset {
+			return reopenAction(r.Context(), tx, *doc, page, *b)
+		}
+		if b.ResolvedAt != nil {
 			return refuse(http.StatusConflict, "this was already answered")
 		}
 		outcome := strings.Join(strings.Fields(in.Outcome), " ")
@@ -134,8 +131,8 @@ func (c Config) clearBlocker(w http.ResponseWriter, r *http.Request) {
 			return refuse(http.StatusBadRequest, "write an answer")
 		}
 		now := tx.Now()
-		b.Outcome, b.ClearedAt = &outcome, &now
-		if _, err = tx.SaveCleared(r.Context(), *doc, []string{id}, plan.NewID); err != nil {
+		b.Outcome, b.ResolvedAt = &outcome, &now
+		if _, err = tx.SaveResolved(r.Context(), *doc, []string{id}, plan.NewID); err != nil {
 			return err
 		}
 		said := c.User
@@ -143,6 +140,35 @@ func (c Config) clearBlocker(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.AddComment(r.Context(), said)
 		return err
 	}, nil)
+}
+
+func reopenAction(ctx context.Context, tx *store.Tx, doc plan.Document, page mdplan.Page, b plan.Blocker) error {
+	if b.ResolvedAt == nil || b.Dropped() {
+		return refuse(http.StatusConflict, "this isn't done, so there's nothing to take back")
+	}
+	a := page.Actions[slices.IndexFunc(page.Actions, func(a mdplan.PageAction) bool { return a.ID == b.ID })]
+	for _, held := range a.Holds {
+		if s := findTask(page, held).Status; s == plan.StatusInProgress || s == plan.StatusCompleted {
+			return refuse(http.StatusConflict, "Task %s waited for this, and has started", held)
+		}
+	}
+	comments, err := tx.Comments(ctx, doc.Plan.ID)
+	if err != nil {
+		return err
+	}
+	if err := tx.ReopenAction(ctx, doc, b.ID); err != nil {
+		return err
+	}
+	// What the user wrote with it goes too, as with a question, unless someone has replied.
+	for _, c := range comments {
+		if string(c.BlockerID) == b.ID && c.ParentID == "" && c.Kind == plan.CommentAnswer && b.Outcome != nil && c.Body == *b.Outcome &&
+			!slices.ContainsFunc(comments, func(r plan.Comment) bool { return string(r.ParentID) == c.ID }) {
+			if _, err := tx.DeleteComments(ctx, []string{c.ID}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // requestAgent is POST /api/plans/{slug}/blockers/{id}/request, for a blocker outside the plan. The user
@@ -162,9 +188,11 @@ func (c Config) requestAgent(w http.ResponseWriter, r *http.Request) {
 		phase := plan.NullID("")
 		for _, t := range pageTasks(page) {
 			for _, w := range t.WaitsOn {
-				if w.ID == id && w.Task == "" && w.Kind != plan.BlockerUser {
+				if w.ID == id && w.Task == "" && !w.Yours {
 					on = &w
-					phase = doc.Tasks[slices.IndexFunc(doc.Tasks, func(d plan.Task) bool { return d.Slug == t.Slug })].PhaseID
+					if i := slices.IndexFunc(doc.Tasks, func(d plan.Task) bool { return d.Slug == t.Slug }); i >= 0 {
+						phase = doc.Tasks[i].PhaseID
+					}
 				}
 			}
 		}
@@ -211,6 +239,12 @@ func (c Config) requestAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		if at < 0 {
 			ph := slices.IndexFunc(doc.Phases, func(p plan.Phase) bool { return p.ID == string(phase) })
+			if ph < 0 { // what waits on it is a question, not a task: the task goes in the last phase
+				if ph = len(doc.Phases) - 1; ph < 0 {
+					return refuse(http.StatusConflict, "plan %s has no phase to put a task in: add one first (gad phases create --help)", doc.Plan.Slug)
+				}
+				phase = plan.NullID(doc.Phases[ph].ID)
+			}
 			doc.Tasks = append(doc.Tasks, plan.Task{
 				ID: plan.NewID(), PlanID: doc.Plan.ID, PhaseID: phase, Slug: plan.NextTaskSlug(*doc, doc.Phases[ph].Slug),
 				Kind: plan.KindTask, Status: plan.StatusTodo, Priority: plan.PriorityHigh,
@@ -230,21 +264,6 @@ func (c Config) requestAgent(w http.ResponseWriter, r *http.Request) {
 	}, nil)
 }
 
-// blockHeld marks the tasks that wait on a reopened decision blocked again. One that has started is
-// left as it is: the page warns that its agent isn't told.
-func blockHeld(doc *plan.Document, id string) {
-	for _, b := range doc.Blockers {
-		if string(b.BlockingTaskID) != id || b.ClearedAt != nil {
-			continue
-		}
-		for i := range doc.Tasks {
-			if t := &doc.Tasks[i]; t.ID == b.TaskID && t.Status == plan.StatusTodo {
-				t.Status = plan.StatusBlocked
-			}
-		}
-	}
-}
-
 func unchanged(stored, read, what string) error {
 	if read == "" {
 		return refuse(http.StatusBadRequest, "updated_at is required")
@@ -255,12 +274,13 @@ func unchanged(stored, read, what string) error {
 	return nil
 }
 
+// pageTasks are the tasks of a page, and then its questions.
 func pageTasks(p mdplan.Page) []mdplan.PageTask {
 	var out []mdplan.PageTask
 	for _, ph := range p.Phases {
 		out = append(out, ph.Tasks...)
 	}
-	return out
+	return append(out, p.Questions...)
 }
 
 func findTask(p mdplan.Page, number string) mdplan.PageTask {
@@ -287,7 +307,7 @@ func (c Config) save(w http.ResponseWriter, r *http.Request, in any, fn func(*st
 	}
 }
 
-// change is the transaction of save. saved, if given, runs after the commit and before the page is put
+// change is the transaction of save. It refuses a plan that's closed. saved, if given, runs after the commit and before the page is put
 // together, so that the page has the agents it starts or stops.
 func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *plan.Document, mdplan.Page) error, saved func()) (Page, error) {
 	origin, err := c.origin(ctx, slug) // not in the transaction, which another read would wait for
@@ -296,6 +316,8 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 	}
 	var page mdplan.Page
 	var doc plan.Document
+	var next *PageNext
+	started := []PageStarted{}
 	err = c.Store.Update(ctx, func(tx *store.Tx) error {
 		var err error
 		doc, page, err = c.loadPage(ctx, tx, slug, origin)
@@ -305,16 +327,25 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if err != nil {
 			return err
 		}
+		if next, err = nextPlan(ctx, tx, doc); err != nil {
+			return err
+		}
+		if err := refuseClosed(doc.Plan); err != nil {
+			return err
+		}
 		if err := fn(tx, &doc, page); err != nil {
 			return err
 		}
-		_, page, err = c.loadPage(ctx, tx, slug, origin)
+		if _, page, err = c.loadPage(ctx, tx, slug, origin); err != nil {
+			return err
+		}
+		started, err = c.Agents.startedOn(ctx, tx, doc)
 		return err
 	})
 	if err == nil && saved != nil {
 		saved()
 	}
-	return Page{page, c.Agents.page(doc, origin)}, err
+	return Page{page, c.Agents.page(doc, origin), started, next}, err
 }
 
 func writeRefusal(w http.ResponseWriter, err error, page Page) {

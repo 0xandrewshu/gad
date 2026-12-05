@@ -79,6 +79,9 @@
         "updated_at": {
           "$ref": "plan.v1.json#/$defs/timestamp",
           "description": "Accepted and ignored, so delete output can be given back to create; gad sets it."
+        },
+        "worked_in": {
+          "description": "Accepted and ignored, as tasks get prints it; gad sets it."
         }
       },
       "if": {

@@ -1,4 +1,4 @@
-usage: gad plans list [--status active|completed|shelved] [--stale] [--stale-days N]
+usage: gad plans list [--status active|completed|archived] [--stale] [--stale-days N]
                       [--all-repos]
 
 List the plans of the git repo you're in, oldest first; outside a repo, every plan. Each has the

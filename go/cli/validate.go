@@ -155,8 +155,8 @@ func validatePlan(ctx context.Context, env Env, st *store.Store, file string) Va
 		return failStep(stepConvert, "%v", err)
 	}
 
-	for _, t := range doc.Tasks {
-		for _, msg := range questionWarnings(doc, t) {
+	for _, b := range doc.Blockers {
+		for _, msg := range questionWarnings(doc, b) {
 			r.Warnings = append(r.Warnings, file+": "+msg)
 		}
 	}

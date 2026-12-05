@@ -10,14 +10,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/pressly/goose/v3"
 	"modernc.org/sqlite"
 )
 
-// keepBackups is how many backups of a database stay beside it.
+// keepBackups is how many backups made before an upgrade or a restore stay beside a database.
 const keepBackups = 5
 
 // backupRe matches what follows a database's filename in its backups' names, capturing the time,
@@ -34,15 +33,12 @@ func upgrade(ctx context.Context, db *sql.DB, p *goose.Provider, path string, ma
 		return "", checkVersion(ctx, p, path) // again: a newer gad may have upgraded it since open's check
 	}
 	// Several gads can open the database at once, just after an update. The lock lets one upgrade it
-	// while the rest wait, then find nothing pending. It's on the directory, so it leaves no file.
-	dir, err := os.Open(filepath.Dir(path))
+	// while the rest wait, then find nothing pending.
+	release, err := lockDir(path)
 	if err != nil {
 		return "", err
 	}
-	defer dir.Close()                                                     //nolint:errcheck // opened only for the lock, which this releases
-	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil { //nolint:gosec // a file descriptor fits an int
-		return "", fmt.Errorf("lock %s: %w", dir.Name(), err)
-	}
+	defer release()
 	// Someone may have upgraded it during the wait, with a newer gad even.
 	if err := checkVersion(ctx, p, path); err != nil {
 		return "", err
@@ -60,7 +56,7 @@ func upgrade(ctx context.Context, db *sql.DB, p *goose.Provider, path string, ma
 		}
 	}
 	if version > 0 {
-		backup = fmt.Sprintf("%s.bak-v%d-%s", path, version, time.Now().UTC().Format("20060102T150405.000000Z"))
+		backup = fmt.Sprintf("%s.bak-v%d-%s", path, version, time.Now().UTC().Format(backupTime))
 		if err := copyDB(ctx, db, backup); err != nil {
 			return "", fmt.Errorf("back it up first: %w", err)
 		}
@@ -118,7 +114,7 @@ func copyDB(ctx context.Context, db *sql.DB, to string) (err error) {
 	return os.Rename(part, to)
 }
 
-// pruneBackups deletes all but the newest keepBackups backups of the database at path. A failure
+// pruneBackups deletes all but the newest keepBackups of those backups of the database at path. A failure
 // only leaves an extra file, so it isn't reported.
 func pruneBackups(path string) {
 	entries, err := os.ReadDir(filepath.Dir(path))

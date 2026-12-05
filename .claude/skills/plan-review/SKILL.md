@@ -71,8 +71,8 @@ the code, or git.
    branch or already on the project's default branch on the remote (merged counts as done). In a
    project that uses gad, take the statuses from `gad tasks list <plan>` (each item's `slug` starts
    with its phase's number, `2B.1` in phase 2B) and the plan's totals from its `counts` in `gad
-   plans list`, instead of counting rows. Count the file when gad doesn't have the plan, or when
-   `gad sync push <plan file> --dry-run` shows edits that aren't pushed yet.
+   plans list`, instead of counting rows. Such a plan has no file: read it with `gad plans render
+   <plan>`, and its history with `gad changes list <plan>`. Read and count the file when gad doesn't have the plan.
 5. **What it touches**: use the plan's file paths and the code they point at to fill the
    preflight (Layer 3). Map each path to an area from the Scope of change list, and count what
    the plan implies but doesn't say: a new endpoint the frontend needs, a config key or feature
@@ -201,7 +201,8 @@ an inserted phase right before the first phase with an open task that needs them
 and placement, above):
 
 - **UI mockup**: a standalone HTML page, one per surface, with static sample data, in
-  `plans/mocks/<plan stem>-mock-<surface>.html`, openable in a browser, linked from the plan task. If the project has mockup
+  `plans/mocks/<plan stem>-mock-<surface>.html`, openable in a browser, saved to the plan with
+  `gad artifacts create` (without gad, linked from the plan task). If the project has mockup
   conventions (check AGENTS.md, CLAUDE.md, or the mocks folder), follow them.
 - **Migration sketch**: a task design file in
   `plans/tasks/<plan stem>-task-<number>-migration-<topic>.md`, numbered after the task that
@@ -212,7 +213,9 @@ and placement, above):
 
 Using Step 2.7, give one bullet per UI surface and per migration:
 
-- **Drafted**: the mockup or sketch task by ID and name, the artifact by URL, or the file by path.
+- **Drafted**: the mockup or sketch task by ID and name, the artifact by URL, or the file by path. In a
+  project that uses gad, say so if it's only in the plan's text and has no row in `## Artifacts`, and
+  give the `gad artifacts create` command that links it.
 - **No mockup** or **No sketch**: one is needed. It gets a What next row and an Update Tasks
   option (Layers 7 and 8).
 - **Built already**: the task that builds it is ✅ or ⌛, so a draft now would only document
@@ -398,7 +401,7 @@ question is tracked:
 3. **Work Log**: add an entry for the task saying the user opened the question during a plan
    review, with today's date.
 
-A question only the user can answer is a decision instead. Write it as "Decisions" in
+A question only the user can answer is a blocker instead, not a task. Write it as "Questions and actions" in
 `/plan-create`'s `plan-conventions.md` says, so that they can also answer it in `gad serve`.
 
 Then do the research and report it in the Step 4 layers. Record the answer in the Work Log entry

@@ -36,7 +36,7 @@ func TestTasksNext(t *testing.T) {
 	}
 
 	// A blocker on 1.2: it's passed over, listed with its blocker; then ⬜ by priority, not order.
-	b := blockerOf(t, mustRun(t, "blockers", "create", `{"task_id": "`+task12ID+`", "kind": "user", "title": "approve"}`, "--db", db))
+	b := blockerOf(t, mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db))
 	mustRun(t, "tasks", "create", `{"phase_id": "`+phase2BID+`", "title": "Urgent", "priority": "high"}`, "--db", db)
 	n := nextOf(t, mustRun(t, "tasks", "next", basicID, "--db", db))
 	if nextSlug(n) != "2B.2" || len(n.Skipped) != 1 || n.Skipped[0].Task.Slug != "1.2" || n.Skipped[0].Reason != "blocked" ||
@@ -53,7 +53,7 @@ func TestTasksNext(t *testing.T) {
 		t.Fatalf("next: %+v", n)
 	}
 
-	// tasks next brings statuses up to date: a 🚫 forced past a cleared blocker unblocks.
+	// tasks next brings statuses up to date: a 🚫 forced past a resolved blocker unblocks.
 	mustRun(t, "blockers", "update", b.ID, `{"outcome": "approved"}`, "--db", db)
 	mustRun(t, "tasks", "update", task12ID, `{"status": "blocked"}`, "--force", "--db", db)
 	code, out, stderr := runWithIDs("", plan.NewID, "tasks", "next", basicID, "--db", db)
@@ -81,7 +81,7 @@ func planOf(t *testing.T, db string) plan.Document {
 
 func TestTasksListBlockedReady(t *testing.T) {
 	db := storedDB(t)
-	mustRun(t, "blockers", "create", `{"task_id": "`+task12ID+`", "kind": "user", "title": "approve"}`, "--db", db)
+	mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db)
 	slugs := func(out string) string {
 		var l plan.TaskList
 		if err := json.Unmarshal([]byte(out), &l); err != nil {
@@ -115,7 +115,7 @@ func TestTasksNextFields(t *testing.T) {
 		t.Fatalf("next: %+v", n.Task)
 	}
 	mustRun(t, "tasks", "update", task2B1ID, `{"verification": "Check 2B.1."}`, "--db", db)
-	mustRun(t, "blockers", "create", `{"task_id": "`+task12ID+`", "kind": "user", "title": "approve"}`, "--db", db)
+	mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db)
 	out := mustRun(t, "tasks", "next", basicID, "--db", db)
 	n = nextOf(t, out)
 	if nextSlug(n) != "2B.1" || n.Task.Verification == nil || *n.Task.Verification != "Check 2B.1." || n.Task.Design != nil {
@@ -132,8 +132,8 @@ func TestTasksNextFields(t *testing.T) {
 // tasks next --dry-run reports the status moves and the pick, and saves neither.
 func TestTasksNextDryRun(t *testing.T) {
 	db := storedDB(t)
-	b := blockerOf(t, mustRun(t, "blockers", "create", `{"task_id": "`+task12ID+`", "kind": "user", "title": "approve"}`, "--db", db))
-	// Clear it behind gad's back, so 1.2 stays 🚫 until a write or tasks next unblocks it.
+	b := blockerOf(t, mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db))
+	// Resolve it behind gad's back, so 1.2 stays 🚫 until a write or tasks next unblocks it.
 	mustRun(t, "blockers", "update", b.ID, `{"outcome": "approved"}`, "--db", db)
 	mustRun(t, "tasks", "update", task12ID, `{"status": "blocked"}`, "--force", "--db", db)
 	code, out, stderr := runWithIDs("", plan.NewID, "tasks", "next", basicID, "--dry-run", "--db", db)

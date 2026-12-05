@@ -84,12 +84,12 @@ Lines starting with `/` are typed to your agent; the rest are shell commands.
 ### Plan first, then build
 
 ```text
-/plan-create add autocomplete to search     research it and draft plans/<date>-<name>.md
+/plan-create add autocomplete to search     research it, and store the plan in gad
 /plan-review                                what it touches, the risks, the open questions
 ```
 
-Once you say the draft is ready for next, the agent stores it with `gad sync push`. Do this for
-several plans, and you have reviewed work queued up for whichever agent is free.
+A new plan waits for you: "Is this plan ready to start?" holds up its first tasks. Read the plan in `gad serve`, and
+approve it there, or tell the agent. Do this for several plans, and you have reviewed work queued up for whichever agent is free.
 
 ### Answer questions on your own time
 
@@ -98,11 +98,11 @@ several plans, and you have reviewed work queued up for whichever agent is free.
 gad serve    open the page: see what's waiting on you, and answer it
 ```
 
-Each question is a task of its own, and holds up only the tasks that need the answer. Once you answer,
+Each question holds up only the tasks that need the answer. Once you answer,
 they can go ahead.
 
-You can also answer in the browser, in a plan's Blockers tab in `gad serve`. "Submit to agent" there has Claude Code
-rewrite the questions you found unclear, and look for problems with your answers.
+You can also answer in the browser, in a plan's Blockers tab in `gad serve`. Your answers count at once, and a
+button there has Claude Code rewrite the questions you found unclear, and look for problems with your answers.
 
 ### See where everything stands
 

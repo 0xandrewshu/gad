@@ -2,7 +2,8 @@ usage: gad config init [--repo]
 
 Optional: gad works without a config file, since every setting has a default.
 Write ~/.config/gad/config.example.toml, and config.toml there if it's missing.
-  --repo   write the git root's .config/gad/config.toml instead; refused if it exists
+  --repo   write the git root's .config/gad/config.toml instead; refused if it exists. Also prints
+           the lines for the repo's AGENTS.md that tell agents to work from gad
 Every key is described in the example file.
 
 example:

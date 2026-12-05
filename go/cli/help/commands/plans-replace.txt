@@ -1,0 +1,13 @@
+usage: gad plans replace <plan> [json] [--all] [--dry-run] [--force]
+
+Replace a few words of a plan, wherever they are in its markdown: {"old": …, "new": …}.
+The old text must be there once. Give more of the text around it, or use --all.
+  --all       replace it everywhere, also in the Work Log
+  --force     keep task statuses that disagree with their blockers
+  --dry-run   run every check and print the result; save nothing
+Prints how many were replaced, and how many tasks, notes and so on that changed.
+
+example:
+  gad plans replace 2026-12-01-demo '{"old": "archive folder", "new": "archive repo"}' --all
+
+see also: gad help markdown · json-input

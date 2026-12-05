@@ -39,7 +39,7 @@ func TestLogRequests(t *testing.T) {
 		{name: "not found", h: ok, method: "GET", url: "/api/nope", host: "localhost", level: "INFO", status: 404},
 		{name: "refused host", h: ok, method: "GET", url: "/", host: "evil.example", level: "INFO", status: 403},
 		{name: "failed", h: broken, method: "GET", url: "/api/plans", host: "localhost", level: "ERROR", status: 500},
-		{name: "body", h: ok, method: "POST", url: "/api/plans/p/tasks/D1/answer", host: "localhost", level: "INFO", status: 400, sentBodyText: "hunter2"},
+		{name: "body", h: ok, method: "POST", url: "/api/plans/p/questions/D1/answer", host: "localhost", level: "INFO", status: 400, sentBodyText: "hunter2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(tc.method, tc.url, strings.NewReader(`{"answer": "`+tc.sentBodyText+`"}`))
@@ -58,7 +58,7 @@ func TestLogRequests(t *testing.T) {
 				t.Errorf("sent %d, want %d", w.Code, tc.status)
 			}
 			for k, want := range map[string]any{
-				"msg": "request", "level": tc.level, "method": tc.method, "url": tc.url, "host": tc.host,
+				"msg": "Request received", "level": tc.level, "method": tc.method, "url": tc.url, "host": tc.host,
 				"remote_addr": r.RemoteAddr, "proto": "HTTP/1.1", "status": float64(w.Code),
 				"bytes": float64(w.Body.Len()), "user_agent": "test-agent", "referer": "http://localhost/from",
 			} {
@@ -66,10 +66,41 @@ func TestLogRequests(t *testing.T) {
 					t.Errorf("%s: %v, want %v", k, line[k], want)
 				}
 			}
+			if id, _ := line["request_id"].(string); id == "" || id != w.Header().Get("X-Request-Id") {
+				t.Errorf("request_id %q, but the header has %q", id, w.Header().Get("X-Request-Id"))
+			}
 			if _, ok := line["duration_ms"].(float64); !ok {
 				t.Errorf("duration_ms: %v", line["duration_ms"])
 			}
 		})
+	}
+}
+
+// TestLogRequestsVersion: the checks an open page makes every 2 seconds are logged only when they fail.
+func TestLogRequestsVersion(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	if w := request(New(Config{Store: newStore(t), UI: builtUI, Log: log}), "GET", "/api/version", "localhost"); w.Code != http.StatusOK || buf.Len() > 0 {
+		t.Errorf("%d, logged %q", w.Code, &buf)
+	}
+	request(New(Config{Store: brokenStore{}, UI: builtUI, Log: log}), "GET", "/api/version", "localhost")
+	if line := logLine(t, &buf); line["status"] != float64(http.StatusInternalServerError) {
+		t.Errorf("a failed check: %v", line)
+	}
+}
+
+// TestLogRequestsAgents: an open page's checks on a plan's agents are logged at debug, unless they fail.
+func TestLogRequestsAgents(t *testing.T) {
+	f := newAgentFixture(t)
+	var buf bytes.Buffer
+	h := New(Config{Store: f.st, UI: builtUI, Agents: f.agents, Log: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	for _, tc := range []struct{ method, plan, level string }{
+		{"GET", "demo", "DEBUG"}, {"GET", "nope", "INFO"}, {"DELETE", "demo", "INFO"},
+	} {
+		request(h, tc.method, "/api/plans/"+tc.plan+"/agent", "localhost")
+		if line := logLine(t, &buf); line["level"] != tc.level {
+			t.Errorf("%s %s: %v, want %s", tc.method, tc.plan, line["level"], tc.level)
+		}
 	}
 }
 

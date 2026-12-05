@@ -36,7 +36,7 @@ export function BlockersSection({ page, html }: { page: Page; html: string }) {
       {onAgents && (
         <>
           <h3>Agents</h3>
-          <p>The other blocked tasks wait on earlier tasks in this plan. Those clear by themselves, and the Task List shows them.</p>
+          <p>The other blocked tasks wait on earlier tasks in this plan. Those resolve by themselves, and the Task List shows them.</p>
         </>
       )}
       <Raw html={html} />
@@ -56,7 +56,7 @@ const Rows = ({ blockers }: { blockers: Blocker[] }) => (
     {blockers.map((b) => (
       <li key={b.key}>
         <div>
-          {b.kind === 'question' && <span className="num">{b.key} </span>}
+          {numberOf(b) && <span className="num">{numberOf(b)} </span>}
           <a href={blockerHref(b.key)}>
             <Html as="span" html={titleOf(b)} />
           </a>
@@ -68,6 +68,9 @@ const Rows = ({ blockers }: { blockers: Blocker[] }) => (
     ))}
   </ul>
 )
+
+/** A question's or an action's number. */
+export const numberOf = (b: Blocker) => (b.kind === 'question' ? b.key : b.kind === 'ask' ? b.waits.number : '')
 
 export const titleOf = (b: Blocker) => (b.kind === 'question' ? b.task.question!.title_html : capital(b.waits.text_html))
 

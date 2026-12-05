@@ -1,0 +1,6 @@
+runs (the log of what agents start on, so that two don't do the same work):
+  start <task>|<question>              say that you start on it; refused while another agent has it
+  list  [<plan>] [--unfinished] [--all-repos]    the log, newest first
+Rows are only added. A task is finished when it's no longer ⌛, and a question when it's changed.
+gad tasks update with {"status": "in_progress"} does the same as start.
+details: gad runs <verb> --help

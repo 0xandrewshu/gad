@@ -1,0 +1,9 @@
+usage: gad workspaces list [--all-repos]
+
+List where gad was run, last used first: one workspace for each host, repo, directory and branch.
+Each has when a change was last made there, with the commit, and the tasks started there that are
+still in progress. exists says if the directory and the branch are still there, null for another
+machine's.
+  --all-repos   every repo's, not only those of the repo you're in
+
+see also: gad changes list --workspace <workspace> · gad schema workspace

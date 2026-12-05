@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -180,7 +184,7 @@ func (f agentFixture) runOf(number string) *fakeRun {
 	for i := 0; i < 300; i++ {
 		f.runner.mu.Lock()
 		for _, r := range f.runner.runs {
-			if strings.Contains(r.req.Prompt, "Decision "+number+" of") {
+			if strings.Contains(r.req.Prompt, "question "+number+" of") {
 				f.runner.mu.Unlock()
 				return r
 			}
@@ -304,6 +308,22 @@ func (f fixture) edit(number string, fn func(*plan.Task)) {
 	}
 }
 
+// ask edits a question, as an agent would.
+func (f fixture) ask(number string, fn func(*plan.Blocker)) {
+	f.t.Helper()
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		doc, err := tx.Load(context.Background(), "demo")
+		if err != nil {
+			return err
+		}
+		fn(&doc.Blockers[slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number })])
+		_, err = tx.SaveByID(context.Background(), doc)
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // TestChangedMeanwhile: what the user or another agent does during a run stays, and the reply isn't used.
 func TestChangedMeanwhile(t *testing.T) {
 	t.Run("answered on the page", func(t *testing.T) {
@@ -330,7 +350,7 @@ func TestChangedMeanwhile(t *testing.T) {
 		f.send("1.1")
 		r := f.run(0)
 		other := strings.Replace(rewritten, "More", "Other", 1)
-		f.edit("1.1", func(t *plan.Task) { t.Design, t.Comments = &other, nil })
+		f.ask("1.1", func(b *plan.Blocker) { b.Body, b.Outcome = &other, nil })
 		r.reply(map[string]any{"design": rewritten, "reply": "x"})
 		f.wait("1.1 changed")
 		if got := f.task("1.1").Question; got.BackgroundHTML != "<p>Other background.</p>" || len(got.Replies) != 1 {
@@ -342,7 +362,7 @@ func TestChangedMeanwhile(t *testing.T) {
 		f.clarify("1.1", "1.6", "1.7")
 		f.send("1.1", "1.6", "1.7")
 		f.run(1)
-		f.edit("1.7", func(t *plan.Task) { t.Comments = nil })
+		f.ask("1.7", func(b *plan.Blocker) { b.Outcome = nil })
 		f.runOf("1.1").fail(agent.TooSlow)
 		f.wait("1.1 failed too_slow, 1.6 running, 1.7 changed")
 	})
@@ -367,7 +387,7 @@ func TestBatch(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &sent); err != nil || w.Code != http.StatusOK || len(sent.Refused) != 3 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	for i, want := range []refused{{"1.6", "the question changed since this page showed it"}, {"1.9", "there's nothing here for an agent to do"}, {"1.3", "there's no decision 1.3"}} {
+	for i, want := range []refused{{"1.6", "the question changed since this page showed it"}, {"1.9", "there's nothing here for an agent to do"}, {"1.3", "there's no question 1.3"}} {
 		if sent.Refused[i] != want {
 			t.Errorf("refused %+v, want %+v", sent.Refused[i], want)
 		}
@@ -419,10 +439,10 @@ func TestSentAgain(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for i := range doc.Tasks {
-			if doc.Tasks[i].Slug == "1.1" {
+		for i := range doc.Blockers {
+			if doc.Blockers[i].Slug == "1.1" {
 				why := "Clarify: something else"
-				doc.Tasks[i].Comments = &why
+				doc.Blockers[i].Outcome = &why
 			}
 		}
 		_, err = tx.SaveByID(context.Background(), doc)
@@ -514,7 +534,7 @@ func TestAgentRefusals(t *testing.T) {
 		t.Errorf("runs: %s", f.states())
 	}
 	// An approval that needs changes is for an agent that can make them.
-	f.edit("1.1", func(t *plan.Task) { s := plan.MarkChanges + " Bigger"; t.Comments = &s })
+	f.ask("1.1", func(b *plan.Blocker) { s := plan.MarkChanges + " Bigger"; b.Outcome = &s })
 	if got := f.task("1.1").Question.Submit; got != "" {
 		t.Errorf("changes: submit %q", got)
 	}
@@ -523,7 +543,7 @@ func TestAgentRefusals(t *testing.T) {
 // TestClarifyOtherwise: a question that was sent back some other way than on the page gets its comment with the batch.
 func TestClarifyOtherwise(t *testing.T) {
 	f := newAgentFixture(t)
-	f.edit("1.1", func(t *plan.Task) { s := plan.MarkClarify + " Why?"; t.Comments = &s })
+	f.ask("1.1", func(b *plan.Blocker) { s := plan.MarkClarify + " Why?"; b.Outcome = &s })
 	if w := f.send("1.1"); w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -543,7 +563,7 @@ func TestClose(t *testing.T) {
 	f.agents.Close()
 	<-a.ended
 	<-b.ended
-	f.agents.start(runKey{"p", "t"}, "", func(context.Context, string) error { t.Error("started"); return errors.New("x") })
+	f.agents.start(asked{plan: "p", id: "t"}, func(context.Context, string) error { t.Error("started"); return errors.New("x") })
 	if n := len(f.runner.runs); n != 2 {
 		t.Errorf("%d runs", n)
 	}
@@ -573,6 +593,71 @@ func TestClarifyWaiting(t *testing.T) {
 	f.wait("")
 	if got := f.task("1.4"); got.Status != plan.StatusBlocked || got.CommentsHTML != "" || got.Question.BackgroundHTML != "<p>Look at it, please.</p>" || len(got.WaitsOn) != 1 {
 		t.Errorf("%s %+v", got.Status, got.Question)
+	}
+}
+
+// TestAgentLog: a batch is logged with its number of blockers, and each of its runs when it starts and when it
+// ends, whichever way, all with the ID of the request that sent it.
+func TestAgentLog(t *testing.T) {
+	f := newAgentFixture(t)
+	var buf bytes.Buffer // slog writes one line at a time, and it's read only after Close
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	f.agents.Log = log
+	f.h = New(Config{Store: f.st, UI: builtUI, Agents: f.agents, Log: log})
+	f.clarify("1.1", "1.6", "1.7", "1.8")
+	ids := map[string]string{}
+	sent := func(name string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		ids[w.Header().Get("X-Request-Id")] = name
+	}
+	sent("first", f.send("1.1", "1.6", "1.7", "1.8", "1.9")) // 1.9 has nothing to send
+	ok, bad := f.runOf("1.1"), f.runOf("1.6")
+	sent("second", f.send("1.1"))
+	request(f.h, "DELETE", "/api/plans/demo/agent/1.8", "localhost") // it never started
+	ok.reply(map[string]any{"design": rewritten, "reply": "So."})
+	f.wait("1.6 running, 1.7 running, 1.8 stopped")
+	bad.fail(agent.TooSlow)
+	f.wait("1.6 failed too_slow, 1.7 running, 1.8 stopped")
+	f.runOf("1.7")
+	f.agents.Close()
+
+	got := map[string]int{}
+	for _, text := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var l map[string]any
+		if err := json.Unmarshal([]byte(text), &l); err != nil {
+			t.Fatal(err)
+		}
+		id, _ := l["request_id"].(string)
+		under, _ := l["under_way"].(string)
+		_, timed := l["duration_ms"]
+		switch l["msg"] {
+		case "Blockers submitted":
+			got[fmt.Sprintf("%s: %v blockers, %v sent (%v), %v refused", ids[id], l["blockers"], l["sent"], l["tasks"], l["refused"])]++
+		case "Agent request sent":
+			got[fmt.Sprintf("%s: %v %v started", ids[id], l["kind"], l["task"])]++
+		case "Agent request skipped":
+			got[fmt.Sprintf("%s: %v skipped for %s", ids[id], l["task"], ids[under])]++
+		case "Agent response received", "Agent request failed", "Agent request stopped":
+			got[fmt.Sprintf("%s: %v: %v %v %v %v %v %v", ids[id], l["msg"], l["task"], l["level"], l["state"], l["problem"], l["detail"], timed)]++
+		}
+	}
+	want := []string{
+		"first: 5 blockers, 4 sent (1.1,1.6,1.7,1.8), 1 refused",
+		"first: clarify 1.1 started", "first: clarify 1.6 started", "first: clarify 1.7 started",
+		"second: 1 blockers, 1 sent (1.1), 0 refused", "second: 1.1 skipped for first",
+		"first: Agent request stopped: 1.8 INFO stopped <nil> <nil> false", "first: Agent response received: 1.1 INFO done <nil> <nil> true",
+		"first: Agent request failed: 1.6 ERROR failed too_slow why true", "first: Agent request stopped: 1.7 INFO stopped <nil> <nil> true",
+	}
+	for _, w := range want {
+		if got[w] != 1 {
+			t.Errorf("%d lines for %q", got[w], w)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("logged %v", got)
 	}
 }
 

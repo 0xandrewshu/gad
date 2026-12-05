@@ -25,6 +25,12 @@ func roundTrip(t *testing.T, name string, src []byte) {
 		t.Logf("%s: skipped, doesn't convert: %v", name, err)
 		return
 	}
+	if bytes.Contains(src, []byte("| "+plan.DecisionLabel)) {
+		// From before questions were blockers: what's checked is what gad makes of it. TestOldDecisions has the rest.
+		if d, _, err := Parse(src, slug, plan.NewID); err == nil {
+			src = Render(d)
+		}
+	}
 	d1, warns1, err := Parse(src, slug, plan.NewID)
 	if err != nil {
 		if !bytes.Equal(src, orig) {
@@ -69,11 +75,14 @@ func lost(t *testing.T, name string, src, out []byte) {
 		// Render writes the Task Breakdown field's current name: the old
 		// label is renamed, not lost.
 		text := strings.ReplaceAll(string(b), "**Unknowns / blockers**:", "**Unknowns / risks**:")
+		// What the user had to do was a row of the table, and is an entry under it.
+		text = strings.ReplaceAll(text, "| user | user |", "| user_action |")
 		for _, w := range strings.Fields(idSuffixRe.ReplaceAllString(strings.ReplaceAll(text, "<!-- gad:", "\n<!-- gad:"), "")) {
 			// Bold markers move (a phase note joins the bold title) and "Done" reads as
 			// Completed: both are the Task List normalizing, not text lost.
-			w = strings.Trim(w, "*")
-			if strings.HasPrefix(w, "<!--") || strings.HasPrefix(w, "gad:") || w == "-->" ||
+			// So does what joins Brief comments to "Waits on 2.1" in front of them.
+			w = strings.TrimRight(strings.Trim(w, "*"), ",;")
+			if w == "" || strings.HasPrefix(w, "<!--") || strings.HasPrefix(w, "gad:") || w == "-->" ||
 				strings.Trim(w, "|-") == "" || strings.EqualFold(w, "done") {
 				continue
 			}
@@ -112,6 +121,18 @@ func diffDocs(t *testing.T, a, b plan.Document) {
 			return
 		}
 	}
+	for i := 0; i < max(len(a.Waits), len(b.Waits)); i++ {
+		if i >= len(a.Waits) || i >= len(b.Waits) || !reflect.DeepEqual(a.Waits[i], b.Waits[i]) {
+			t.Errorf("  waits:\n%+v\nvs\n%+v", a.Waits, b.Waits)
+			break
+		}
+	}
+	for i := 0; i < max(len(a.Artifacts), len(b.Artifacts)); i++ {
+		if i >= len(a.Artifacts) || i >= len(b.Artifacts) || !reflect.DeepEqual(a.Artifacts[i], b.Artifacts[i]) {
+			t.Errorf("  artifacts: first difference at %d:\n%+v\nvs\n%+v", i, a.Artifacts, b.Artifacts)
+			break
+		}
+	}
 	if !reflect.DeepEqual(a.Phases, b.Phases) {
 		t.Errorf("  phases differ")
 	}
@@ -137,12 +158,8 @@ func diffDocs(t *testing.T, a, b plan.Document) {
 }
 
 func TestRoundTripRepoPlans(t *testing.T) {
-	files, _ := filepath.Glob("../../testdata/plans/repo/20*.md")
-	if len(files) == 0 {
-		t.Fatal("no plans in ../../testdata/plans/repo: is the path still right?")
-	}
-	more, _ := filepath.Glob("../../testdata/plans/shapes.md") // has the shapes basic.md lacks
-	files = append(append(files, "../../testdata/plans/basic.md"), more...)
+	files := repoPlans(t)
+	files = append(files, "../../testdata/plans/basic.md", "../../testdata/plans/shapes.md") // shapes.md has those basic.md lacks
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {

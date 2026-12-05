@@ -1,8 +1,10 @@
-usage: gad notes get <note>…
+usage: gad notes get <note>… [--markdown]
 
 Print a note as JSON. Several notes print a note list, in argument order; every one must exist.
+  --markdown   the note as markdown, or a section's note with the whole section, to edit and
+               send back to gad notes update
 
 example:
   gad notes get 2026-12-01-demo:log_task_1.2
 
-see also: gad help refs
+see also: gad help refs · markdown

@@ -4,7 +4,8 @@ usage: gad tasks move <task> [json] [--dry-run]
 Move an open task to a phase of another plan, in one change: copy its title, status, priority and
 Task Breakdown fields there, mark the original ⏩, and link it to the copy (replaced_by, rendered
 "Moved to <plan>:<n>"). The copy's comments become "Moved from <plan>:<n>".
-Its open blockers go to the copy, and blockers in any plan that waited on it wait on the copy.
+Its open blockers go to the copy, and blockers in any plan that waited on it wait on the copy. An
+action for the user stays where it is, and holds up the copy.
 Notes stay with the original; a free-text Task Breakdown entry is one, and the move warns.
 Prints a task list: each original, then its copy.
   phase_id    required: the phase to move it to, such as plan-b:2
