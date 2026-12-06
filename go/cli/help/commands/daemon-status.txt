@@ -1,6 +1,7 @@
-usage: gad daemon status
+usage: gad daemon status [--json]
 
-Print {"daemon": {...}}:
+Print whether it runs, at what address, its version and process, its database, log and service
+file. --json prints {"daemon": {...}}:
   installed   true: it starts at login
   running     true: its page answers
   url         the page's address; "" when it isn't installed

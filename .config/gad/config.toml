@@ -11,9 +11,11 @@
 # stops it from delegating again. If the file is missing (a fresh clone, or CI), gad warns and runs itself.
 path = "bin/gad"
 
-[db]
-# Plans worked on here go to their own database, apart from the global one that other repos use.
-path = ".config/gad/gad.db"
+# No [db] path: plans go to the shared database in the global config dir, with every other checkout
+# and repo. To try a migration that isn't released, give the checkout its own database by adding
+#   [db]
+#   path = ".config/gad/gad.db"
+# and take it out again before the branch merges.
 
 [log]
 # The repo build logs to .config/gad/logs/ because the binary is in this repo. This key only sets the level.

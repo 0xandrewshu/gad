@@ -9,6 +9,7 @@ import (
 
 // TestRequestsCommands: create, list, get and cancel, with refs by slug and number, and what's refused.
 func TestRequestsCommands(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("setup", "plans", "create", `{"title":"Q","slug":"q"}`)
 	one := func(args ...string) store.Request {

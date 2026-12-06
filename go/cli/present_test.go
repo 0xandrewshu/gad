@@ -1,0 +1,98 @@
+package cli
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gad/internal/release/releasetest"
+)
+
+// TestPresented: the commands about gad itself print text by default, and the same struct as JSON with --json.
+func TestPresented(t *testing.T) {
+	global := t.TempDir()
+	writeCfg(t, filepath.Join(global, "logs", "gad.log"),
+		`{"time":"2026-12-05T11:01:08.716508-08:00","level":"INFO","msg":"command done","cmd":"plans list","exit":0}`+"\n"+"not json\n")
+	for _, tc := range []struct {
+		args []string
+		text []string // lines the text has
+	}{
+		{[]string{"config", "show"}, []string{"Settings:", "  db.path", "Runtime:", "  global dir:"}},
+		{[]string{"config", "logs"}, []string{"2026-12-05 11:01:08 INFO  command done cmd=\"plans list\" exit=0", "not json"}},
+	} {
+		env, out, errb := configEnv(t, global, t.TempDir(), nil)
+		if code := Run(env, tc.args); code != ExitOK {
+			t.Fatalf("%v: exit %d: %s", tc.args, code, errb)
+		}
+		for _, want := range tc.text {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%v: no %q in\n%s", tc.args, want, out)
+			}
+		}
+	}
+	env, out, errb := configEnv(t, global, t.TempDir(), nil)
+	if code := Run(env, []string{"config", "show", "--json"}); code != ExitOK || !json.Valid(out.Bytes()) {
+		t.Errorf("config show --json: exit %d, %s%s", code, out, errb)
+	}
+}
+
+func TestConfigInitText(t *testing.T) {
+	global := t.TempDir()
+	env, out, errb := configEnv(t, global, t.TempDir(), nil)
+	if code := Run(env, []string{"config", "init"}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	want := "Wrote " + filepath.Join(global, "config.example.toml") + "\nWrote " + filepath.Join(global, "config.toml") + "\n"
+	if out.String() != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+func TestVersionJSON(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+	version = "v0.1.0"
+	gh := releasetest.New(t)
+	gh.Publish(t, "v0.2.0", []byte("#!/bin/sh\n"))
+	env, out, errb := configEnv(t, t.TempDir(), t.TempDir(), map[string]string{"GAD_GITHUB_API_URL": gh.URL, "GH_TOKEN": releasetest.Token})
+	env.Executable = func() (string, error) { return "/opt/gad", nil }
+	if code := Run(env, []string{"version", "--json"}); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errb)
+	}
+	var got versionInfo
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := versionInfo{Exe: "/opt/gad", Version: "0.1.0", Upgrade: &upgradeCheck{Global: "0.1.0", Latest: "0.2.0", Available: true}}
+	if got.Exe != want.Exe || got.Version != want.Version || got.Upgrade == nil || *got.Upgrade != *want.Upgrade {
+		t.Errorf("got %+v %+v, want %+v %+v", got, got.Upgrade, want, want.Upgrade)
+	}
+}
+
+func TestWriteDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		d    daemonStatus
+		want string
+	}{
+		{daemonStatus{DB: "/g/gad.db"}, "Daemon:        not installed\nDatabase:      /g/gad.db\nLog:           -\nService file:  -\n"},
+		{daemonStatus{Installed: true, Running: true, URL: "http://127.0.0.1:4321", Version: "v0.4.0", PID: 42}, "Daemon:        running at http://127.0.0.1:4321 (gad v0.4.0, pid 42)\n"},
+		{daemonStatus{Installed: true, URL: "http://127.0.0.1:4321"}, "Daemon:        installed, not running, at http://127.0.0.1:4321\n"},
+	} {
+		var b strings.Builder
+		if err := writeDaemon(&b, tc.d); err != nil || !strings.HasPrefix(b.String(), tc.want) {
+			t.Errorf("got %q, want it to start with %q", b.String(), tc.want)
+		}
+	}
+}
+
+func TestLogLineEscapes(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{`{"msg":"a\nb","cwd":"/x\ny"}`, `"a\nb" cwd="/x\ny"`},
+		{`{"msg":"ok","esc":"\u001b[31mred"}`, `ok esc="\x1b[31mred"`},
+	} {
+		if got := logLine(tc.line); got != tc.want {
+			t.Errorf("logLine(%s) = %q, want %q", tc.line, got, tc.want)
+		}
+	}
+}

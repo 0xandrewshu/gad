@@ -7,6 +7,7 @@ import (
 
 // TestOthersChanged: a session hears once, with its next write, that its task in progress was changed.
 func TestOthersChanged(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	const notice = "which you have in progress"
 	hears := func(when, session string, want string, args ...string) {

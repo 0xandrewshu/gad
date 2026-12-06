@@ -19,6 +19,10 @@ that let them answer or review without opening an agent's terminal.
 
 ## Git, hooks and CI
 
+- Check at three sizes. During a task, run the tests of the packages it changes
+  (`go -C go test ./internal/store -run X`). Before a commit, `make check` (under a minute: every
+  check but `-race`, migrations and the module checks). `make ci` (about 4 minutes) runs once at
+  the end of a phase and before a push; the pre-push hook also runs what the pushed files need.
 - History is linear: a branch that conflicts with `main` is rebased onto it, never merged.
 - Git hooks live in `utils/git_hooks/` (`make tools hooks` installs them). A plan over the
   100 KB size limit is split with `/plan-spinoff replace`.
@@ -28,7 +32,8 @@ that let them answer or review without opening an agent's terminal.
 ## Local setup and worktrees
 
 - gad's config is layered: global `~/.config/gad/config.toml` and this repo's committed
-  `.config/gad/config.toml`, which points gad at `bin/gad` (`make gad`) and `.config/gad/gad.db`.
+  `.config/gad/config.toml`, which points gad at `bin/gad` (`make gad`). The database is the shared
+  `~/.config/gad/gad.db`.
   `gad config show` prints what's in effect; `docs/local_gad.md` explains how the pieces connect.
 - A tool's project config goes in `.config/<tool>/` when the tool can read it there, not in a new
   dotfile or dot folder in the root.
@@ -38,10 +43,13 @@ that let them answer or review without opening an agent's terminal.
 
 ## Plans and skills
 
-- Plans go in the database of the checkout: `.config/gad/gad.db` under its root, so a
-  worktree has its own, which starts empty.
-- This repo's own plans are kept in gad: `gad plans list`, `gad tasks next <plan>`,
-  `gad tasks start <plan>:<number>`, and `gad tasks finish <plan>:<number> --log "…"`. These are the lines
-  gad gives other repos (`go/internal/config/agents.md`); `TestAgentLines` checks that both files name them.
+- Plans go in the database gad picks: the shared `~/.config/gad/gad.db`, which every checkout and
+  worktree uses, so all of them see the same plans. Only an installed gad may create or upgrade it:
+  when `bin/gad` refuses, do what it says. A branch with a migration that isn't released gives its
+  checkout its own database (`docs/local_gad.md`, "The database") and takes that out before it merges.
+- This repo's own plans are kept in gad, not in files (git ignores `plans/`): `gad plans list`,
+  `gad tasks next <plan>`, `gad tasks start <plan>:<number>`, and
+  `gad tasks finish <plan>:<number> --log "…"`. These are the lines gad gives other repos
+  (`go/internal/config/agents.md`); `TestAgentLines` checks that both files name them.
 - Project skills live in `.claude/skills/` (index: `.claude/skills/readme.md`). How the plan
   skills fit together: `docs/plan-skills.md`.

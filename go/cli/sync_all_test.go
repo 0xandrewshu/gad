@@ -52,6 +52,7 @@ func fileSlugs(fs []Files) string {
 }
 
 func TestSyncPushAll(t *testing.T) {
+	t.Parallel()
 	dir, db := allDir(t)
 	was := readFile(t, filepath.Join(dir, "a.md"))
 	fs := allOf(t, mustRun(t, "sync", "push", "--all", dir, "--dry-run", "--db", db))
@@ -83,6 +84,7 @@ func TestSyncPushAll(t *testing.T) {
 }
 
 func TestSyncPushAllOrNone(t *testing.T) {
+	t.Parallel()
 	dir, db := allDir(t)
 	mustRun(t, "sync", "push", "--all", dir, "--db", db)
 	a, b, c := filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md"), filepath.Join(dir, "c.md")
@@ -121,6 +123,7 @@ func TestSyncPushAllOrNone(t *testing.T) {
 }
 
 func TestSyncPullAll(t *testing.T) {
+	t.Parallel()
 	dir, db := allDir(t)
 	mustRun(t, "sync", "push", "--all", dir, "--db", db)
 	a, b := filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md")
@@ -154,6 +157,7 @@ func TestSyncPullAll(t *testing.T) {
 }
 
 func TestSyncAllUsage(t *testing.T) {
+	t.Parallel()
 	dir, db := allDir(t)
 	for _, args := range [][]string{
 		{"sync", "push", "--all", filepath.Join(dir, "a.md")},
@@ -175,6 +179,7 @@ func TestSyncAllUsage(t *testing.T) {
 // Plans that wait on each other's tasks keep both blockers, and every status the files have, whichever is
 // stored first.
 func TestSyncPushAllCycle(t *testing.T) {
+	t.Parallel()
 	dir, db := allDir(t)
 	const row = "|------|----------|------|------|-------|\n"
 	a, b := filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md")
@@ -239,6 +244,7 @@ func addRow(t *testing.T, path, row string) {
 // A new blocker waits on the task that has the number once every file is saved, not the one that had it
 // before: b, saved after a, gives its 1.1 another number and adds a new 1.1.
 func TestSyncPushAllRenumbered(t *testing.T) {
+	t.Parallel()
 	dir, db := allDir(t)
 	mustRun(t, "sync", "push", "--all", dir, "--db", db)
 	a, b := filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md")
@@ -258,6 +264,7 @@ func TestSyncPushAllRenumbered(t *testing.T) {
 // A task's open blocker still refuses ⬜ when the task also comes to wait on one added in the same push, and
 // a blocker can be replaced by one on such a task.
 func TestSyncPushAllKeepsStored(t *testing.T) {
+	t.Parallel()
 	const row = "| 1.3 | Third | ⬜ TODO | Medium | |"
 	dir, db := allDir(t)
 	mustRun(t, "sync", "push", "--all", dir, "--db", db)
@@ -286,6 +293,7 @@ func TestSyncPushAllKeepsStored(t *testing.T) {
 
 // --all pulls the plans of the repo it's run in, not another's in the same database.
 func TestSyncPullAllRepo(t *testing.T) {
+	t.Parallel()
 	dir, db := allDir(t)
 	shop, blog := gitrepo.Repo{Name: "github.com/acme/shop", Folder: "shop"}, gitrepo.Repo{Name: "blog", Folder: "blog"}
 	runInRepo(t, shop, "", "sync", "push", "--all", dir, "--db", db)
@@ -303,6 +311,7 @@ func TestSyncPullAllRepo(t *testing.T) {
 
 // A file that can't be written: push has saved by then and exits 3, and both say how to write it.
 func TestSyncAllWriteFails(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root can write to a read-only directory")
 	}

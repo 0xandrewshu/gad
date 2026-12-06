@@ -5,7 +5,7 @@ How the workflows in `.github/workflows/` are written. zizmor and actionlint
 
 | Workflow                         | Runs on                                       | What it checks                                                                 |
 |----------------------------------|-----------------------------------------------|--------------------------------------------------------------------------------|
-| `check.yml`                      | every PR to main, every push to main          | size, gitleaks, `make ci`, govulncheck, `gad plans validate` on every plan, the web page and release builds |
+| `check.yml`                      | every PR to main, every push to main          | size, gitleaks, `make ci-static`, govulncheck, `gad plans validate` on every plan, the web page and release builds; `go test -race` in parallel shard jobs |
 | `check-gh-action-security.yml`   | PRs touching `.github/` or `utils/release/external/action.yml`, weekly, by hand | zizmor and actionlint on the workflows, zizmor on `utils/release/external/action.yml`      |
 | `check-setup-action.yml`         | PRs touching `utils/release/external/action.yml`                     | runs the setup action and the gad it installs                                  |
 | `release.yml`                    | a pushed tag `vX.Y.Z`                         | tests, builds and publishes a release (`docs/releasing.md`)                    |
@@ -37,8 +37,9 @@ uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1  # righ
 - `concurrency` that cancels a PR's stale run when a newer push arrives, but never a run on main.
 - `timeout-minutes` on every job.
 - One job per workflow where possible: every job pays a start-up cost.
-  The exception is `release.yml`, which runs npm in a job of its own, so that a compromised package
-  can't reach the Go build or the token that publishes.
+  The exceptions: `release.yml` runs npm in a job of its own, so that a compromised package
+  can't reach the Go build or the token that publishes; and `check.yml` runs its race tests in
+  parallel shard jobs, because one job took 19 minutes, and the wait cost more than the minutes.
 - No path filter on a check that should become required: a filtered check stays pending on PRs
   that skip it.
 

@@ -25,6 +25,7 @@ func (f *fakeAgents) Running() int { return int(f.running.Load()) }
 
 // TestFollow: when a server restarts after its gad was replaced, and when it doesn't.
 func TestFollow(t *testing.T) {
+	t.Parallel()
 	const starts = "#!/bin/sh\necho 'Current version: 0.3.0'\n"
 	for _, tc := range []struct {
 		name     string
@@ -89,6 +90,7 @@ func TestFollow(t *testing.T) {
 }
 
 func TestRestartArgs(t *testing.T) {
+	t.Parallel()
 	once := restartArgs([]string{"gad", "serve", "--port", "0"}, 8123)
 	if want := []string{"gad", "serve", "--port", "0", "--port=8123"}; !slices.Equal(once, want) || !slices.Equal(restartArgs(once, 8123), want) {
 		t.Errorf("%v, then %v", once, restartArgs(once, 8123))

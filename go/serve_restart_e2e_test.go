@@ -15,6 +15,7 @@ import (
 // TestServeRestarts: after gad update, a running server becomes the new gad: the same process, on the same address,
 // with the same database.
 func TestServeRestarts(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t, "v0.2.0")
 	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
 

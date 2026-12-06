@@ -81,6 +81,7 @@ func (u undoDB) sameRuns(want ...string) {
 }
 
 func TestStartTask(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	status := func(want plan.Status) {
 		t.Helper()
@@ -143,6 +144,7 @@ func TestStartTask(t *testing.T) {
 }
 
 func TestStartQuestion(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("setup", "blockers", "create", `{"plan_id":"p","kind":"user_question","title":"Keep it?","body":"Why.\n\n- A: Keep it.\n- B: Drop it.\n\nRecommendation: A.","holds":["1.3"]}`)
 	u.refuses("a", "p:B1 isn't something to start on", "runs", "start", "p:B1")
@@ -188,6 +190,7 @@ func TestStartQuestion(t *testing.T) {
 
 // TestNextPassesOver: an agent that looks for any work gets what nobody has.
 func TestNextPassesOver(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	next := func(session string) plan.NextTask {
 		t.Helper()
@@ -229,6 +232,7 @@ func TestNextPassesOver(t *testing.T) {
 
 // TestStartAtOnce: of sessions that start on the same task or question at once, one goes on.
 func TestStartAtOnce(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("setup", "blockers", "create", `{"plan_id":"p","kind":"user_question","title":"Keep it?","body":"Why.\n\n- A: Keep it.\n- B: Drop it.\n\nRecommendation: A.","outcome":"Clarify: x"}`)
 	for _, ref := range []string{"p:1.1", "p:1.3", "p:B1"} {
@@ -258,6 +262,7 @@ func TestStartAtOnce(t *testing.T) {
 
 // TestPushStarts: a task that a file puts in progress is a start. One that another session has is only warned about.
 func TestPushStarts(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	file := u.dir + "/p.md"
 	u.run("a", "sync", "pull", "p", "--dir", u.dir)

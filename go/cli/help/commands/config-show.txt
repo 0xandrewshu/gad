@@ -1,6 +1,7 @@
-usage: gad config show
+usage: gad config show [--json]
 
-Print {"config": {"settings": {...}, "runtime": {...}}}.
+Print the settings, then the runtime, as text. --json prints
+{"config": {"settings": {...}, "runtime": {...}}}.
 settings: what a config.toml can set, each with its value and source: default, global, repo,
 repo:.config/gad/env, unset or env:<NAME>.
 runtime: what gad works out for itself, which no config file sets directly:

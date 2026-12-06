@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -66,6 +67,9 @@ func roundTrip(t *testing.T, name string, src []byte) {
 	lost(t, name, src, r1)
 }
 
+// satisfiedStateRe is a Blockers row's last cell when it's satisfied: the State, and nothing else.
+var satisfiedStateRe = regexp.MustCompile(`(?m)\| satisfied( <!-- gad:blocker:[0-9a-f-]+ -->)? \|$`)
+
 // lost reports words of the source the render doesn't have, by comparing word multisets of
 // lines with markup the renderer rewrites (table rows) taken out.
 func lost(t *testing.T, name string, src, out []byte) {
@@ -77,6 +81,9 @@ func lost(t *testing.T, name string, src, out []byte) {
 		text := strings.ReplaceAll(string(b), "**Unknowns / blockers**:", "**Unknowns / risks**:")
 		// What the user had to do was a row of the table, and is an entry under it.
 		text = strings.ReplaceAll(text, "| user | user |", "| user_action |")
+		// A State of open or satisfied is worked out, not read back, and a file alone can't tell
+		// that a task in another plan is done: gad wrote satisfied, and the file renders open.
+		text = satisfiedStateRe.ReplaceAllString(text, "| open$1 |")
 		for _, w := range strings.Fields(idSuffixRe.ReplaceAllString(strings.ReplaceAll(text, "<!-- gad:", "\n<!-- gad:"), "")) {
 			// Bold markers move (a phase note joins the bold title) and "Done" reads as
 			// Completed: both are the Task List normalizing, not text lost.

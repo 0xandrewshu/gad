@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"runtime/debug"
 	"strings"
 	"time"
 
+	"gad/internal/config"
 	"gad/internal/release"
 )
 
@@ -53,34 +55,96 @@ func infoVersion(info *debug.BuildInfo) string {
 // isVersionArg reports whether a asks for the version: gad version, or the usual --version.
 func isVersionArg(a string) bool { return a == "version" || a == "--version" || a == "-version" }
 
-// runVersion is `gad version`: which gad this is, where it's installed, and a newer release if the last check
-// found one. It's for people, so it prints lines and not JSON. It never asks GitHub.
+// versionInfo is what `gad version` prints.
+type versionInfo struct {
+	Upgrade *upgradeCheck `json:"upgrade,omitempty"` // nil when GAD_NO_UPGRADE_CHECK is set
+	Exe     string        `json:"exe"`
+	Version string        `json:"version"`
+}
+
+// upgradeCheck is whether the global gad, the installed one that gad update replaces, is the latest release.
+type upgradeCheck struct {
+	Global    string `json:"global,omitempty"` // "" when it can't tell
+	Latest    string `json:"latest,omitempty"` // "" when GitHub didn't say
+	Available bool   `json:"available"`
+	Ahead     bool   `json:"ahead"`             // the global gad is newer than the latest release
+	Problem   string `json:"problem,omitempty"` // why it can't tell
+}
+
+// runVersion is `gad version`: whether the global gad has a newer release, which gad this is, and where it's
+// installed. Text, or JSON with --json.
 func runVersion(env Env, args []string) int {
 	env.cmd = "version"
 	if wantsHelp(args) {
 		text, _ := helpText(nounHelpPath("version"))
 		return printHelp(env, text, ExitOK)
 	}
-	if len(args) > 0 {
+	fs := newFlagSet(env, "gad version")
+	asJSON := jsonFlag(fs)
+	pos, code, done := parseFlags(fs, args)
+	if done {
+		return code
+	}
+	if len(pos) > 0 {
 		return usageError(env, "version: takes no arguments")
 	}
-	current := buildVersion()
-	v, released := release.ParseVersion(current)
-	return output(env, func(w io.Writer) error {
-		if released {
-			current = plainVersion(v)
-			if env.Config != nil {
-				if newer, ok := release.LoadState(env.Config.GlobalDir).Newer(v); ok {
-					if _, err := fmt.Fprintf(w, "New version available: %s\n", plainVersion(newer)); err != nil {
-						return err
-					}
-				}
-			}
+	info := versionInfo{Exe: env.exe(), Version: buildVersion()}
+	if v, released := release.ParseVersion(info.Version); released {
+		info.Version = plainVersion(v)
+	}
+	if env.Getenv(release.EnvNoCheck) == "" {
+		u := env.checkUpgrade()
+		info.Upgrade = &u
+	}
+	return output(env, presented(*asJSON, info, writeVersion))
+}
+
+func writeVersion(w io.Writer, info versionInfo) error {
+	if u := info.Upgrade; u != nil {
+		line := u.Problem
+		switch {
+		case u.Problem != "":
+		case u.Available:
+			line = fmt.Sprintf("Upgrade available (%s, and the global gad is %s). To install it: gad update", u.Latest, u.Global)
+		case u.Ahead:
+			line = fmt.Sprintf("You're ahead of the latest release (%s, and the latest is %s).", u.Global, u.Latest)
+		default:
+			line = fmt.Sprintf("You're on the latest version (%s).", u.Global)
 		}
-		// release.Client.Install reads the last line of the gad it downloaded.
-		_, err := fmt.Fprintf(w, "Current binary: %s\nCurrent version: %s\n", env.exe(), current)
-		return err
-	})
+		if _, err := fmt.Fprintf(w, "Checking upgrade: %s\n", line); err != nil {
+			return err
+		}
+	}
+	// release.Client.Install reads the last line of the gad it downloaded.
+	_, err := fmt.Fprintf(w, "Current binary: %s\nCurrent version: %s\n", info.Exe, info.Version)
+	return err
+}
+
+// checkUpgrade asks GitHub whether the global gad, the installed one that gad update replaces, is the latest
+// release. In a repo with its own build, that's the gad that handed the command over.
+func (env Env) checkUpgrade() upgradeCheck {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	global, released := release.ParseVersion(buildVersion())
+	if from := env.Getenv(config.EnvDelegatedFrom); from != "" {
+		v, err := release.Installed(ctx, from)
+		if err != nil {
+			return upgradeCheck{Problem: fmt.Sprintf("can't tell which version %s is: %v", from, err)}
+		}
+		global, released = v, true
+	}
+	if !released {
+		return upgradeCheck{Problem: fmt.Sprintf("this is a build from source, %s, not a release. To install a release: docs/releasing.md", buildVersion())}
+	}
+	u := upgradeCheck{Global: plainVersion(global)}
+	latest, err := release.NewClient(env.Getenv).Latest(ctx)
+	if err != nil {
+		u.Problem = fmt.Sprintf("can't reach GitHub: %v", err)
+		return u
+	}
+	newer := latest.Version.Compare(global)
+	u.Latest, u.Available, u.Ahead = plainVersion(latest.Version), newer > 0, newer < 0
+	return u
 }
 
 // plainVersion is v as `gad version` prints it: 0.2.0.

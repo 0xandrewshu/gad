@@ -8,6 +8,7 @@ import (
 
 // TestSchemaText: every object prints a row for each of its fields, with a type and a title.
 func TestSchemaText(t *testing.T) {
+	t.Parallel()
 	for _, o := range schemaObjects {
 		d, err := loadDef(o)
 		if err != nil {
@@ -38,6 +39,7 @@ func TestSchemaText(t *testing.T) {
 
 // TestSchemaTypes pins the type names agents read.
 func TestSchemaTypes(t *testing.T) {
+	t.Parallel()
 	want := map[string]map[string]string{
 		"plan":    {"id": "uuid", "slug": "string", "objective": "string?", "created_at": "date?", "status": "enum"},
 		"task":    {"phase_id": "uuid?", "status": "enum", "created_at": "timestamp", "design": "string?"},
@@ -59,6 +61,7 @@ func TestSchemaTypes(t *testing.T) {
 
 // TestSchemaJSON: --json prints standalone JSON Schema on stdout, with the same fields as the text.
 func TestSchemaJSON(t *testing.T) {
+	t.Parallel()
 	code, stdout, _ := run(t, nil, "schema", "task", "--json")
 	if code != ExitOK {
 		t.Fatalf("exit %d", code)
@@ -93,6 +96,7 @@ func TestSchemaJSON(t *testing.T) {
 }
 
 func TestSchemaUsage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		code int

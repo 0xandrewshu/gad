@@ -11,6 +11,7 @@ import (
 // and every command (bar retired ones) a level-3 file, so help can't fall behind the commands
 // map. Every embedded file belongs to something, so none goes stale.
 func TestHelpCoversCommands(t *testing.T) {
+	t.Parallel()
 	want := map[string]bool{}
 	for _, c := range verbless {
 		want[nounHelpPath(c)] = true
@@ -68,6 +69,7 @@ func TestHelpCoversCommands(t *testing.T) {
 // TestHelpSizes keeps each level small: agents read it often, and every byte costs tokens. A
 // failure names the file to shorten (or the level, for the top level, which is built in help.go).
 func TestHelpSizes(t *testing.T) {
+	t.Parallel()
 	if n := len(topHelp()); n > 2048 {
 		t.Errorf("top-level help is %d bytes, want at most 2048", n)
 	}
@@ -97,6 +99,7 @@ func TestHelpSizes(t *testing.T) {
 
 // TestTopHelpVerbs: the top level lists each noun's verbs from the commands map, CRUD first.
 func TestTopHelpVerbs(t *testing.T) {
+	t.Parallel()
 	top := topHelp()
 	for _, want := range []string{
 		"[Verbs: list get create update delete convert copy files render replace search validate]",

@@ -112,7 +112,7 @@ type updateOutput struct {
 
 func (m *machine) update(want updateOutput, stderr string, args ...string) {
 	m.t.Helper()
-	out, errs, code := m.run(append([]string{"update"}, args...)...)
+	out, errs, code := m.run(append([]string{"update", "--json"}, args...)...) // the outcome's text goes to stderr
 	var got updateOutput
 	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 {
 		m.t.Fatalf("gad update %v: exit %d\n%s%s", args, code, out, errs)
@@ -124,9 +124,13 @@ func (m *machine) update(want updateOutput, stderr string, args ...string) {
 }
 
 func TestUpdate(t *testing.T) {
+	t.Parallel()
 	m := newMachine(t, "v0.2.0")
 	m.gh.Publish(t, "v0.2.0", releaseBuild(t, "v0.2.0"))
 	m.update(updateOutput{From: "v0.2.0", To: "v0.2.0"}, "is the latest release")
+	if out, errs, code := m.run("update", "--check"); code != 0 || out != "this gad, v0.2.0, is the latest release\n" || errs != "" {
+		t.Errorf("gad update --check as text: exit %d, stdout %q, stderr %q", code, out, errs)
+	}
 	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
 	m.update(updateOutput{From: "v0.2.0", To: "v0.3.0"}, "To install it: gad update", "--check")
 	m.installed("v0.2.0")
@@ -139,6 +143,7 @@ func TestUpdate(t *testing.T) {
 
 // TestUpdateAnyway: `gad update` works where other commands don't, or go to another gad.
 func TestUpdateAnyway(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(m *machine)
@@ -177,6 +182,7 @@ func TestUpdateAnyway(t *testing.T) {
 
 // TestUpdateRefuses: only an installed release is replaced, and a failure leaves it as it was.
 func TestUpdateRefuses(t *testing.T) {
+	t.Parallel()
 	fails := func(m *machine, want string, args ...string) {
 		m.t.Helper()
 		if out, errs, code := m.run(append([]string{"update"}, args...)...); code == 0 || out != "" || !strings.Contains(errs, want) {

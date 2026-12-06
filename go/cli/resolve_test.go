@@ -12,6 +12,7 @@ import (
 // reference too: a plan's slug, <plan-slug>:<slug>, or a bare slug where the plan is known.
 // Output always carries IDs.
 func TestSlugReferences(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t) // plan "basic": phases 1 and 2B, tasks 1.1, 1.2, 2B.1, 2B.1B
 	other := struct{ Plan plan.Plan }{}
 	if err := json.Unmarshal([]byte(mustRun(t, "plans", "create", "--db", db, `{"plan": {"slug": "other", "title": "Other"},

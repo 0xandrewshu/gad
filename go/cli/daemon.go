@@ -114,19 +114,32 @@ func (env Env) daemonStatus(ctx context.Context, m *service.Manager) (daemonStat
 	return d, err
 }
 
-func printDaemon(env Env, d daemonStatus) int {
-	return output(env, func(w io.Writer) error {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(map[string]daemonStatus{"daemon": d})
-	})
+// printDaemon prints d: as text, or as JSON with --json.
+func printDaemon(env Env, d daemonStatus, asJSON bool) int {
+	if asJSON {
+		return output(env, encodeIndented(map[string]daemonStatus{"daemon": d}))
+	}
+	return output(env, presented(false, d, writeDaemon))
+}
+
+func writeDaemon(w io.Writer, d daemonStatus) error {
+	state := "not installed"
+	switch {
+	case d.Running:
+		state = fmt.Sprintf("running at %s (gad %s, pid %d)", d.URL, d.Version, d.PID)
+	case d.Installed && d.PID != 0:
+		state = fmt.Sprintf("installed, starting or failing (pid %d), at %s", d.PID, d.URL)
+	case d.Installed:
+		state = "installed, not running, at " + d.URL
+	}
+	return writeFields(w, "", field{"Daemon", state}, field{"Database", d.DB}, field{"Log", d.Log}, field{"Service file", d.Service})
 }
 
 // daemonCommand parses what start, stop and status have in common. A nil manager means: return code.
-func daemonCommand(env Env, verb string, args []string, port *int) (m *service.Manager, code int) {
+func daemonCommand(env Env, verb string, args []string, port *int, asJSON *bool) (m *service.Manager, code int) {
 	name := "daemon " + verb
 	fs := newFlagSet(env, "gad "+name)
+	fs.BoolVar(asJSON, "json", false, jsonUsage)
 	if port != nil && env.Config != nil {
 		fs.IntVar(port, "port", env.Config.ServePort, "the port to listen on (default: serve.port from the global config, else 4321)")
 	}
@@ -161,7 +174,8 @@ func daemonFail(env Env, name string, err error) int {
 // replaces a daemon that's there.
 func runDaemonStart(env Env, args []string) int {
 	var port int
-	m, code := daemonCommand(env, "start", args, &port)
+	var asJSON bool
+	m, code := daemonCommand(env, "start", args, &port, &asJSON)
 	if m == nil {
 		return code
 	}
@@ -211,7 +225,7 @@ func runDaemonStart(env Env, args []string) int {
 			fmt.Fprintf(env.Stderr, "The daemon shows the shared database, %s. Here, gad uses another one, %s: to see that, run gad serve\n", d.DB, here.DBPath) //nolint:errcheck // stderr: nowhere left to report a failed write
 		}
 	}
-	return printDaemon(env, d)
+	return printDaemon(env, d, asJSON)
 }
 
 func orErrLog(path string) string {
@@ -261,7 +275,8 @@ func (env Env) awaitDaemon(ctx context.Context, m *service.Manager) (daemonStatu
 
 // runDaemonStop stops the daemon and removes its service. It's fine when there's none.
 func runDaemonStop(env Env, args []string) int {
-	m, code := daemonCommand(env, "stop", args, nil)
+	var asJSON bool
+	m, code := daemonCommand(env, "stop", args, nil, &asJSON)
 	if m == nil {
 		return code
 	}
@@ -282,12 +297,13 @@ func runDaemonStop(env Env, args []string) int {
 	if err != nil {
 		return daemonFail(env, "daemon stop", err)
 	}
-	return printDaemon(env, d)
+	return printDaemon(env, d, asJSON)
 }
 
 // runDaemonStatus prints whether there's a daemon, and where.
 func runDaemonStatus(env Env, args []string) int {
-	m, code := daemonCommand(env, "status", args, nil)
+	var asJSON bool
+	m, code := daemonCommand(env, "status", args, nil, &asJSON)
 	if m == nil {
 		return code
 	}
@@ -295,5 +311,5 @@ func runDaemonStatus(env Env, args []string) int {
 	if err != nil {
 		return daemonFail(env, "daemon status", err)
 	}
-	return printDaemon(env, d)
+	return printDaemon(env, d, asJSON)
 }

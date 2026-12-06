@@ -36,6 +36,7 @@ func basicCopies(t *testing.T, names ...string) string {
 }
 
 func TestTasksMove(t *testing.T) {
+	t.Parallel()
 	db := basicPair(t)
 	fields := `{"design": "D", "relevant_files": "F", "unknowns": "U", "verification": "V", "priority": "high"}`
 	mustRun(t, "tasks", "update", "pa:2B.1", fields, "--db", db)
@@ -129,6 +130,7 @@ func TestTasksMove(t *testing.T) {
 }
 
 func TestTasksMoveBlockers(t *testing.T) {
+	t.Parallel()
 	db := basicCopies(t, "pa", "pb", "pc")
 	blocker := func(body string) plan.StoredBlocker {
 		return blockerOf(t, mustRun(t, "blockers", "create", body, "--db", db))
@@ -209,6 +211,7 @@ func TestTasksMoveBlockers(t *testing.T) {
 }
 
 func TestTasksMoveBulk(t *testing.T) {
+	t.Parallel()
 	db := basicPair(t)
 	id := func(ref string) string { return decodeTask(t, mustRun(t, "tasks", "get", ref, "--db", db)).ID }
 	a12, a2B1 := id("pa:1.2"), id("pa:2B.1")
@@ -266,6 +269,7 @@ func TestTasksMoveBulk(t *testing.T) {
 
 // A Breakdown entry in free text stays with the original, and the move says so.
 func TestTasksMoveFreeTextBreakdown(t *testing.T) {
+	t.Parallel()
 	db := basicPair(t)
 	mustRun(t, "notes", "create", `{"plan_id": "pa", "task_id": "2B.1", "kind": "breakdown", "title": "Task 2B.1", "body": "Just prose."}`, "--db", db)
 	code, _, stderr := runWithIDs("", plan.NewID, "tasks", "move", "pa:2B.1", `{"phase_id": "pb:1"}`, "--db", db)
@@ -280,6 +284,7 @@ func TestTasksMoveFreeTextBreakdown(t *testing.T) {
 // TestTasksMoveSavedButOutputFailed: the move is saved, so stderr still names the copy, whose ID
 // was in the output that couldn't be written; a dry run saved nothing and names nothing.
 func TestTasksMoveSavedButOutputFailed(t *testing.T) {
+	t.Parallel()
 	db := basicPair(t)
 	code, stderr := runBroken("", "tasks", "move", "pa:2B.1", `{"phase_id": "pb:1"}`, "--db", db, "--dry-run")
 	if code != ExitError || strings.Contains(stderr, "moved pa:2B.1") {

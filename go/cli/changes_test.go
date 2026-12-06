@@ -17,6 +17,7 @@ import (
 // then checks gad changes list records one change per command with its actor, matches
 // schema/changes.v1.json, and plans get --as-of rebuilds each version.
 func TestChangesList(t *testing.T) {
+	t.Parallel()
 	db, md := synced(t) // plans create, then sync pull (which writes nothing to the database)
 	mustRun(t, "tasks", "update", task11ID, `{"status": "in_progress"}`, "--db", db, "--actor", "alice")
 
@@ -87,6 +88,7 @@ func TestChangesList(t *testing.T) {
 // was made, matches the schema, and filters by session, agent, host and user; --session with no
 // plan lists that session's changes in every plan.
 func TestChangesListProvenance(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	home := t.TempDir()
 	write := func(session, agent string, args ...string) string {

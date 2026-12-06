@@ -74,8 +74,9 @@ Stay on the shared database unless you have a reason not to: `gad blockers list`
 see one database at a time, so a repo with its own drops out of your list of what's waiting on you.
 
 `gad config show` prints what's in effect and where each setting came from, and
-`gad config init --repo` starts a repo's config. This repo uses its own database and build, so that
-work on gad can't break your other plans: [docs/local_gad.md](docs/local_gad.md).
+`gad config init --repo` starts a repo's config. This repo uses the shared database with its own
+build, which can't upgrade that database, so work on gad can't break your other plans:
+[docs/local_gad.md](docs/local_gad.md).
 
 ## Workflows
 
@@ -142,7 +143,7 @@ Needs Go 1.21 or later, and Node 22.12 or later for the web UI.
 make tools hooks   # install the pinned tools and the git hooks
 make ui gad        # build the web UI, then the bin/gad that embeds it
 bin/gad serve      # show the plans in a web page, reloading as you edit the code
-make ci            # the checks CI runs
+make ci            # the checks CI runs (CI runs the tests as parallel jobs)
 ```
 
 ## Docs

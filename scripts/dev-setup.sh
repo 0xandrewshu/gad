@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up this checkout for work, after `make gad` (`make dev` and `make dev-global` run both): gives it
+# Sets up this checkout for work, after `make gad` (`make dev` and `make dev-local` run both): gives it
 # its ports, and loads the plans its database doesn't have. Safe to run again.
 #
 # Usage: scripts/dev-setup.sh local|global [plans/<plan>.md ...]
@@ -21,7 +21,7 @@ if [ "$named" -eq 0 ]; then
   set -- plans/*.md
   if [ $# -eq 0 ]; then
     # No plans here: the plans repo has them, if the repo has one.
-    dir=$(bin/gad config show | sed -n '/"plans.repo": {/,/}/s/.*"value": "\(.*\)".*/\1/p')
+    dir=$(bin/gad config show --json | sed -n '/"plans.repo": {/,/}/s/.*"value": "\(.*\)".*/\1/p')
     if [ -n "$dir" ] && [ -d "$dir" ]; then
       set -- "$dir"/[0-9]*.md
     fi
@@ -32,25 +32,26 @@ fi
 if [ -z "${GAD_SESSION:-}${CLAUDE_CODE_SESSION_ID:-}" ]; then export GAD_SESSION=human; fi
 
 # Never load plans into the wrong database: GAD_DB or the config can point at the other kind.
-db=${GAD_DB:-$(bin/gad config show | sed -n '/"db.path": {/,/}/s/.*"value": "\(.*\)".*/\1/p')}
+db=${GAD_DB:-$(bin/gad config show --json | sed -n '/"db.path": {/,/}/s/.*"value": "\(.*\)".*/\1/p')}
 [[ "$db" == /* ]] || db=$root/$db # a relative GAD_DB is from here, the root
 own=$root/.config/gad/gad.db
 if [ "$mode" = local ] && [ "$db" != "$own" ]; then
-  echo "make dev: this checkout uses $db, not its own database." >&2
+  echo "make dev-local: this checkout uses $db, not its own database." >&2
   echo "  Unset GAD_DB, or set path = \".config/gad/gad.db\" under [db] in .config/gad/config.toml." >&2
-  echo "  To use the shared database: make dev-global" >&2
+  echo "  To use the shared database: make dev" >&2
   exit 1
 fi
 if [ "$mode" = global ]; then
   if [[ "$db" == "$root"/* ]]; then
-    echo "make dev-global: this checkout uses its own database, $db." >&2
+    echo "make dev: this checkout uses its own database, $db." >&2
     echo "  To use the shared one, take path out of [db] in .config/gad/config.toml (and unset GAD_DB)." >&2
+    echo "  To load plans into its own: make dev-local" >&2
     exit 1
   fi
   # bin/gad refuses to create it too, but once for each plan.
   if [ ! -f "$db" ]; then
-    echo "make dev-global: there's no $db yet, and only an installed gad may create it." >&2
-    echo "  With a release newer than v0.1.0, store a first plan: GAD_DELEGATED=1 GAD_SESSION=human gad sync push plans/<plan>.md" >&2
+    echo "make dev: there's no $db yet, and only an installed gad may create it." >&2
+    echo "  Store a first plan with the installed gad: GAD_DELEGATED=1 GAD_SESSION=human gad sync push plans/<plan>.md" >&2
     exit 1
   fi
 fi

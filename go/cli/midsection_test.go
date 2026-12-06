@@ -73,6 +73,7 @@ Did three.
 // TestSyncMidSection: a row inserted between two stored rows pushes,
 // for every kind of row, and gets its natural slug.
 func TestSyncMidSection(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, old, new, slug string }{
 		{"background", "First paragraph.", "First paragraph.\n\nSecond paragraph.", "background_2"},
 		{"breakdown", "Design one.", "Design one.\n\n### Task 1.2 — Second\n\nDesign two.", "breakdown_task_1.2"},

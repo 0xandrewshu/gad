@@ -7,11 +7,19 @@ name: Check
 # utils/git_hooks/README.md ("CI") maps each step to its hook check and local command.
 #
 # No path filter: a path-filtered check stays pending on PRs that skip it, so it can never be a
-# required check. One job, run in sequence.
+# required check.
+#
+# Jobs, run in parallel: static (every check but the tests), test (go test -race in shards, one
+# job each, from scripts/test-race.sh), and check, which passes only when both did: it's the one
+# status to look at or require. The
+# shards use more runner time in total than one job did, for a run that ends about three times sooner (the
+# tests alone took 14 of a 19-minute run on one runner).
 #
 # Reproduce a failure locally (repo root, after `make tools`):
-#   make ci                                   format, lint, tidy, verify, vet, sql-check, sqlc,
-#                                             migrations, go test -race
+#   make ci-static                            format, lint, tidy, verify, vet, sql-check, sqlc,
+#                                             migrations
+#   scripts/test-race.sh <shard>              one test job (scripts/test-race.sh --list)
+#   make ci                                   both, with every test package at once
 #   scripts/size-check.sh main HEAD           the size check
 #   gitleaks git --config .gitleaks.toml --log-opts="main..HEAD" .
 #   go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
@@ -40,10 +48,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: check
+  static:
+    name: static
     runs-on: ubuntu-latest
-    timeout-minutes: 35 # make ci's go test -race takes about 20 minutes here
+    timeout-minutes: 20
     steps:
       # Full history: the size check and gitleaks scan the PR's commit range.
       - name: Checkout code
@@ -149,22 +157,18 @@ jobs:
             --config .gitleaks.toml --exit-code 3 \
             --log-opts="--diff-merges=separate $BASE..$HEAD" .
 
-      - name: make ci
+      - name: make ci-static
         if: ${{ !cancelled() }}
-        run: make ci
+        run: make ci-static
 
-      # The one test that make ci skips: it adds a systemd service for the user it runs as. Lingering
-      # starts that user's systemd, which a runner doesn't have without a login.
-      - name: gad daemon under systemd
+      # The test job's matrix must name every shard scripts/test-race.sh has, or a shard's tests
+      # would never run in CI. yq is preinstalled on the runner.
+      - name: Test shards match
         if: ${{ !cancelled() }}
-        env:
-          GAD_TEST_DAEMON: "1"
         run: |
-          sudo loginctl enable-linger "$USER"
-          XDG_RUNTIME_DIR="/run/user/$(id -u)"
-          export XDG_RUNTIME_DIR
-          timeout 30 sh -c 'until systemctl --user show-environment >/dev/null 2>&1; do sleep 0.5; done'
-          go -C go test -count=1 -v -run '^TestDaemonService$' .
+          diff <(scripts/test-race.sh --list) \
+            <(yq '.jobs.test.strategy.matrix.shard[]' .github/workflows/check.yml) \
+            || { echo "The test job's matrix and scripts/test-race.sh --list differ"; exit 1; }
 
       # Every top-level dated plan must convert, store and round-trip with this commit's gad, so
       # a plan edit gad can't read (or a parser change that breaks a plan) fails the PR. In
@@ -243,10 +247,17 @@ jobs:
             exit 1
           fi
 
-      # Last, and on failure too, so the next run (often a fix for this one) starts warm. Skipped
-      # when cancelled: a half-built cache isn't worth the upload.
+      # The one cache every job restores, saved only on pushes to main: a PR restores main's (a
+      # PR can read its base branch's caches), and doesn't save its own, since each is ~1.8 GB
+      # against the repo's 10 GB and PR copies pushed main's out. It holds the test jobs'
+      # builds too: compiling every test with -race here (running none) puts them in it.
+      # On failure too, so the run after a failing one starts warm; not when cancelled.
+      - name: Build the race tests
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        run: go -C go test -race -run '^$' ./...
+
       - name: Save Go caches
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'push' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -254,3 +265,116 @@ jobs:
             ~/.cache/go-build
             ~/.cache/golangci-lint
           key: go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # go test -race, one job per shard (scripts/test-race.sh), in parallel. The static job's
+  # "Test shards match" step keeps this list and the script's in step.
+  test:
+    name: test (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false # every shard's failures, not just the first
+      matrix:
+        shard: [cli-1, cli-2, cli-3, e2e, api, rest]
+    steps:
+      # Full history, as the static job has: some tests run git in this checkout.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+
+      # Restore only: the static job saves the one cache, race test builds included.
+      - name: Restore Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-
+            go-${{ runner.os }}-
+
+      # Also writes this shard's coverage profile, which the check job merges into one summary.
+      - name: go test -race
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: scripts/test-race.sh "$SHARD" -coverprofile="$RUNNER_TEMP/cover.out"
+
+      - name: Upload the coverage profile
+        if: ${{ !cancelled() }}
+        continue-on-error: true # information only: never fails the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cover-${{ matrix.shard }}
+          path: ${{ runner.temp }}/cover.out
+          if-no-files-found: ignore
+          retention-days: 1
+
+      # The one test that make ci skips: it adds a systemd service for the user it runs as. Lingering
+      # starts that user's systemd, which a runner doesn't have without a login.
+      - name: gad daemon under systemd
+        if: ${{ !cancelled() && matrix.shard == 'e2e' }}
+        env:
+          GAD_TEST_DAEMON: "1"
+        run: |
+          sudo loginctl enable-linger "$USER"
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
+          timeout 30 sh -c 'until systemctl --user show-environment >/dev/null 2>&1; do sleep 0.5; done'
+          go -C go test -count=1 -v -run '^TestDaemonService$' .
+
+  # The one status for the whole run: it fails unless every other job succeeded (a skipped or
+  # cancelled job fails it too). It runs even when one failed, so it never sits pending.
+  check:
+    name: check
+    if: ${{ always() }}
+    needs: [static, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All jobs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "static and test: $RESULTS"
+          for r in $RESULTS; do
+            [[ $r == success ]] || exit 1
+          done
+
+      # Information only: each package's statement coverage across the shards, in the run's summary
+      # page. Nothing fails on it. A shard that stopped early leaves its profile out.
+      - name: Checkout code
+        if: ${{ !cancelled() }}
+        continue-on-error: true # information only: never fails the run
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the coverage profiles
+        if: ${{ !cancelled() }}
+        continue-on-error: true # information only: never fails the run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cover-*
+          path: ${{ runner.temp }}/cover
+
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        continue-on-error: true # information only: never fails the run
+        run: |
+          shopt -s nullglob
+          profiles=("$RUNNER_TEMP"/cover/*/cover.out)
+          if [[ ${#profiles[@]} -gt 0 ]]; then
+            scripts/coverage-summary.sh "${profiles[@]}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No coverage profiles: no test shard finished."
+          fi

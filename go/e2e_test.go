@@ -56,6 +56,7 @@ var uuidRe = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9
 // TestRoundTrip runs `gad plans convert basic.md | gad plans create`, then `gad plans get <id>`,
 // against a new database, and then re-imports freshly converted markdown with `gad plans update`.
 func TestRoundTrip(t *testing.T) {
+	t.Parallel()
 	bin := buildGad(t)
 	db := filepath.Join(t.TempDir(), "tmp.db")
 	md, err := filepath.Abs("testdata/plans/basic.md") // gad runs in a temp dir
@@ -92,6 +93,7 @@ func TestRoundTrip(t *testing.T) {
 // written its output (gad … | head) gets exit 3 and a message, not a silent kill by SIGPIPE, and
 // the change is saved.
 func TestBrokenPipeAfterSave(t *testing.T) {
+	t.Parallel()
 	bin := buildGad(t)
 	db := filepath.Join(t.TempDir(), "gad.db")
 	basic, err := os.ReadFile("testdata/plans/basic.json")
@@ -141,6 +143,7 @@ func TestBrokenPipeAfterSave(t *testing.T) {
 // blocker naming it by number); push after each. The file ends up with every change, and
 // converting it gives back the stored plan.
 func TestSyncWorkflow(t *testing.T) {
+	t.Parallel()
 	bin := buildGad(t)
 	dir := filepath.Join(t.TempDir(), "plans")
 	db := filepath.Join(filepath.Dir(dir), "gad.db")
@@ -251,6 +254,7 @@ var idComment = regexp.MustCompile(` <!-- gad:[a-z0-9:-]+( [0-9TZ:.-]+)? -->`)
 // with Task Breakdown fields, a Background note, a Work Log entry, a to-do, a blocker and a link.
 // The pulled file has every section of the /plan-create template, and pushing it changes nothing.
 func TestCLIOnlyPlan(t *testing.T) {
+	t.Parallel()
 	bin := buildGad(t)
 	dir := t.TempDir()
 	db := filepath.Join(dir, "gad.db")
@@ -345,6 +349,7 @@ var statusRe = regexp.MustCompile(`(?m)^(    "created_at": (?:"[0-9-]+"|null))\n
 // Trusted, gad hands over to the script anyway, passing args, exit code and GAD_DELEGATED_FROM.
 // Untrusted, it runs itself, warns, and ignores everything but an in-repo db.path.
 func TestHandover(t *testing.T) {
+	t.Parallel()
 	bin := buildGad(t)
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -409,6 +414,7 @@ func TestHandover(t *testing.T) {
 // `gad tasks move` body, then pulls both plans and validates both files. It then asks the questions across plans (counts, staleness, list, next, supporting files)
 // about the result, and pushes both files back.
 func TestMoveTasksRoundTrip(t *testing.T) {
+	t.Parallel()
 	bin := buildGad(t)
 	dir := filepath.Join(t.TempDir(), "plans")
 	db := filepath.Join(filepath.Dir(dir), "gad.db")

@@ -120,6 +120,9 @@ var printedVersion = regexp.MustCompile(`(?m)^(?:\s*"version": "|Current version
 // caller holds the lock.
 func Installed(ctx context.Context, exe string) (Version, error) { return versionOf(ctx, exe) }
 
+// EnvNoCheck keeps gad version from asking GitHub for the latest release: versionOf only wants the version.
+const EnvNoCheck = "GAD_NO_UPGRADE_CHECK"
+
 // versionOf runs the gad at exe to see that it starts, and returns its version. It runs in an empty
 // directory that's also its global one, so that no config or log has a part in it.
 func versionOf(ctx context.Context, exe string) (Version, error) {
@@ -133,7 +136,7 @@ func versionOf(ctx context.Context, exe string) (Version, error) {
 	cmd := exec.CommandContext(ctx, exe, "version") //nolint:gosec // the gad that was just downloaded and checked
 	cmd.WaitDelay = 5 * time.Second                 // for something it started that keeps its output open
 	cmd.Dir = empty
-	cmd.Env = append(os.Environ(), "GAD_HOME="+empty, "GAD_DELEGATED=1")
+	cmd.Env = append(os.Environ(), "GAD_HOME="+empty, "GAD_DELEGATED=1", EnvNoCheck+"=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return Version{}, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))

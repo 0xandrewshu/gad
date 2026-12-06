@@ -35,6 +35,7 @@ func runWithIDs(stdin string, ids plan.IDGen, args ...string) (int, string, stri
 }
 
 func TestConvertGolden(t *testing.T) {
+	// Not parallel: with -update it rewrites basic.json, which TestConvertStdin reads.
 	const golden = "../testdata/plans/basic.json"
 	code, out, stderr := runWith("", "plans", "convert", "../testdata/plans/basic.md")
 	if code != ExitOK {
@@ -58,6 +59,7 @@ func TestConvertGolden(t *testing.T) {
 }
 
 func TestConvertStdin(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../testdata/plans/basic.md")
 	if err != nil {
 		t.Fatal(err)
@@ -74,6 +76,7 @@ func TestConvertStdin(t *testing.T) {
 }
 
 func TestConvertReportsLines(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir() + "/bad.md"
 	src := "# T\n\n- **Created**: 2026-11-04\n\n## Task List\n\n" +
 		"| # | Task | Status | Priority | Brief comments |\n|---|---|---|---|---|\n" +
@@ -93,6 +96,7 @@ func TestConvertReportsLines(t *testing.T) {
 }
 
 func TestConvertMissingFile(t *testing.T) {
+	t.Parallel()
 	if code, _, stderr := runWith("", "plans", "convert", "nope.md"); code != ExitError ||
 		!strings.Contains(stderr, "nope.md") {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -100,6 +104,7 @@ func TestConvertMissingFile(t *testing.T) {
 }
 
 func TestConvertMissingAppendicesExits4(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("../testdata/plans/basic.md")
 	if err != nil {
 		t.Fatal(err)

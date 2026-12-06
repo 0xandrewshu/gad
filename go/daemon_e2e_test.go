@@ -16,6 +16,7 @@ import (
 // follows an update, and is gone after a stop. It adds a service for the user who runs it, so it only does that
 // when asked: GAD_TEST_DAEMON=1. CI asks, on Linux.
 func TestDaemonService(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("GAD_TEST_DAEMON") != "1" {
 		t.Skip("adds a service to this machine; GAD_TEST_DAEMON=1 runs it")
 	}
@@ -32,7 +33,7 @@ func TestDaemonService(t *testing.T) {
 	}
 	daemon := func(args ...string) status {
 		t.Helper()
-		stdout, stderr, code := m.run(append([]string{"daemon"}, args...)...)
+		stdout, stderr, code := m.run(append(append([]string{"daemon"}, args...), "--json")...)
 		var doc struct{ Daemon status }
 		if err := json.Unmarshal([]byte(stdout), &doc); code != 0 || err != nil {
 			t.Fatalf("gad daemon %v: exit %d, %v\n%s%s", args, code, err, stdout, stderr)

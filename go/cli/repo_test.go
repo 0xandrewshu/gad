@@ -29,6 +29,7 @@ func runInRepo(t *testing.T, r gitrepo.Repo, stdin string, args ...string) (stdo
 // TestRepos: two repos keep their plans in one database. Each sees its own, and
 // --all-repos shows both.
 func TestRepos(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	shop := gitrepo.Repo{Name: "github.com/acme/shop", Folder: "shop", Branch: "search", Worktree: "/home/me/code/shop-search"}
 	blog := gitrepo.Repo{Name: "blog", Folder: "blog", Worktree: "/srv/blog"}
@@ -114,6 +115,7 @@ func TestRepos(t *testing.T) {
 
 // TestRepoFilledIn: a plan stored with no repo is in every repo's list, and gets the repo it's next pushed from.
 func TestRepoFilledIn(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	shop, blog := gitrepo.Repo{Name: "shop", Folder: "shop", Worktree: "/code/shop"}, gitrepo.Repo{Name: "blog", Folder: "blog", Worktree: "/code/blog"}
 	pushOK(t, md, db)

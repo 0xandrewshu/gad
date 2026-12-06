@@ -40,7 +40,7 @@ branch.
 | `go-test-race`  | Same                                                | `go -C go test -race ./...`                                           |
 | `sqlc-diff`     | SQL under `go/internal/store/` or `sqlc.yaml` changed  | `sqlc diff`                                                     |
 | `ui-check`      | A file in `ui/` changed                             | `make ui-check`: type checks the web page (needs Node)          |
-| `migrations`    | A migration changed                                 | `scripts/migration-check.sh`: goose `up`, `reset`, `up` on a throwaway database |
+| `migrations`    | A migration changed                                 | `scripts/migration-check.sh`: each migration down and up again, comparing schemas, on a throwaway database |
 
 The checks other than `secrets` run on the working tree, so uncommitted changes count too; the
 hook warns when there are any. Each failure prints how to fix it.
@@ -52,22 +52,24 @@ every PR to `main` and every push to `main`. It's the backstop for `--no-verify`
 without the hooks installed, and adds checks the hooks don't have. The workflows follow
 `.github/agents.md`.
 
-`.github/workflows/check.yml`, one job (`check`), no path filter. A step that fails doesn't stop
-the others, so one run reports every failure.
+`.github/workflows/check.yml`, no path filter. Three jobs: `static` runs every row below but the
+tests; `test` runs the tests in six parallel jobs, one per shard of `scripts/test-race.sh`; and
+`check` passes only when both did, so it's the one status to look at. In each job a step that
+fails doesn't stop the others, so one run reports every failure.
 
 | Step                 | Hook check it mirrors                         | Reproduce locally (repo root, after `make tools`)                              |
 |----------------------|-----------------------------------------------|---------------------------------------------------------------------------------|
 | Size check           | pre-commit `size`                             | `scripts/size-check.sh main HEAD`                                               |
 | Secrets (gitleaks)   | pre-commit and pre-push `secrets`             | `gitleaks git --config .gitleaks.toml --log-opts="--diff-merges=separate main..HEAD" .` |
-| `make ci`: format    | pre-commit `format`                           | `golangci-lint fmt --diff go` (fix with `golangci-lint fmt go`)                        |
-| `make ci`: lint      | pre-push `golangci-lint` (whole codebase)     | `make lint`                                                                     |
-| `make ci`: tidy      | pre-push `go-mod-tidy`                        | `go -C go mod tidy -diff`                                                             |
-| `make ci`: verify    | none                                          | `go -C go mod verify`                                                                 |
-| `make ci`: vet       | pre-push `go-vet`                             | `go -C go vet ./...`                                                                  |
-| `make ci`: sql-check | pre-push `sql-check`                          | `scripts/sql-check.sh`                                                          |
-| `make ci`: sqlc      | pre-push `sqlc-diff`                          | `make check-generated`                                                          |
-| `make ci`: migrations| pre-push `migrations`                         | `scripts/migration-check.sh`                                                    |
-| `make ci`: tests     | pre-push `go-test-race`                       | `go -C go test -race ./...`                                                           |
+| `make ci-static`: format | pre-commit `format`                           | `golangci-lint fmt --diff go` (fix with `golangci-lint fmt go`)                        |
+| `make ci-static`: lint | pre-push `golangci-lint` (whole codebase)     | `make lint`                                                                     |
+| `make ci-static`: tidy | pre-push `go-mod-tidy`                        | `go -C go mod tidy -diff`                                                             |
+| `make ci-static`: verify | none                                          | `go -C go mod verify`                                                                 |
+| `make ci-static`: vet | pre-push `go-vet`                             | `go -C go vet ./...`                                                                  |
+| `make ci-static`: sql-check | pre-push `sql-check`                          | `scripts/sql-check.sh`                                                          |
+| `make ci-static`: sqlc | pre-push `sqlc-diff`                          | `make check-generated`                                                          |
+| `make ci-static`: migrations | pre-push `migrations`                         | `scripts/migration-check.sh`                                                    |
+| test (`<shard>`)     | pre-push `go-test-race`                       | `scripts/test-race.sh <shard>` (`--list` names them); all at once: `go -C go test -race ./...` |
 | gad daemon under systemd | none                                    | `GAD_TEST_DAEMON=1 go -C go test -count=1 -run TestDaemonService .` (adds and removes a service; launchd on a Mac) |
 | govulncheck          | none                                          | `go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...`                        |
 | gad plans validate   | none                                          | `make gad && bin/gad plans validate plans/[0-9]*-*.md`                                     |
@@ -75,7 +77,7 @@ the others, so one run reports every failure.
 | Cross-compile        | none                                          | `make ui && utils/release/internal/release-build.sh v0.0.0-ci tmp/dist`                                   |
 | shellcheck           | none                                          | `shellcheck bin/release_cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh`                                |
 
-`make ci` runs all of its rows in one go. govulncheck fails only on a vulnerability in code gad
+`make ci` runs the `make ci-static` rows and every test in one go. govulncheck fails only on a vulnerability in code gad
 calls; an accepted one goes in the step's `ALLOWED` list with a reason. Its scan uses the Go
 version that runs it, which is go/go.mod's `toolchain` line in CI; locally, a newer installed Go
 can hide a standard-library finding (`GOTOOLCHAIN=go1.26.11` pins it).

@@ -22,6 +22,7 @@ import (
 // TestServe runs the built `gad serve`: GET /api/plans must match plans.v1.json and be what
 // `gad plans list` prints on the same database, and Ctrl-C must stop it with exit 0.
 func TestServe(t *testing.T) {
+	t.Parallel()
 	bin := buildGad(t)
 	db := filepath.Join(t.TempDir(), "gad.db")
 	doc, err := os.ReadFile("testdata/plans/basic.json")

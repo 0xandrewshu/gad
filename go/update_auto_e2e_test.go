@@ -57,6 +57,7 @@ func (m *machine) quiet(lookups int) {
 
 // TestAutoUpdate: a command doesn't wait for the update it starts, and the next one is the new gad and says so once.
 func TestAutoUpdate(t *testing.T) {
+	t.Parallel()
 	m := autoMachine(t, "v0.2.0")
 	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
 	answer := m.gh.Hold()
@@ -95,6 +96,7 @@ func TestAutoUpdate(t *testing.T) {
 
 // TestAutoUpdateOnce: many commands at once download one archive.
 func TestAutoUpdateOnce(t *testing.T) {
+	t.Parallel()
 	m := autoMachine(t, "v0.2.0")
 	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
 	m.run("config", "show") // starts one, too
@@ -117,6 +119,7 @@ func TestAutoUpdateOnce(t *testing.T) {
 
 // TestAutoUpdateInCheckout: the installed gad updates also when it hands the command to a repo's own build.
 func TestAutoUpdateInCheckout(t *testing.T) {
+	t.Parallel()
 	m := autoMachine(t, "v0.2.0")
 	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
 	m.write(filepath.Join(m.cwd, ".config/gad/config.toml"), "[binary]\npath = \"bin/gad\"\n", 0o600)
@@ -135,6 +138,7 @@ func TestAutoUpdateInCheckout(t *testing.T) {
 
 // TestNoAutoUpdate: nobody asks GitHub when the user, CI or the kind of build says not to.
 func TestNoAutoUpdate(t *testing.T) {
+	t.Parallel()
 	for name, setup := range map[string]func(m *machine){
 		"auto = false": func(m *machine) {
 			m.write(filepath.Join(m.home, "config.toml"), "[update]\nauto = false\n", 0o600)
@@ -185,7 +189,7 @@ func TestNoAutoUpdate(t *testing.T) {
 		m := autoMachine(t, "v0.2.0")
 		m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
 		m.run("version")
-		m.quiet(0)
+		m.quiet(1) // the upgrade check asks, but doesn't start an update
 	})
 	t.Run("checked less than check_hours ago", func(t *testing.T) {
 		m := autoMachine(t, "v0.2.0")
@@ -201,6 +205,7 @@ func TestNoAutoUpdate(t *testing.T) {
 
 // TestAutoUpdateFails: the command says nothing, the reason is kept, and the next one doesn't try again at once.
 func TestAutoUpdateFails(t *testing.T) {
+	t.Parallel()
 	m := autoMachine(t, "v0.2.0")
 	m.gh.Corrupt()
 	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
@@ -221,6 +226,7 @@ func TestAutoUpdateFails(t *testing.T) {
 
 // TestHeldRelease: automatic updates don't bring back a release that the user went back from.
 func TestHeldRelease(t *testing.T) {
+	t.Parallel()
 	m := autoMachine(t, "v0.3.0")
 	m.gh.Publish(t, "v0.2.0", releaseBuild(t, "v0.2.0"))
 	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
@@ -251,6 +257,7 @@ func TestHeldRelease(t *testing.T) {
 
 // TestRelativeHome: the background update uses the same global directory as the command that started it.
 func TestRelativeHome(t *testing.T) {
+	t.Parallel()
 	m := autoMachine(t, "v0.2.0")
 	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
 	m.env = append(m.env, "GAD_HOME=here")

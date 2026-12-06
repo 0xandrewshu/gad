@@ -11,6 +11,7 @@ import (
 )
 
 func TestPlanFiles(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -107,6 +108,7 @@ func TestPlanFiles(t *testing.T) {
 }
 
 func TestArtifactLinks(t *testing.T) {
+	t.Parallel()
 	folders := []string{"research", "notes"}
 	src := "`plans/research/a-research-x.md`.\n[n](./notes/a-notes-y.md) research/a-bare.md\n" +
 		"/abs/plans/research/a-abs.md plans/research/sub/deep.md plans/other/a.md"
@@ -154,6 +156,7 @@ func TestArtifactLinks(t *testing.T) {
 }
 
 func TestPlanFilesAll(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -238,6 +241,7 @@ func TestPlanFilesAll(t *testing.T) {
 // TestPushWarnsOfOrphans: a push counts the files no plan links, by folder, and changes neither what it
 // prints nor its exit code.
 func TestPushWarnsOfOrphans(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	dir := filepath.Join(repo, "plans")
 	write := func(rel, s string) {
@@ -297,6 +301,7 @@ func TestPushWarnsOfOrphans(t *testing.T) {
 // TestPushWarnsOfPages: a push names the Claude Artifacts that are only in the plan's text, until a plan
 // links them. Other web pages, and the short IDs of examples, don't count.
 func TestPushWarnsOfPages(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "plans")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)

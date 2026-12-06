@@ -9,6 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+	"unicode"
 
 	"gad/internal/config"
 	"gad/internal/logx"
@@ -64,6 +69,7 @@ func (env Env) logDir(cfg *config.Resolved) string {
 func runConfigShow(env Env, args []string) int {
 	flags := newFlagSet(env, "gad config show")
 	dbFlag(env, flags) // accepted, like every command, and ignored: config commands never open the database
+	asJSON := jsonFlag(flags)
 	pos, code, done := parseFlags(flags, args)
 	if done {
 		return code
@@ -95,12 +101,38 @@ func runConfigShow(env Env, args []string) int {
 	for _, k := range config.Keys {
 		out.Settings[k] = configValue{Value: cfg.Values[k], Source: cfg.Sources[k]}
 	}
-	return output(env, func(w io.Writer) error {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(map[string]configShow{"config": out})
-	})
+	if *asJSON {
+		return output(env, encodeIndented(map[string]configShow{"config": out}))
+	}
+	return output(env, presented(false, out, writeConfigShow))
+}
+
+func writeConfigShow(w io.Writer, c configShow) error {
+	if _, err := fmt.Fprintln(w, "Settings:"); err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, k := range config.Keys {
+		v := c.Settings[k]
+		value := fmt.Sprint(v.Value)
+		if v.Value == nil || value == "" {
+			value = "-"
+		}
+		if _, err := fmt.Fprintf(tw, "  %s\t%s\t(%s)\n", k, value, v.Source); err != nil {
+			return err
+		}
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	r := c.Runtime
+	if _, err := fmt.Fprintln(w, "Runtime:"); err != nil {
+		return err
+	}
+	return writeFields(w, "  ",
+		field{"mode", r.Mode}, field{"exe", r.Exe}, field{"built in", r.BuiltIn}, field{"delegated from", r.DelegatedFrom},
+		field{"global dir", r.GlobalDir}, field{"global file", r.GlobalFile}, field{"repo root", r.RepoRoot},
+		field{"repo file", r.RepoFile}, field{"repo trusted", fmt.Sprint(r.RepoTrusted)}, field{"log dir", r.LogDir})
 }
 
 // runConfigInit writes the global config.example.toml (always) and config.toml (only when
@@ -110,6 +142,7 @@ func runConfigInit(env Env, args []string) int {
 	flags := newFlagSet(env, "gad config init")
 	dbFlag(env, flags) // accepted, like every command, and ignored: config commands never open the database
 	repo := flags.Bool("repo", false, "write this repo's .config/gad/config.toml instead of the global config")
+	asJSON := jsonFlag(flags)
 	pos, code, done := parseFlags(flags, args)
 	if done {
 		return code
@@ -121,11 +154,7 @@ func runConfigInit(env Env, args []string) int {
 	if cfg == nil {
 		return code
 	}
-	out := struct {
-		Written []string `json:"written"`
-		Kept    []string `json:"kept"`                // files that existed and were left alone
-		Agents  string   `json:"agents_md,omitempty"` // with --repo: lines for the repo's AGENTS.md
-	}{Written: []string{}, Kept: []string{}}
+	out := configInit{Written: []string{}, Kept: []string{}}
 
 	if *repo {
 		cwd, err := env.Getwd()
@@ -161,16 +190,29 @@ func runConfigInit(env Env, args []string) int {
 		}
 	}
 	// The files are already written: a failed stdout write is ExitSaved, not a plain failure.
-	buf, err := encoded(func(w io.Writer) error {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(out)
-	})
+	buf, err := encoded(presented(*asJSON, out, writeConfigInit))
 	if err != nil {
 		return fail(env, "config init: %v", err)
 	}
 	return writeSaved(env, buf, len(out.Written) > 0, "see the config with: gad config show")
+}
+
+// configInit is what `gad config init` prints.
+type configInit struct {
+	Written []string `json:"written"`
+	Kept    []string `json:"kept"`                // files that existed and were left alone
+	Agents  string   `json:"agents_md,omitempty"` // with --repo: lines for the repo's AGENTS.md
+}
+
+func writeConfigInit(w io.Writer, c configInit) error {
+	lines := make([]string, 0, len(c.Written)+len(c.Kept))
+	for _, p := range c.Written {
+		lines = append(lines, "Wrote "+p)
+	}
+	for _, p := range c.Kept {
+		lines = append(lines, "Kept "+p+" (it was already there)")
+	}
+	return writeLines(w, lines)
 }
 
 // writeNew creates path (and its directory, with dirMode) holding body, or returns fs.ErrExist if
@@ -223,6 +265,7 @@ func runConfigLogs(env Env, args []string) int {
 	flags := newFlagSet(env, "gad config logs")
 	dbFlag(env, flags) // accepted, like every command, and ignored: config commands never open the database
 	n := flags.Int("n", 50, "how many lines, from the end")
+	asJSON := jsonFlag(flags)
 	pos, code, done := parseFlags(flags, args)
 	if done {
 		return code
@@ -255,12 +298,72 @@ func runConfigLogs(env Env, args []string) int {
 	if err := sc.Err(); err != nil {
 		return fail(env, "config logs: %s: %v", path, err)
 	}
+	if *asJSON {
+		return output(env, func(w io.Writer) error { return writeLines(w, ring) }) // already JSON Lines
+	}
 	return output(env, func(w io.Writer) error {
 		for _, l := range ring {
-			if _, err := fmt.Fprintln(w, l); err != nil {
+			if _, err := fmt.Fprintln(w, logLine(l)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// quoted is s, or s quoted when it holds a newline, a terminal control character or anything else that doesn't
+// print: logged values are data, and mustn't break a line apart or reach the terminal as escape codes. With also, it's
+// quoted when it holds any of those characters too.
+func quoted(s, also string) string {
+	if strings.ContainsAny(s, also) || strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// logLine is a JSON log line as text: its time, level and message, then its other attributes as key=value, in the
+// order they were logged. A line that isn't a JSON object is printed as it is.
+func logLine(line string) string {
+	dec := json.NewDecoder(strings.NewReader(line))
+	dec.UseNumber()
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return line
+	}
+	var head [3]string // time, level, msg
+	var rest []string
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			return line
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return line
+		}
+		var str string
+		value, isString := string(raw), json.Unmarshal(raw, &str) == nil
+		if isString {
+			value = quoted(str, "")
+		}
+		switch k {
+		case "time":
+			if at, err := time.Parse(time.RFC3339Nano, value); err == nil {
+				value = at.Format("2006-01-02 15:04:05")
+			}
+			head[0] = value
+		case "level":
+			head[1] = fmt.Sprintf("%-5s", value)
+		case "msg":
+			head[2] = value
+		default:
+			if value == "" {
+				continue // an attribute with no value, such as delegated_from for a gad that wasn't handed a command
+			}
+			if isString {
+				value = quoted(str, " \"=")
+			}
+			rest = append(rest, fmt.Sprintf("%s=%s", k, value))
+		}
+	}
+	return strings.TrimSpace(strings.Join(append(head[:], rest...), " "))
 }

@@ -95,6 +95,7 @@ func body(items ...string) string {
 // TestBulkRefusals: each refusal names the item by index and ID, and leaves both
 // plans as they were.
 func TestBulkRefusals(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlanDB(t)
 	before := snapshot(t, db, other)
 	o11 := otherTask(t, other, "1.1")
@@ -154,6 +155,7 @@ func TestBulkRefusals(t *testing.T) {
 
 // TestBulkGet.
 func TestBulkGet(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlanDB(t)
 	o11 := otherTask(t, other, "1.1")
 	if one := decodeTask(t, mustRun(t, "tasks", "get", "--db", db, task12ID)); one.ID != task12ID {
@@ -171,6 +173,7 @@ func TestBulkGet(t *testing.T) {
 
 // TestBulkDelete.
 func TestBulkDelete(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlanDB(t)
 	before := snapshot(t, db, other)
 	o11 := otherTask(t, other, "1.1")
@@ -221,6 +224,7 @@ func TestBulkDelete(t *testing.T) {
 
 // TestBulkUpdate.
 func TestBulkUpdate(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlanDB(t)
 	o11 := otherTask(t, other, "1.1")
 	upd := body(
@@ -270,6 +274,7 @@ func TestBulkUpdate(t *testing.T) {
 
 // TestBulkCreate.
 func TestBulkCreate(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlanDB(t)
 	o11 := otherTask(t, other, "1.1")
 	n := 0
@@ -310,6 +315,7 @@ func TestBulkCreate(t *testing.T) {
 
 // TestBulkPlansDelete.
 func TestBulkPlansDelete(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlanDB(t)
 	basic := mustRun(t, "plans", "get", basicID, "--db", db)
 	second := mustRun(t, "plans", "get", other.Plan.ID, "--db", db)
@@ -350,6 +356,7 @@ func TestBulkPlansDelete(t *testing.T) {
 // TestDryRun: with --dry-run each command prints what a real run prints, says
 // so on stderr, and saves nothing; errors still fail.
 func TestDryRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		stdin func(other plan.Document) string
@@ -417,6 +424,7 @@ func TestDryRun(t *testing.T) {
 // TestBulkConcurrent: concurrent bulk creates and updates on one plan, each with its
 // own store as separate processes would have, all apply; none undoes another.
 func TestBulkConcurrent(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	const n = 6
 	var wg sync.WaitGroup
@@ -468,6 +476,7 @@ func TestBulkConcurrent(t *testing.T) {
 
 // TestStaleWriteCheck: an item's updated_at must still be the stored one.
 func TestStaleWriteCheck(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	fetched := decodeTasks(t, mustRun(t, "tasks", "get", "--db", db, task12ID, task2B1ID))
 	if fetched[0].CreatedAt == "" || fetched[0].UpdatedAt == "" {
@@ -515,6 +524,7 @@ func TestStaleWriteCheck(t *testing.T) {
 // object and as the one item of a bulk body (both inline, so even the input name matches), and
 // the error names the item's index and id, or null.
 func TestSameMessageSingleAndBulk(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlanDB(t)
 	stale := `"updated_at": "2026-01-01T00:00:00Z"`
 	create := []struct{ fields, want string }{
@@ -579,6 +589,7 @@ func runErr(t *testing.T, stdin string, args ...string) string {
 // TestNonObjectInput: an array, or any other non-object, gets a plain message
 // saying what was wanted, never a Go type name.
 func TestNonObjectInput(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	wrap := `want a JSON object, not an array. For several tasks, wrap them: {"tasks": [...]}`
 	for _, tc := range []struct {

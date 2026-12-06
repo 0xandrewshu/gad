@@ -1,8 +1,9 @@
-usage: gad config logs [-n 50]
+usage: gad config logs [-n 50] [--json]
 
-Print the last lines of this binary's gad.log, one JSON object per line: a start and an end line
-per command (its name, the flags it parsed, exit code, duration), and each "gad: " error or
-warning it printed. Argument and flag values are never logged.
-  -n   how many lines, from the end (default 50)
+Print the last lines of this binary's gad.log, each as time, level, message and key=value: a
+start and an end line per command (its name, the flags it parsed, exit code, duration), and each
+"gad: " error or warning it printed. Argument and flag values are never logged.
+  -n       how many lines, from the end (default 50)
+  --json   print them as logged, one JSON object per line, for jq
 
 see also: gad config show (runtime.log_dir)

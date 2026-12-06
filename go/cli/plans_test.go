@@ -21,6 +21,7 @@ import (
 )
 
 func TestCreateThenGet(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	want, err := os.ReadFile("../testdata/plans/basic.json")
 	if err != nil {
@@ -49,6 +50,7 @@ func TestCreateThenGet(t *testing.T) {
 const basicID = "00000000-0000-7000-8000-000000000001"
 
 func TestUpdateReimportKeepsIDs(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	runWith(basicJSON, "plans", "create", "--db", db)
 	// Converting again with a different ID sequence gives all-new IDs.
@@ -91,6 +93,7 @@ var basicJSON = func() string {
 
 // TestFileArgumentRejected: gad reads JSON inline or from stdin, never a file path.
 func TestFileArgumentRejected(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	for _, args := range [][]string{
 		{"plans", "create", "../testdata/plans/basic.json"},
@@ -111,6 +114,7 @@ func TestFileArgumentRejected(t *testing.T) {
 }
 
 func TestCreateMarkdownHint(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	code, _, stderr := runWith("", "plans", "create", "--db", db, "../testdata/plans/basic.md")
 	if code != ExitError || !strings.Contains(stderr, "gad sync push ../testdata/plans/basic.md") {
@@ -119,6 +123,7 @@ func TestCreateMarkdownHint(t *testing.T) {
 }
 
 func TestCreateInvalidJSON(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	bad, _ := os.ReadFile("../testdata/invalid/bad-status.json")
 	code, _, stderr := runWith(string(bad), "plans", "create", "--db", db)
@@ -128,6 +133,7 @@ func TestCreateInvalidJSON(t *testing.T) {
 }
 
 func TestGetNotFound(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	code, _, stderr := runWith("", "plans", "get", "--db", db, "nope")
 	if code != ExitError || !strings.Contains(stderr, "plan not found: nope") {
@@ -145,6 +151,7 @@ func TestGetNotFound(t *testing.T) {
 }
 
 func TestDBFromEnv(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "env.db")
 	env := map[string]string{"GAD_DB": db}
 	if code, _, stderr := run(t, env, "plans", "create", basicJSON); code != ExitOK {
@@ -156,6 +163,7 @@ func TestDBFromEnv(t *testing.T) {
 }
 
 func TestListPlans(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "gad.db")
 
@@ -215,6 +223,7 @@ func TestListPlans(t *testing.T) {
 // it, and checks the file is the /plan-create template filled in: the same lines, apart from ID
 // comments and blank lines.
 func TestCreateFromTitle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "gad.db")
 	code, out, stderr := runWithIDs("", plan.NewID, "plans", "create", "--db", db,
@@ -266,6 +275,7 @@ func TestCreateFromTitle(t *testing.T) {
 }
 
 func TestCreateFromTitleErrors(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	mustRun(t, "plans", "create", "--db", db, `{"title": "Taken", "slug": "taken"}`)
 	for body, want := range map[string]string{
@@ -295,6 +305,7 @@ func TestCreateFromTitleErrors(t *testing.T) {
 // in: IDs, plan_id, created_at and lists. Items name each other
 // by slug, and given IDs are kept.
 func TestCreateFillsDocument(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	// The 2026-12-01 command-only test's first body, without the made-up ID, created_at and lists.
 	out := mustRun(t, "plans", "create", "--db", db, `{"plan": {"slug": "2026-12-01-bare", "title": "Bare"}}`)
@@ -352,6 +363,7 @@ func TestCreateFillsDocument(t *testing.T) {
 // slots: render adds the Origin and Related Plans lines after
 // Created, and the rendered file pushes back unchanged.
 func TestRenderHeaderSlotsFromLinks(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "gad.db")
 	out := mustRun(t, "plans", "create", "--db", db, `{"plan": {"slug": "2026-12-01-cmds", "title": "Commands", "created_at": "2026-12-01"}}`)
@@ -473,6 +485,7 @@ var statusRe = regexp.MustCompile(`(?m)^(    "created_at": (?:"[0-9-]+"|null))\n
 // TestListPlansCountsAndStale checks `plans list`'s read-only fields: counts by status, updated_at, and stale against plans.stale_after_days or
 // --stale-days, with a fixed clock; and that an item still goes back in to `plans update`.
 func TestListPlansCountsAndStale(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	mustRunIn(t, basicJSON, "plans", "create", "--db", db)
 	// A Future to-do isn't counted; a paused task is.

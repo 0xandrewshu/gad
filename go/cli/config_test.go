@@ -45,12 +45,13 @@ func writeCfg(t *testing.T, path, body string) {
 }
 
 func TestConfigShow(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	global, repo := filepath.Join(base, "g"), filepath.Join(base, "repo")
 	writeCfg(t, filepath.Join(global, "config.toml"), "[log]\nlevel = \"warn\"\n")
 	writeCfg(t, filepath.Join(repo, ".config", "gad", "config.toml"), "[db]\npath = \".config/gad/gad.db\"\n")
 	env, out, errb := configEnv(t, global, repo, map[string]string{"GAD_ACTOR": "me", "GAD_DELEGATED_FROM": "/usr/bin/gad"})
-	if code := Run(env, []string{"config", "show"}); code != ExitOK {
+	if code := Run(env, []string{"config", "show", "--json"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
 	var got map[string]configShow
@@ -80,10 +81,11 @@ func TestConfigShow(t *testing.T) {
 
 // TestConfigShowBuiltIn: a gad in a checkout of its own repo names it, wherever it's run.
 func TestConfigShowBuiltIn(t *testing.T) {
+	t.Parallel()
 	root := checkout(t)
 	env, out, errb := configEnv(t, t.TempDir(), t.TempDir(), nil)
 	env.Executable = func() (string, error) { return filepath.Join(root, "bin", "gad"), nil }
-	if code := Run(env, []string{"config", "show"}); code != ExitOK {
+	if code := Run(env, []string{"config", "show", "--json"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
 	var got map[string]configShow
@@ -96,6 +98,7 @@ func TestConfigShowBuiltIn(t *testing.T) {
 }
 
 func TestConfigInit(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	global := filepath.Join(base, "g")
 	repo := filepath.Join(base, "repo")
@@ -108,7 +111,7 @@ func TestConfigInit(t *testing.T) {
 	}
 
 	env, out, errb := configEnv(t, global, sub, nil)
-	if code := Run(env, []string{"config", "init"}); code != ExitOK {
+	if code := Run(env, []string{"config", "init", "--json"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
 	if !strings.Contains(out.String(), `"kept": []`) {
@@ -117,7 +120,7 @@ func TestConfigInit(t *testing.T) {
 	// A second init rewrites the example and keeps config.toml.
 	writeCfg(t, filepath.Join(global, "config.toml"), "# mine\n")
 	out.Reset()
-	if code := Run(env, []string{"config", "init"}); code != ExitOK {
+	if code := Run(env, []string{"config", "init", "--json"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
 	if b, _ := os.ReadFile(filepath.Join(global, "config.toml")); string(b) != "# mine\n" {
@@ -128,7 +131,7 @@ func TestConfigInit(t *testing.T) {
 	}
 
 	// --repo writes at the git root, then refuses to replace it.
-	if code := Run(env, []string{"config", "init", "--repo"}); code != ExitOK {
+	if code := Run(env, []string{"config", "init", "--repo", "--json"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
 	if b, _ := os.ReadFile(filepath.Join(repo, ".config", "gad", "config.toml")); string(b) != config.RepoExample {
@@ -143,6 +146,7 @@ func TestConfigInit(t *testing.T) {
 }
 
 func TestConfigLogs(t *testing.T) {
+	t.Parallel()
 	global := t.TempDir()
 	var lines []string
 	for i := range 100 {
@@ -150,22 +154,23 @@ func TestConfigLogs(t *testing.T) {
 	}
 	writeCfg(t, filepath.Join(global, "logs", "gad.log"), strings.Join(lines, "\n")+"\n")
 	env, out, errb := configEnv(t, global, t.TempDir(), nil)
-	if code := Run(env, []string{"config", "logs"}); code != ExitOK {
+	if code := Run(env, []string{"config", "logs", "--json"}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errb)
 	}
 	if got := strings.Split(strings.TrimSpace(out.String()), "\n"); len(got) != 50 || got[49] != lines[99] || got[0] != lines[50] {
 		t.Errorf("got %d lines: first %q, last %q", len(got), got[0], got[len(got)-1])
 	}
 	out.Reset()
-	if code := Run(env, []string{"config", "logs", "-n", "3"}); code != ExitOK || strings.Count(out.String(), "\n") != 3 {
+	if code := Run(env, []string{"config", "logs", "-n", "3", "--json"}); code != ExitOK || strings.Count(out.String(), "\n") != 3 {
 		t.Errorf("-n 3: exit %d, %q", code, out)
 	}
 }
 
 // TestConfigCommandsTakeDB: every command takes --db, config ones included (they ignore it).
 func TestConfigCommandsTakeDB(t *testing.T) {
+	t.Parallel()
 	env, _, errb := configEnv(t, t.TempDir(), t.TempDir(), nil)
-	if code := Run(env, []string{"config", "show", "--db", "other.db"}); code != ExitOK {
+	if code := Run(env, []string{"config", "show", "--db", "other.db", "--json"}); code != ExitOK {
 		t.Fatalf("config show --db: exit %d: %s", code, errb)
 	}
 }
@@ -176,6 +181,7 @@ func (failWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
 
 // TestConfigInitSavedButOutputFailed: the files are written, so a failed stdout is ExitSaved.
 func TestConfigInitSavedButOutputFailed(t *testing.T) {
+	t.Parallel()
 	global := filepath.Join(t.TempDir(), "g")
 	env, _, errb := configEnv(t, global, t.TempDir(), nil)
 	env.Stdout = failWriter{}
@@ -189,6 +195,7 @@ func TestConfigInitSavedButOutputFailed(t *testing.T) {
 
 // Only a gad built in a checkout, with the shared database, is refused the upgrade.
 func TestMayUpgrade(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, f := range []string{"repo/.config/gad/config.toml", "repo/bin/gad", "repo/own.db", "installed/gad", "global/gad.db"} {
 		p := filepath.Join(dir, f)
@@ -302,6 +309,7 @@ func TestMayCreate(t *testing.T) {
 
 // When gad can't tell where it was built, it leaves the shared database alone, and no other.
 func TestBuiltInUnknown(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, f := range []string{"repo/.gad/config.toml", "repo/bin/gad", "global/gad.db"} { // .gad: not moved yet, an error
 		p := filepath.Join(dir, f)

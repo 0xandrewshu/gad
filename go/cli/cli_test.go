@@ -27,6 +27,7 @@ func run(t *testing.T, env map[string]string, args ...string) (code int, stdout,
 // TestUsageErrors: a mistake exits 2 with one line and the help to read next, never the whole
 // help. A noun alone, or nothing at all, prints that level's help.
 func TestUsageErrors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string // in stderr
@@ -66,6 +67,7 @@ func TestUsageErrors(t *testing.T) {
 
 // TestHelpLevels: each way of asking for help exits 0 with its level's text, on stderr.
 func TestHelpLevels(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -98,12 +100,14 @@ func TestHelpLevels(t *testing.T) {
 }
 
 func TestHelp(t *testing.T) {
+	t.Parallel()
 	if code, _, stderr := run(t, nil, "--help"); code != ExitOK || !strings.Contains(stderr, "usage: gad") {
 		t.Fatalf("--help: exit %d, stderr %q", code, stderr)
 	}
 }
 
 func TestDBFlagDefault(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		env  map[string]string
 		args []string
@@ -126,6 +130,7 @@ func TestDBFlagDefault(t *testing.T) {
 }
 
 func TestParseFlagsInterspersed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		pos  string

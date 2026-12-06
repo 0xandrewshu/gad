@@ -144,6 +144,7 @@ func changes(t *testing.T, db string) int {
 }
 
 func TestPlanAsMarkdown(t *testing.T) {
+	t.Parallel()
 	db, doc, stderr := partsDB(t)
 	if doc.Plan.Slug != newPlan || len(doc.Phases) != 2 || len(doc.Tasks) != 3 {
 		t.Fatalf("stored %s, %d phases, %d tasks", doc.Plan.Slug, len(doc.Phases), len(doc.Tasks))
@@ -175,6 +176,7 @@ func TestPlanAsMarkdown(t *testing.T) {
 
 // A plan file sent on stdin is stored as sync push stores it.
 func TestPlanAsMarkdownLikePush(t *testing.T) {
+	t.Parallel()
 	files, _ := filepath.Glob("../testdata/plans/basic.rendered.md")
 	real, _ := filepath.Glob("../testdata/plans/repo/*.md") // frozen copies of this repo's plans
 	tried := 0
@@ -215,6 +217,7 @@ func TestPlanAsMarkdownLikePush(t *testing.T) {
 }
 
 func TestTaskAsMarkdown(t *testing.T) {
+	t.Parallel()
 	db, _, _ := partsDB(t)
 	get := func(task string) string {
 		return mustRun(t, "tasks", "get", newPlan+":"+task, "--markdown", "--db", db)
@@ -271,6 +274,7 @@ func TestTaskAsMarkdown(t *testing.T) {
 }
 
 func TestTaskMarkdownStale(t *testing.T) {
+	t.Parallel()
 	db, _, _ := partsDB(t)
 	ref := newPlan + ":1.2"
 	read := mustRun(t, "tasks", "get", ref, "--markdown", "--db", db)
@@ -299,6 +303,7 @@ func TestTaskMarkdownStale(t *testing.T) {
 }
 
 func TestNewTasksAsMarkdown(t *testing.T) {
+	t.Parallel()
 	db, _, _ := partsDB(t)
 	out, stderr := runOK(t, `### Delete old articles
 
@@ -355,6 +360,7 @@ func TestNewTasksAsMarkdown(t *testing.T) {
 }
 
 func TestSectionAsMarkdown(t *testing.T) {
+	t.Parallel()
 	db, doc, _ := partsDB(t)
 	id := func(title string) string {
 		for _, n := range doc.Notes {
@@ -423,6 +429,7 @@ func TestSectionAsMarkdown(t *testing.T) {
 }
 
 func TestReplaceText(t *testing.T) {
+	t.Parallel()
 	db, _, _ := partsDB(t)
 	replace := func(in string, more ...string) []string {
 		return append([]string{"plans", "replace", newPlan, in, "--db", db}, more...)
@@ -448,6 +455,7 @@ func TestReplaceText(t *testing.T) {
 }
 
 func TestSearchAndSections(t *testing.T) {
+	t.Parallel()
 	db, _, _ := partsDB(t)
 	search := func(args ...string) Found {
 		t.Helper()
@@ -514,6 +522,7 @@ func TestSearchAndSections(t *testing.T) {
 
 // TestHeadingFollowsTitle: a task's new title is in its Task Breakdown heading too, unless that one differed on purpose.
 func TestHeadingFollowsTitle(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	heading := func() string {
 		for _, l := range strings.Split(u.run("a", "plans", "render", "p"), "\n") {

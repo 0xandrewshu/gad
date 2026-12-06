@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -75,6 +74,7 @@ func runUpdate(env Env, args []string) int {
 	check := fs.Bool("check", false, "only look for a newer release")
 	background := fs.Bool(backgroundFlag[2:], false, "the automatic update, which gad starts itself")
 	want := fs.String("version", "", "the release to install, such as 0.2.0 (default: the latest)")
+	asJSON := jsonFlag(fs)
 	pos, code, done := parseFlags(fs, args)
 	if done {
 		return code
@@ -122,7 +122,10 @@ func runUpdate(env Env, args []string) int {
 		return fail(env, "update: %v", err)
 	}
 
+	// say is progress and warnings, on stderr. tell is the outcome: the text that's printed, or with --json, also stderr.
 	say := func(format string, a ...any) { fmt.Fprintf(env.Stderr, format+"\n", a...) } //nolint:errcheck // stderr: nowhere left to report a failed write
+	var outcome []string
+	tell := func(format string, a ...any) { outcome = append(outcome, fmt.Sprintf(format, a...)) }
 	state := release.LoadState(dir)
 	newer := r.Version.Compare(from)
 	install := !*check && (newer > 0 || named && newer != 0)
@@ -149,20 +152,20 @@ func runUpdate(env Env, args []string) int {
 			}
 			return fail(env, "update: %v. %s is still %s", err, exe, from)
 		}
-		say("updated gad from %s to %s", from, r.Version)
-		say("if gad serve is running, it restarts by itself as %s within 5 minutes", r.Version)
+		tell("updated gad from %s to %s", from, r.Version)
+		tell("if gad serve is running, it restarts by itself as %s within 5 minutes", r.Version)
 		release.TakeNotice(dir) // about an automatic update that this one replaces
 		if state.Held != "" && config.AutoUpdate(dir).Auto {
-			say("automatic updates pass over %s, and go on with the release after it", state.Held)
+			tell("automatic updates pass over %s, and go on with the release after it", state.Held)
 		}
 	case newer > 0:
-		say("gad %s is out, and this is %s. To install it: gad update", r.Version, from)
+		tell("gad %s is out, and this is %s. To install it: gad update", r.Version, from)
 	case newer < 0:
-		say("this gad, %s, is newer than the latest release, %s", from, r.Version)
+		tell("this gad, %s, is newer than the latest release, %s", from, r.Version)
 	case named:
-		say("this gad already is %s", from)
+		tell("this gad already is %s", from)
 	default:
-		say("this gad, %s, is the latest release", from)
+		tell("this gad, %s, is the latest release", from)
 	}
 	if lockErr == nil { // a --check while another gad updates leaves this to that one
 		if !named {
@@ -176,15 +179,25 @@ func runUpdate(env Env, args []string) int {
 			say("gad: warning: can't save what this found: %v", err)
 		}
 	}
-	return output(env, func(w io.Writer) error {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(struct {
-			From    string `json:"from"`
-			To      string `json:"to"`
-			Exe     string `json:"exe"`
-			Updated bool   `json:"updated"`
-		}{from.String(), r.Version.String(), exe, install})
-	})
+	result := updateResult{From: from.String(), To: r.Version.String(), Exe: exe, Updated: install, Outcome: outcome}
+	if *asJSON {
+		for _, l := range outcome {
+			say("%s", l)
+		}
+	}
+	out, err := encoded(presented(*asJSON, result, func(w io.Writer, u updateResult) error { return writeLines(w, u.Outcome) }))
+	if err != nil {
+		return fail(env, "update: %v", err)
+	}
+	// Once the new gad is installed, a failed write is ExitSaved, which says so, and not a failure to install.
+	return writeSaved(env, out, install, fmt.Sprintf("%s is now %s: see gad version", exe, r.Version))
+}
+
+// updateResult is what `gad update` prints.
+type updateResult struct {
+	From    string   `json:"from"`
+	To      string   `json:"to"`
+	Exe     string   `json:"exe"`
+	Updated bool     `json:"updated"`
+	Outcome []string `json:"-"` // the text; with --json, it goes to stderr
 }

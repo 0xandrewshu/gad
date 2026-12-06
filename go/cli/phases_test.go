@@ -36,6 +36,7 @@ func slugsOf(phases []plan.StoredPhase) []string {
 }
 
 func TestPhasesListAndGet(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 
 	out := mustRun(t, "phases", "list", basicID, "--db", db)
@@ -85,6 +86,7 @@ func TestPhasesListAndGet(t *testing.T) {
 
 // TestPhasesListOrder: the Task List's order, by label, not text: 2, 2B, 10.
 func TestPhasesListOrder(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	p := "00000000-0000-7000-8000-000000000001"
 	mustRunIn(t, `{"plan": {"id": "`+p+`", "slug": "o", "title": "O", "objective": null, "created_at": null},
@@ -99,6 +101,7 @@ func TestPhasesListOrder(t *testing.T) {
 }
 
 func TestPhasesCreate(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 
 	// The default label is the next whole number after the highest: 3 after 2B.
@@ -136,6 +139,7 @@ func TestPhasesCreate(t *testing.T) {
 }
 
 func TestPhasesUpdateRenumbers(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 
 	// A title only.
@@ -190,6 +194,7 @@ func TestPhasesUpdateRenumbers(t *testing.T) {
 }
 
 func TestPhasesDelete(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	empty := phaseOf(t, mustRun(t, "phases", "create", `{"plan_id": "`+basicID+`", "title": "Empty"}`, "--db", db))
 
@@ -252,6 +257,7 @@ func TestPhasesDelete(t *testing.T) {
 // TestPhasesCreateHugeLabel: after a phase labeled with the largest number, a
 // phase without a slug is refused instead of getting a negative label.
 func TestPhasesCreateHugeLabel(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	mustRun(t, "phases", "create", `{"plan_id": "`+basicID+`", "slug": "9223372036854775807", "title": "Huge"}`, "--db", db)
 	got := runErr(t, "", "phases", "create", `{"plan_id": "`+basicID+`", "title": "Next"}`, "--db", db)

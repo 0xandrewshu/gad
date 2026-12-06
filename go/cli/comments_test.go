@@ -27,6 +27,7 @@ func commentsOf(t *testing.T, out string) []plan.Comment {
 }
 
 func TestCommentsCommands(t *testing.T) {
+	t.Parallel()
 	db, _ := twoPlans(t)
 	mustRun(t, "blockers", "create", `{"holds": ["basic:1.2"], "kind": "user_action", "title": "say yes"}`, "--db", db)
 
@@ -108,6 +109,7 @@ func TestCommentsCommands(t *testing.T) {
 
 // TestCommentPostedBy: gad says who posted a comment and where, and a restored one keeps its own.
 func TestCommentPostedBy(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	var out, errs strings.Builder
 	env := Env{
@@ -144,6 +146,7 @@ func TestCommentPostedBy(t *testing.T) {
 }
 
 func TestCommentsErrors(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlans(t)
 	mustRun(t, "blockers", "create", `{"holds": ["basic:1.2"], "kind": "user_action", "title": "say yes"}`, "--db", db)
 	mustRun(t, "blockers", "create", `{"task_id": "basic:1.2", "kind": "task", "blocking_task_id": "other:1.1"}`, "--db", db)
@@ -193,6 +196,7 @@ func TestCommentsErrors(t *testing.T) {
 
 // TestCommentsSync: a pull doesn't write comments to the plan's file, and a push doesn't lose them.
 func TestCommentsSync(t *testing.T) {
+	t.Parallel()
 	db, dir := filepath.Join(t.TempDir(), "gad.db"), t.TempDir()
 	src, err := os.ReadFile("../testdata/plans/basic.md")
 	if err != nil {

@@ -43,6 +43,7 @@ func refused(t *testing.T, md, db, want string) {
 }
 
 func TestSyncArtifacts(t *testing.T) {
+	t.Parallel()
 	db, md := withArtifacts(t)
 	got := readFile(t, md)
 	for _, want := range []string{
@@ -93,6 +94,7 @@ func TestSyncArtifacts(t *testing.T) {
 }
 
 func TestSyncArtifactsRefuses(t *testing.T) {
+	t.Parallel()
 	db, md := withArtifacts(t)
 	src := readFile(t, md)
 	rule := "|----------|-------|-------|\n"
@@ -128,6 +130,7 @@ func TestSyncArtifactsRefuses(t *testing.T) {
 
 // TestSyncArtifactsOldFile: files written before plans had an "## Artifacts" section.
 func TestSyncArtifactsOldFile(t *testing.T) {
+	t.Parallel()
 	db, md := synced(t)
 	src := readFile(t, md)
 	if !strings.Contains(src, noArtifacts+"\n## Task Breakdown") {
@@ -170,6 +173,7 @@ func TestSyncArtifactsOldFile(t *testing.T) {
 
 // TestSyncArtifactsFreshCheckout stores a plan file from another checkout, artifacts and all.
 func TestSyncArtifactsFreshCheckout(t *testing.T) {
+	t.Parallel()
 	_, md := withArtifacts(t)
 	dir := t.TempDir()
 	db2, md2 := filepath.Join(dir, "gad.db"), filepath.Join(dir, "basic.md")
@@ -186,6 +190,7 @@ func TestSyncArtifactsFreshCheckout(t *testing.T) {
 
 // TestSyncArtifactsBothSides: a command ties a task while the file changes the title.
 func TestSyncArtifactsBothSides(t *testing.T) {
+	t.Parallel()
 	db, md := withArtifacts(t)
 	mustRun(t, "artifacts", "update", "basic:mock-1", `{"task_ids": ["1.1"]}`, "--db", db)
 	editFile(t, md, "| The page | plan", "| The new page | plan")
@@ -198,6 +203,7 @@ func TestSyncArtifactsBothSides(t *testing.T) {
 // TestSyncArtifactsRenumber: two branches each added a Note 2, and whoever merged them renumbered
 // one in the file. The database that has it under its old number takes the new one.
 func TestSyncArtifactsRenumber(t *testing.T) {
+	t.Parallel()
 	db, md := withArtifacts(t)
 	mustRun(t, "artifacts", "create", `{"plan_id": "basic", "title": "Ours", "target": "notes/ours.md"}`, "--db", db)
 	mustRun(t, "sync", "pull", "basic", "--dir", filepath.Dir(md), "--db", db)

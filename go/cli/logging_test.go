@@ -9,6 +9,7 @@ import (
 )
 
 func TestLogged(t *testing.T) {
+	t.Parallel()
 	var logBuf, stderr bytes.Buffer
 	env := Env{Stderr: &stderr, Logger: slog.New(slog.NewJSONHandler(&logBuf, nil))}
 	args := []string{"tasks", "create", `{"title": "secret plan text"}`, "--db=x.db", "--actor", "-private-user", "--dry-run"}
@@ -56,6 +57,7 @@ func TestLogged(t *testing.T) {
 }
 
 func TestCommandNameNeverEchoesUnknownWords(t *testing.T) {
+	t.Parallel()
 	for args, want := range map[string]string{
 		"tasks create": "tasks create", "help": "help", "": "help", "s3cret": "unknown", "tasks s3cret": "unknown", "s3cret list": "unknown",
 	} {
@@ -66,6 +68,7 @@ func TestCommandNameNeverEchoesUnknownWords(t *testing.T) {
 }
 
 func TestLoggedTruncatesByCharacter(t *testing.T) {
+	t.Parallel()
 	var logBuf bytes.Buffer
 	env := Env{Stderr: &bytes.Buffer{}, Logger: slog.New(slog.NewJSONHandler(&logBuf, nil))}
 	short := strings.Repeat("é", 300) // 600 bytes, 300 characters: kept whole
@@ -90,6 +93,7 @@ func TestLoggedTruncatesByCharacter(t *testing.T) {
 }
 
 func TestLoggedSkipsUnknownCommandStderr(t *testing.T) {
+	t.Parallel()
 	var logBuf, stderr bytes.Buffer
 	env := Env{Stderr: &stderr, Logger: slog.New(slog.NewJSONHandler(&logBuf, nil))}
 	logged(env, []string{"sk-s3cret", "x"}, func(e Env, a []string) int { return usageError(e, "unknown command %q", a[0]) })

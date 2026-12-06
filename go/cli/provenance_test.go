@@ -51,6 +51,7 @@ func lastChange(t *testing.T, db string) (agent, host, user, cwd, session string
 // TestWriteRecordsProvenance: a write records the agent, host,
 // user, working directory (home as ~) and session, once the session's transcript is found.
 func TestWriteRecordsProvenance(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	const id = "11111111-2222-3333-4444-555555555555"
 	transcript := filepath.Join(home, ".claude", "projects", "-some-other-dir", id+".jsonl")
@@ -113,6 +114,7 @@ func planIDOf(t *testing.T, db string) string {
 // transcript isn't there, is refused with exit 2 before the database is opened. Reads and dry
 // runs need none.
 func TestWriteNeedsSession(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "gad.db")
@@ -167,6 +169,7 @@ func TestWriteNeedsSession(t *testing.T) {
 }
 
 func TestTildeHome(t *testing.T) {
+	t.Parallel()
 	for _, tc := range [][3]string{
 		{"/Users/me/code/gad", "/Users/me", "~/code/gad"},
 		{"/Users/me", "/Users/me/", "~"},
@@ -181,6 +184,7 @@ func TestTildeHome(t *testing.T) {
 
 // TestWritesReview: plans replace and plans copy write, so they need a session as the other writes do.
 func TestWritesReview(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		noun, verb string
 		args       []string

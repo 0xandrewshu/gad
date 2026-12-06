@@ -20,6 +20,7 @@ import (
 )
 
 func TestServeUsage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		code int
@@ -40,6 +41,7 @@ func TestServeUsage(t *testing.T) {
 
 // TestServePortTaken: it says so and never picks another port, nor makes the database.
 func TestServePortTaken(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +144,7 @@ func servedPost(t *testing.T, db, path, body string) {
 // TestServeAnswerKept: a push of the plan's file from before an answer keeps the answer, and the
 // answer is recorded as the user's, not as the agent's that started the server.
 func TestServeAnswerKept(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	oldQuestion(t, md, "Which? | ⬜ TODO | High | ")
 	f, _ := pushOK(t, md, db)
@@ -161,6 +164,7 @@ func TestServeAnswerKept(t *testing.T) {
 
 // TestServeOutcomeLikeCLI: resolving a blocker on the page gives what `gad blockers update` gives.
 func TestServeOutcomeLikeCLI(t *testing.T) {
+	t.Parallel()
 	var got [2]string
 	for i := range got {
 		db := storedDB(t)

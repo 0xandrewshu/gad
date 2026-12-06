@@ -170,6 +170,7 @@ func (u undoDB) backAndForth(before string, args ...string) store.UndoResult {
 }
 
 func TestUndoField(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	before := u.state()
 	c := u.do("bad", "tasks", "update", "p:1.3", `{"design":"bad","priority":"high"}`)
@@ -199,6 +200,7 @@ func TestUndoField(t *testing.T) {
 }
 
 func TestUndoLaterEdit(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) (undoDB, string) {
 		u := newUndoDB(t)
 		c := u.do("bad", "tasks", "update", "p:1.3", `{"design":"bad","title":"Cx"}`)
@@ -233,6 +235,7 @@ func TestUndoLaterEdit(t *testing.T) {
 }
 
 func TestUndoDelete(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("x", "notes", "create", `{"plan_id":"p","kind":"log","task_id":"p:1.1","body":"- did it"}`)
 	u.run("x", "comments", "create", `{"task_id":"p:1.1","body":"first"}`)
@@ -266,6 +269,7 @@ func TestUndoDelete(t *testing.T) {
 }
 
 func TestUndoAdded(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		later []string
 		want  string
@@ -300,6 +304,7 @@ func TestUndoAdded(t *testing.T) {
 }
 
 func TestUndoSession(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("bad", "tasks", "update", "p:1.3", `{"design":"bad 1"}`)
 	u.run("good", "tasks", "update", "p:1.4", `{"status":"completed"}`)
@@ -346,6 +351,7 @@ func TestUndoSession(t *testing.T) {
 
 // TestUndoOwnUndo undoes a session that had undone a change of its own.
 func TestUndoOwnUndo(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	before := u.state()
 	c := u.do("bad", "tasks", "update", "p:1.3", `{"design":"bad"}`)
@@ -356,6 +362,7 @@ func TestUndoOwnUndo(t *testing.T) {
 }
 
 func TestUndoStatus(t *testing.T) {
+	t.Parallel()
 	// Finishing 1.1 unblocked 1.2, so undoing it blocks 1.2 again.
 	u := newUndoDB(t)
 	before := u.state()
@@ -380,6 +387,7 @@ func TestUndoStatus(t *testing.T) {
 }
 
 func TestUndoPlan(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("x", "comments", "create", `{"task_id":"p:1.1","body":"first"}`)
 	u.run("setup", "plans", "create", `{"title":"Q","slug":"q"}`)
@@ -409,6 +417,7 @@ func TestUndoPlan(t *testing.T) {
 }
 
 func TestUndoMove(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("setup", "plans", "create", `{"title":"Q","slug":"q"}`)
 	u.run("setup", "phases", "create", `{"plan_id":"q","title":"One","slug":"1"}`)
@@ -418,6 +427,7 @@ func TestUndoMove(t *testing.T) {
 
 // TestUndoPhase undoes a new phase with a task moved into it. The task goes back, and isn't deleted with the phase.
 func TestUndoPhase(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("x", "comments", "create", `{"task_id":"p:1.4","body":"first"}`)
 	before := u.state()
@@ -428,6 +438,7 @@ func TestUndoPhase(t *testing.T) {
 }
 
 func TestUndoUsage(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	for _, args := range [][]string{{}, {"p"}, {"not an id"}, {"p", "q", "--of-session", "x"}, {plan.NewID(), "--resolve=file"}} {
 		if code, _, _ := u.try("undoer", append([]string{"changes", "undo"}, args...)...); code != ExitUsage {
@@ -439,6 +450,7 @@ func TestUndoUsage(t *testing.T) {
 
 // TestUndoCommit checks that tasks finished since are listed with their commit.
 func TestUndoCommit(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.repo = gitrepo.Repo{Name: "github.com/acme/shop", Worktree: "/shop", Branch: "main", Commit: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"}
 	c := u.do("bad", "tasks", "update", "p:1.3", `{"design":"bad"}`)
@@ -452,6 +464,7 @@ func TestUndoCommit(t *testing.T) {
 // TestUndoRequest: each undo is saved as a request of kind undo, done already, whose steps say what went back, and an
 // undo of it is an undo of that request.
 func TestUndoRequest(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	c := u.do("bad", "tasks", "update", "p:1.3", `{"design":"bad"}`)
 	res := outputOf[store.UndoResult](t, "undo.v1.json", u.run("undoer", "changes", "undo", c))
@@ -488,6 +501,7 @@ func TestUndoRequest(t *testing.T) {
 
 // TestUndoRequestChanges: --request undoes all that gad changed for a request.
 func TestUndoRequestChanges(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.run("user", "requests", "create", `{"kind": "close", "plans": ["p"]}`)
 	st, err := store.Open(t.Context(), u.db)

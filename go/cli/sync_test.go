@@ -114,6 +114,7 @@ func pushOK(t *testing.T, md, db string) (Files, string) {
 }
 
 func TestSyncPushCreates(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	f, _ := pushOK(t, md, db)
 	dir := filepath.Dir(md)
@@ -141,6 +142,7 @@ func TestSyncPushCreates(t *testing.T) {
 }
 
 func TestSyncPushRefuses(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 
 	// Not a markdown path: a usage error.
@@ -176,6 +178,7 @@ func TestSyncPushRefuses(t *testing.T) {
 }
 
 func TestSyncPushMerges(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	f, _ := pushOK(t, md, db)
 
@@ -224,6 +227,7 @@ func TestSyncPushMerges(t *testing.T) {
 }
 
 func TestSyncPushCommandsAndConflicts(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	f, _ := pushOK(t, md, db)
 	tasks := decodeTasks(t, mustRun(t, "tasks", "list", f.PlanID, "--db", db))
@@ -285,6 +289,7 @@ func TestSyncPushCommandsAndConflicts(t *testing.T) {
 }
 
 func TestSyncPull(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	f, _ := pushOK(t, md, db)
 	dir := filepath.Dir(md)
@@ -343,6 +348,7 @@ func synced(t *testing.T) (db, md string) {
 // TestSyncFilesMatchStore: after a push, the working copy and base are the stored plan, the file
 // is what render prints, and converting the file gives the stored plan back.
 func TestSyncFilesMatchStore(t *testing.T) {
+	t.Parallel()
 	db, md := synced(t)
 	editFile(t, md, "| 1.2 | Review it | ⌛ In Progress |", "| 1.2 | Review it | ✅ Completed |")
 	f, _ := pushOK(t, md, db)
@@ -366,6 +372,7 @@ func TestSyncFilesMatchStore(t *testing.T) {
 // different fields both land; the same field edited in both is a conflict for one of them, which
 // --resolve settles.
 func TestSyncTwoCheckouts(t *testing.T) {
+	t.Parallel()
 	db, _ := synced(t)
 	mds := make([]string, 2)
 	for i := range mds {
@@ -406,6 +413,7 @@ func TestSyncTwoCheckouts(t *testing.T) {
 // TestSyncBlockersAndLinks: blockers and links written as rows of the appendix tables. One of the old kind user
 // becomes an action under the table.
 func TestSyncBlockersAndLinks(t *testing.T) {
+	t.Parallel()
 	db, md := synced(t)
 	editFile(t, md, "|------|----------|------|------|-------|\n", "|------|----------|------|------|-------|\n| 1.2 | user | user | approve the schema | open |\n")
 	editFile(t, md, "|------|------|----|------|\n", "|------|------|----|------|\n| plan | related | PR #9 | the API change |\n")
@@ -440,6 +448,7 @@ func TestSyncBlockersAndLinks(t *testing.T) {
 // TestSyncActions: an action written in the file, with its steps, files and waits, is saved, edited and read back; a
 // push right after a pull changes nothing.
 func TestSyncActions(t *testing.T) {
+	t.Parallel()
 	db, md := synced(t)
 	editFile(t, md, "\n## Links", "\n### Merge the branch\n\n**Kind**: user_action\n**Holds up**: 1.2, 2B.1\n**Waits on**: 1.1\n\n1. Look at it.\n2. Merge it.\n\n"+
 		"**Relevant files**: `main.go`\n\n### Deploy it\n\n**Kind**: user_action\n**Waits on**: 1.2\n\n## Links")
@@ -486,6 +495,7 @@ func TestSyncActions(t *testing.T) {
 }
 
 func TestSyncRetiredAndOldFiles(t *testing.T) {
+	t.Parallel()
 	db, md := synced(t)
 	for _, c := range []struct{ verb, want string }{{"apply", "gad sync push"}, {"pull", "gad sync pull"}} {
 		code, _, stderr := runWith("", "plans", c.verb, "x", "--db", db)
@@ -504,6 +514,7 @@ func TestSyncRetiredAndOldFiles(t *testing.T) {
 // old-named file; a file whose plan isn't its base's is refused; a push of a file without its
 // appendices says to push again; the recovery hint names the file's directory.
 func TestSyncPushReviewFixes(t *testing.T) {
+	t.Parallel()
 	db, md := synced(t)
 	mustRun(t, "plans", "update", basicID, `{"slug": "renamed"}`, "--db", db)
 	for i := 0; i < 2; i++ {
@@ -568,6 +579,7 @@ func taskRows(t *testing.T, planID, db string) map[string]string {
 // TestSyncOlderFile: git puts back a plan file from before newer work, and
 // the next push keeps that work.
 func TestSyncOlderFile(t *testing.T) {
+	t.Parallel()
 	// start stores the plan, then closes 1.1 and adds 1.4 with a push. It returns the file from before.
 	start := func(t *testing.T) (md, db string, f Files, older string) {
 		md, db = syncDir(t)
@@ -695,6 +707,7 @@ func TestSyncOlderFile(t *testing.T) {
 // TestSyncOlderFileOtherPlan: an older file names a task in another plan by the number it had then. The
 // task has been renumbered since, and another has its number: the blocker still waits on the same task.
 func TestSyncOlderFileOtherPlan(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	mustRunIn(t, basicJSON, "plans", "create", "--db", db)
 	editFile(t, md, "|------|----------|------|------|-------|\n", "|------|----------|------|------|-------|\n| 1.1 | basic:1.2 | task | | open |\n")
@@ -728,6 +741,7 @@ func TestSyncOlderFileOtherPlan(t *testing.T) {
 // 1.1 and adds 1.3 (no ID comment); SQLite retitles 1.1 and raises 1.2's priority. With no
 // base, both differences are conflicts and the addition isn't; --resolve settles them.
 func TestSyncFreshCheckout(t *testing.T) {
+	t.Parallel()
 	for _, side := range []string{"file", "db"} {
 		t.Run(side, func(t *testing.T) {
 			md, db := syncDir(t)
@@ -785,6 +799,7 @@ func TestSyncFreshCheckout(t *testing.T) {
 // stored notes of each section's kind; its render pushes back with no changes; and a section that
 // has its own opening text keeps it.
 func TestSectionIntros(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "plans")
 	db := filepath.Join(filepath.Dir(dir), "gad.db")
 	mustRunIn(t, `{"plan": {"slug": "bare", "title": "Bare"}, "notes": [{"kind": "log", "body": "Our own log intro."}]}`, "plans", "create", "--db", db)
@@ -824,6 +839,7 @@ func TestSectionIntros(t *testing.T) {
 // TestSyncKeepVersion: loading an unedited file into another database leaves the file as it is, and later
 // edits still merge. An edited file gets a new version, flag or not, once its contents are saved.
 func TestSyncKeepVersion(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	f, _ := pushOK(t, md, db)
 	committed := readFile(t, md)
@@ -867,6 +883,7 @@ func TestSyncKeepVersion(t *testing.T) {
 
 // A Task Breakdown field taken out of the file is emptied, or a conflict when gad can't tell whose edit it is.
 func TestSyncClearsField(t *testing.T) {
+	t.Parallel()
 	const entry = "**Design**: Old design.\n"
 	start := func(t *testing.T) (md, db string, f Files) {
 		md, db = syncDir(t)

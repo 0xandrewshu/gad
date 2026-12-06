@@ -26,6 +26,7 @@ func runBroken(stdin string, args ...string) (int, string) {
 // TestOutputFailureAfterSave: a change that was saved, but whose output couldn't
 // be written, exits 3 and says so; nothing saved means exit 1.
 func TestOutputFailureAfterSave(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlanDB(t)
 	o11 := otherTask(t, other, "1.1")
 	const saved = "gad: saved, but couldn't write the output: broken pipe\n  "

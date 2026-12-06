@@ -59,6 +59,7 @@ func writePlan(t *testing.T, dir, slug string, cut bool) string {
 }
 
 func TestValidateOK(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := writePlan(t, dir, "basic", false)
 	before, _ := os.ReadFile(path)
@@ -81,6 +82,7 @@ func TestValidateOK(t *testing.T) {
 }
 
 func TestValidateMissingAppendicesExits4(t *testing.T) {
+	t.Parallel()
 	path := writePlan(t, t.TempDir(), "old", true)
 	code, v, stderr := runValidate(t, nil, path)
 	if code != ExitFix {
@@ -149,6 +151,7 @@ func TestValidateChangedPlanFails(t *testing.T) {
 }
 
 func TestValidateConvertError(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "junk.md")
 	if err := os.WriteFile(path, []byte("# Not a plan\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -163,6 +166,7 @@ func TestValidateConvertError(t *testing.T) {
 }
 
 func TestValidateSamePlanTwice(t *testing.T) {
+	t.Parallel()
 	path := writePlan(t, t.TempDir(), "basic", false)
 	code, v, _ := runValidate(t, nil, path, path)
 	if code != ExitError || !v.Plans[0].OK || v.Plans[1].Errors[0].Step != stepCreate {
@@ -171,6 +175,7 @@ func TestValidateSamePlanTwice(t *testing.T) {
 }
 
 func TestValidateUsage(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{}, {"plan.json"}, {"plans/.md"}, {"01a23373-4da6-7c02-8e24-936dfaeba125"}} {
 		code, v, _ := runValidate(t, nil, args...)
 		if code != ExitUsage || v.Plans != nil {
@@ -181,6 +186,7 @@ func TestValidateUsage(t *testing.T) {
 
 // A plan in an old format can have a problem on every line; the message keeps the first five.
 func TestValidateCapsProblems(t *testing.T) {
+	t.Parallel()
 	pe := &mdplan.Error{}
 	for i := range 8 {
 		pe.Problems = append(pe.Problems, mdplan.Warning{Line: i + 1, Message: fmt.Sprintf("problem %d", i+1)})

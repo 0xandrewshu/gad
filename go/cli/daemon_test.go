@@ -115,7 +115,7 @@ func (f *daemonFixture) run(args ...string) (code int, d daemonStatus, stdout, s
 			return service.New("darwin", filepath.Dir(f.global), 501, getenv, f.launchctl)
 		},
 	}
-	code = Run(env, append([]string{"daemon"}, args...))
+	code = Run(env, append(append([]string{"daemon"}, args...), "--json")) // the status is decoded
 	if out.Len() > 0 {
 		var doc struct{ Daemon daemonStatus }
 		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {

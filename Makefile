@@ -3,15 +3,17 @@ GOOSE_VERSION := v3.30.2
 GOLANGCI_LINT_VERSION := v2.15.0
 GITLEAKS_VERSION := v8.30.1
 
-# Database for the db targets: $GAD_DB if set, else this repo's .config/gad/gad.db (db.path in
-# .config/gad/config.toml). Override with `make db DB=path`.
-DB ?= $(or $(GAD_DB),.config/gad/gad.db)
+# The shared database that every checkout uses, where gad looks for it: $GAD_HOME, else
+# $XDG_CONFIG_HOME/gad, else ~/.config/gad. (A db.path in the global config.toml isn't read here.)
+SHARED_DB := $(or $(GAD_HOME),$(if $(XDG_CONFIG_HOME),$(XDG_CONFIG_HOME)/gad),$(HOME)/.config/gad)/gad.db
+# Database for the db targets: $GAD_DB if set, else the shared one. Override with `make db DB=path`.
+DB ?= $(or $(GAD_DB),$(SHARED_DB))
 GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/internal/store/migrations sqlite3 $(DB)
 
 # `make ui gad` must finish the page before gad embeds it, even with -j in MAKEFLAGS.
 .NOTPARALLEL:
 
-.PHONY: gad dev dev-global ui ui-check tools hooks lint generate check-generated sql-check test check ci db db-status db-down db-redo
+.PHONY: gad dev dev-local ui ui-check tools hooks lint generate check-generated sql-check test check ci ci-static db db-status db-down db-redo
 
 # The Go module is in go/; `go -C go` runs the go command there.
 
@@ -19,16 +21,17 @@ GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/i
 gad:
 	go -C go build -o ../bin/gad .
 
-# Set up a new worktree or clone with its own database: build gad, then load every plans/*.md it doesn't
-# have (without plans/, every plan in the plans repo that plans.repo names)
-# have (a new database gets them all with `gad sync push --all`). Safe to run again.
-# For only some: `make dev PLAN="plans/a.md plans/b.md"`.
+# Set up a new worktree or clone on the database every checkout shares: build gad, then load every
+# plans/*.md it doesn't have (without plans/, every plan in the plans repo that plans.repo names). Safe
+# to run again. PLAN pushes only those files, which also brings them up to date with the database:
+# `make dev PLAN="plans/a.md plans/b.md"`.
 dev: gad
-	@scripts/dev-setup.sh local $(PLAN)
-
-# The same with the database every checkout shares. PLAN also brings those files up to date with it.
-dev-global: gad
 	@scripts/dev-setup.sh global $(PLAN)
+
+# The same with the checkout's own database, .config/gad/gad.db, for a migration that isn't released yet.
+# Needs path = ".config/gad/gad.db" under [db] in .config/gad/config.toml, taken out before the branch merges.
+dev-local: gad
+	@scripts/dev-setup.sh local $(PLAN)
 
 # The web page `gad serve` shows (ui/), built into go/api/dist, which the next `make gad` embeds.
 # Needs Node; gad builds without it, and then serves a page saying how to build this one. To work on
@@ -78,13 +81,26 @@ test:
 sql-check:
 	scripts/sql-check.sh
 
-check: check-generated sql-check test
-	go -C go vet ./...
+# Before a commit: every check in ci except the slow or rarely failing ones (migrations, go mod
+# tidy and verify, and -race), which ci, the pre-push hook and CI still run.
+check:
+	@echo "== format"; out=$$(golangci-lint fmt --diff go) || { echo "$$out"; echo "Fix: golangci-lint fmt go"; exit 1; }
+	@echo "== lint"; $(MAKE) --no-print-directory lint
+	@echo "== go vet"; go -C go vet ./...
+	@echo "== sql-check"; scripts/sql-check.sh
+	@echo "== sqlc diff"; $(MAKE) --no-print-directory check-generated
+	@echo "== go test"; go -C go test ./...
 
 # Every check CI runs on the whole codebase (not just the changed lines, as the hooks do), fast
 # ones first. Needs `make tools`. CI runs gitleaks, the size check and govulncheck as separate
 # steps: they need the PR's commit range or the allowlist (.github/workflows/check.yml).
-ci:
+# GO_TEST_FLAGS adds flags to go test, such as -coverprofile.
+ci: ci-static
+	@echo "== go test -race"; go -C go test -race $(GO_TEST_FLAGS) -timeout 25m ./... # on one CI runner gad/cli alone took 10 minutes
+
+# Every check in ci but the tests: CI's static job. Its test jobs run the tests in shards
+# (scripts/test-race.sh).
+ci-static:
 	@echo "== format"; out=$$(golangci-lint fmt --diff go) || { echo "$$out"; echo "Fix: golangci-lint fmt go"; exit 1; }
 	@echo "== lint"; $(MAKE) --no-print-directory lint
 	@echo "== go mod tidy"; go -C go mod tidy -diff
@@ -93,10 +109,19 @@ ci:
 	@echo "== sql-check"; scripts/sql-check.sh
 	@echo "== sqlc diff"; $(MAKE) --no-print-directory check-generated
 	@echo "== migrations"; scripts/migration-check.sh
-	@echo "== go test -race"; go -C go test -race -timeout 25m ./... # gad/cli runs its tests one at a time: over 10 minutes on a CI runner
+
+# Only an installed gad may create or change the shared database's schema: a checkout's migration may never be merged. So the targets that write refuse it.
+# The same file counts too: a symlink to it (-ef), or a path whose folder resolves to its folder.
+define not-shared
+	@db='$(DB)'; shared='$(SHARED_DB)'; \
+	real() { d=$$(cd "$$(dirname "$$1")" 2>/dev/null && pwd -P) || d=$$(dirname "$$1"); echo "$$d/$$(basename "$$1")"; }; \
+	if [ "$$db" -ef "$$shared" ] || [ "$$(real "$$db")" = "$$(real "$$shared")" ]; then \
+		echo "make: $$db is the shared database, and only an installed gad may create or migrate it (docs/local_gad.md, \"The database\"). For a scratch database: make $@ DB=path" >&2; exit 2; fi
+endef
 
 # Create the database, or apply any pending migrations to it.
 db:
+	$(not-shared)
 	$(GOOSE) up
 
 # Show which migrations have run.
@@ -105,8 +130,10 @@ db-status:
 
 # Undo the most recent migration. Destructive: undoing 00001 drops every table and its plans.
 db-down:
+	$(not-shared)
 	$(GOOSE) down
 
 # Undo the most recent migration and apply it again (same data loss as db-down).
 db-redo:
+	$(not-shared)
 	$(GOOSE) redo

@@ -9,6 +9,7 @@ import (
 )
 
 func TestBackups(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	type list struct{ Backups []store.BackupFile }
 	// The setup's second write made today's backup: before its first there was nothing to copy.

@@ -84,6 +84,7 @@ const (
 )
 
 func TestTasksList(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	for _, tc := range []struct {
 		flags []string
@@ -110,6 +111,7 @@ func TestTasksList(t *testing.T) {
 }
 
 func TestTasksGet(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	task := decodeTask(t, mustRun(t, "tasks", "get", "--db", db, task2B1ID))
 	if task.Slug != "2B.1" || task.Title != "Handle a | pipe" || task.Status != plan.StatusTodo || task.Comments == nil {
@@ -135,6 +137,7 @@ func TestTasksGet(t *testing.T) {
 }
 
 func TestTasksCreate(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	// Defaults; the slug is the phase's next number, past 2B.1B's. Inline JSON.
 	task := decodeTask(t, mustRun(t, "tasks", "create", "--db", db, `{"phase_id": "`+phase2BID+`", "title": "New `+"`task`"+`"}`))
@@ -184,6 +187,7 @@ func TestTasksCreate(t *testing.T) {
 }
 
 func TestTasksUpdate(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	before := decodeTask(t, mustRun(t, "tasks", "get", task12ID, "--db", db))
 	task := decodeTask(t, mustRun(t, "tasks", "update", task12ID, "--db", db, `{"status": "completed", "comments": "Approved"}`))
@@ -234,6 +238,7 @@ func TestTasksUpdate(t *testing.T) {
 }
 
 func TestPlansUpdatePartial(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	out := mustRun(t, "plans", "update", basicID, "--db", db, `{"title": "Renamed", "objective": null, "slug": "basic-2"}`)
 	checkSchema(t, "plan.v1.json", out)
@@ -272,6 +277,7 @@ func TestPlansUpdatePartial(t *testing.T) {
 }
 
 func TestPlansUpdateWhole(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	src, _ := os.ReadFile("../testdata/plans/basic.md")
 	edited := strings.Replace(string(src), "Review it", "Review it twice", 1)
@@ -310,6 +316,7 @@ func mustRunIn(t *testing.T, stdin string, args ...string) string {
 }
 
 func TestTasksDelete(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	out := mustRun(t, "tasks", "delete", task12ID, "--db", db)
 	if task := decodeTask(t, out); task.ID != task12ID || task.Slug != "1.2" {
@@ -334,6 +341,7 @@ func TestTasksDelete(t *testing.T) {
 }
 
 func TestPlansDelete(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	want, _ := os.ReadFile("../testdata/plans/basic.json")
 	code, out, stderr := runWith("", "plans", "delete", basicID, "--db", db)
@@ -371,6 +379,7 @@ func TestPlansDelete(t *testing.T) {
 // TestTasksCreateConcurrent runs several `tasks create` at once on one plan, each with its own
 // store as separate processes would have. Every task is kept, and each gets its own next slug.
 func TestTasksCreateConcurrent(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	before := len(strings.Fields(taskSlugs(t, mustRun(t, "tasks", "list", "--db", db, basicID))))
 	const n = 8
@@ -406,6 +415,7 @@ func TestTasksCreateConcurrent(t *testing.T) {
 // Task Breakdown fields: update sets, changes and clears them; get and update print them; list
 // leaves them out unless --fields; create takes them; the refusals name the problem.
 func TestTasksBreakdownFields(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	task := decodeTask(t, mustRun(t, "tasks", "update", task12ID, "--db", db,
 		`{"design": "Do it:\n\n- one\n- two", "verification": "go test ./..."}`))
@@ -460,6 +470,7 @@ func TestTasksBreakdownFields(t *testing.T) {
 }
 
 func TestTodoTasks(t *testing.T) {
+	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
 	mustRunIn(t, basicJSON, "plans", "create", "--db", db)
 	out := mustRun(t, "tasks", "create", `{"kind": "todo", "plan_id": "`+basicID+`", "title": "Later"}`, "--db", db)

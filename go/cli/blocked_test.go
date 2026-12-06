@@ -8,6 +8,7 @@ import (
 // TestBlockedStatusRefusedAndForced: 🚫 with no open blocker is refused, naming the input item
 // (not the task's place in its plan); --force saves it; plans get then warns.
 func TestBlockedStatusRefusedAndForced(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	body := `{"tasks": [{"id": "` + task12ID + `", "status": "blocked"}]}`
 	code, _, stderr := runWith(body, "tasks", "update", "--db", db)

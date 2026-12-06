@@ -20,6 +20,7 @@ var hostile = []string{
 }
 
 func TestHostileValuesStoredLiterally(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	for _, v := range hostile {
 		js, _ := json.Marshal(v)
@@ -45,6 +46,7 @@ func TestHostileValuesStoredLiterally(t *testing.T) {
 }
 
 func TestHostileKeysRejected(t *testing.T) {
+	t.Parallel()
 	db := basicDB(t)
 	before := mustRun(t, "plans", "get", basicID, "--db", db)
 	for _, tc := range []struct {

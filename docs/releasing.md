@@ -37,7 +37,7 @@ run the command again to update those. Settings go after the pipe:
 … | GAD_INSTALL_DIR="$HOME/bin" sh            # somewhere else
 ```
 
-`gad version` prints which gad you have, and a newer release if the last check found one. Inside this repo, the repo's own `bin/gad` answers
+`gad version` prints which gad you have, and asks GitHub whether the installed gad has a newer release (`Checking upgrade: …`). Inside this repo, the repo's own `bin/gad` answers
 (`docs/local_gad.md`); `GAD_DELEGATED=1 gad version` asks the installed one.
 
 The installed gad always comes from a release, never from a checkout, `main` included: it's the only one that

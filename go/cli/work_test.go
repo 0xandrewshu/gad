@@ -38,6 +38,7 @@ func outputOf[T any](t *testing.T, file, out string) T {
 }
 
 func TestStartAndFinish(t *testing.T) {
+	t.Parallel()
 	u := newUndoDB(t)
 	u.started("a", "p:1.1", "--dry-run")
 	if got := u.runs(); len(got) != 0 {
@@ -156,6 +157,7 @@ func TestFinishCommit(t *testing.T) {
 
 // TestAgentLines: this repo's AGENTS.md tells agents to use the commands that the lines for other repos name.
 func TestAgentLines(t *testing.T) {
+	t.Parallel()
 	own, err := os.ReadFile("../../AGENTS.md")
 	if err != nil {
 		t.Fatal(err)

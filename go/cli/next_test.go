@@ -28,6 +28,7 @@ func nextSlug(n plan.NextTask) string {
 }
 
 func TestTasksNext(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 
 	// basic: 1.1 ✅, 1.2 ⌛ Medium, 2B.1 ⬜ Low, 2B.1B ⏩. In progress comes first.
@@ -80,6 +81,7 @@ func planOf(t *testing.T, db string) plan.Document {
 }
 
 func TestTasksListBlockedReady(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db)
 	slugs := func(out string) string {
@@ -107,6 +109,7 @@ func TestTasksListBlockedReady(t *testing.T) {
 // tasks next prints the picked task's Task Breakdown fields, and leaves them out of the tasks it
 // passed over.
 func TestTasksNextFields(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	// basic: 1.2 ⌛ is next. Give it and 2B.1 fields, then block 1.2 so 2B.1 is picked.
 	mustRun(t, "tasks", "update", task12ID, `{"design": "Two.", "verification": "Check two."}`, "--db", db)
@@ -131,6 +134,7 @@ func TestTasksNextFields(t *testing.T) {
 
 // tasks next --dry-run reports the status moves and the pick, and saves neither.
 func TestTasksNextDryRun(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	b := blockerOf(t, mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db))
 	// Resolve it behind gad's back, so 1.2 stays 🚫 until a write or tasks next unblocks it.
@@ -148,6 +152,7 @@ func TestTasksNextDryRun(t *testing.T) {
 // TestAcrossPlans covers `tasks list` and `tasks next` with no <plan-id>: active plans only by default, --plan-status to widen, one pick per plan,
 // plans with nothing to report left out, and list output that pipes into `tasks update`.
 func TestAcrossPlans(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "gad.db")
 	src, err := os.ReadFile("../testdata/plans/basic.md")

@@ -88,6 +88,7 @@ func statusIn(t *testing.T, db, taskID string) plan.Status {
 }
 
 func TestBlockersCommands(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlans(t)
 	other2B1 := taskID(other, "2B.1")
 
@@ -199,6 +200,7 @@ func TestBlockersCommands(t *testing.T) {
 }
 
 func TestLinksCommands(t *testing.T) {
+	t.Parallel()
 	db, other := twoPlans(t)
 
 	out := mustRun(t, "links", "create", `{"plan_id": "`+basicID+`", "kind": "related", "to_plan_id": "`+other.Plan.ID+`", "title": "shares the schema"}`, "--db", db)
@@ -255,6 +257,7 @@ func TestLinksCommands(t *testing.T) {
 
 // list output, edited to give an outcome, clears: its "resolved_at": null doesn't stop it.
 func TestClearFromListOutput(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db)
 	listed := mustRun(t, "blockers", "list", basicID, "--open", "--db", db)

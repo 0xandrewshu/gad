@@ -12,6 +12,7 @@ import (
 // A blocker on a task in another plan, which markdown holds only as "<plan>:<n>", keeps its task
 // when its file is pushed, and follows the file when the file names another one.
 func TestSyncPushCrossPlanBlocker(t *testing.T) {
+	t.Parallel()
 	db := basicPair(t)
 	dir := t.TempDir()
 	b := blockerOf(t, mustRun(t, "blockers", "create", `{"task_id": "pb:2B.1", "kind": "task", "blocking_task_id": "pa:1.2"}`, "--db", db))

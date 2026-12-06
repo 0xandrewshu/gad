@@ -384,9 +384,9 @@ refused, since only `gad artifacts create` adds one. Removing the whole section 
 from before plans had the section changes nothing, and gets one on its next push. Whether a file is in
 this checkout doesn't matter to a push.
 
-Two branches can each add a Note 2, since each worktree has its own database. After merging them, make
-one of them the next free number in the table and push; every other database takes the new number from
-the file.
+Two branches can each add a Note 2 when they use different databases (a checkout with its own, or
+another computer). After merging them, make one of them the next free number in the table and push;
+every other database takes the new number from the file.
 
 **Orphans** are files in `logs/`, `mocks/`, `notes/`, `research/`, `tasks/` and `todos/` that aren't an
 artifact of any plan, stored or in the same directory. After a `gad sync push`, gad warns on stderr with
@@ -858,15 +858,18 @@ as `GAD_API_PORT=<port>`, for one checkout alone), `delegation.trusted_dirs` (gl
 with exit 1.
 
 **The database.** `--db` picks the SQLite file. Without it, gad uses `$GAD_DB`, then `db.path`, then
-`~/.config/gad/gad.db`. So every repo shares the global database unless its
-`.config/gad/config.toml` sets one of its own, as this repo does (`.config/gad/gad.db`).
+`~/.config/gad/gad.db`. So every repo and checkout shares the global database unless its
+`.config/gad/config.toml` sets one of its own. This repo shares it too; a branch with a migration
+that isn't released sets `db.path` for a while (`docs/local_gad.md`, "The database").
 
 ```sh
 GAD_DB=/tmp/plans.db gad plans get <plan-id>   # plan not found, until you create it there
 ```
 
-The first `plans create` creates the database, its directory and its tables. To create one by
-hand, or apply new migrations to an existing one, run `make db` (or `make db DB=path`).
+The first write creates the database, its directory and its tables. Only an installed gad may
+create or upgrade the shared one: a gad built in a checkout refuses, and says to run the command
+with `GAD_DELEGATED=1 gad …`. To create another by hand, or apply new migrations to it, run
+`make db DB=path`; the `make db` targets refuse the shared database.
 
 ### The plans repo
 
@@ -947,7 +950,8 @@ make db-down     # undo the latest migration (undoing 00001 drops every table an
 make db-redo     # undo the latest migration and apply it again
 ```
 
-All the db targets take `DB=path` and default to `$GAD_DB`, then this repo's `.config/gad/gad.db`.
+All the db targets take `DB=path` and default to `$GAD_DB`, then the shared `~/.config/gad/gad.db`.
+`make db`, `db-down` and `db-redo` refuse the shared one: only an installed gad may change its schema.
 
 **A repo's own gad build** (how this repo uses it, worktrees included: `docs/local_gad.md`). When a
 repo's `.config/gad/config.toml` sets `binary.path`, the gad on your PATH runs that binary instead
@@ -1002,9 +1006,9 @@ The terminal that `gad serve` runs in shows these lines at `info` and above, wha
 `remote_addr` is Vite's. It's always 127.0.0.1 anyway, as gad takes no other connections.
 
 ```sh
-gad config logs -n 20 | jq -c '{time, msg, cmd, exit}'
-gad config logs -n 200 | jq -c 'select(.msg == "Request received") | {time, method, url, status, duration_ms}'
-gad config logs -n 1000 | jq -c 'select(.request_id == "<id>") | {time, msg, task, state, problem}'
+gad config logs -n 20 --json | jq -c '{time, msg, cmd, exit}'
+gad config logs -n 200 --json | jq -c 'select(.msg == "Request received") | {time, method, url, status, duration_ms}'
+gad config logs -n 1000 --json | jq -c 'select(.request_id == "<id>") | {time, msg, task, state, problem}'
 ```
 
 ## Updates
@@ -1018,11 +1022,11 @@ gad, and says so once on stderr: `updated gad to v0.3.0 (was v0.2.0)`.
 gad update                   # install the latest release now
 gad update --check           # only look
 gad update --version 0.2.0   # install that one, also an older one
-gad version                  # which gad this is, and a newer release if the last check found one
+gad version                  # which gad this is, and whether the installed one has a newer release
 ```
 
-`gad update` prints `{"from", "to", "exe", "updated"}`, and what it does on stderr. `gad version` prints
-lines for a person, not JSON.
+`gad update` and `gad version` print text for a person; with `--json`, `gad update` prints
+`{"from", "to", "exe", "updated"}` and `gad version` prints `{"upgrade", "exe", "version"}`.
 
 - **To turn it off,** set `auto = false` under `[update]` in `~/.config/gad/config.toml`. `gad update` still works.
   First update every gad on the machine, builds in checkouts included: one from before v0.3.0 refuses to run

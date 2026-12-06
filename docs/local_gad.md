@@ -1,8 +1,8 @@
 # Local gad: this repo's own binary, config and database
 
-When you work on gad itself, you want the gad you're changing: a fresh build, its own database,
-and its own logs. Your plans for every other repo should stay on the stable, installed gad and the
-global database. This doc explains how the pieces fit together to do that.
+When you work on gad itself, you want the gad you're changing: a fresh build and its own logs. The
+plans stay in the database every checkout and repo shares, which only the stable, installed gad may
+create or upgrade. This doc explains how the pieces fit together to do that.
 
 Reference for every key:
 `docs/config.example.toml`. User-facing summary: `docs/cli.md`, "Config, database and logs".
@@ -13,16 +13,15 @@ Reference for every key:
 |-----------------|----------------------------------------|------------------------------------------------------------|
 | Binary          | the gad on your PATH, such as `~/.local/bin/gad` | `bin/gad`, built by `make gad` (gitignored)             |
 | Config          | `~/.config/gad/config.toml`            | `.config/gad/config.toml` (committed), on top of the global one   |
-| Database        | `~/.config/gad/gad.db`                 | `.config/gad/gad.db` (gitignored)                                 |
+| Database        | `~/.config/gad/gad.db`                 | the same shared one; `.config/gad/gad.db` only for an unreleased migration |
 | Logs            | `~/.config/gad/logs/gad.log`           | `.config/gad/logs/gad.log` (gitignored)                           |
-| Who decides     | built-in defaults and the global config | `.config/gad/config.toml`'s `binary.path` and `db.path`; the binary's location for logs |
+| Who decides     | built-in defaults and the global config | `.config/gad/config.toml`'s `binary.path`; the binary's location for logs |
 
 ```text
 ~/.config/gad/                          ~/code/gad/            (this repo)
 ├── config.toml   trusted_dirs ───────┐ ├── bin/gad          ← make gad   (binary.path)
-├── gad.db        other repos' plans  │ ├── .config/gad/
+├── gad.db        every repo's plans  │ ├── .config/gad/
 └── logs/gad.log  installed gad's log │ │   ├── config.toml  committed
-                                      │ │   ├── gad.db       this repo's plans   (db.path)
                                       └─┼─▶ └── logs/gad.log  bin/gad's log
                          trusts this ───┘
 ```
@@ -50,7 +49,7 @@ gad plans list                    (the gad on PATH, e.g. ~/.local/bin/gad)
       ├─ 1–2. GAD_DELEGATED is set → run here
       ├─ 3. strict load: same layers; unknown keys are an error here
       ├─ 4. open its log, beside *this* binary: .config/gad/logs/gad.log
-      └─ 5. run the command against db.path = .config/gad/gad.db
+      └─ 5. run the command against db.path = ~/.config/gad/gad.db, the shared database
 ```
 
 Running `bin/gad` directly skips the handover. The config and database are the same either way,
@@ -64,9 +63,6 @@ because they depend on the working directory, not on which binary you typed.
 [binary]
 path = "bin/gad"             # → <repo>/bin/gad, the make gad output
 
-[db]
-path = ".config/gad/gad.db"  # → <repo>/.config/gad/gad.db
-
 [log]
 level = "debug"
 ```
@@ -74,7 +70,7 @@ level = "debug"
 - **Relative paths resolve from the repo root**, the directory that holds `.config/gad/`, not from
   `.config/gad/` itself.
 - **Every key is optional.** A key it leaves out comes from the global config, then from the
-  built-in default. Without `db.path`, for example, this repo would use the global database.
+  built-in default. It leaves out `db.path`, so this repo uses the shared database (see "The database").
 - **It can't set `[delegation]`.** A repo can't trust itself, so gad rejects that table here.
 - **gad finds it by walking up from the working directory**, stopping before `$HOME`, so it
   applies in every subdirectory of the repo. It's ignored when you work outside the repo, even
@@ -108,15 +104,26 @@ trusted_dirs = ["~/code/apps"]
 - **The skills** (`/plan-create`, `/update-tasks` and the others) call `gad`, or `bin/gad` when no
   gad is on PATH. Both end up running `bin/gad` here: one by handing over, the other directly.
 
-### The database: `.config/gad/gad.db`
+### The database: `~/.config/gad/gad.db`, shared
 
-- **Used by every gad command run inside the repo,** whichever binary runs it. Only `--db` or
-  `$GAD_DB` overrides it.
-- **The `make db*` targets** default to `.config/gad/gad.db` too (`Makefile`, `DB ?=`).
-- **History:** it was `./gad.db` until 2026-12-01, and `.gad/gad.db` until
-  2026-12-02, when the whole folder moved to `.config/gad/` to keep dot folders out of the root.
-- **Upgrades** back it up first, to `.config/gad/gad.db.bak-v<version>-<time>`, and the first write of each day
-  to `.config/gad/gad.db.bak-day-<date>` (`docs/cli.md`, "Backups").
+- **Used by every gad command run inside the repo,** whichever binary runs it, and by every other
+  checkout and repo. Every checkout of this repo sees the same plans: `gad plans list` and
+  `gad blockers list` show the repo you run them in, and `--all-repos` every repo's, while `gad serve`
+  shows every repo's. Only `--db` or `$GAD_DB` overrides it.
+- **Only an installed gad may create or upgrade it** (shared-database Decision 1.4): a checkout's
+  migration may never be merged, and every other gad would then refuse the database. A checkout's
+  `bin/gad` refuses to, and so do `make db`, `make db-down` and `make db-redo` (`Makefile`, `not-shared`).
+  Install the release first (`docs/releasing.md`). To create it, store the plans with the installed
+  gad: `GAD_DELEGATED=1 gad sync push --all plans` (a command that only reads, such as `plans list`,
+  creates nothing). To bring it up to a new release: `GAD_DELEGATED=1 gad plans list`.
+- **A branch with a migration that isn't released** gives its checkout its own database: add
+  `path = ".config/gad/gad.db"` under `[db]` in `.config/gad/config.toml`, run `make dev-local`, and take
+  the setting out before the branch merges. That checkout's plans don't show in the shared database meanwhile.
+- **History:** each checkout had its own `.config/gad/gad.db` until 2026-12-05;
+  before that `.gad/gad.db`, and `./gad.db` until 2026-12-01. Those files stay where they were, as the
+  record of the changes made in them.
+- **Upgrades** back it up first, to `gad.db.bak-v<version>-<time>` beside it, and the first write of each day
+  to `gad.db.bak-day-<date>` (`docs/cli.md`, "Backups").
 
 ### The logs: `.config/gad/logs/gad.log`
 
@@ -184,8 +191,7 @@ global config, and the global config beats the built-in defaults.
 its own setup:
 
 - **Binary:** `<worktree>/bin/gad`, built by `make dev` or `make gad`.
-- **Database:** `<worktree>/.config/gad/gad.db`. **It starts empty**, because the database is gitignored
-  and `bin/wt` doesn't copy it.
+- **Database:** the shared `~/.config/gad/gad.db`, so a new worktree sees every plan at once.
 - **Logs:** `<worktree>/.config/gad/logs/`.
 - **Ports:** `<worktree>/.config/gad/env`, 10 for each worktree (see "The ports" above).
 - **Trust:** a worktree is covered as long as it sits under a `trusted_dirs` entry, which
@@ -195,25 +201,22 @@ To set one up:
 
 ```sh
 bin/wt add feat/my-thing && cd ../gad-featMyThing
-make dev                        # build gad, create the database, load every plans/*.md (or, without any, the plans repo's)
+make dev                        # build gad, then load any plans/*.md the shared database doesn't have
 ```
 
-- **Only some plans:** `make dev PLAN="plans/a.md plans/b.md"`.
+- **Only some plans:** `make dev PLAN="plans/a.md plans/b.md"`. A plan named is pushed even when it's
+  already there, which brings that file up to date with the database.
 - **Running it again** rebuilds gad and loads only the plans the database doesn't have.
-- **Plan files stay as they are,** except one with edits that aren't committed, or with no version in its title
-  line yet. Those get a new version there; commit it with your work.
-- **It stops if `GAD_DB` or the config points at another database.**
+- **It stops if `GAD_DB` or the config points at the checkout's own database:** that's `make dev-local`.
+- **If the shared database doesn't exist yet, it stops:** only an installed gad may create it.
 
-`make dev-global` is the same for a checkout that uses the shared database, `~/.config/gad/gad.db`. This repo's
-config doesn't yet, so for now it stops and says what to change. `make dev-global PLAN=plans/<plan>.md` also
-brings that file up to date with the database. If the shared database doesn't exist yet, it stops: only an installed
-gad may create it.
+`make dev-local` is the same for a checkout with its own database (see "The database"), which it creates.
+A plan file it loads stays as it is, except one with edits that aren't committed, or with no version in
+its title line yet; those get a new version there, to commit with your work.
 
-This is by design (decided 2026-12-01): each worktree's plans stay in that worktree's database,
-apart from the main checkout's. Agents always use the database of the checkout they run in, and
-don't ask (AGENTS.md). A person who wants the main checkout's database for a single command can
-run it with `GAD_DB=~/code/gad/.config/gad/gad.db`, or copy the database in to start a worktree
-from the main checkout's plans.
+Agents use the database gad picks from where they run, and don't ask (AGENTS.md). A worktree that
+hasn't rebased past the switch (2026-12-05) still has `db.path` in its config, and so its own database,
+until it does.
 
 ## Tests and CI
 
@@ -223,14 +226,15 @@ from the main checkout's plans.
   - `GAD_DELEGATED=1`;
   - `XDG_CONFIG_HOME` cleared.
 
-  They never read `~/.config/gad`, never hand over to `bin/gad`, and never touch `.config/gad/gad.db`.
+  They never read `~/.config/gad`, never hand over to `bin/gad`, and never touch the shared database
+  or a checkout's `.config/gad/gad.db`.
 - **CI** builds gad into `$RUNNER_TEMP` and runs it in the repo, where `bin/gad` isn't built. Each
   run prints one `isn't built` warning, which is expected.
 
 ## Common tasks
 
 ```sh
-make dev                         # set up a new worktree or clone (see Worktrees)
+make dev                         # set up a new worktree or clone on the shared database (see Worktrees)
 make gad                         # rebuild the local binary
 gad config show                  # what's in effect: settings and their sources; runtime: mode (local or global), exe, built_in, delegated_from, log_dir
 gad config logs -n 20            # this binary's recent log lines
@@ -245,9 +249,10 @@ gad config init --repo           # start a .config/gad/config.toml in another re
 make tools      # install the pinned sqlc
 make generate   # regenerate go/internal/store/db from the SQL (keep queries/*.sql ASCII: sqlc
                 # expands t.* by byte offset, and a multi-byte character in a comment breaks it)
-make check      # sqlc diff, go test ./..., go vet ./...
-make ci         # what CI's make ci step runs; CI and how to reproduce each step locally:
-                # utils/git_hooks/README.md, "CI"
+make check      # before a commit: format, lint, vet, sql-check, sqlc diff, go test ./...
+make ci         # before a push: make check's checks plus migrations, go mod tidy and verify,
+                # and the tests with -race; it's what CI's make ci step runs. CI and how to
+                # reproduce each step locally: utils/git_hooks/README.md, "CI"
 scripts/corpus-check.sh <plans-dir>   # draft appendices, then gad plans validate every plan
 go -C go run ./internal/withdraft ../plans/x.md # print a plan with its drafted appendices added
 GAD_CORPUS=/dir1:/dir2 go -C go test ./internal/mdplan -run RoundTripCorpus   # markdown round trip
@@ -260,8 +265,8 @@ GAD_CORPUS=/dir1:/dir2 go -C go test ./internal/mdplan -run RoundTripCorpus   # 
 | `gad: warning: … isn't built; running …`                   | `bin/gad` doesn't exist: run `make gad`                                             |
 | `gad: warning: … is untrusted: … isn't under delegation.trusted_dirs …` | add the repo, or a parent, to `trusted_dirs` in `~/.config/gad/config.toml`; until then only an in-repo `db.path` applies |
 | `gad: config: …: unknown key …` from the installed gad      | can't happen on handover (it reads leniently); seen when the repo is untrusted or `bin/gad` isn't built, so the installed gad runs the command itself: build `bin/gad` or update the installed gad |
-| `plans list` is empty in a worktree                        | by design, each worktree has its own `.config/gad/gad.db`, which starts empty; see Worktrees |
-| `plans list` is empty in another repo                      | other repos use `~/.config/gad/gad.db`, not a `./gad.db` beside them              |
+| `plans list` is missing plans in a worktree                | its config still sets `db.path` (it hasn't rebased past 2026-12-05, or it has an unreleased migration): rebase, or see "The database" |
+| `plans list` is empty in another repo                      | it lists that repo's plans: `gad plans list --all-repos` shows every repo's       |
 | `gad: config: …/.gad is now …/.config/gad`                 | the checkout's untracked files (database, logs, ports) are still in the old folder: stop any `gad serve` and run the command it prints |
 | `gad: config: …: unknown key …`                            | a typo in a config file; the message names the file and lists the allowed keys      |
 | `… is at version N, but this gad only knows versions up to M` | a newer gad upgraded the database: update this gad, or run `make gad` if it's this repo's build |

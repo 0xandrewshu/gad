@@ -43,6 +43,7 @@ func notesOf(t *testing.T, out string) []plan.StoredNote {
 }
 
 func TestNotesSingle(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 
 	// list, with filters.
@@ -121,6 +122,7 @@ func TestNotesSingle(t *testing.T) {
 }
 
 func TestNotesBulk(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	body := `{"notes": [
 		{"plan_id": "` + basicID + `", "kind": "background", "body": "Why we do this."},
@@ -168,6 +170,7 @@ func TestNotesBulk(t *testing.T) {
 // heading like a parsed entry, and converts back to the same note. A bullet that names its task
 // in a bold lead stays untitled, as the parser reads it.
 func TestLogEntryFromCommandGetsHeading(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "gad.db")
 	out := mustRun(t, "plans", "create", "--db", db, `{"plan": {"slug": "2026-12-01-log", "title": "Log", "created_at": "2026-12-01"},

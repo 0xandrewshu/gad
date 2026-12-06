@@ -13,6 +13,7 @@ import (
 
 // A question holds up the tasks that need the answer, and the answer lets them start.
 func TestQuestions(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	run := func(args ...string) string { t.Helper(); return mustRun(t, append(args, "--db", db)...) }
 
@@ -59,6 +60,7 @@ func TestQuestions(t *testing.T) {
 }
 
 func TestBlocksRefusals(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	before := mustRun(t, "plans", "get", basicID, "--db", db)
 	for _, c := range []struct{ name, blocks, want string }{
@@ -98,6 +100,7 @@ func getQuestion(t *testing.T, slug, db string) plan.StoredBlocker {
 // A file from before questions were blockers still has them in its Task List: one push stores the question and what it
 // holds up, under its number, and writes the file the new way.
 func TestOldDecisionMarkdown(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "basic.md")
@@ -143,6 +146,7 @@ func TestOldDecisionMarkdown(t *testing.T) {
 // A field that wouldn't read back from the plan's markdown is refused when it's written, since the
 // next sync push of the pulled file would fail.
 func TestFieldsThatDontReadBack(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	for _, args := range [][]string{
 		{"tasks", "create", `{"phase_id": "` + phase2BID + `", "title": "Q?", "design": "Why.\n\n**Options:**\n- A"}`},
@@ -157,6 +161,7 @@ func TestFieldsThatDontReadBack(t *testing.T) {
 
 // An answer that reads like a dependency is still the answer: pushing the plan's file keeps it.
 func TestOldAnswerKept(t *testing.T) {
+	t.Parallel()
 	for _, answer := range []string{"Replaced by 1.2", "Waits on 1.2; then ask again"} {
 		md, db := syncDir(t)
 		oldQuestion(t, md, "Which? | ✅ Completed | High | "+answer)
@@ -178,6 +183,7 @@ func TestOldAnswerKept(t *testing.T) {
 // A question that the user sent back is an agent's to work on, also while it waits: tasks next gives it before the
 // tasks that haven't started, until its outcome is empty again. The mark survives a pull and a push.
 func TestQuestionSentBack(t *testing.T) {
+	t.Parallel()
 	for _, mark := range []string{"Clarify: what is it? Waits on 1.2", "Request changes: Replaced by 1.2"} {
 		md, db := syncDir(t)
 		oldQuestion(t, md, "Which? | ⬜ TODO | High | ")
@@ -225,6 +231,7 @@ func TestQuestionSentBack(t *testing.T) {
 
 // A question that isn't written as a choice is saved, with a warning that names it.
 func TestQuestionWarnings(t *testing.T) {
+	t.Parallel()
 	db := storedDB(t)
 	ask := func(text string) (plan.StoredBlocker, string) {
 		t.Helper()
@@ -264,6 +271,7 @@ func TestQuestionWarnings(t *testing.T) {
 
 // sync push warns about a question when it's new or changed, and plans validate about every open one.
 func TestQuestionWarningsMarkdown(t *testing.T) {
+	t.Parallel()
 	md, db := syncDir(t)
 	oldQuestion(t, md, "Which? | ⬜ TODO | High | ")
 	if _, stderr := pushOK(t, md, db); !strings.Contains(stderr, "1.3: the question has no body") {

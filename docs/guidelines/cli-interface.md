@@ -27,7 +27,7 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   usage error naming its replacement (`plans apply` → `gad sync push`).
 - **Five commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update` and `gad serve`.** The
   first three describe gad itself. `gad update` replaces the installed gad, and opens no database. `gad serve` runs the web page and its API until interrupted, so it
-  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`) prints plain lines on stdout, the one exception to JSON there, since it's for people. `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
+  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`) and `gad update` print text, since they're for people (see Output). `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
   comment, change, change_item, workspace, run, or all) prints each field's name, type and one-line title, read from the
   JSON Schemas in `go/schema/` (the `title` of every property; `TestFieldTitles` requires one). Like
   help, its text goes to stderr; `--json` prints the definition as standalone JSON Schema on
@@ -167,8 +167,13 @@ Every JSON input is a single object. Which kind of object it is depends on its k
 
 ## Output
 
-- **stdout carries only JSON documents**, except `plans render`, and `tasks get` and `notes get`
-  with `--markdown`, which print markdown. They're indented two spaces, end with a newline, and
+- **Commands about gad itself print text; `--json` prints JSON.** These are `gad version`, `gad update`,
+  `gad config show`/`init`/`logs` and `gad daemon start`/`stop`/`status`: people run them, not agents.
+  Each builds a plain struct, and prints it only at the end with `presented` (`go/cli/present.go`): as
+  text, or with `--json` as that struct's JSON (`config logs --json`: the log's own JSON Lines). A script
+  that reads one passes `--json`. The commands about plans and their work print JSON only.
+- **stdout carries only JSON documents** in every other command, except `plans render`, and `tasks get`
+  and `notes get` with `--markdown`, which print markdown. They're indented two spaces, end with a newline, and
   leave HTML characters as they are. Each document matches a schema in `go/schema/`. Summaries,
   warnings and dry-run notes go to stderr, so `gad … | jq` and `gad … > out.json` always get pure
   JSON.
