@@ -34,9 +34,6 @@
 
 [plans]
 # stale_after_days = 14
-# A git repo, cloned beside this one, that gad keeps a copy of this repo's plans in: their markdown, status and files,
-# committed after each save. Start it with `gad sync copy`. Left out, there's no copy.
-# repo = "../old-plans"
 
 [serve]
 # For a port of one checkout's own, put GAD_API_PORT=<port> in .config/gad/env instead.

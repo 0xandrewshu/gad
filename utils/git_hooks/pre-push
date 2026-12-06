@@ -13,10 +13,10 @@
 # Which checks run:
 #   any change          gitleaks over the pushed commits (backstop for pre-commit's scan)
 #   Go files, go.mod    golangci-lint (lint + gofumpt/goimports) on changed lines only,
-#                       go mod tidy -diff, go vet, scripts/sql-check.sh, go test -race
-#   SQL, sqlc.yaml      sqlc diff
+#                       go mod tidy -diff, go vet, utils/checks/sql-check.sh, go test -race
+#   SQL, sqlc.yaml      sqlc diff (.config/sqlc/sqlc.yaml)
 #   ui/                 make ui-check: the web page's type check (needs Node)
-#   migrations          scripts/migration-check.sh: goose up, reset, up on a throwaway database
+#   migrations          utils/checks/migration-check.sh: goose up, reset, up on a throwaway database
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -58,7 +58,7 @@ fi
 changed_matches() { grep -qE "$1" <<<"$changed"; }
 
 go_changed=false;        changed_matches '(\.go|^go/go\.(mod|sum))$' && go_changed=true
-sql_changed=false;       changed_matches '^(go/internal/store/(queries|migrations)/|sqlc\.yaml$)' && sql_changed=true
+sql_changed=false;       changed_matches '^(go/internal/store/((queries|migrations)/|sqlite_builtin\.sql$)|\.config/sqlc/)' && sql_changed=true
 migration_changed=false; changed_matches '^go/internal/store/migrations/' && migration_changed=true
 ui_changed=false;        changed_matches '^ui/' && ui_changed=true
 
@@ -75,7 +75,7 @@ fix_hint() {
       "Lint findings: fix by hand (make lint lists the whole codebase's)." ;;
     go-mod-tidy) echo "Fix: go -C go mod tidy, then commit." ;;
     go-vet) echo "Fix the findings above by hand (go -C go vet ./...)." ;;
-    sql-check) echo "Run SQL only through sqlc query constants (see scripts/sql-check.sh)." ;;
+    sql-check) echo "Run SQL only through sqlc query constants (see utils/checks/sql-check.sh)." ;;
     go-test-race) echo "Rerun: go -C go test -race ./..." ;;
     sqlc-diff) echo "Fix: make generate, then commit." ;;
     ui-check) echo "Fix the type errors by hand (make ui-check)." ;;
@@ -137,7 +137,7 @@ ui_check() {
 
 sqlc_check() {
   need sqlc || return 1
-  sqlc diff
+  sqlc -f .config/sqlc/sqlc.yaml diff
 }
 
 if [[ -n $(git status --porcelain) ]]; then
@@ -150,14 +150,14 @@ if $go_changed; then
   run golangci-lint lint_check
   run go-mod-tidy   go -C go mod tidy -diff
   run go-vet        go -C go vet ./...
-  run sql-check     scripts/sql-check.sh
+  run sql-check     utils/checks/sql-check.sh
   run go-test-race  go -C go test -race ./...
 else
   skip go "no Go files changed"
 fi
 
 if $sql_changed; then run sqlc-diff sqlc_check; else skip sqlc-diff "no SQL changed"; fi
-if $migration_changed; then run migrations scripts/migration-check.sh; else skip migrations "no migrations changed"; fi
+if $migration_changed; then run migrations utils/checks/migration-check.sh; else skip migrations "no migrations changed"; fi
 if $ui_changed; then run ui-check ui_check; else skip ui-check "no ui/ files changed"; fi
 
 if ((${#failed[@]})); then

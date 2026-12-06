@@ -4,5 +4,6 @@ artifacts (a plan's files and web pages: notes, mockups, research, URLs):
   create [json]                      {"plan_id", "title", "target"}, and task_ids
   update <artifact> [json]           title, target, task_ids
   delete <artifact>…                 or a list on stdin; the file itself stays
-gad stores where a file is, not what it says, and labels it: note-1 shows as Note 1.
+  import <dir>                       give gad the text of each plan file in dir it has none of
+gad keeps a file's text, and labels it: note-1 shows as Note 1.
 details: gad artifacts <verb> --help · bulk bodies: gad help bulk

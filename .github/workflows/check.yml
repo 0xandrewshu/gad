@@ -10,7 +10,7 @@ name: Check
 # required check.
 #
 # Jobs, run in parallel: static (every check but the tests), test (go test -race in shards, one
-# job each, from scripts/test-race.sh), and check, which passes only when both did: it's the one
+# job each, from utils/checks/test-race.sh), and check, which passes only when both did: it's the one
 # status to look at or require. The
 # shards use more runner time in total than one job did, for a run that ends about three times sooner (the
 # tests alone took 14 of a 19-minute run on one runner).
@@ -18,9 +18,9 @@ name: Check
 # Reproduce a failure locally (repo root, after `make tools`):
 #   make ci-static                            format, lint, tidy, verify, vet, sql-check, sqlc,
 #                                             migrations
-#   scripts/test-race.sh <shard>              one test job (scripts/test-race.sh --list)
+#   utils/checks/test-race.sh <shard>              one test job (utils/checks/test-race.sh --list)
 #   make ci                                   both, with every test package at once
-#   scripts/size-check.sh main HEAD           the size check
+#   utils/checks/size-check.sh main HEAD           the size check
 #   gitleaks git --config .gitleaks.toml --log-opts="main..HEAD" .
 #   go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 #   make gad && bin/gad plans validate plans/[0-9]*-*.md
@@ -143,7 +143,7 @@ jobs:
         env:
           BASE: ${{ steps.range.outputs.base }}
           HEAD: ${{ steps.range.outputs.head }}
-        run: scripts/size-check.sh "$BASE" "$HEAD"
+        run: utils/checks/size-check.sh "$BASE" "$HEAD"
 
       # --diff-merges=separate also scans merge commits' diffs, as the pre-push hook does.
       # Leaks exit 3; any other failure is gitleaks itself (for example a bad .gitleaks.toml).
@@ -161,14 +161,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: make ci-static
 
-      # The test job's matrix must name every shard scripts/test-race.sh has, or a shard's tests
+      # The test job's matrix must name every shard utils/checks/test-race.sh has, or a shard's tests
       # would never run in CI. yq is preinstalled on the runner.
       - name: Test shards match
         if: ${{ !cancelled() }}
         run: |
-          diff <(scripts/test-race.sh --list) \
+          diff <(utils/checks/test-race.sh --list) \
             <(yq '.jobs.test.strategy.matrix.shard[]' .github/workflows/check.yml) \
-            || { echo "The test job's matrix and scripts/test-race.sh --list differ"; exit 1; }
+            || { echo "The test job's matrix and utils/checks/test-race.sh --list differ"; exit 1; }
 
       # Every top-level dated plan must convert, store and round-trip with this commit's gad, so
       # a plan edit gad can't read (or a parser change that breaks a plan) fails the PR. In
@@ -179,7 +179,7 @@ jobs:
           shopt -s nullglob
           plans=(plans/[0-9]*-*.md)
           if ((${#plans[@]} == 0)); then
-            echo "No plans in plans/: they're in the plans repo, which checks them itself."
+            echo "No plans in plans/: they're in gad's database."
             exit 0
           fi
           go -C go build -o "$RUNNER_TEMP/gad" .
@@ -266,7 +266,7 @@ jobs:
             ~/.cache/golangci-lint
           key: go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # go test -race, one job per shard (scripts/test-race.sh), in parallel. The static job's
+  # go test -race, one job per shard (utils/checks/test-race.sh), in parallel. The static job's
   # "Test shards match" step keeps this list and the script's in step.
   test:
     name: test (${{ matrix.shard }})
@@ -307,7 +307,7 @@ jobs:
       - name: go test -race
         env:
           SHARD: ${{ matrix.shard }}
-        run: scripts/test-race.sh "$SHARD" -coverprofile="$RUNNER_TEMP/cover.out"
+        run: utils/checks/test-race.sh "$SHARD" -coverprofile="$RUNNER_TEMP/cover.out"
 
       - name: Upload the coverage profile
         if: ${{ !cancelled() }}
@@ -374,7 +374,7 @@ jobs:
           shopt -s nullglob
           profiles=("$RUNNER_TEMP"/cover/*/cover.out)
           if [[ ${#profiles[@]} -gt 0 ]]; then
-            scripts/coverage-summary.sh "${profiles[@]}" >> "$GITHUB_STEP_SUMMARY"
+            utils/checks/coverage-summary.sh "${profiles[@]}" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "No coverage profiles: no test shard finished."
           fi

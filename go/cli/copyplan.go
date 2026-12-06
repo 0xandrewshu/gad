@@ -65,6 +65,9 @@ func runCopyPlan(env Env, args []string) int {
 		if err := storedNew(ctx, tx, env, res.Doc.Plan.ID, "."); err != nil {
 			return err
 		}
+		if err := tx.CopyArtifactTexts(ctx, orig.Plan.ID, res.Doc.Plan.ID); err != nil {
+			return err
+		}
 		out, err = encodePlan(res.Doc)
 		return err
 	})

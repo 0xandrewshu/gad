@@ -465,7 +465,7 @@ func TestPlanStatus(t *testing.T) {
 	}
 	// Pull refuses into the default plans/ directory, naming the archive; --dir writes it.
 	t.Chdir(filepath.Dir(filepath.Dir(md)))
-	if got := runErr(t, "", "sync", "pull", f.PlanID, "--db", db); !strings.Contains(got, "is completed: its file isn't written to") {
+	if got := runErr(t, "", "sync", "pull", f.PlanID, "--db", db); !strings.Contains(got, "is completed, and isn't written to") {
 		t.Errorf("pull of a completed plan: %s", got)
 	}
 	other := filepath.Join(t.TempDir(), "archive")

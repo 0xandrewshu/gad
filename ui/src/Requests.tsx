@@ -78,7 +78,7 @@ export function Requests({ number }: { number?: string }) {
           ) : (
             <One key={shown} slug={shown} all={all} go={go} />
           )}
-          {all && <Stale error={list.error} copy={list.copy} />}
+          {all && <Stale error={list.error} />}
         </main>
         <button type="button" className="rail rail-right" aria-label="Show about this request" onClick={() => side('right', true)}>
           About this request

@@ -35,7 +35,7 @@ To build both, in a checkout of the gad repo (this needs Node):
 const pagePolicy = "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"
 
 // uiHandler serves the built web page, or says how to build it when ui has none. A plan's own
-// address, /plans/{slug}, a file's, /plans/{slug}/{artifact}, and /activity are the same page: its script
+// address, /plans/{slug}, a file's, /plans/{slug}/{artifact}, /activity and /inbox are the same page: its script
 // reads the address.
 func uiHandler(ui fs.FS) http.Handler {
 	if _, err := fs.Stat(ui, "index.html"); err != nil {
@@ -47,7 +47,7 @@ func uiHandler(ui fs.FS) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(ui))
-	for _, page := range []string{"/activity", "/requests", "/requests/{number}"} {
+	for _, page := range []string{"/activity", "/inbox", "/requests", "/requests/{number}"} {
 		mux.HandleFunc(page, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, ui, "index.html")
 		})

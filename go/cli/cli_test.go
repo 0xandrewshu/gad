@@ -72,7 +72,7 @@ func TestHelpLevels(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--help"}, "[Verbs: push pull copy]"},
+		{[]string{"--help"}, "[Verbs: push pull]"},
 		{[]string{"-h"}, "parts of a plan:"},
 		{[]string{"help"}, "gad help <topic>: refs, json-input"},
 		{[]string{"tasks", "--help"}, "next [<plan>] [--dry-run]"},

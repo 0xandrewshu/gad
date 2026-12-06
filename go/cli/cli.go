@@ -51,8 +51,6 @@ type Env struct {
 	Executable func() (string, error)
 	started    os.FileInfo // its file when gad started, before an update could replace it. Nil: unknown
 
-	// Spawn starts gad with args, and doesn't wait for it: to push the plans repo later. Nil starts nothing, as in tests.
-	Spawn func(args []string) error
 	// MergedPRs lists a branch's merged PRs, for gad tasks check. Nil asks GitHub with gh.
 	MergedPRs func(ctx context.Context, branch string) ([]gitrepo.PR, error)
 
@@ -93,7 +91,7 @@ func DefaultEnv() Env {
 		Stdin:   os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, NewID: plan.NewID,
 		Hostname: os.Hostname, Getwd: os.Getwd, Executable: os.Executable,
 		Stat: func(path string) error { _, err := os.Stat(path); return err },
-		Repo: gitrepo.Find, Spawn: spawn,
+		Repo: gitrepo.Find,
 		Services: func() (*service.Manager, error) {
 			home, _ := os.UserHomeDir() //nolint:errcheck // New reports a missing home
 			return service.New(runtime.GOOS, home, os.Getuid(), os.Getenv, service.Exec)
@@ -124,6 +122,7 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"create": runCreateArtifact,
 		"delete": runDeleteArtifact,
 		"get":    runGetArtifact,
+		"import": runImportArtifacts,
 		"list":   runListArtifacts,
 		"update": runUpdateArtifact,
 	},
@@ -177,7 +176,6 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"stop":   runDaemonStop,
 	},
 	"sync": {
-		"copy": runSyncCopy,
 		"pull": runSyncPull,
 		"push": runSyncPush,
 	},

@@ -26,7 +26,7 @@ import { TopBar } from './TopBar'
 export function Activity() {
   const [view, setView] = useState(() => readView(location.search))
   const path = activityPath(view)
-  const { data, error, set, copy } = useGet<ActivityPage>(path)
+  const { data, error, set } = useGet<ActivityPage>(path)
   const [older, setOlder] = useState<{ path: string; entries: Entry[]; next?: string }>()
   const [plans, setPlans] = useState<{ slug: string; title: string }[]>([])
   const [open, setOpen] = useState<Set<string>>(() => new Set())
@@ -145,7 +145,7 @@ export function Activity() {
             Show older changes
           </button>
         )}
-        {data && <Stale error={error} copy={copy} />}
+        {data && <Stale error={error} />}
         {asking && <UndoDialog asking={asking} close={() => setAsking(undefined)} done={undone} />}
       </main>
     </>

@@ -1,0 +1,14 @@
+usage: gad artifacts import <dir> [--all-repos] [--dry-run]
+
+Give each of this repo's file artifacts that gad has no text of the text of its file in dir:
+a plans repo from before gad kept the text, or a checkout's plans directory. Prints what was
+imported, what was skipped and why (not there, over 1 MB, not text, other text in gad
+already), and the files in dir's artifact folders that no plan names. Run it again at any
+time: what's in gad already is left alone.
+  --all-repos   every repo's plans, not only this one's
+  --dry-run     run every check and print the result; save nothing
+
+example:
+  gad artifacts import ../old-plans --dry-run
+
+see also: gad artifacts get --help

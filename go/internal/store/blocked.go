@@ -13,9 +13,9 @@ import (
 
 // 🚫 Blocked is a stored status kept in step with the task's blockers. After each save:
 //
-//  1. Refusals, unless --force: a task the save created or changed that is 🚫 with no
-//     open blocker; a task whose status the save changed to ⬜ or ⌛ while blockers it already had
-//     are open.
+//  1. Refusals, unless --force: a 🚫 task the save touched that has no open blocker, when
+//     it has no blockers at all, or the save set it to 🚫 in an active plan; a task whose status the
+//     save changed to ⬜ or ⌛ while blockers it already had are open.
 //  2. Blocking: a blocker the save wrote that is open sets its ⬜ or ⌛ task to 🚫.
 //  3. Unblocking, in every plan: a 🚫 task with at least one blocker and none open goes to ⌛ if it
 //     has a Work Log entry, else ⬜.
@@ -67,18 +67,30 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 		slugOf[sv.taskIDs[tk.ID]] = tk.Slug
 	}
 
+	// A completed or archived plan is a record nobody works on: what its tasks wait on can close after
+	// the plan does (a task in another plan finishes). So a 🚫 there that has blockers, all closed, isn't
+	// refused, even when this save sets it, such as loading an archived plan into a new database: the
+	// unblock below moves it. The status is the stored one, since a plan's file doesn't say it.
+	stored, err := q.GetPlanByID(ctx, planID)
+	if err != nil {
+		return err
+	}
+	closed := plan.PlanStatus(stored.Status) != plan.PlanActive
 	if !t.force {
 		for i, tk := range doc.Tasks {
 			id := sv.taskIDs[tk.ID]
 			if tk.Status == plan.StatusBlocked && sv.touched[id] && len(openBy[id]) == 0 {
 				// A 🚫 this save didn't set, on a task that has blockers (all closed now, such as a
-				// date that passed), isn't refused: the unblock below moves it.
+				// date that passed), isn't refused: the unblock below moves it. That goes for a new
+				// task too, such as one from a closed plan's file whose blocker in another plan was
+				// met since: a lost database is rebuilt from those files. One with no blockers at all
+				// always is.
 				_, set := sv.statusFrom[id]
 				had, err := q.ListBlockersByTask(ctx, nullID(id))
 				if err != nil {
 					return err
 				}
-				if set || !sv.existed[id] || len(had) == 0 {
+				if len(had) == 0 || (set && !closed) {
 					return &StatusError{i, id, tk.Slug, InvalidBlockedMsg + " (--force saves it anyway)"}
 				}
 			}

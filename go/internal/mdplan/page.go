@@ -89,6 +89,7 @@ type PageTask struct {
 	Breakdown    []string      `json:"breakdown"`     // its Task Breakdown entries' anchors
 	Log          []string      `json:"log"`           // its Work Log entries' anchors
 	LinksHTML    string        `json:"links_html"`    // its short links to artifacts
+	UpdatedAt    string        `json:"updated_at"`    // when it last changed; a question's is its blocker's
 	WaitsOn      []PageWaitOn  `json:"waits_on"`
 	Question     *PageQuestion `json:"question"` // null for a task
 	// WorkedIn is where a finished task was finished, or one in progress started. Null for the others, and until the
@@ -113,7 +114,8 @@ type PageWaitOn struct {
 type PageAction struct {
 	ID        string       `json:"id"`
 	UpdatedAt string       `json:"updated_at"`
-	Number    string       `json:"number"` // B1
+	AskedAt   string       `json:"asked_at"` // when it was filed
+	Number    string       `json:"number"`   // B1
 	Text      string       `json:"text"`
 	TextHTML  string       `json:"text_html"`
 	BodyHTML  string       `json:"body_html"` // the steps to take
@@ -193,10 +195,10 @@ func (pageRenderer) RegisterFuncs(reg grender.NodeRendererFuncRegisterer) {
 	})
 }
 
-// NewPage renders doc, a stored plan, for the web page. updated has the updated_at of its tasks and
-// blockers, by ID. here says whether the file an artifact names is in the checkout the server reads
+// NewPage renders doc, a stored plan, for the web page. stamps has the created_at and updated_at of its
+// tasks and blockers, by ID. here says whether the file an artifact names is in the checkout the server reads
 // files from. comments are the plan's, oldest first.
-func NewPage(doc plan.Document, updated map[string]string, comments []plan.Comment, here func(plan.Artifact) bool) (Page, error) {
+func NewPage(doc plan.Document, stamps map[string]plan.Stamp, comments []plan.Comment, here func(plan.Artifact) bool) (Page, error) {
 	// The short links show on a line of their own, with their titles, so they're added to the page
 	// rather than read from the Brief comments.
 	unlinked := doc
@@ -217,7 +219,7 @@ func NewPage(doc plan.Document, updated map[string]string, comments []plan.Comme
 		src = bytes.Replace(src, []byte(slot+slotValue(name, doc)), []byte(slot+linked), 1)
 	}
 	b := pageBuilder{
-		doc: doc, updated: updated, comments: comments, here: here, src: src, root: pageMD.Parser().Parse(text.NewReader(src)),
+		doc: doc, stamps: stamps, comments: comments, here: here, src: src, root: pageMD.Parser().Parse(text.NewReader(src)),
 		anchors: map[string]bool{}, placed: map[string]string{},
 		titles: map[string]string{}, breakdown: map[string][]string{}, log: map[string][]string{},
 	}
@@ -226,7 +228,7 @@ func NewPage(doc plan.Document, updated map[string]string, comments []plan.Comme
 
 type pageBuilder struct {
 	doc      plan.Document
-	updated  map[string]string
+	stamps   map[string]plan.Stamp
 	comments []plan.Comment
 	here     func(plan.Artifact) bool
 	pages    map[string]string // filePages
@@ -455,7 +457,7 @@ func (b *pageBuilder) groupLog(phases []PagePhase, first map[string]entryTask) (
 func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 	pt := PageTask{
 		Slug: t.Slug, Title: plainText(b.titles[t.ID]), TitleHTML: b.titles[t.ID], Kind: t.Kind.Or(), Status: t.Status, Priority: t.Priority,
-		Anchor: taskAnchor(t.Slug), Breakdown: append([]string{}, b.breakdown[t.ID]...), Log: append([]string{}, b.log[t.ID]...), LinksHTML: b.artifactLinks(t), WaitsOn: []PageWaitOn{},
+		Anchor: taskAnchor(t.Slug), UpdatedAt: b.stamps[t.ID].UpdatedAt, Breakdown: append([]string{}, b.breakdown[t.ID]...), Log: append([]string{}, b.log[t.ID]...), LinksHTML: b.artifactLinks(t), WaitsOn: []PageWaitOn{},
 	}
 	var err error
 	if t.Comments != nil {
@@ -467,7 +469,7 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 		if !slices.Contains(b.doc.Holds(bl), t.ID) || !strings.HasPrefix(state(bl, b.doc, today()), "open") {
 			continue
 		}
-		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.updated[bl.ID], Kind: bl.Kind, Yours: bl.Kind == plan.BlockerAction, Text: bl.Title, Href: b.blockerHref(bl)}
+		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, Kind: bl.Kind, Yours: bl.Kind == plan.BlockerAction, Text: bl.Title, Href: b.blockerHref(bl)}
 		if bl.Kind == plan.BlockerTask || bl.Kind == plan.BlockerDate {
 			w.Text = waitsOn(bl, b.doc)
 		}
@@ -478,7 +480,7 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 			w.Task, w.Text, w.Href = bl.Slug, bl.Slug, questionHref(bl)
 		}
 		if w.Task == "" && !bl.Kind.OnUser() {
-			w.Request = requestFor(b.doc, b.updated, w.Text)
+			w.Request = requestFor(b.doc, b.stamps, w.Text)
 		}
 		if w.TextHTML, err = fieldInline(w.Text, b.pages); err != nil {
 			return pt, err
@@ -491,7 +493,7 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 			if err != nil {
 				return pt, err
 			}
-			w.Request = requestFor(b.doc, b.updated, w.Text)
+			w.Request = requestFor(b.doc, b.stamps, w.Text)
 			pt.WaitsOn = append(pt.WaitsOn, w)
 		}
 	}
@@ -511,7 +513,7 @@ func (b *pageBuilder) pageQuestion(bl plan.Blocker) (PageTask, error) {
 	plain := one.inline(one.root)
 	q := PageTask{
 		Slug: bl.Slug, Title: plainText(plain), TitleHTML: plain, Kind: "question", Status: plan.StatusTodo,
-		Anchor: strings.TrimPrefix(questionHref(bl), "#"), Breakdown: []string{}, Log: append([]string{}, b.log[bl.ID]...), WaitsOn: []PageWaitOn{},
+		Anchor: strings.TrimPrefix(questionHref(bl), "#"), UpdatedAt: b.stamps[bl.ID].UpdatedAt, Breakdown: []string{}, Log: append([]string{}, b.log[bl.ID]...), WaitsOn: []PageWaitOn{},
 	}
 	if bl.Outcome != nil {
 		if q.CommentsHTML, err = fieldInline(*bl.Outcome, b.pages); err != nil {
@@ -552,7 +554,7 @@ func (b *pageBuilder) waitsOf(bl plan.Blocker) ([]PageWaitOn, error) {
 
 // waitOn is a wait on another plan's blocker, or one of an action.
 func (b *pageBuilder) waitOn(wait plan.Wait) (PageWaitOn, error) {
-	w := PageWaitOn{ID: wait.ID, UpdatedAt: b.updated[wait.ID], Kind: plan.BlockerTask, Text: waitName(wait, b.doc)}
+	w := PageWaitOn{ID: wait.ID, UpdatedAt: b.stamps[wait.ID].UpdatedAt, Kind: plan.BlockerTask, Text: waitName(wait, b.doc)}
 	if wait.BlockingBlockerID != "" {
 		w.Kind = waitKind(wait)
 	}
@@ -582,7 +584,7 @@ func (b *pageBuilder) actions(p *Page) error {
 		if bl.Kind != plan.BlockerAction {
 			continue
 		}
-		a := PageAction{ID: bl.ID, UpdatedAt: b.updated[bl.ID], Number: bl.Slug, Text: bl.Title, Holds: []string{}, WaitsOn: []PageWaitOn{}, State: ActionOpen}
+		a := PageAction{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, AskedAt: b.stamps[bl.ID].CreatedAt, Number: bl.Slug, Text: bl.Title, Holds: []string{}, WaitsOn: []PageWaitOn{}, State: ActionOpen}
 		for _, id := range b.doc.Holds(bl) {
 			if t, ok := taskByID(b.doc, id); ok {
 				a.Holds = append(a.Holds, t.Slug)

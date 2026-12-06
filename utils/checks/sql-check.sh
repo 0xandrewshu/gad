@@ -10,9 +10,9 @@
 # Allowed exceptions: the goose migration runner (a library, not our code) and the PRAGMA setup,
 # which is a DSN parameter in go/internal/store/store.go, not a query. syscall.Exec runs a program, not SQL.
 #
-# Usage: scripts/sql-check.sh [dir]   (default: go/, the Go module)
+# Usage: utils/checks/sql-check.sh [dir]   (default: go/, the Go module)
 set -euo pipefail
-cd "${1:-$(dirname "$0")/../go}"
+cd "${1:-$(dirname "$0")/../../go}"
 
 calls='\.(Exec|Query|QueryRow|Prepare)(Context)?\('
 status=0

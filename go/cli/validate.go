@@ -51,7 +51,7 @@ const (
 	stepStable     = "stable render"
 )
 
-// runValidatePlans runs the round trip scripts/corpus-check.sh used to run, in-process, on each
+// runValidatePlans runs the round trip utils/checks/corpus-check.sh used to run, in-process, on each
 // file, all stored in one fresh in-memory database, in argument order (so link text naming an
 // earlier file's plan resolves as it would in a real database):
 //

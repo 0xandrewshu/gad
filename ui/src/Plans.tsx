@@ -34,13 +34,13 @@ const COLUMNS: [Column | '', string][] = [
 ]
 
 export function Plans() {
-  const { data, error, copy } = useGet<{ plans: Plan[] }>('/api/plans')
+  const { data, error } = useGet<{ plans: Plan[] }>('/api/plans')
   return (
     <>
       <TopBar at="plans" />
       <main className="page">
         <PlanList plans={data?.plans} error={error} />
-        {data && <Stale error={error} copy={copy} />}
+        {data && <Stale error={error} />}
       </main>
     </>
   )

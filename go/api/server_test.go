@@ -69,6 +69,8 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/assets/app.js", http.StatusOK, "text/javascript", "app()"},
 		{"GET", "/nope", http.StatusNotFound, "text/plain", "404"},
 		{"GET", "/api/plans", http.StatusOK, "application/json", `"plans":[]`},
+		{"GET", "/api/inbox", http.StatusOK, "application/json", `"plans":[]`},
+		{"GET", "/inbox", http.StatusOK, "text/html", "<title>gad</title>"},
 		{"GET", "/api/nope", http.StatusNotFound, "application/json", `"error"`},
 		{"GET", "/api/", http.StatusNotFound, "application/json", `"error"`},
 		{"GET", "/plans/any-plan", http.StatusOK, "text/html", "<title>gad</title>"},
@@ -105,7 +107,7 @@ func (brokenStore) Version(context.Context) (string, error) {
 	return "", errors.New("disk on fire")
 }
 
-func (brokenStore) LoadUpdated(context.Context, string) (plan.Document, map[string]string, error) {
+func (brokenStore) LoadUpdated(context.Context, string) (plan.Document, map[string]plan.Stamp, error) {
 	return plan.Document{}, nil, errors.New("disk on fire")
 }
 

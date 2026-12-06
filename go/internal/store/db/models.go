@@ -17,6 +17,7 @@ type Artifact struct {
 	Target    string
 	CreatedAt string
 	UpdatedAt string
+	Text      sql.NullString
 }
 
 type ArtifactTask struct {

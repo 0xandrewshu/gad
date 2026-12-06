@@ -7,7 +7,7 @@ import (
 	"gad/internal/store"
 )
 
-// The backups commands list and restore the copies that gad makes of its database.
+// The backups commands list and restore the copies that gad makes of its database
 
 // runListBackups prints the backups beside the database. It doesn't open the database, which may be gone.
 func runListBackups(env Env, args []string) int {

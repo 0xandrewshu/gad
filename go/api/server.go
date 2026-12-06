@@ -27,7 +27,7 @@ import (
 type Store interface {
 	List(ctx context.Context) ([]plan.StoredPlan, error)
 	Version(ctx context.Context) (string, error)
-	LoadUpdated(ctx context.Context, slug string) (plan.Document, map[string]string, error)
+	LoadUpdated(ctx context.Context, slug string) (plan.Document, map[string]plan.Stamp, error)
 	View(ctx context.Context, fn func(*store.Tx) error) error
 	Update(ctx context.Context, fn func(*store.Tx) error) error
 	DryRun(ctx context.Context, fn func(*store.Tx) error) error // as Update, then rolled back
@@ -44,8 +44,6 @@ type Config struct {
 	User      plan.Comment     // who the page's comments are from, and where: only the fields that say that
 	Version   string           // this gad's, so that an open page can tell when it's another one
 	Log       *slog.Logger     // gets a line for each request; nil logs none
-	// CopyProblem is why the copy in the plans repo isn't complete, "" when it is; nil when there's no plans repo.
-	CopyProblem func(context.Context) string
 }
 
 // New returns the handler for the API and the web page.
@@ -71,6 +69,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/requests/{number}/retry", c.requestAction(retryRequest))
 	mux.HandleFunc("POST /api/requests/{number}/issues/{id}/answer", c.answerIssue)
 	mux.HandleFunc("POST /api/requests/{number}/submit", c.submitRequest)
+	mux.HandleFunc("GET /api/inbox", c.getInbox)
 	mux.HandleFunc("GET /api/plans", c.listPlans)
 	mux.HandleFunc("GET /api/plans/{slug}", c.getPlan)
 	mux.HandleFunc("GET /api/plans/{slug}/artifacts/{artifact}", c.getArtifact)
@@ -126,20 +125,16 @@ const versionPath = "/api/version"
 // agentsPattern is the route a plan's page asks every few seconds while agents work on it.
 const agentsPattern = "GET /api/plans/{slug}/agent"
 
-// getVersion is GET /api/version: {"version": "…", "pid": …, "changes": "…", "copy": "…"}. version is this gad's, and an
-// open page loads again when it's another; pid lets the gad daemon check that the server is its own. changes differs
-// after any change to the plans, and the page then loads its data again. copy is what's wrong with the copy in the
-// plans repo.
+// getVersion is GET /api/version: {"version": "…", "pid": …, "changes": "…"}. version is this gad's, and an open page
+// loads again when it's another; pid lets the gad daemon check that the server is its own. changes differs after any
+// change to the plans, and the page then loads its data again.
 func (c Config) getVersion(w http.ResponseWriter, r *http.Request) {
 	v, err := c.Store.Version(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out := map[string]any{"version": c.Version, "pid": os.Getpid(), "changes": v, "copy": ""}
-	if c.CopyProblem != nil {
-		out["copy"] = c.CopyProblem(r.Context())
-	}
+	out := map[string]any{"version": c.Version, "pid": os.Getpid(), "changes": v}
 	writeValue(w, http.StatusOK, out)
 }
 
@@ -312,7 +307,11 @@ func (c Config) loadPage(ctx context.Context, tx *store.Tx, slug string, origin 
 	if err != nil {
 		return doc, mdplan.Page{}, err
 	}
-	page, err := mdplan.NewPage(doc, updated, comments, func(a plan.Artifact) bool { return c.Files.has(origin, a) })
+	withText, err := tx.ArtifactsWithText(ctx, doc.Plan.ID)
+	if err != nil {
+		return doc, mdplan.Page{}, err
+	}
+	page, err := mdplan.NewPage(doc, updated, comments, func(a plan.Artifact) bool { return withText[a.ID] || c.Files.has(origin, a) })
 	if err == nil {
 		err = nameOutside(ctx, tx, &page)
 	}

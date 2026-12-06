@@ -15,8 +15,8 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-# The one limit lives in scripts/size-check.sh, which CI runs over a PR's commits.
-MAX_SIZE=$(sed -n 's/^MAX_SIZE=\([0-9]*\).*/\1/p' scripts/size-check.sh)
+# The one limit lives in utils/checks/size-check.sh, which CI runs over a PR's commits.
+MAX_SIZE=$(sed -n 's/^MAX_SIZE=\([0-9]*\).*/\1/p' utils/checks/size-check.sh)
 MAX_SIZE=${MAX_SIZE:-102400} # 100 KB, if the script is missing
 
 # Added, copied, modified or renamed; deletions need no checks.

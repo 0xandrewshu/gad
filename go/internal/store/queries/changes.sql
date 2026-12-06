@@ -123,7 +123,7 @@ FROM links ORDER BY id;
 -- name: StageAllArtifacts :exec
 -- The baseline: every artifacts row, as a pending create (the triggers' json_object, same columns).
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'artifacts', plan_id, id, 'create', json_object('id', artifacts.id, 'plan_id', artifacts.plan_id, 'slug', artifacts.slug, 'title', artifacts.title, 'kind', artifacts.kind, 'target', artifacts.target, 'created_at', artifacts.created_at, 'updated_at', artifacts.updated_at)
+SELECT 'artifacts', plan_id, id, 'create', json_object('id', artifacts.id, 'plan_id', artifacts.plan_id, 'slug', artifacts.slug, 'title', artifacts.title, 'kind', artifacts.kind, 'target', artifacts.target, 'text', artifacts.text, 'created_at', artifacts.created_at, 'updated_at', artifacts.updated_at)
 FROM artifacts ORDER BY id;
 
 -- name: StageAllArtifactTasks :exec
@@ -202,10 +202,10 @@ ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, from_task_id = exclud
 
 -- name: RestoreArtifact :exec
 -- Makes a artifacts row what an item's row says: adds it, or replaces every column of the one with its id.
-INSERT INTO artifacts (id, plan_id, slug, title, kind, target, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.target'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO artifacts (id, plan_id, slug, title, kind, target, text, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.target'), json_extract(r.value, '$.text'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(sqlc.arg(row) AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, target = excluded.target, created_at = excluded.created_at, updated_at = excluded.updated_at;
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, target = excluded.target, text = excluded.text, created_at = excluded.created_at, updated_at = excluded.updated_at;
 
 -- name: RestoreArtifactTask :exec
 -- Makes a artifact_tasks row what an item's row says: adds it, or replaces every column of the one with its id.

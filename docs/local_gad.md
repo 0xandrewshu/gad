@@ -113,9 +113,9 @@ trusted_dirs = ["~/code/apps"]
 - **Only an installed gad may create or upgrade it** (shared-database Decision 1.4): a checkout's
   migration may never be merged, and every other gad would then refuse the database. A checkout's
   `bin/gad` refuses to, and so do `make db`, `make db-down` and `make db-redo` (`Makefile`, `not-shared`).
-  Install the release first (`docs/releasing.md`). To create it, store the plans with the installed
-  gad: `GAD_DELEGATED=1 gad sync push --all plans` (a command that only reads, such as `plans list`,
-  creates nothing). To bring it up to a new release: `GAD_DELEGATED=1 gad plans list`.
+  Install the release first (`docs/releasing.md`). To create it, store a plan with the installed gad
+  (`GAD_DELEGATED=1 gad sync push <file>`), or restore a backup (`gad backups restore`); a command that only
+  reads, such as `plans list`, creates nothing. To bring it up to a new release: `GAD_DELEGATED=1 gad plans list`.
 - **A branch with a migration that isn't released** gives its checkout its own database: add
   `path = ".config/gad/gad.db"` under `[db]` in `.config/gad/config.toml`, run `make dev-local`, and take
   the setting out before the branch merges. That checkout's plans don't show in the shared database meanwhile.
@@ -201,10 +201,11 @@ To set one up:
 
 ```sh
 bin/wt add feat/my-thing && cd ../gad-featMyThing
-make dev                        # build gad, then load any plans/*.md the shared database doesn't have
+make dev                        # build gad, then load the plans the shared database doesn't have
 ```
 
-- **Only some plans:** `make dev PLAN="plans/a.md plans/b.md"`. A plan named is pushed even when it's
+- **Which plans:** each `plans/*.md` in the checkout; this repo commits none, so with the shared database there's
+  usually nothing to load. To name some: `make dev PLAN="plans/a.md plans/b.md"`. A plan named is pushed even when it's
   already there, which brings that file up to date with the database.
 - **Running it again** rebuilds gad and loads only the plans the database doesn't have.
 - **It stops if `GAD_DB` or the config points at the checkout's own database:** that's `make dev-local`.
@@ -253,7 +254,7 @@ make check      # before a commit: format, lint, vet, sql-check, sqlc diff, go t
 make ci         # before a push: make check's checks plus migrations, go mod tidy and verify,
                 # and the tests with -race; it's what CI's make ci step runs. CI and how to
                 # reproduce each step locally: utils/git_hooks/README.md, "CI"
-scripts/corpus-check.sh <plans-dir>   # draft appendices, then gad plans validate every plan
+utils/checks/corpus-check.sh <plans-dir>   # draft appendices, then gad plans validate every plan
 go -C go run ./internal/withdraft ../plans/x.md # print a plan with its drafted appendices added
 GAD_CORPUS=/dir1:/dir2 go -C go test ./internal/mdplan -run RoundTripCorpus   # markdown round trip
 ```

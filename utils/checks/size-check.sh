@@ -8,14 +8,14 @@
 #
 # MAX_SIZE is the one limit: utils/git_hooks/pre-commit reads it from this file.
 #
-# Usage: scripts/size-check.sh <base> <head>
+# Usage: utils/checks/size-check.sh <base> <head>
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 MAX_SIZE=102400 # 100 KB
 
 if (($# != 2)); then
-  echo "usage: scripts/size-check.sh <base> <head>" >&2
+  echo "usage: utils/checks/size-check.sh <base> <head>" >&2
   exit 2
 fi
 base=$1 head=$2

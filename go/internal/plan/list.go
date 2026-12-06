@@ -89,7 +89,8 @@ type StoredTask struct {
 }
 
 // WorkedIn is where a task was finished, or for one in progress where it was started: the change that gave it that status.
-// A task finished before gad kept workspaces has no branch, and one finished before it kept commits none either.
+// A task finished before gad kept workspaces has no branch, and one finished before it kept commits none either; nor
+// has one stored already finished, by an import or a copy.
 type WorkedIn struct {
 	At        string  `json:"at"`        // when
 	Session   string  `json:"session"`   // who; "" when not known

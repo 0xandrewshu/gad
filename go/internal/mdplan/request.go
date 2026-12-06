@@ -32,7 +32,7 @@ const userWrote = "\n\nThe user wrote: "
 
 // requestFor is the newest request about what a blocker waits for, with one that's still open first, or nil.
 // updated is NewPage's.
-func requestFor(doc plan.Document, updated map[string]string, text string) *PageRequest {
+func requestFor(doc plan.Document, stamps map[string]plan.Stamp, text string) *PageRequest {
 	var found *PageRequest
 	for _, t := range doc.Tasks {
 		if t.Kind.Or() != plan.KindTask || t.Status == plan.StatusSkipped {
@@ -42,7 +42,7 @@ func requestFor(doc plan.Document, updated map[string]string, text string) *Page
 			if t.Title != r.title+text || (found != nil && found.Status != plan.StatusCompleted && t.Status == plan.StatusCompleted) {
 				continue
 			}
-			found = &PageRequest{Task: t.Slug, UpdatedAt: updated[t.ID], Status: t.Status, Option: r.option}
+			found = &PageRequest{Task: t.Slug, UpdatedAt: stamps[t.ID].UpdatedAt, Status: t.Status, Option: r.option}
 			if t.Design != nil {
 				if i := strings.LastIndex(*t.Design, userWrote); i >= 0 {
 					found.Note = (*t.Design)[i+len(userWrote):]

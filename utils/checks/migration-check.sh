@@ -8,9 +8,9 @@
 # Shared by the pre-push hook (utils/git_hooks/pre-push, when migrations change) and CI
 # (make ci, every run). goose's version is GOOSE_VERSION in the Makefile, so both use the same.
 #
-# Usage: scripts/migration-check.sh [migrations dir]   (default go/internal/store/migrations)
+# Usage: utils/checks/migration-check.sh [migrations dir]   (default go/internal/store/migrations)
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 GOOSE_VERSION=$(sed -n 's/^GOOSE_VERSION := //p' Makefile)
 [[ -n $GOOSE_VERSION ]] || { echo "migration-check: no GOOSE_VERSION in the Makefile" >&2; exit 1; }

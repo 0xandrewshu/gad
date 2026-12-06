@@ -58,11 +58,6 @@ var PlanFilesV1 []byte
 //go:embed plan-files-all.v1.json
 var PlanFilesAllV1 []byte
 
-// SyncCopyV1 is schema/sync-copy.v1.json, the output of `gad sync copy`.
-//
-//go:embed sync-copy.v1.json
-var SyncCopyV1 []byte
-
 // ChangesV1 is schema/changes.v1.json, the output of `gad changes list`.
 //
 //go:embed changes.v1.json
@@ -276,7 +271,7 @@ func Compile(name string) (*jsonschema.Schema, error) {
 		"plan.v1.json": PlanV1, "plans.v1.json": PlansV1, "task.v1.json": TaskV1, "tasks.v1.json": TasksV1,
 		"tasks-create.v1.json": TasksCreateV1, "tasks-update.v1.json": TasksUpdateV1, "tasks-delete.v1.json": TasksDeleteV1,
 		"tasks-move.v1.json": TasksMoveV1, "plans-files.v1.json": PlansFilesV1, "plans-files-all.v1.json": PlansFilesAllV1,
-		"plan-files.v1.json": PlanFilesV1, "plan-files-all.v1.json": PlanFilesAllV1, "sync-copy.v1.json": SyncCopyV1, "changes.v1.json": ChangesV1, "undo.v1.json": UndoV1, "plan-replace.v1.json": PlanReplaceV1, "search.v1.json": SearchV1, "plans-validate.v1.json": PlansValidateV1,
+		"plan-files.v1.json": PlanFilesV1, "plan-files-all.v1.json": PlanFilesAllV1, "changes.v1.json": ChangesV1, "undo.v1.json": UndoV1, "plan-replace.v1.json": PlanReplaceV1, "search.v1.json": SearchV1, "plans-validate.v1.json": PlansValidateV1,
 		"phase.v1.json": PhaseV1, "phases.v1.json": PhasesV1, "phases-create.v1.json": PhasesCreateV1,
 		"phases-update.v1.json": PhasesUpdateV1, "phases-delete.v1.json": PhasesDeleteV1,
 		"note.v1.json": NoteV1, "notes.v1.json": NotesV1, "notes-create.v1.json": NotesCreateV1,

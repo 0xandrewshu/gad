@@ -2,15 +2,14 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -20,18 +19,14 @@ import (
 	"gad/internal/store"
 )
 
-// A plan's files. gad stores where a file is, not what it
-// says, so the server reads it from the checkout it runs in. It serves only files that are artifacts
-// of a stored plan: a request names a plan and a label, never a path.
+// A plan's files. A file's text is in the database; one gad has no text of is read from the checkout the server runs in. It serves only files that are artifacts of a
+// stored plan: a request names a plan and a label, never a path.
 
-// Files is the checkout plans' files are read from.
+// Files is the checkout plans' files are read from when the database has no text of them.
 type Files struct {
 	Root  string   // the repo's root; nothing outside it is served. "" for no checkout
 	Plans string   // the plans directory, relative to Root, with forward slashes
 	Repos []string // what the repo is called; none when it isn't known
-	// Copy is the repo's plans repo, which every checkout shares: a file that isn't in the checkout is read
-	// there. "" when there's none.
-	Copy string
 }
 
 // maxFile is the biggest file shown.
@@ -50,28 +45,7 @@ func (f Files) open(p plan.StoredPlan, a plan.Artifact) (*os.File, error) {
 	if !store.InRepo(p.Repo, f.Repos) {
 		return nil, os.ErrNotExist
 	}
-	file, err := openIn(f.Root, f.path(a))
-	// Not a hidden one, such as .git/config.
-	if errors.Is(err, os.ErrNotExist) && f.Copy != "" && !strings.HasPrefix(a.Target, ".") && !strings.Contains(a.Target, "/.") {
-		if err = noLinks(f.Copy, a.Target); err == nil { // a link in the copy could lead to .git, which os.Root allows
-			file, err = openIn(f.Copy, a.Target)
-		}
-	}
-	return file, err
-}
-
-// noLinks refuses a path under dir that is a link, or is in a folder that is one.
-func noLinks(dir, name string) error {
-	for p := name; p != "." && p != "/"; p = path.Dir(p) {
-		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(p)))
-		if err != nil {
-			return err
-		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			return errors.New("it's a link in the plans repo, which gad doesn't follow")
-		}
-	}
-	return nil
+	return openIn(f.Root, f.path(a))
 }
 
 // openIn opens the file name under dir. os.Root refuses a path that leaves dir, through a symlink too.
@@ -92,6 +66,22 @@ func openIn(dir, name string) (*os.File, error) {
 		return nil, fmt.Errorf("it's too big to show here (%d MB; the limit is %d)", info.Size()>>20, maxFile>>20)
 	}
 	return root.Open(name)
+}
+
+// fileText is an artifact's text: from the database, else from the checkout.
+func (c Config) fileText(ctx context.Context, p plan.StoredPlan, a plan.Artifact) ([]byte, error) {
+	var t *string
+	err := c.Store.View(ctx, func(tx *store.Tx) (err error) {
+		t, err = tx.ArtifactText(ctx, a.ID)
+		return err
+	})
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if t != nil {
+		return []byte(*t), nil
+	}
+	return c.Files.read(p, a)
 }
 
 func (f Files) has(p plan.StoredPlan, a plan.Artifact) bool {
@@ -124,9 +114,11 @@ type artifactPage struct {
 	// View is how to show it: markdown (html), text (text), page or image (the raw address), url,
 	// missing (not in this checkout), or none (why).
 	View string `json:"view"`
-	HTML string `json:"html"`
-	Text string `json:"text"`
-	Why  string `json:"why"`
+	// Version changes with the file's content, so the page loads a page or an image again when it does.
+	Version string `json:"version"`
+	HTML    string `json:"html"`
+	Text    string `json:"text"`
+	Why     string `json:"why"`
 	// Where the plan was first stored from, "" when it isn't known.
 	Branch   string `json:"branch"`
 	Worktree string `json:"worktree"`
@@ -178,7 +170,7 @@ func (c Config) getArtifact(w http.ResponseWriter, r *http.Request) {
 	if plan.IsURL(a.Target) {
 		out.Path, out.View = a.Target, "url"
 	} else {
-		c.view(&out, p, a)
+		c.view(r.Context(), &out, p, a)
 	}
 	var body bytes.Buffer
 	if err := json.NewEncoder(&body).Encode(out); err != nil {
@@ -189,17 +181,17 @@ func (c Config) getArtifact(w http.ResponseWriter, r *http.Request) {
 }
 
 // view fills in how a file is shown, and its contents when they go in the page itself.
-func (c Config) view(out *artifactPage, p plan.StoredPlan, a plan.Artifact) {
-	src, err := c.Files.read(p, a)
+func (c Config) view(ctx context.Context, out *artifactPage, p plan.StoredPlan, a plan.Artifact) {
+	src, err := c.fileText(ctx, p, a)
 	switch ext := strings.ToLower(path.Ext(a.Target)); {
 	case errors.Is(err, os.ErrNotExist):
 		out.View = "missing"
 	case err != nil:
 		out.View, out.Why = "none", err.Error()
 	case ext == ".html" || ext == ".htm":
-		out.View = "page"
+		out.View, out.Version = "page", plan.FileVersion(src)
 	case imageTypes[ext] != "":
-		out.View = "image"
+		out.View, out.Version = "image", plan.FileVersion(src)
 	case !utf8.Valid(src) || bytes.IndexByte(src, 0) >= 0:
 		out.View, out.Why = "none", "it isn't text, HTML or an image"
 	case ext == ".md" || ext == ".markdown":
@@ -230,7 +222,7 @@ func (c Config) rawArtifact(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	src, err := c.Files.read(p, a)
+	src, err := c.fileText(r.Context(), p, a)
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, os.ErrNotExist) {

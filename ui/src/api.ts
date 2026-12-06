@@ -40,10 +40,9 @@ export type SetData<T> = (data: T, how?: 'saved' | 'loaded' | 'part') => void
 /** What GET path answered, kept up to date while the page can be seen: it asks gad for the version of its
  * data, and for path again when that differs. error is why the last try failed, and data is then the last
  * that worked. changed is called before newer data shows. set replaces the data with a newer answer, and
- * hold keeps what a check finds from showing until a save is over. copy is what's wrong with the copy in the plans repo. */
-export function useGet<T>(path: string, changed?: (was: T, now: T) => void): { data?: T; error?: string; set: SetData<T>; hold: (save: Promise<unknown>) => void; copy?: string } {
+ * hold keeps what a check finds from showing until a save is over. */
+export function useGet<T>(path: string, changed?: (was: T, now: T) => void): { data?: T; error?: string; set: SetData<T>; hold: (save: Promise<unknown>) => void } {
   const [state, setState] = useState<{ data?: T; error?: string }>({})
-  const [copy, setCopy] = useState('')
   // seen is the version data is from, or later; sets counts the calls of set, except for a part; saves is how
   // many are under way.
   const live = useRef<{ data?: T; seen?: string; sets: number; saves: number }>({ sets: 0, saves: 0 })
@@ -63,9 +62,8 @@ export function useGet<T>(path: string, changed?: (was: T, now: T) => void): { d
       let version: string | undefined
       try {
         // The version first: a change between the two requests is then found by the next check.
-        const now = await request<{ changes: string; copy: string }>('/api/version', { signal })
+        const now = await request<{ changes: string }>('/api/version', { signal })
         version = now.changes
-        setCopy(now.copy)
         if (version !== l.seen) {
           const sets = l.sets
           const now = await request<T>(path, { signal })
@@ -119,7 +117,7 @@ export function useGet<T>(path: string, changed?: (was: T, now: T) => void): { d
     l.saves++
     save.then(over, over)
   }, [])
-  return { ...state, copy, set, hold }
+  return { ...state, set, hold }
 }
 
 const post = <T>(slug: string, path: string, body: object) =>

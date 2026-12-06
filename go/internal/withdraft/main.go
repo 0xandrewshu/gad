@@ -1,6 +1,6 @@
 // Command withdraft prints a markdown plan with the drafted "## Blockers" and "## Links"
 // appendices added, as an agent would after `gad plans convert` exits 4 (mdplan.WithDraft). It's
-// for scripts/corpus-check.sh, whose corpus plans predate the appendices; gad itself never
+// for utils/checks/corpus-check.sh, whose corpus plans predate the appendices; gad itself never
 // stores a draft.
 //
 //	go -C go run ./internal/withdraft ../plans/x.md > x.md

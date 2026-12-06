@@ -13,7 +13,7 @@ import { setUnsaved } from './Updated'
 
 export function PlanPage({ slug }: { slug: string }) {
   const [drafts, setDrafts] = useState<Drafts>({})
-  const { data: page, error, copy, set, hold } = useGet<Page>(`/api/plans/${encodeURIComponent(slug)}`, (was, now) => setDrafts((d) => dropPicks(d, was, now)))
+  const { data: page, error, set, hold } = useGet<Page>(`/api/plans/${encodeURIComponent(slug)}`, (was, now) => setDrafts((d) => dropPicks(d, was, now)))
   useEffect(() => {
     if (page) document.title = `${page.title} · gad`
   }, [page])
@@ -21,7 +21,7 @@ export function PlanPage({ slug }: { slug: string }) {
     return (
       <>
         <Plan page={page} setPage={set} hold={hold} drafts={drafts} setDrafts={setDrafts} />
-        <Stale error={error} copy={copy} />
+        <Stale error={error} />
       </>
     )
   return (

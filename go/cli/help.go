@@ -42,7 +42,7 @@ var nounDescriptions = map[string]string{
 	"blockers":   "What a task waits on (🚫 while open).",
 	"links":      "Where a plan came from and went.",
 	"artifacts":  "The plan's files and web pages.",
-	"comments":   "Talk on a question or blocker.",
+	"comments":   "Talk on a blocker.",
 	"changes":    "Every write, and who.",
 	"workspaces": "Checkouts gad ran in.",
 	"runs":       "What agents started on.",

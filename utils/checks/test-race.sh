@@ -2,8 +2,8 @@
 # go test -race for one shard of the Go packages, so CI can run the shards as parallel jobs
 # (.github/workflows/check.yml). `make ci` runs every package at once instead.
 #
-#   scripts/test-race.sh <shard>    run one shard: cli-1, cli-2, cli-3, e2e, api or rest
-#   scripts/test-race.sh --list     print the shard names, one per line
+#   utils/checks/test-race.sh <shard>    run one shard: cli-1, cli-2, cli-3, e2e, api or rest
+#   utils/checks/test-race.sh --list     print the shard names, one per line
 #
 # cli is split by test name: the tests sorted, then dealt out in turn, so tests with the same
 # prefix (TestCopy*, TestUndo*) land in different parts. Each shard gets go test's -timeout 20m
@@ -19,7 +19,7 @@ if [[ ${1:-} == --list ]]; then
   printf '%s\n' "${shards[@]}"
   exit 0
 fi
-shard=${1:?usage: scripts/test-race.sh <shard> [go test flags] (shards: ${shards[*]})}
+shard=${1:?usage: utils/checks/test-race.sh <shard> [go test flags] (shards: ${shards[*]})}
 shift
 
 # One part of a package's top-level tests: every n-th, starting at the k-th (1-based).

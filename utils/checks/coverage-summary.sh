@@ -4,10 +4,10 @@
 # appears in several counts once, as covered if any of them ran it. For information only: CI appends
 # it to the run's summary, and nothing fails on it.
 #
-# Usage: scripts/coverage-summary.sh <cover.out> [<cover.out> ...]
-#   make ci GO_TEST_FLAGS=-coverprofile=$PWD/tmp/cover.out && scripts/coverage-summary.sh tmp/cover.out
+# Usage: utils/checks/coverage-summary.sh <cover.out> [<cover.out> ...]
+#   make ci GO_TEST_FLAGS=-coverprofile=$PWD/tmp/cover.out && utils/checks/coverage-summary.sh tmp/cover.out
 set -euo pipefail
-[[ $# -gt 0 ]] || { echo "usage: scripts/coverage-summary.sh <cover.out> [<cover.out> ...]" >&2; exit 2; }
+[[ $# -gt 0 ]] || { echo "usage: utils/checks/coverage-summary.sh <cover.out> [<cover.out> ...]" >&2; exit 2; }
 for f in "$@"; do
   [[ -s $f ]] || { echo "coverage-summary: no profile at $f" >&2; exit 1; }
 done

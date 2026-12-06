@@ -94,7 +94,6 @@ type saver struct {
 	taskIDs     map[string]string // incoming task id -> stored id
 	touched     map[string]bool   // tasks this save created or changed
 	statusFrom  map[string]string // tasks whose status this save changed -> the status before
-	existed     map[string]bool   // tasks that were stored before this save
 	newBlockers map[string]bool   // blockers this save created, and "<blocker>/<task>" for each new wait of a task
 	wrote       []string          // blockers this save created or changed, or that a task now waits on
 
@@ -291,7 +290,7 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 		}
 	}
 	taskID := map[string]string{} // incoming task id -> stored id, for notes' task_id
-	sv.taskIDs, sv.touched, sv.statusFrom, sv.existed = taskID, map[string]bool{}, map[string]string{}, map[string]bool{}
+	sv.taskIDs, sv.touched, sv.statusFrom = taskID, map[string]bool{}, map[string]string{}
 	for _, t := range doc.Tasks {
 		id := taskMatch.storedID(t.ID)
 		taskID[t.ID] = id
@@ -342,7 +341,6 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 		if ok && st.Status != string(t.Status) {
 			sv.statusFrom[id] = st.Status
 		}
-		sv.existed[id] = ok
 	}
 
 	// 4b. Notes, after tasks so task_id can point to a new task.
@@ -469,27 +467,27 @@ func (s *Store) Load(ctx context.Context, slug string) (d plan.Document, err err
 	return d, err
 }
 
-// LoadUpdated is Load, with the updated_at of the plan's tasks and blockers, by ID, from the same
-// moment.
-func (s *Store) LoadUpdated(ctx context.Context, slug string) (d plan.Document, updated map[string]string, err error) {
+// LoadUpdated is Load, with the created_at and updated_at of the plan's tasks and blockers, by ID, from
+// the same moment.
+func (s *Store) LoadUpdated(ctx context.Context, slug string) (d plan.Document, updated map[string]plan.Stamp, err error) {
 	err = s.View(ctx, func(tx *Tx) error { d, updated, err = tx.LoadUpdated(ctx, slug); return err })
 	return d, updated, err
 }
 
 // LoadUpdated is Store.LoadUpdated in this transaction.
-func (t *Tx) LoadUpdated(ctx context.Context, slug string) (plan.Document, map[string]string, error) {
+func (t *Tx) LoadUpdated(ctx context.Context, slug string) (plan.Document, map[string]plan.Stamp, error) {
 	d, err := t.Load(ctx, slug)
 	if err != nil {
 		return d, nil, err
 	}
-	updated := map[string]string{}
+	updated := map[string]plan.Stamp{}
 	for _, stamps := range []func(context.Context, string) (map[string]Stamps, error){t.TaskStamps, t.BlockerStamps} {
 		m, err := stamps(ctx, d.Plan.ID)
 		if err != nil {
 			return d, nil, err
 		}
 		for id, st := range m {
-			updated[id] = st.UpdatedAt
+			updated[id] = plan.Stamp{CreatedAt: st.CreatedAt, UpdatedAt: st.UpdatedAt}
 		}
 	}
 	return d, updated, nil

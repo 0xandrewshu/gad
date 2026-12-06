@@ -7,8 +7,8 @@ Add a file or web page to a plan. Prints it as get does, with its label (Note 1)
   task_ids         the tasks it matters to ("1.2"); left out, the plan as a whole
   kind             left out, the folder's (notes/ is note, tasks/ is task_doc), or link for a URL
                    one of log, mock, note, research, task_doc, todo_doc, link
-  text             the file's text, written in the repo's plans repo and committed there, or
-                   without one in --dir. Refused over a file with other text
+  text             the file's text, kept in gad's database (at most 1 MB). Refused over a file
+                   gad or --dir has with other text
   --dir            the plans directory, where a file is looked for; a missing one only warns
   --dry-run        run every check and print the result; save nothing
 

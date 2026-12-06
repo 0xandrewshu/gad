@@ -1398,3 +1398,99 @@ dialog.ask .tasks .t {
   padding-left: 1.2rem;
   margin: 0.4rem 0;
 }
+
+/* The Inbox: a table for each tab, with a line under each row for its description. */
+.intro {
+  margin: 1rem 0 0;
+}
+.note {
+  font-size: 0.9em;
+}
+.filters .grow {
+  flex: 1;
+}
+.toggle {
+  display: inline-flex;
+  gap: 1rem;
+}
+.toggle button {
+  padding: 0;
+  font: inherit;
+  color: var(--soft);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.toggle button[aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.inbox {
+  table-layout: fixed;
+  min-width: 44rem;
+}
+.inbox .c-number {
+  width: 3rem;
+}
+.inbox .c-plan {
+  width: 12rem;
+}
+.inbox .c-kind,
+.inbox .c-priority {
+  width: 5.5rem;
+}
+.inbox .c-holds {
+  width: 9rem;
+}
+.inbox .c-status {
+  width: 8.5rem;
+}
+/* Wide enough for this year's dates on one line ("Dec 15, 11:27 PM"); one with a year wraps, so no cell is
+   wider than its column and the table never scrolls sideways. */
+.inbox .c-at {
+  width: 8.5rem;
+}
+.inbox tr.main td {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.inbox .title {
+  font-weight: 600;
+}
+.inbox .title a {
+  color: var(--ink);
+}
+.inbox tr.desc td {
+  padding-top: 0.1rem;
+  padding-bottom: 0.6rem;
+  color: var(--soft);
+  font-size: 0.9em;
+}
+.inbox th button {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.inbox th button:hover,
+.inbox th[aria-sort] {
+  color: var(--ink);
+}
+.inbox th[aria-sort] button::after {
+  content: ' ↑' / '';
+}
+.inbox th[aria-sort='descending'] button::after {
+  content: ' ↓' / '';
+}
+@media (max-width: 760px) {
+  .inbox {
+    min-width: 0;
+  }
+  .inbox .c-at,
+  .inbox tr.main td:last-child {
+    display: none;
+  }
+}

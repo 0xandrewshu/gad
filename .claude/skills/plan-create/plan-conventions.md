@@ -376,8 +376,8 @@ gad artifacts create '{"plan_id": "<plan>", "title": "What two worktrees do", "t
 gad artifacts create '{"plan_id": "<plan>", "title": "Dropdown mockup", "target": "mocks/<file>.html", "kind": "mock", "task_ids": ["2.1"]}'
 ```
 
-- **Its text can go with it**: `"text": "…"` in `gad artifacts create`. Where the repo has a plans repo, gad writes the
-  file there and commits it, so every worktree can read it (`gad artifacts get <plan>:note-1 --text`). To change it,
+- **Its text can go with it**: `"text": "…"` in `gad artifacts create`. gad keeps it in its database, so every worktree
+  and the page can read it (`gad artifacts get <plan>:note-1 --text`), and no file is written. To change it,
   send the new `"text"` to `gad artifacts update` with the `"file_version"` that `get --text` printed. If someone
   changed it since, the update is refused: read it again and make your change in that.
 - **gad gives the label** (Note 1, Mock 2), and shows a short link to it at the end of those tasks' Brief comments. Don't

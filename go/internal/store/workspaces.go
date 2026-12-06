@@ -14,7 +14,8 @@ import (
 	"gad/internal/store/db"
 )
 
-// A workspace is where gad was run: one branch, checked out in one directory of one machine. The first change made there adds it,
+// A workspace is where gad was run: one branch, checked out in one directory of one machine
+//. The first change made there adds it,
 // and nothing deletes it, since the history points at it.
 
 // Place is the checkout a change is made in. The zero Place is outside any git repo.
@@ -168,7 +169,9 @@ func workspaceSlug(host, dir, branch string) string {
 }
 
 // workedIn says, for each task of a plan that's completed or in progress, where the change that last gave it that status
-// was made. A later edit of its text isn't a finish or a start.
+// was made. A later edit of its text isn't a finish or a start. A task stored with that status, by a plan's import, a copy
+// or the baseline, was finished or started where gad didn't see it: it gets no branch or commit, which would be the
+// store's and not the work's.
 func (t *Tx) workedIn(ctx context.Context, planID string) (map[string]*plan.WorkedIn, error) {
 	rows, err := t.q.ListPlanTaskStatuses(ctx, planID)
 	if err != nil {
@@ -186,10 +189,11 @@ func (t *Tx) workedIn(ctx context.Context, planID string) (map[string]*plan.Work
 		if r.Status != string(plan.StatusCompleted) && r.Status != string(plan.StatusInProgress) {
 			continue
 		}
-		out[r.RowID] = &plan.WorkedIn{
-			At: r.CreatedAt, Session: r.Session, Host: r.Host, Directory: r.Directory,
-			Branch: strPtr(r.Branch), Commit: nonEmpty(r.CommitHash),
+		w := &plan.WorkedIn{At: r.CreatedAt, Session: r.Session, Host: r.Host, Directory: r.Directory}
+		if seen {
+			w.Branch, w.Commit = strPtr(r.Branch), nonEmpty(r.CommitHash)
 		}
+		out[r.RowID] = w
 	}
 	return out, nil
 }

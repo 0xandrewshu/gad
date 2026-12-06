@@ -10,6 +10,22 @@ import (
 	"database/sql"
 )
 
+const copyArtifactTexts = `-- name: CopyArtifactTexts :exec
+UPDATE artifacts SET text = (SELECT o.text FROM artifacts o WHERE o.plan_id = ?1 AND o.slug = artifacts.slug)
+WHERE artifacts.plan_id = ?2
+`
+
+type CopyArtifactTextsParams struct {
+	FromPlanID string
+	ToPlanID   string
+}
+
+// A plan's copy gets the texts of the original's files, matched by label: the copy has the same labels.
+func (q *Queries) CopyArtifactTexts(ctx context.Context, arg CopyArtifactTextsParams) error {
+	_, err := q.db.ExecContext(ctx, copyArtifactTexts, arg.FromPlanID, arg.ToPlanID)
+	return err
+}
+
 const deleteArtifact = `-- name: DeleteArtifact :exec
 DELETE FROM artifacts WHERE id = ?
 `
@@ -29,7 +45,7 @@ func (q *Queries) DeleteArtifactTask(ctx context.Context, id string) error {
 }
 
 const getArtifactByID = `-- name: GetArtifactByID :one
-SELECT id, plan_id, slug, title, kind, target, created_at, updated_at FROM artifacts WHERE id = ?
+SELECT id, plan_id, slug, title, kind, target, created_at, updated_at, text FROM artifacts WHERE id = ?
 `
 
 func (q *Queries) GetArtifactByID(ctx context.Context, id string) (Artifact, error) {
@@ -44,6 +60,7 @@ func (q *Queries) GetArtifactByID(ctx context.Context, id string) (Artifact, err
 		&i.Target,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Text,
 	)
 	return i, err
 }
@@ -102,6 +119,34 @@ func (q *Queries) InsertArtifactTask(ctx context.Context, arg InsertArtifactTask
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const listArtifactIDsWithText = `-- name: ListArtifactIDsWithText :many
+SELECT id FROM artifacts WHERE plan_id = ? AND text IS NOT NULL
+`
+
+// A plan's artifacts that have a file's text, for the page to tell which files it can show.
+func (q *Queries) ListArtifactIDsWithText(ctx context.Context, planID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listArtifactIDsWithText, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listArtifactSlugsEver = `-- name: ListArtifactSlugsEver :many
@@ -211,7 +256,7 @@ func (q *Queries) ListArtifactTasksByPlan(ctx context.Context, planID string) ([
 }
 
 const listArtifactsByPlan = `-- name: ListArtifactsByPlan :many
-SELECT id, plan_id, slug, title, kind, target, created_at, updated_at FROM artifacts WHERE plan_id = ? ORDER BY created_at, id
+SELECT id, plan_id, slug, title, kind, target, created_at, updated_at, text FROM artifacts WHERE plan_id = ? ORDER BY created_at, id
 `
 
 // A plan's artifacts, oldest first; Go sorts them by label.
@@ -233,6 +278,7 @@ func (q *Queries) ListArtifactsByPlan(ctx context.Context, planID string) ([]Art
 			&i.Target,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Text,
 		); err != nil {
 			return nil, err
 		}
@@ -245,6 +291,22 @@ func (q *Queries) ListArtifactsByPlan(ctx context.Context, planID string) ([]Art
 		return nil, err
 	}
 	return items, nil
+}
+
+const setArtifactText = `-- name: SetArtifactText :exec
+UPDATE artifacts SET text = ?, updated_at = ? WHERE id = ?
+`
+
+type SetArtifactTextParams struct {
+	Text      sql.NullString
+	UpdatedAt string
+	ID        string
+}
+
+// A file's text; NULL takes it away. Only text and updated_at change.
+func (q *Queries) SetArtifactText(ctx context.Context, arg SetArtifactTextParams) error {
+	_, err := q.db.ExecContext(ctx, setArtifactText, arg.Text, arg.UpdatedAt, arg.ID)
+	return err
 }
 
 const updateArtifact = `-- name: UpdateArtifact :exec

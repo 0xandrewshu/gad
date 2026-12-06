@@ -209,6 +209,48 @@ func TestStatusRefusalsAndForce(t *testing.T) {
 	}
 }
 
+// A completed or archived plan isn't refused for its statuses: loading an archived plan's file whose
+// 🚫 task waited on a task that has finished since saves, and the 🚫 moves to ⬜.
+func TestClosedPlanStatusesNotRefused(t *testing.T) {
+	s, d, _ := blockedFixture(t)
+	d = withStatus(waits(withStatus(d, "1.1", plan.StatusCompleted), "1.2", "1.1"), "1.2", plan.StatusBlocked)
+	if _, err := s.Save(context.Background(), d); err == nil {
+		t.Fatal("an active plan's 🚫 with no open blocker was saved")
+	}
+	ctx := context.Background()
+	if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.SetPlanStatus(ctx, d.Plan.ID, plan.PlanArchived); return err }); err != nil {
+		t.Fatal(err)
+	}
+	// A 🚫 with no blockers at all is still refused. The document doesn't say the plan is archived, as a file doesn't.
+	_, err := s.Save(ctx, withStatus(d, "1.1", plan.StatusBlocked))
+	wantStatusError(t, err, "1.1: status blocked is invalid")
+	save(t, s, d)
+	if got := statusOf(t, s, "plan-b", "1.2"); got != plan.StatusTodo {
+		t.Errorf("1.2 after loading: %s, want ⬜", got)
+	}
+}
+
+// TestNewBlockedWithClosedBlockers: a plan stored for the first time, such as a closed plan's
+// file when a lost database is rebuilt, may have a 🚫 task whose blockers have all closed since
+// the file was written. It's saved and unblocked. A new 🚫 task with no blockers is refused.
+func TestNewBlockedWithClosedBlockers(t *testing.T) {
+	s, _ := openTemp(t)
+	fakeClock(s)
+	var warns []string
+	s.SetWarn(func(m string) { warns = append(warns, m) })
+	d := withStatus(withStatus(waits(planB(), "1.2", "1.1"), "1.1", plan.StatusCompleted), "1.2", plan.StatusBlocked)
+	if got := task(save(t, s, d).Doc, "1.2").Status; got != plan.StatusTodo {
+		t.Errorf("1.2: %s", got)
+	}
+	if len(warns) != 1 || warns[0] != "plan-b:1.2: 🚫 → ⬜: its blockers have closed" {
+		t.Errorf("warnings: %q", warns)
+	}
+
+	s, _ = openTemp(t)
+	_, err := s.Save(context.Background(), withStatus(planB(), "1.2", plan.StatusBlocked))
+	wantStatusError(t, err, "1.2: status blocked is invalid: it has no open blocker")
+}
+
 // TestStoredBlockedWithoutBlocker: a task stored as 🚫 before blockers existed is left as
 // it is, refused only by a save that changes it.
 func TestStoredBlockedWithoutBlocker(t *testing.T) {

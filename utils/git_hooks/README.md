@@ -36,11 +36,11 @@ branch.
 | `golangci-lint` | A `.go` file, `go/go.mod` or `go/go.sum` changed          | Linters and formatters from `.golangci.yml`, on changed lines only |
 | `go-mod-tidy`   | Same                                                | `go -C go mod tidy -diff`                                             |
 | `go-vet`        | Same                                                | `go -C go vet ./...`                                                  |
-| `sql-check`     | Same                                                | `scripts/sql-check.sh`                                          |
+| `sql-check`     | Same                                                | `utils/checks/sql-check.sh`                                          |
 | `go-test-race`  | Same                                                | `go -C go test -race ./...`                                           |
-| `sqlc-diff`     | SQL under `go/internal/store/` or `sqlc.yaml` changed  | `sqlc diff`                                                     |
+| `sqlc-diff`     | SQL under `go/internal/store/` or `.config/sqlc/` changed | `sqlc -f .config/sqlc/sqlc.yaml diff`                   |
 | `ui-check`      | A file in `ui/` changed                             | `make ui-check`: type checks the web page (needs Node)          |
-| `migrations`    | A migration changed                                 | `scripts/migration-check.sh`: each migration down and up again, comparing schemas, on a throwaway database |
+| `migrations`    | A migration changed                                 | `utils/checks/migration-check.sh`: each migration down and up again, comparing schemas, on a throwaway database |
 
 The checks other than `secrets` run on the working tree, so uncommitted changes count too; the
 hook warns when there are any. Each failure prints how to fix it.
@@ -53,23 +53,23 @@ without the hooks installed, and adds checks the hooks don't have. The workflows
 `.github/agents.md`.
 
 `.github/workflows/check.yml`, no path filter. Three jobs: `static` runs every row below but the
-tests; `test` runs the tests in six parallel jobs, one per shard of `scripts/test-race.sh`; and
+tests; `test` runs the tests in six parallel jobs, one per shard of `utils/checks/test-race.sh`; and
 `check` passes only when both did, so it's the one status to look at. In each job a step that
 fails doesn't stop the others, so one run reports every failure.
 
 | Step                 | Hook check it mirrors                         | Reproduce locally (repo root, after `make tools`)                              |
 |----------------------|-----------------------------------------------|---------------------------------------------------------------------------------|
-| Size check           | pre-commit `size`                             | `scripts/size-check.sh main HEAD`                                               |
+| Size check           | pre-commit `size`                             | `utils/checks/size-check.sh main HEAD`                                               |
 | Secrets (gitleaks)   | pre-commit and pre-push `secrets`             | `gitleaks git --config .gitleaks.toml --log-opts="--diff-merges=separate main..HEAD" .` |
 | `make ci-static`: format | pre-commit `format`                           | `golangci-lint fmt --diff go` (fix with `golangci-lint fmt go`)                        |
 | `make ci-static`: lint | pre-push `golangci-lint` (whole codebase)     | `make lint`                                                                     |
 | `make ci-static`: tidy | pre-push `go-mod-tidy`                        | `go -C go mod tidy -diff`                                                             |
 | `make ci-static`: verify | none                                          | `go -C go mod verify`                                                                 |
 | `make ci-static`: vet | pre-push `go-vet`                             | `go -C go vet ./...`                                                                  |
-| `make ci-static`: sql-check | pre-push `sql-check`                          | `scripts/sql-check.sh`                                                          |
+| `make ci-static`: sql-check | pre-push `sql-check`                          | `utils/checks/sql-check.sh`                                                          |
 | `make ci-static`: sqlc | pre-push `sqlc-diff`                          | `make check-generated`                                                          |
-| `make ci-static`: migrations | pre-push `migrations`                         | `scripts/migration-check.sh`                                                    |
-| test (`<shard>`)     | pre-push `go-test-race`                       | `scripts/test-race.sh <shard>` (`--list` names them); all at once: `go -C go test -race ./...` |
+| `make ci-static`: migrations | pre-push `migrations`                         | `utils/checks/migration-check.sh`                                                    |
+| test (`<shard>`)     | pre-push `go-test-race`                       | `utils/checks/test-race.sh <shard>` (`--list` names them); all at once: `go -C go test -race ./...` |
 | gad daemon under systemd | none                                    | `GAD_TEST_DAEMON=1 go -C go test -count=1 -run TestDaemonService .` (adds and removes a service; launchd on a Mac) |
 | govulncheck          | none                                          | `go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...`                        |
 | gad plans validate   | none                                          | `make gad && bin/gad plans validate plans/[0-9]*-*.md`                                     |

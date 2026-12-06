@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the round trip on every plan in a directory, through `gad plans validate`.
 #
-#   scripts/corpus-check.sh <plans-dir>
+#   utils/checks/corpus-check.sh <plans-dir>
 #
 # For each YYYY-MM-DD-*.md plan (other .md files, such as AGENTS.md, are skipped), it first adds
 # the drafted "## Blockers" and "## Links" appendices to a plan that lacks them
@@ -14,8 +14,8 @@
 # Prints one line per failure and a summary; exits 1 if anything failed. Needs jq.
 set -euo pipefail
 
-dir=${1:?usage: scripts/corpus-check.sh <plans-dir>}
-repo=$(cd "$(dirname "$0")/.." && pwd)
+dir=${1:?usage: utils/checks/corpus-check.sh <plans-dir>}
+repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/gad-corpus.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 

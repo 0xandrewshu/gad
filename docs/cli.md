@@ -35,7 +35,6 @@ SQLite.
 | `gad sync push --all [dir]`                          | Pushes every plan file in the directory (default `plans`), all or none |
 | `gad sync pull <plan-id> [--dir plans]`              | Writes the plan's markdown file from SQLite                     |
 | `gad sync pull --all [dir]`                          | Writes the file of every active plan of the repo you're in, all or none |
-| `gad sync copy [--take-over] [--push]`               | Commits a copy of the repo's plans in its plans repo, and pushes it ("The plans repo", below) |
 | `gad serve [--port N]`                               | Shows the plans in a web page, at http://127.0.0.1:4321, until Ctrl-C |
 | `gad daemon start` / `stop` / `status`               | Keeps `gad serve` running in the background, also after a login ("Running it in the background", below) |
 | `gad phases list <plan-id>`                          | Lists a plan's phases, in Task List order                       |
@@ -48,6 +47,7 @@ SQLite.
 | `gad links get` / `create` / `update` / `delete`     | As for tasks: single or bulk (`{"links": […]}`), `--dry-run`    |
 | `gad artifacts list <plan-id> [--kind k] [--task id]` | Lists a plan's files and web pages, in label order             |
 | `gad artifacts get` / `create` / `update` / `delete` | As for tasks: single or bulk (`{"artifacts": […]}`), `--dry-run`. `create` gives the label (`note-1`, shown as Note 1); `--dir` is where files are looked for |
+| `gad artifacts import <dir>`                         | Gives gad the text of each plan file in dir it has none of ([below](#moving-off-a-plans-repo)) |
 | `gad comments list <plan-id> [--task id]`            | Lists what you and agents wrote on a plan's questions and blockers, oldest first |
 | `gad comments get` / `create` / `update` / `delete`  | As for tasks: single or bulk (`{"comments": […]}`), `--dry-run`; a comment is named by its ID |
 | `gad changes list <plan-id>`                         | Lists every change to a plan: who, where, which command, rows   |
@@ -305,13 +305,12 @@ A task is a heading and labelled lines, in any order. Several in one input are s
 ## Plan status
 
 Each stored plan has a `status`: `active` while it's worked, then `completed`, or `archived` when it
-stopped unfinished. `/plan-complete` sets it and moves the plan's file to `plans/archive/`; the plan
-stays in `gad.db`. The markdown has no line for it, so a push never changes it, and neither does any other save:
+stopped unfinished. `/plan-complete` sets it; the plan stays in `gad.db`, with its files. The markdown has no line for it, so a push never changes it, and neither does any other save:
 
 ```sh
 gad plans update <plan-id> '{"status": "completed"}'   # the only way it changes
 gad plans list --status active                          # filter; no flag lists every status
-gad sync pull <plan-id> --dir plans/archive              # a closed plan needs --dir
+gad sync pull <plan-id> --dir /tmp/plans                # a closed plan needs --dir
 ```
 
 `sync pull` of a completed or archived plan without `--dir` is refused, so a closed plan's file
@@ -341,7 +340,7 @@ isn't rewritten: a warning counts it.
 ## Artifacts: a plan's files and web pages
 
 An **artifact** is a file or web page that belongs to a plan: a note, a mockup, a research document,
-a Claude artifact. gad stores where it is and what it's called, never what it says. It belongs to
+a Claude artifact. gad stores what it's called and where it is, and for a file, its text. It belongs to
 the tasks in `task_ids`, or to the plan as a whole when that's empty.
 
 - **Its label** is a short link: `note-1` shows as Note 1. Each kind (`log`, `mock`, `note`,
@@ -352,10 +351,11 @@ the tasks in `task_ids`, or to the plan as a whole when that's empty.
 - **Its kind** comes from the file's folder (`notes/` is `note`), and is `link` for a URL, unless you
   give one. It's part of the label, so it can't change either.
 
-- **A file's text** can go with it: `"text"` in `create`. gad writes it in the repo's plans repo and commits it there,
-  so every checkout and the page have it. Without a plans repo it goes in the plans directory (`--dir`), uncommitted.
-  `get --text` reads it, with its `file_version`. `update` with `"text"` must give that `"file_version"` too, and is
-  refused when the file has changed since, so two edits never lose one.
+- **A file's text** can go with it: `"text"` in `create`, up to 1 MB. gad keeps it in the database, so every checkout
+  and the page have it, and an edit is a change like any other: `changes undo` puts the old text back, and a copy of
+  the plan gets its own. A file gad has no text of is read from the plans directory (`--dir`). `get --text` reads it,
+  with its `file_version`. `update` with `"text"` must give that `"file_version"` too, and is refused when the text
+  has changed since, so two edits never lose one.
 
 ```sh
 gad artifacts create '{"plan_id": "basic", "title": "The page", "target": "https://claude.ai/artifact/abc", "kind": "mock", "task_ids": ["1.2"]}'
@@ -630,7 +630,8 @@ commit (`--commit HEAD`, when the changes aren't the task's), or say that the ta
 A finished task stays finished on every branch, though its code may not be on `main` yet. So a task that's completed carries
 `worked_in`: when it was finished, the session, host, checkout, branch and commit (`tasks get`, `list`, and the plan's page). One
 in progress carries where it was started. `start` lists the tasks that the new one waited on in `waited_on`, with theirs: that's
-where the code it builds on is. A task finished before gad kept workspaces and commits shows what there is.
+where the code it builds on is. A task finished before gad kept workspaces and commits shows what there is, and one stored already finished, by an import or a
+copy, has no branch or commit: they'd be the store's, not the work's.
 
 `gad tasks check <task>` says whether a finished task's code reached main, as the checkout it runs in sees it: `main`,
 `this_branch`, `other_branch` or `unknown`, with what it looked at. PRs here are squashed, so git is asked whether `main` has a
@@ -852,10 +853,10 @@ The keys: `db.path`, `log.level`, `log.max_size_mb`, `log.max_backups`, `identit
 `plans.stale_after_days` (when `gad plans list` calls a plan stale; default 14), `serve.port` (what
 `gad serve` listens on; default 4321; a trusted repo's gitignored `.config/gad/env` can also set it,
 as `GAD_API_PORT=<port>`, for one checkout alone), `delegation.trusted_dirs` (global only) and
-`binary.path` and `plans.repo` (repo only; see "The plans repo"), and `update.auto` and `update.check_hours` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
+`binary.path` (repo only), and `update.auto` and `update.check_hours` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
 `go/internal/config/config.example.toml`, which a test keeps in step) and
 `go/internal/config/repo.example.toml`. An unknown key, or a malformed file, stops every command
-with exit 1.
+with exit 1. `plans.repo`, from before gad kept plans' files itself, still loads, with a warning ("Moving off a plans repo").
 
 **The database.** `--db` picks the SQLite file. Without it, gad uses `$GAD_DB`, then `db.path`, then
 `~/.config/gad/gad.db`. So every repo and checkout shares the global database unless its
@@ -871,33 +872,21 @@ create or upgrade the shared one: a gad built in a checkout refuses, and says to
 with `GAD_DELEGATED=1 gad …`. To create another by hand, or apply new migrations to it, run
 `make db DB=path`; the `make db` targets refuse the shared database.
 
-### The plans repo
+### Moving off a plans repo
 
-gad can keep a copy of a repo's plans in a separate git repo, so you can read them, see how they changed, and build a lost
-database again. Name it in the code repo's `.config/gad/config.toml`, and start it once:
+Before 2026-12, gad could keep a copy of a repo's plans in a git repo of their own (`plans.repo`), and plans' files
+were only there. gad now keeps the files' text in its database, and copies, commits and pushes nothing. To move:
 
 ```sh
-git init ../old-plans        # or clone it. [plans] repo = "../old-plans"
-gad sync copy             # every plan of this repo, with its files and status, in one commit
+gad artifacts import ../old-plans --dry-run   # what it would take, what it skips and why, and the files no plan names
+gad artifacts import ../old-plans
 ```
 
-After that, each save copies the plans it changed and commits them there, from the command line and from `gad serve`.
-gad commits only what it wrote. About 20 seconds later another gad pushes the plans repo, with the saves made meanwhile.
-
-- **Pushes** go to `origin`, and only when it's a private repo on GitHub (gad asks `gh`), and `gitleaks` finds no secret in
-  the commits to push (with the code repo's `.gitleaks.toml`). Otherwise the commits wait, and the page says why. A plans
-  repo with no `origin` is never pushed. `gad sync copy --push` pushes at once, and prints what happened.
-
-- **What's in it:** each plan's `<slug>.md`, its artifacts that are files, and `gad.json`, which has whose plans they are,
-  each plan's status, and which database wrote them. Comments and history are only in the database.
-- **A copy that fails** doesn't fail the save. gad warns, the page says so, and the next save copies what was missed.
-- **A file that someone changed there** is kept. Store its edits with `gad sync push <file>`, or drop them with git.
-- **A plan's file** comes from the checkout gad runs in. One that's behind doesn't overwrite a newer copy, and gad says so
-  when it can't tell which is newer. A file goes along when its plan is saved, or with `gad sync copy`.
-- **One database per plans repo.** Another one is refused, until `gad sync copy --take-over`. A database named with `--db` is
-  never copied.
-- **A lost database:** `gad sync push --all ../old-plans` stores every plan again, with its status. Then run
-  `gad sync copy --take-over`.
+It takes the files of the repo you run it in, by its current name. Check the dry run's list of files no plan names: a plan
+stored under an older name of the repo needs `--all-repos`. An import isn't a completeness check, so compare that list
+with the old repo before you rely on gad alone. Then take `repo` out of `[plans]` in the repo's config: until then each
+command warns that it does nothing. The old
+repo is left as it is: gad no longer writes there, so it's a copy from the day you moved.
 
 ### Several repos in one database
 
@@ -941,7 +930,10 @@ agents finish first, since a write during the restore can be lost. To take back 
 - **If the database file is gone,** `backups restore` makes it again.
 - **If it's damaged,** so that gad can't open it, stop every gad, move it and its `-wal` and `-shm` files away, and
   then restore.
-- **The copies are on the same disk,** so they help against mistakes and not against a broken disk.
+- **The copies are on the same disk,** so they help against mistakes and not against a broken disk. For that, back up
+  the global config dir (`~/.config/gad/`) with the rest of your home folder, as Time Machine does: the database
+  holds every plan, with its files, comments and history. Restore a `gad.db.bak-day-*` copy from that backup, not
+  `gad.db` itself, which may have been caught mid-write: put it beside the database, and `gad backups restore` it.
 - **Don't copy the file yourself** while a gad has it open: the copy can miss the newest changes.
 
 ```sh

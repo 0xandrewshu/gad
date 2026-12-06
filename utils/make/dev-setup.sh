@@ -2,15 +2,15 @@
 # Sets up this checkout for work, after `make gad` (`make dev` and `make dev-local` run both): gives it
 # its ports, and loads the plans its database doesn't have. Safe to run again.
 #
-# Usage: scripts/dev-setup.sh local|global [plans/<plan>.md ...]
-#   With no plans named: every plans/*.md, or without any, every plan in the repo's plans repo (plans.repo).
+# Usage: utils/make/dev-setup.sh local|global [plans/<plan>.md ...]
+#   With no plans named: every plans/*.md.
 #
 #   local    the checkout's own database, .config/gad/gad.db, created if it's missing. A plan file git
 #            has no changes in is left as it is.
 #   global   the database every checkout shares. A plan named that's already there is pushed again, which
 #            brings an older file up to date. A plan that isn't gets a new version in its title line.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 root=$(pwd -P)
 mode=$1
 shift
@@ -19,13 +19,6 @@ dir=plans
 if [ "$named" -eq 0 ]; then
   shopt -s nullglob
   set -- plans/*.md
-  if [ $# -eq 0 ]; then
-    # No plans here: the plans repo has them, if the repo has one.
-    dir=$(bin/gad config show --json | sed -n '/"plans.repo": {/,/}/s/.*"value": "\(.*\)".*/\1/p')
-    if [ -n "$dir" ] && [ -d "$dir" ]; then
-      set -- "$dir"/[0-9]*.md
-    fi
-  fi
 fi
 
 # Writes record who made them. Run by hand, that's a person; an agent's session is already set.

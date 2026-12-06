@@ -85,7 +85,7 @@ func storedArtifacts(ctx context.Context, tx *store.Tx, doc plan.Document) ([]pl
 func runGetArtifact(env Env, args []string) int {
 	fs := newFlagSet(env, "gad artifacts get")
 	dbPath := dbFlag(env, fs)
-	withText := fs.Bool("text", false, "with the file's text and file_version, read from the plans repo, else from --dir")
+	withText := fs.Bool("text", false, "with the file's text and file_version, from the database, else from --dir")
 	dir := fs.String("dir", "plans", "the plans directory")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
@@ -105,6 +105,9 @@ func runGetArtifact(env Env, args []string) int {
 	defer st.Close() //nolint:errcheck // read-only
 	ctx := context.Background()
 	var out []plan.StoredArtifact
+	var texts []artifactText
+	files := env.noteFiles(*dir)
+	// One transaction, so the text is the one of the target printed with it.
 	err = st.View(ctx, func(tx *store.Tx) error {
 		b := newArtifactBatch(ctx, tx, env, in, "")
 		for _, id := range pos {
@@ -113,6 +116,13 @@ func runGetArtifact(env Env, args []string) int {
 				return err
 			}
 			out = append(out, a)
+			if *withText {
+				t, err := files.withText(ctx, tx, a)
+				if err != nil {
+					return fmt.Errorf("%s: %w", a.Target, err)
+				}
+				texts = append(texts, t)
+			}
 		}
 		return nil
 	})
@@ -121,13 +131,6 @@ func runGetArtifact(env Env, args []string) int {
 	}
 	if !*withText {
 		return output(env, func(w io.Writer) error { return plan.EncodeArtifacts(w, out, in.list) })
-	}
-	files := env.noteFiles(*dbPath, *dir)
-	texts := make([]artifactText, len(out))
-	for i, a := range out {
-		if texts[i], err = files.withText(a); err != nil {
-			return fail(env, "%s: %v", a.Target, err)
-		}
 	}
 	if !in.list && len(texts) == 1 {
 		return output(env, encodeIndented(map[string]artifactText{"artifact": texts[0]}))
@@ -171,7 +174,7 @@ func runCreateArtifact(env Env, args []string) int {
 			}
 			enc, err := b.finish(ids)
 			if err == nil && !*dryRun {
-				err = env.noteFiles(*dbPath, *dir).write(ctx, tx, b.writes)
+				err = env.noteFiles(*dir).write(ctx, tx, b.writes)
 			}
 			return enc, err
 		})
@@ -201,7 +204,7 @@ func runUpdateArtifact(env Env, args []string) int {
 			}
 			enc, err := b.finish(in.ids)
 			if err == nil && !*dryRun {
-				err = env.noteFiles(*dbPath, *dir).write(ctx, tx, b.writes)
+				err = env.noteFiles(*dir).write(ctx, tx, b.writes)
 			}
 			return enc, err
 		})
@@ -366,7 +369,7 @@ func (b *artifactBatch) create(i int) (string, error) {
 		return "", err
 	}
 	if hasText {
-		if err := b.addWrite(a.Target, text, base); err != nil {
+		if err := b.addWrite(a.ID, a.Target, text, base); err != nil {
 			return "", err
 		}
 	} else if err := b.checkFile(a.Target); err != nil {
@@ -387,14 +390,17 @@ func (b *artifactBatch) create(i int) (string, error) {
 }
 
 // addWrite has the file written with the text once the batch has passed its checks.
-func (b *artifactBatch) addWrite(target string, text []byte, base string) error {
+func (b *artifactBatch) addWrite(id, target string, text []byte, base string) error {
 	if plan.IsURL(target) {
 		return errors.New("text is for a file, and the target is a web page")
 	}
 	if slices.ContainsFunc(b.writes, func(w fileWrite) bool { return w.target == target }) {
 		return fmt.Errorf("%s gets text from two items", target)
 	}
-	b.writes = append(b.writes, fileWrite{target, text, base})
+	if len(text) > store.MaxArtifactText {
+		return fmt.Errorf("text is %d KB, over the limit of %d KB", len(text)>>10, store.MaxArtifactText>>10)
+	}
+	b.writes = append(b.writes, fileWrite{id, target, text, base})
 	return nil
 }
 
@@ -481,7 +487,7 @@ func (b *artifactBatch) update(i int) error {
 		return err
 	}
 	if hasText {
-		if err := b.addWrite(a.Target, text, base); err != nil {
+		if err := b.addWrite(a.ID, a.Target, text, base); err != nil {
 			return err
 		}
 	} else if a.Target != was {

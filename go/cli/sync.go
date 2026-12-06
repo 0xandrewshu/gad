@@ -18,8 +18,8 @@ import (
 	"gad/internal/store"
 )
 
-// The sync commands move a plan between its markdown file and SQLite.
-// `sync push <dir>/<slug>.md`
+// The sync commands move a plan between its markdown file and SQLite
+//. `sync push <dir>/<slug>.md`
 // creates the plan from a new file, or merges an edited one into SQLite three ways; `sync pull`
 // writes the file from SQLite. Both keep two hidden files beside the markdown, which nobody
 // edits: the working copy, <dir>/.<slug>.gad.json, the markdown as a plan document; and the base,
@@ -639,9 +639,8 @@ func runSyncPull(env Env, args []string) int {
 	}
 	p := ps[0]
 	if status := p.doc.Plan.Status; status != plan.PlanActive && status != "" && !flagSet(fs, "dir") {
-		// A closed plan's file is archived; don't bring it back into
-		// plans/ by accident.
-		return fail(env, "plan %s is %s: its file isn't written to %s. To write it anyway, name the directory: gad sync pull %s --dir <dir>",
+		// A closed plan isn't worked on: don't write it into plans/ by accident.
+		return fail(env, "plan %s is %s, and isn't written to %s. To write it anyway, name the directory: gad sync pull %s --dir <dir>",
 			p.doc.Plan.Slug, status, *dir, pos[0])
 	}
 	if err := p.check(env, *dir, *discard); err != nil {

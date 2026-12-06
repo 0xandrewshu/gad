@@ -1,9 +1,9 @@
 usage: gad artifacts get <artifact>… [--text [--dir plans]]
 
 Print an artifact as JSON. Several print a list, in argument order; every one must exist.
-  --text   with its file's text, file_version (to give with a new text) and where it was read:
-           the repo's plans repo, else the plans directory --dir. text is null when the file
-           isn't there
+  --text   with its file's text, file_version (to give with a new text) and file: the text is
+           gad's, else the file's in the plans directory --dir, and file is its path then ("" for
+           gad's). text is null when gad has none and the file isn't there
 
 example:
   gad artifacts get 2026-12-01-demo:note-1 --text

@@ -22,16 +22,15 @@ gad:
 	go -C go build -o ../bin/gad .
 
 # Set up a new worktree or clone on the database every checkout shares: build gad, then load every
-# plans/*.md it doesn't have (without plans/, every plan in the plans repo that plans.repo names). Safe
-# to run again. PLAN pushes only those files, which also brings them up to date with the database:
+# plans/*.md it doesn't have. Safe to run again. PLAN pushes only those files, which also brings them up to date with the database:
 # `make dev PLAN="plans/a.md plans/b.md"`.
 dev: gad
-	@scripts/dev-setup.sh global $(PLAN)
+	@utils/make/dev-setup.sh global $(PLAN)
 
 # The same with the checkout's own database, .config/gad/gad.db, for a migration that isn't released yet.
 # Needs path = ".config/gad/gad.db" under [db] in .config/gad/config.toml, taken out before the branch merges.
 dev-local: gad
-	@scripts/dev-setup.sh local $(PLAN)
+	@utils/make/dev-setup.sh local $(PLAN)
 
 # The web page `gad serve` shows (ui/), built into go/api/dist, which the next `make gad` embeds.
 # Needs Node; gad builds without it, and then serves a page saying how to build this one. To work on
@@ -68,18 +67,18 @@ lint:
 	cd go && golangci-lint run ./...
 
 generate:
-	sqlc generate
+	sqlc -f .config/sqlc/sqlc.yaml generate
 
 # Fails if go/internal/store/db is out of date with the SQL.
 check-generated:
-	sqlc diff
+	sqlc -f .config/sqlc/sqlc.yaml diff
 
 test:
 	go -C go test ./...
 
 # Fails if Go code runs SQL that isn't a sqlc query constant (no string-built SQL).
 sql-check:
-	scripts/sql-check.sh
+	utils/checks/sql-check.sh
 
 # Before a commit: every check in ci except the slow or rarely failing ones (migrations, go mod
 # tidy and verify, and -race), which ci, the pre-push hook and CI still run.
@@ -87,7 +86,7 @@ check:
 	@echo "== format"; out=$$(golangci-lint fmt --diff go) || { echo "$$out"; echo "Fix: golangci-lint fmt go"; exit 1; }
 	@echo "== lint"; $(MAKE) --no-print-directory lint
 	@echo "== go vet"; go -C go vet ./...
-	@echo "== sql-check"; scripts/sql-check.sh
+	@echo "== sql-check"; utils/checks/sql-check.sh
 	@echo "== sqlc diff"; $(MAKE) --no-print-directory check-generated
 	@echo "== go test"; go -C go test ./...
 
@@ -99,16 +98,16 @@ ci: ci-static
 	@echo "== go test -race"; go -C go test -race $(GO_TEST_FLAGS) -timeout 25m ./... # on one CI runner gad/cli alone took 10 minutes
 
 # Every check in ci but the tests: CI's static job. Its test jobs run the tests in shards
-# (scripts/test-race.sh).
+# (utils/checks/test-race.sh).
 ci-static:
 	@echo "== format"; out=$$(golangci-lint fmt --diff go) || { echo "$$out"; echo "Fix: golangci-lint fmt go"; exit 1; }
 	@echo "== lint"; $(MAKE) --no-print-directory lint
 	@echo "== go mod tidy"; go -C go mod tidy -diff
 	@echo "== go mod verify"; go -C go mod verify
 	@echo "== go vet"; go -C go vet ./...
-	@echo "== sql-check"; scripts/sql-check.sh
+	@echo "== sql-check"; utils/checks/sql-check.sh
 	@echo "== sqlc diff"; $(MAKE) --no-print-directory check-generated
-	@echo "== migrations"; scripts/migration-check.sh
+	@echo "== migrations"; utils/checks/migration-check.sh
 
 # Only an installed gad may create or change the shared database's schema: a checkout's migration may never be merged. So the targets that write refuse it.
 # The same file counts too: a symlink to it (-ef), or a path whose folder resolves to its folder.

@@ -192,7 +192,6 @@ func TestLoadErrors(t *testing.T) {
 		{name: "bad size", global: "[log]\nmax_size_mb = 0\n", want: "at least 1"},
 		{name: "negative backups", global: trust, repo: "[log]\nmax_backups = -1\n", want: "must be 0 to 100"},
 		{name: "negative stale days", global: "[plans]\nstale_after_days = -1\n", want: "plans.stale_after_days: must be 0 or more"},
-		{name: "plans repo in global", global: "[plans]\nrepo = \"p\"\n", want: "plans.repo belongs in a repo's"},
 		{name: "update.auto isn't a boolean", global: "[update]\nauto = \"install\"\n", want: "update.auto"},
 		{name: "update.check_hours is 0", global: "[update]\ncheck_hours = 0\n", want: "update.check_hours: must be 1 to 8760, not 0"},
 		{name: "a repo sets [update]", global: trust, repo: "[update]\nauto = false\n", want: "[update] is read from the global config only"},
@@ -286,7 +285,7 @@ func TestExampleParses(t *testing.T) {
 	}
 	// Every key appears in it, commented out.
 	for _, k := range Keys {
-		if k == KeyBinaryPath || k == KeyPlansRepo {
+		if k == KeyBinaryPath {
 			continue // repo-only
 		}
 		name := k[strings.LastIndex(k, ".")+1:]
@@ -493,5 +492,24 @@ func TestHandoverBadTrustedDirs(t *testing.T) {
 	home, _, repo := layout(t, "[delegation]\ntrusted_dirs = [\"~/code\", 1]\n", "[binary]\npath = \"gad\"\n")
 	if r := Handover(env(map[string]string{"HOME": home}), repo); r != nil {
 		t.Fatalf("Handover = %+v, want nil", r)
+	}
+}
+
+// TestPlansRepoRetired: a config that still sets plans.repo loads, in either layer, and gad warns that it does nothing now.
+func TestPlansRepoRetired(t *testing.T) {
+	for _, tc := range []struct{ name, global, repo, where string }{
+		{"repo", trust, "[plans]\nrepo = \"../p\"\n", filepath.Join(RepoDir, FileName)},
+		{"global", trust + "[plans]\nrepo = \"p\"\n", "", FileName},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _, repo := layout(t, tc.global, tc.repo)
+			r, err := Load(env(map[string]string{"HOME": home}), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "plans.repo does nothing now") || !strings.Contains(r.Warnings[0], tc.where) {
+				t.Errorf("warnings: %q", r.Warnings)
+			}
+		})
 	}
 }

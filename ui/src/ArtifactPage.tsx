@@ -14,6 +14,7 @@ type Artifact = {
   path: string
   tasks: string[]
   view: 'markdown' | 'text' | 'page' | 'image' | 'url' | 'missing' | 'none'
+  version: string
   html: string
   text: string
   why: string
@@ -24,7 +25,7 @@ type Artifact = {
 /** One file of a plan, read from the checkout gad serve runs in. */
 export function ArtifactPage({ plan, slug }: { plan: string; slug: string }) {
   const address = `/api/plans/${encodeURIComponent(plan)}/artifacts/${encodeURIComponent(slug)}`
-  const { data: a, error, copy } = useGet<Artifact>(address)
+  const { data: a, error } = useGet<Artifact>(address)
   useEffect(() => {
     if (a) document.title = `${a.label}: ${a.title} · gad`
   }, [a])
@@ -41,8 +42,8 @@ export function ArtifactPage({ plan, slug }: { plan: string; slug: string }) {
             <p className="soft">{a.view === 'url' ? a.path : <code>{a.path}</code>}</p>
             <p className="soft">{a.tasks.length ? <>For {links(a.tasks, planPage)}</> : 'For the whole plan'}</p>
           </header>
-          <Contents a={a} raw={`${address}/raw`} />
-          <Stale error={error} copy={copy} />
+          <Contents a={a} raw={`${address}/raw?v=${a.version}`} />
+          <Stale error={error} />
         </>
       ) : (
         <p role={error && 'alert'}>{error ? `Can't load this file: ${error}` : 'Loading…'}</p>
@@ -87,10 +88,10 @@ function Contents({ a, raw }: { a: Artifact; raw: string }) {
       return (
         <div className="file-note">
           <p>
-            <strong>This file isn't in this checkout.</strong>
+            <strong>gad has no text of this file, and it isn't in this checkout.</strong>
           </p>
           <p>
-            gad stores where a file is, not what it says. <WhereToLook a={a} />
+            <WhereToLook a={a} /> To give gad its text: <code>gad artifacts import &lt;folder&gt;</code>.
           </p>
         </div>
       )
@@ -107,7 +108,7 @@ function Contents({ a, raw }: { a: Artifact; raw: string }) {
 
 function WhereToLook({ a }: { a: Artifact }) {
   if (a.plan_status === 'completed' || a.plan_status === 'archived')
-    return <>The plan is {a.plan_status}, so look for it where the plan's file was moved.</>
+    return <>The plan is {a.plan_status}: the file may be in an old plans repo or another checkout.</>
   if (!a.branch && !a.worktree) return <>It may be on another branch, or in another checkout.</>
   return (
     <>

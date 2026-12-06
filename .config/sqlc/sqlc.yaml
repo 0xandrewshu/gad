@@ -1,0 +1,12 @@
+# sqlc's config: generates go/internal/store/db from the queries, checked against the migrations' schema.
+# Paths are from this file. Run from the repo root: make generate (sqlc -f .config/sqlc/sqlc.yaml generate).
+version: "2"
+sql:
+  - engine: sqlite
+    schema: [../../go/internal/store/migrations, ../../go/internal/store/sqlite_builtin.sql]
+    queries: ../../go/internal/store/queries
+    gen:
+      go:
+        package: db
+        out: ../../go/internal/store/db
+        emit_empty_slices: true

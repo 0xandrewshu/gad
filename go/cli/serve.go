@@ -133,17 +133,10 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 	defer agents.Close() // before the database: a run may be saving its reply
 	agents.WatchRequests(st)
 
-	var copyProblem func(context.Context) string
-	if c := env.copier(st, dbPath); c != nil {
-		w := &copyWatch{env: env, c: c}
-		st.SetSaved(w.saved)
-		copyProblem = w.Problem
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	srv := &http.Server{
-		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), Log: env.Logger, CopyProblem: copyProblem}),
+		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), Log: env.Logger}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	updated := make(chan string, 1)
@@ -211,9 +204,6 @@ func servedFiles(env Env, dir string) (api.Files, error) {
 	// A directory given by name is shown for any plan: an archive of plans is often a git repo of its own.
 	if r := env.repoAt(root); !given && r.Name != "" {
 		f.Repos = []string{r.Name, r.Folder}
-		if env.Config != nil && env.Config.PlansRepo != "" {
-			f.Copy = env.Config.PlansRepo
-		}
 	}
 	return f, nil
 }

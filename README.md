@@ -21,7 +21,8 @@ Agents build faster than one person can review. Your judgement becomes the bottl
 - **A question blocks one task, not the whole agent.** It's stored on the task that needs the answer,
   and the agent can pick up the next task that's ready.
 - **One list of what waits on you,** across every plan in the database.
-- **Every change is recorded,** with the agent and session that made it.
+- **Every change is recorded,** with the agent and session that made it, and can be undone.
+- **Plans stay out of your code.** A plan and its files (notes, research, mockups) are in the database, not in git.
 
 ## The pieces
 
@@ -29,10 +30,12 @@ Agents build faster than one person can review. Your judgement becomes the bottl
 |--------|-----------------|--------------------------------------------------------------------------------|
 | Skills | You, in an agent | Slash commands for a plan's life: create, review, track, split, close. [List](.claude/skills/readme.md) |
 | CLI    | Agents, scripts | `gad` reads and writes plans, as markdown files or JSON. [Reference](docs/cli.md) |
-| Web UI | You             | `gad serve` shows every plan and its progress, and lets you answer what blocks it |
+| Web UI | You             | `gad serve`: every plan and what blocks it, what agents did (with undo), and requests to close or reorganize plans |
 | API    | The web UI      | JSON for the page, from the same server. Scripts should use the CLI               |
 
-They all work on one SQLite database, `~/.config/gad/gad.db` unless a repo sets its own.
+They all work on one SQLite database, `~/.config/gad/gad.db` unless a repo sets its own. It holds every
+plan with its files, comments and history, so back up `~/.config/gad/` with your home folder
+([Backups](docs/cli.md#backups)).
 
 gad is opinionated about how agents work: its skills commit plan changes and carry on to the next task without
 asking, and stop only for what can't be undone (a push, a merge, a deploy, production access, real spend). A project's
@@ -121,19 +124,42 @@ Add `--all-repos` to cover every repo's plans.
 ```text
 /update-tasks      add work you agreed on in chat that the plan doesn't have
 /plan-spinoff      move a side quest into a plan of its own
-/plan-complete     record what was learned, then archive the plan
+/plan-complete     record what was learned, then close the plan
 ```
 
-To edit a plan by hand, change its markdown file and run `gad sync push plans/<slug>.md`. It merges
-your edits with any made in the database, and stops if the two conflict.
+A plan has one live version, which every agent and branch works on, so a redesign shows everywhere at
+once. A completed or archived plan takes no more answers. To try something without touching the live
+plan, ask an agent for a copy (`gad plans copy`): an ordinary plan, linked to the original. When
+you've picked one, archive the other.
+
+To edit a plan by hand, write it to a file with `gad sync pull <plan> --dir <dir>`, edit it, and run
+`gad sync push <file>`. It merges your edits with any made in the database, and stops if the two conflict.
+
+### Close, combine and undo
+
+In `gad serve`:
+
+- **Plans page:** tick plans, then Close, Archive, Combine (plans of one repo) or Spin off tasks. An
+  agent checks each request first (unmerged work, an agent still on it, to-dos to keep), asks you about
+  anything only you can settle, and gad then makes the changes.
+- **Requests page:** those requests, by whose turn it is, with the agent's questions to answer.
+- **Activity page:** what every agent did, by session. Undo takes back one change or a whole session,
+  and keeps later work; when later work is in the way, an agent can do the undo. `gad changes undo`
+  does the same from a shell.
 
 ## Security
 
 `gad serve` is for one person on one computer. It has no login: it listens only on 127.0.0.1, but
-anyone with an account on that computer can read your plans, answer their questions, and have Claude
-Code read the checkout you run it in, while it runs. `gad daemon start` keeps it running all the time you're logged in,
-without the part that starts Claude Code. Other web sites can't: it refuses what they send. Don't put it behind a proxy or tunnel that
-others can reach.
+anyone with an account on that computer can read your plans, answer their questions, close, archive,
+combine or split them, undo changes, and have Claude Code read the checkout you run it in, while it
+runs. `gad daemon start` keeps it running all the time you're logged in, without the part that starts
+Claude Code. Other web sites can't: it refuses what they send. Don't put it behind a proxy or tunnel
+that others can reach.
+
+The agents `gad serve` starts can only read: the checkout's files, not its shell, edits, the web or
+your MCP servers. They propose changes to plans, and gad makes only those it allows (statuses, notes,
+to-dos, links, blockers and moving tasks), never to code, and each request can be undone. Plans never
+leave this computer: gad commits and pushes nothing.
 
 ## Development
 

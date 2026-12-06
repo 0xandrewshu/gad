@@ -22,6 +22,7 @@ import (
 type PageQuestion struct {
 	TitleHTML          string        `json:"title_html"`          //
 	UpdatedAt          string        `json:"updated_at"`          // the blocker's; an answer sends it back
+	AskedAt            string        `json:"asked_at"`            // when the blocker was filed
 	SentBack           string        `json:"sent_back"`           // OptionClarify or "changes", when the user sent it back instead of answering
 	SentBackHTML       string        `json:"sent_back_html"`      // what they wrote
 	Submit             string        `json:"submit"`              // what an agent can be asked to do about it: SubmitClarify, SubmitReview, or "" for nothing
@@ -662,7 +663,7 @@ func fieldInline(s string, pages map[string]string) (string, error) {
 func (b *pageBuilder) question(bl plan.Blocker, title string) (*PageQuestion, error) {
 	q := parseQuestion(deref(bl.Body), b.pages)
 	p := &PageQuestion{
-		TitleHTML: title, UpdatedAt: b.updated[bl.ID],
+		TitleHTML: title, UpdatedAt: b.stamps[bl.ID].UpdatedAt, AskedAt: b.stamps[bl.ID].CreatedAt,
 		Options: []PageOption{}, Recommended: q.recommended, SeeAlso: []PagePassage{}, Holds: []string{},
 	}
 	var failed error

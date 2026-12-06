@@ -76,7 +76,7 @@ func openLog(env *cli.Env, cwd string) func() {
 	return func() { _ = c.Close() }
 }
 
-// execve replaces this process with another program. It's named so scripts/sql-check.sh, which
+// execve replaces this process with another program. It's named so utils/checks/sql-check.sh, which
 // flags every call named Exec as database/sql, lets it through.
 var execve = syscall.Exec
 

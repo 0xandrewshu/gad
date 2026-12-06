@@ -46,8 +46,7 @@ gad.db-wal
 gad.db-shm
 gad.db.bak-*
 
-# Plans live in gad's database, and gad copies them to the plans repo (plans.repo, ../gad-plans):
-# none are committed here. gad sync pull may still write files here.
+# Plans live in gad's database, with their files: none are committed here. gad sync pull may still write files here.
 /plans/
 
 # Repo gad layer: only the config is committed; the db and logs aren't

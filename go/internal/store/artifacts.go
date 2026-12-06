@@ -225,3 +225,42 @@ func (s *Store) ArtifactTargets(ctx context.Context, repos []string) (map[string
 	})
 	return out, err
 }
+
+// MaxArtifactText is the largest text a plan's file may have in the database. Each edit copies the whole text into
+// history, so a pasted log mustn't make every change that big.
+const MaxArtifactText = 1 << 20
+
+// ArtifactText is the text of an artifact's file, nil when gad has none (a web page, or a file it was never given).
+func (t *Tx) ArtifactText(ctx context.Context, id string) (*string, error) {
+	a, err := t.q.GetArtifactByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil || !a.Text.Valid {
+		return nil, err
+	}
+	return &a.Text.String, nil
+}
+
+// SetArtifactText gives an artifact's file its text. A text over MaxArtifactText is refused.
+func (t *Tx) SetArtifactText(ctx context.Context, id string, text string) error {
+	if len(text) > MaxArtifactText {
+		return fmt.Errorf("the text is %d KB, over the limit of %d KB", len(text)>>10, MaxArtifactText>>10)
+	}
+	return t.q.SetArtifactText(ctx, db.SetArtifactTextParams{Text: sql.NullString{String: text, Valid: true}, UpdatedAt: t.now, ID: id})
+}
+
+// ArtifactsWithText are the IDs of a plan's artifacts whose files have text in the database.
+func (t *Tx) ArtifactsWithText(ctx context.Context, planID string) (map[string]bool, error) {
+	ids, err := t.q.ListArtifactIDsWithText(ctx, planID)
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
+// CopyArtifactTexts gives a plan's copy the texts of the original's files, by label.
+func (t *Tx) CopyArtifactTexts(ctx context.Context, fromPlanID, toPlanID string) error {
+	return t.q.CopyArtifactTexts(ctx, db.CopyArtifactTextsParams{FromPlanID: fromPlanID, ToPlanID: toPlanID})
+}

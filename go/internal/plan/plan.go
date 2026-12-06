@@ -780,3 +780,6 @@ func (d *Document) AddBreakdownHeadings(newID IDGen) {
 		has[t.ID] = true
 	}
 }
+
+// Stamp is when a stored row was created and last updated.
+type Stamp struct{ CreatedAt, UpdatedAt string }

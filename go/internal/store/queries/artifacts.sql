@@ -44,3 +44,16 @@ DELETE FROM artifact_tasks WHERE id = ?;
 SELECT plans.slug, plans.repo, artifacts.target FROM artifacts
 JOIN plans ON plans.id = artifacts.plan_id
 ORDER BY plans.slug, artifacts.target;
+
+-- name: SetArtifactText :exec
+-- A file's text; NULL takes it away. Only text and updated_at change.
+UPDATE artifacts SET text = ?, updated_at = ? WHERE id = ?;
+
+-- name: ListArtifactIDsWithText :many
+-- A plan's artifacts that have a file's text, for the page to tell which files it can show.
+SELECT id FROM artifacts WHERE plan_id = ? AND text IS NOT NULL;
+
+-- name: CopyArtifactTexts :exec
+-- A plan's copy gets the texts of the original's files, matched by label: the copy has the same labels.
+UPDATE artifacts SET text = (SELECT o.text FROM artifacts o WHERE o.plan_id = sqlc.arg(from_plan_id) AND o.slug = artifacts.slug)
+WHERE artifacts.plan_id = sqlc.arg(to_plan_id);

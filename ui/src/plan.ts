@@ -54,6 +54,7 @@ export type Task = {
   breakdown: string[]
   log: string[]
   links_html: string
+  updated_at: string // when it last changed; a question's is its blocker's
   waits_on: WaitsOn[]
   question: Question | null
   worked_in: WorkedIn | null
@@ -86,6 +87,7 @@ export type WaitsOn = {
 export type Action = {
   id: string
   updated_at: string
+  asked_at: string // when it was filed
   number: string
   text: string
   text_html: string
@@ -105,6 +107,7 @@ export type Request = { task: string; updated_at: string; status: Status; option
 export type Question = {
   title_html: string
   updated_at: string
+  asked_at: string // when the blocker was filed
   sent_back: '' | 'clarify' | 'changes'
   sent_back_html: string
   submit: '' | 'clarify' | 'review' // what an agent can be asked to do about it

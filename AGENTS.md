@@ -8,6 +8,9 @@ that let them answer or review without opening an agent's terminal.
 - All Go code is in `go/` (the module root: `go -C go test ./...`, or the `make` targets), and the
   web page `gad serve` shows is in `ui/` (TypeScript and React). `make ui` builds it into
   `go/api/dist`, which is gitignored and embedded by the next `make gad`.
+- Shell scripts: commands a person runs go in `bin/` (`wt`, `release_cli.sh`, and the built
+  `gad`), and the ones make, the hooks and CI run go in `utils/` (`checks/`, `git_hooks/`,
+  `release/`, and `make/` for the ones only a make target runs, such as `dev-setup.sh`).
 - Database tables and JSON documents follow `docs/guidelines/schema.md` (standard columns, no
   `position`, no enum CHECKs, a comment on every table, column and index).
 - CLI commands follow `docs/guidelines/cli-interface.md` (`gad <noun> <verb>`, JSON inline or on

@@ -18,6 +18,12 @@ import (
 // secret beside the checkout, and links to that secret.
 func filesServer(t *testing.T, files Files, targets ...string) (http.Handler, func(target string) string) {
 	t.Helper()
+	return filesServerWithText(t, files, nil, targets...)
+}
+
+// filesServerWithText is filesServer with texts in the database, by target.
+func filesServerWithText(t *testing.T, files Files, texts map[string]string, targets ...string) (http.Handler, func(target string) string) {
+	t.Helper()
 	dir := t.TempDir()
 	root := filepath.Join(dir, "repo")
 	for name, data := range map[string]string{
@@ -29,9 +35,6 @@ func filesServer(t *testing.T, files Files, targets ...string) (http.Handler, fu
 		"repo/docs/d.md":             "docs",
 		"secret.md":                  "SECRET",
 		"out/s.md":                   "SECRET",
-		"copy/notes/shared.md":       "# Shared\n",
-		"copy/notes/a.md":            "an older one",
-		"copy/.git/config":           "SECRET",
 	} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
@@ -43,8 +46,7 @@ func filesServer(t *testing.T, files Files, targets ...string) (http.Handler, fu
 	}
 	for link, to := range map[string]string{
 		"plans/notes/link.md": "../../../secret.md", "plans/away": filepath.Join(dir, "out"),
-		"../copy/notes/linked.md": "../.git/config", "../copy/git": ".git",
-	} { // links in the plans repo that stay in it
+	} {
 		if err := os.Symlink(to, filepath.Join(root, link)); err != nil {
 			t.Fatal(err)
 		}
@@ -60,15 +62,19 @@ func filesServer(t *testing.T, files Files, targets ...string) (http.Handler, fu
 		if err != nil {
 			return err
 		}
+		for _, a := range d.Artifacts {
+			if text, ok := texts[a.Target]; ok {
+				if err := tx.SetArtifactText(context.Background(), a.ID, text); err != nil {
+					return err
+				}
+			}
+		}
 		return tx.SetPlanOrigin(context.Background(), d.Plan.ID, "github.com/acme/shop", "feat/x", "~/code/shop")
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	files.Root, files.Plans = root, "plans"
-	if files.Copy != "" {
-		files.Copy = filepath.Join(dir, files.Copy)
-	}
 	slug := func(target string) string {
 		i := slices.IndexFunc(d.Artifacts, func(a plan.Artifact) bool { return a.Target == target })
 		return d.Artifacts[i].Slug
@@ -153,14 +159,20 @@ func TestArtifactOtherRepo(t *testing.T) {
 	}
 }
 
-// TestArtifactFromCopy: a file that isn't in the checkout is read from the plans repo, which every checkout shares; one that is
-// comes from the checkout. Nothing hidden there is served.
-func TestArtifactFromCopy(t *testing.T) {
-	h, slug := filesServer(t, Files{Repos: []string{"github.com/acme/shop"}, Copy: "copy"}, "notes/shared.md", "notes/a.md", ".git/config", "notes/linked.md", "git/config")
-	for target, want := range map[string]string{"notes/shared.md": "# Shared", "notes/a.md": "# Note", ".git/config": "", "notes/linked.md": "", "git/config": ""} {
+// TestArtifactFromDatabase: a file's text in the database is served in place of the checkout's, in any checkout, and the
+// page shows it as there.
+func TestArtifactFromDatabase(t *testing.T) {
+	texts := map[string]string{"notes/shared.md": "# Shared\n", "notes/a.md": "# From the database\n"}
+	h, slug := filesServerWithText(t, Files{}, texts, "notes/shared.md", "notes/a.md", "notes/gone.md")
+	for target, want := range map[string]string{"notes/shared.md": "# Shared", "notes/a.md": "# From the database", "notes/gone.md": ""} {
 		w := request(h, "GET", "/api/plans/demo/artifacts/"+slug(target)+"/raw", "localhost")
-		if want == "" && (w.Code == http.StatusOK || strings.Contains(w.Body.String(), "SECRET")) || want != "" && !strings.Contains(w.Body.String(), want) {
+		if want == "" && w.Code != http.StatusNotFound || want != "" && (w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want)) {
 			t.Errorf("%s: %d %s", target, w.Code, w.Body)
 		}
+	}
+	w := request(h, "GET", "/api/plans/demo/artifacts/"+slug("notes/shared.md"), "localhost")
+	var a artifactPage
+	if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || a.View != "markdown" || !strings.Contains(a.HTML, "Shared") {
+		t.Errorf("page view: %s", w.Body)
 	}
 }

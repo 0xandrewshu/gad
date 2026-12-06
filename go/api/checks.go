@@ -414,9 +414,12 @@ func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, do
 	if err != nil {
 		return err
 	}
-	var reached []string
+	var reached, noCommit []string
 	for _, t := range doc.Tasks {
 		w := stamps[t.ID].WorkedIn
+		if w != nil && w.Commit == nil && t.Status == plan.StatusCompleted {
+			noCommit = append(noCommit, t.Slug)
+		}
 		if w == nil || w.Commit == nil || len(reached) >= maxReached {
 			continue
 		}
@@ -440,6 +443,8 @@ func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, do
 		reached = append(reached, s)
 	}
 	line("Where its tasks were finished, and whether that code reached main", reached)
+	line("Finished tasks with no commit, so nothing to look for on main: stored already finished (the work came before gad had "+
+		"them, as in an import or a copy), or finished with no code", noCommit)
 	line("Where code and docs mention it", mentions(ctx, a.Dir, doc.Plan.Slug))
 	return nil
 }
@@ -484,7 +489,8 @@ var checkSteps = map[string]string{
 Propose: the tasks' statuses, the to-dos, the section in the parent plan (or this one), and the plan's status completed.
 `,
 	store.RequestArchive: "\n" + archiveSteps + `
-Propose: the tasks' statuses, the section with the reason, the section in the parent plan, and the plan's status archived.
+Propose: the tasks' statuses, the section with the reason, the section in the parent plan (or this one), and the plan's
+status archived.
 `,
 	store.RequestCombine: `
 To combine plans into one, check:
