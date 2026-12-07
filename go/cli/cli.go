@@ -66,6 +66,9 @@ type Env struct {
 	Config *config.Resolved
 	// Logger gets a start and an end line per command (logging.go). Nil logs nothing.
 	Logger *slog.Logger
+	// Warnings, such as the config's, were printed before the command ran: they're logged after its start line,
+	// with its source, so the Server page can say which gad they came from.
+	Warnings []string
 	// Now is the clock for judging staleness (`plans list`). Nil means time.Now; tests fix it.
 	Now func() time.Time
 
@@ -171,17 +174,21 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"show": runConfigShow,
 	},
 	"daemon": {
-		"start":  runDaemonStart,
-		"status": runDaemonStatus,
-		"stop":   runDaemonStop,
+		"restart": runDaemonRestart,
+		"start":   runDaemonStart,
+		"status":  runDaemonStatus,
+		"stop":    runDaemonStop,
 	},
 	"sync": {
 		"pull": runSyncPull,
 		"push": runSyncPush,
 	},
-	"backups": {
-		"list":    runListBackups,
-		"restore": runRestoreBackup,
+	"db": {
+		"backup-ls":      runListBackups,
+		"backup-restore": runRestoreBackup,
+		"clear-repo":     runRepoDBClear,
+		"copy-global":    runRepoDBCopyGlobal,
+		"set-config":     runRepoDBSetConfig,
 	},
 	"runs": {
 		"list":  runListRuns,
@@ -374,11 +381,51 @@ func dbFlag(env Env, fs *flag.FlagSet) *string {
 		fs.StringVar(&env.change.Actor, "actor", env.change.Actor, "who is writing, recorded on each change (env GAD_ACTOR; default unknown)")
 		fs.StringVar(&env.change.Session, "session", env.change.Session, "the session writing, recorded on each change (env GAD_SESSION, else CLAUDE_CODE_SESSION_ID; GAD_SESSION=human for a person)")
 	}
-	db := fs.String("db", def, "SQLite database path (env GAD_DB, else db.path in .config/gad/config.toml or ~/.config/gad/config.toml)")
+	db := &def
+	fs.Var(&dbValue{path: db, env: env}, "db", "SQLite database path, or repo for this checkout's own, .config/gad/gad.db (env GAD_DB, else db.path in .config/gad/config.toml or ~/.config/gad/config.toml)")
 	if env.refs != nil {
 		env.refs.db = db
 	}
 	return db
+}
+
+// repoDB is the --db value that names the checkout's own database, RepoDB.
+const repoDB = "repo"
+
+// dbValue is --db: a path, or repo for the checkout's own database, as if db.path in its
+// .config/gad/config.toml said so. It's the way round mayUpgrade's refusal for a checkout whose
+// migrations aren't released yet.
+type dbValue struct {
+	path *string
+	env  Env
+}
+
+func (v *dbValue) String() string {
+	if v == nil || v.path == nil {
+		return ""
+	}
+	return *v.path
+}
+
+func (v *dbValue) Set(s string) error {
+	if s == repoDB {
+		p, err := v.env.repoDB()
+		if err != nil {
+			return err
+		}
+		s = p
+	}
+	*v.path = s
+	return nil
+}
+
+// repoDB is the checkout's own database: .config/gad/gad.db in the repo whose .config/gad/config.toml
+// gad read.
+func (env Env) repoDB() (string, error) {
+	if env.Config == nil || env.Config.RepoRoot == "" {
+		return "", fmt.Errorf("--db %s: no %s/%s in this directory or above, so no checkout's database to use", repoDB, config.RepoDir, config.FileName)
+	}
+	return filepath.Join(env.Config.RepoRoot, config.RepoDir, config.DBName), nil
 }
 
 // forceFlag registers --force on a command that saves task statuses: it keeps a status that
@@ -405,8 +452,9 @@ func mayUpgrade(env Env, path string, from, to int64) error {
 	}
 	return fmt.Errorf("%s is the shared database, at version %d, and this gad, built in %s, would upgrade it to %d. "+
 		"Only an installed gad may do that. If this checkout's migrations are in a release, install it (docs/releasing.md) and run "+
-		"GAD_DELEGATED=1 gad plans list. If not, give the checkout its own database: set db.path in its %s/%s",
-		path, from, root, to, config.RepoDir, config.FileName)
+		"GAD_DELEGATED=1 gad plans list. If not, give the checkout its own database: run bin/gad with --db %s (bin/gad serve --db %s), "+
+		"or set db.path in its %s/%s",
+		path, from, root, to, repoDB, repoDB, config.RepoDir, config.FileName)
 }
 
 // mayCreate refuses to let a gad built in a checkout create the shared database, for the same reason. An
@@ -439,8 +487,8 @@ func mayCreate(env Env, path string) error {
 	}
 	return fmt.Errorf("%s is the shared database, which doesn't exist yet, and this gad, built in %s, would create it. "+
 		"Only an installed gad may do that. Run this command with the installed one (docs/releasing.md): GAD_DELEGATED=1 gad ... "+
-		"Or give the checkout its own database: set db.path in its %s/%s",
-		path, root, config.RepoDir, config.FileName)
+		"Or give the checkout its own database: run bin/gad with --db %s (bin/gad serve --db %s), or set db.path in its %s/%s",
+		path, root, repoDB, repoDB, config.RepoDir, config.FileName)
 }
 
 func sameFile(a, b string) bool {

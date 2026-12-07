@@ -11,24 +11,30 @@
   },
   "$defs": {
     "request": {
-      "title": "a request to close, archive, combine or spin off plans",
+      "title": "a request to close, archive, combine, spin off or update plans, or anything in words",
       "description": "The user, or an agent, asks; an agent checks it for issues and proposes the changes, and gad makes them. A request outlives its plans, and has no history of its own.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "slug", "title", "kind", "status", "body", "check_only", "new_title", "undo_of_id", "proposal", "error", "actor", "session", "check_session", "finished_at", "created_at", "updated_at", "plans", "tasks"],
+      "required": ["id", "slug", "title", "kind", "status", "body", "action", "check_only", "new_title", "undo_of_id", "proposal", "error", "actor", "session", "check_session", "finished_at", "created_at", "updated_at", "plans"],
       "properties": {
         "id": {"title": "the request's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
         "slug": {"title": "its number, from 1 (\"12\")", "type": "string", "pattern": "^[1-9][0-9]*$"},
         "title": {"title": "what it asks, in one line", "type": "string"},
-        "kind": {"title": "close, archive, combine, spin_off or undo", "description": "undo is made by an undo, not by create.", "enum": ["close", "archive", "combine", "spin_off", "undo"]},
+        "kind": {
+          "title": "close, archive, combine, spin_off, update, new_plan, general or undo",
+          "description": "general is anything else, asked in words, such as explaining something: the agent works out what's asked. undo is made by an undo, not by create.",
+          "enum": ["close", "archive", "combine", "spin_off", "update", "new_plan", "general", "reopen", "undo"]
+        },
         "status": {
           "title": "queued, checking, waiting, done, checked, failed or cancelled",
           "description": "Open: queued (for an agent to check), checking, waiting (an issue waits for the user's answer). Finished: done, checked (done, for a request that only checks), failed (see error) or cancelled.",
           "enum": ["queued", "checking", "waiting", "done", "checked", "failed", "cancelled"]
         },
         "body": {"title": "what the user wrote with it, as markdown", "type": ["string", "null"]},
+        "action": {"title": "the user's words for what to do (\"Update\", \"New plan\")", "description": "Its first word gives the kind, when create has none.", "type": ["string", "null"]},
         "check_only": {"title": "stop after the check, and only say what would change", "type": "boolean"},
-        "new_title": {"title": "combine or spin_off: the new plan's title", "description": "null when the agent may name it.", "type": ["string", "null"]},
+        "folders": {"title": "more folders its agent reads: the git repos in each", "description": "Absolute, with the home directory written as ~. Left out when none.", "type": "array", "items": {"type": "string"}},
+        "new_title": {"title": "combine, spin_off or new_plan: the new plan's title", "description": "null when the agent may name it.", "type": ["string", "null"]},
         "undo_of_id": {"title": "kind undo: the request it undoes", "type": ["string", "null"]},
         "proposal": {"title": "the changes the last check proposed", "description": "null before the first check.", "type": ["object", "array", "null"]},
         "error": {"title": "status failed: what went wrong", "type": ["string", "null"]},
@@ -38,6 +44,18 @@
         "finished_at": {"title": "when it was done, checked, failed or cancelled", "type": ["string", "null"]},
         "created_at": {"title": "when it was asked", "type": "string"},
         "updated_at": {"title": "when it last changed", "type": "string"},
+        "blockers": {
+          "title": "gad requests get: its questions and actions, oldest first",
+          "description": "Numbered B1, B2 within the request. gad makes no change while one is open.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/blocker"}
+        },
+        "artifacts": {
+          "title": "gad requests get: its notes and links, oldest first",
+          "description": "Numbered within the request: Note 1, Link 1. The plans it read or made are in plans.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/artifact"}
+        },
         "plans": {
           "title": "the plans it's about (source), and those it made (new)",
           "type": "array",
@@ -52,35 +70,70 @@
               "plan_version": {"title": "the plan's updated_at when it was last checked", "type": ["string", "null"]}
             }
           }
-        },
-        "tasks": {
-          "title": "spin_off: the tasks to move",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["task_id", "task_slug"],
-            "properties": {
-              "task_id": {"title": "the task's ID", "type": "string"},
-              "task_slug": {"title": "its number when it was asked (\"3.2\")", "type": "string"}
-            }
-          }
         }
+      }
+    },
+    "blocker": {
+      "title": "a question or an action on a request",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "request_id", "slug", "title", "kind", "body", "outcome", "resolved_at", "state", "thread", "created_at", "updated_at"],
+      "properties": {
+        "id": {"title": "the blocker's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "request_id": {"title": "the request's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "slug": {"title": "its number in the request (\"B2\")", "type": "string", "pattern": "^B[1-9][0-9]*$"},
+        "title": {"title": "what it asks, in one line", "type": "string"},
+        "kind": {"title": "user_question (pick an answer) or user_action (only the user can do it)", "enum": ["user_question", "user_action"]},
+        "body": {"title": "the background, options and recommendation, or the steps to take, as markdown", "type": ["string", "null"]},
+        "outcome": {"title": "the answer, or what the user did", "type": ["string", "null"]},
+        "resolved_at": {"title": "when it was answered; null while it's open", "type": ["string", "null"]},
+        "state": {"title": "open (waits on the user), sent_back (with an agent, at the next check) or answered", "enum": ["open", "sent_back", "answered"]},
+        "thread": {"title": "what was said on it, oldest first", "type": "array", "items": {"$ref": "comment.v1.json#/$defs/comment"}},
+        "created_at": {"title": "when it was filed", "type": "string"},
+        "updated_at": {"title": "when it last changed", "type": "string"}
+      }
+    },
+    "artifact": {
+      "title": "a note or a link of a request",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "request_id", "slug", "label", "title", "kind", "target", "has_text", "created_at", "updated_at"],
+      "properties": {
+        "id": {"title": "the artifact's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "request_id": {"title": "the request's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "slug": {"title": "its kind and number (\"note-1\")", "type": "string", "pattern": "^(note|link)-[1-9][0-9]*$"},
+        "label": {"title": "its short link's text (\"Note 1\")", "type": "string"},
+        "title": {"title": "what it is, in one line", "type": "string"},
+        "kind": {"title": "note (its text is in gad) or link (a web page)", "enum": ["note", "link"]},
+        "target": {"title": "a note's name (\"note-1.md\"), or a link's URL", "type": "string"},
+        "has_text": {"title": "a note whose text is in gad", "type": "boolean"},
+        "text": {"title": "gad artifacts get --text: the note's text, as markdown", "type": ["string", "null"]},
+        "created_at": {"title": "when it was added", "type": "string"},
+        "updated_at": {"title": "when it last changed", "type": "string"}
       }
     },
     "create": {
       "title": "the input of gad requests create",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "plans"],
       "properties": {
-        "kind": {"title": "close, archive, combine or spin_off", "enum": ["close", "archive", "combine", "spin_off"]},
-        "plans": {"title": "the plans, by slug or ID: one, or two or more to combine", "type": "array", "minItems": 1, "items": {"type": "string"}},
+        "kind": {
+          "title": "close, archive, combine, spin_off, update, new_plan or general",
+          "description": "Left out: the kind the action's first word says (archive, close, update, new or create), else general.",
+          "enum": ["close", "archive", "combine", "spin_off", "update", "new_plan", "general", "reopen"]
+        },
+        "action": {"title": "what to do, in the user's words (\"Update\", \"New plan\")", "type": ["string", "null"]},
+        "plans": {
+          "title": "the plans, by slug or ID",
+          "description": "close and spin_off: one. combine: two or more, of one repo. archive and update: one or more, of any repo with a checkout on this machine. new_plan and general: any, or none.",
+          "type": "array", "items": {"type": "string"}
+        },
         "tasks": {"title": "spin_off: the tasks to move, by number in the plan (\"3.2\") or ID", "type": "array", "items": {"type": "string"}},
-        "title": {"title": "what it asks, in one line", "description": "Made from the kind and the plans when left out.", "type": "string"},
-        "body": {"title": "what to tell the agent that checks it, as markdown", "type": ["string", "null"]},
+        "title": {"title": "what it asks, in one line", "description": "Made from the kind and the plans when left out; for update, new_plan and general, from the first words, until the first check names it.", "type": "string"},
+        "body": {"title": "what to ask, or to tell the agent that checks it, as markdown", "description": "update, new_plan and general need it, or an action.", "type": ["string", "null"]},
         "check_only": {"title": "only check, and say what would change", "type": "boolean"},
-        "new_title": {"title": "combine or spin_off: the new plan's title", "type": ["string", "null"]}
+        "folders": {"title": "more folders for its agent to read: the git repos in each", "description": "Each a folder on this machine, absolute or under ~/.", "type": "array", "items": {"type": "string"}},
+        "new_title": {"title": "combine, spin_off or new_plan: the new plan's title", "type": ["string", "null"]}
       }
     }
   }

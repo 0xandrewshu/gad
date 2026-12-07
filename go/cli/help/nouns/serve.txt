@@ -1,14 +1,14 @@
 serve (a web page to read the plans and answer their questions in, on this machine only):
-  gad serve [--port 4321] [--dir plans] [--db path]
-Serves http://127.0.0.1:4321 until Ctrl-C: the list of plans, each plan at /plans/<slug>, and
-GET /api/plans, the JSON that gad plans list prints. One server shows one database: the one
-gad config show reports, or --db. The port is --port, else serve.port there (4321 unless set).
-A plan's files (gad help artifacts) are read from --dir, by default plans/ in the git repo you run
-it in, so other checkouts' files don't show. For closed plans: --dir ../old-plans. Outside a git
-repo, files need --dir, and agents a --dir in a repo. The Blockers tab saves your answers; a
-button there has Claude Code, reading only this checkout, rewrite a question or check an answer,
-within your Claude plan's limits (docs/cli.md). Changes from other web sites are refused. If the
-port is taken it exits 1, but beside the gad daemon takes the next one (--port 0: any free one).
-It restarts within 5 minutes of an update. Address, requests and agent runs go to stderr.
+  gad serve [--port 8989] [--dir plans] [--db path|repo]
+Serves http://127.0.0.1:8989 until Ctrl-C: the list of plans, each plan at /plans/<slug>, and
+GET /api/plans. It shows one database: gad config show's, or --db (repo: the checkout's own
+.config/gad/gad.db, while its migrations aren't released). The port is --port, else serve.port
+(8989 unless set). A plan's files (gad help artifacts) are read from --dir, by default plans/ in
+your git repo, so other checkouts' files don't show. For closed plans: --dir ../old-plans.
+Outside a git repo, files need --dir, and agents a --dir in a repo. The Blockers tab saves your
+answers; a button there has Claude Code, reading only this checkout, rewrite a question or check
+an answer, within your Claude plan's limits (docs/cli.md). Other web sites' changes are refused.
+If the port is taken it exits 1, but beside the gad daemon takes the next one (--port 0: any
+free one). It restarts within 5 minutes of an update. Address, requests and agent runs go to stderr.
 A gad built in its repo's checkout follows code changes (dev mode), without --port 0;
 GAD_SERVE_PLAIN=1 turns that off.

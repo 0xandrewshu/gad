@@ -43,8 +43,12 @@ func (sv *saver) setSlugs(ctx context.Context, planID, planSlug string) error {
 			notes = append(notes, rename{n.ID, n.Slug})
 		}
 	}
+	own := map[string]string{}
+	for _, t := range d.Tasks {
+		own[t.ID] = t.Slug
+	}
 	for _, b := range d.Blockers {
-		if b.Slug != stored[b.ID] {
+		if b.Kind.OnUser() && b.Slug != stored[b.ID] { // the others are waits, which have no slug
 			blockers = append(blockers, rename{b.ID, b.Slug})
 		}
 	}
@@ -76,5 +80,5 @@ func (sv *saver) setSlugs(ctx context.Context, planID, planSlug string) error {
 			sv.changed = true
 		}
 	}
-	return nil
+	return sv.blockerSlugs(ctx, planID, own, d)
 }

@@ -94,6 +94,9 @@ func runGetArtifact(env Env, args []string) int {
 	if len(pos) < 1 {
 		return usageError(env, "artifacts get: want one or more <artifact-id>")
 	}
+	if _, _, ok := requestArtifactRef(pos[0]); ok {
+		return getRequestArtifact(env, *dbPath, pos, *withText)
+	}
 	in, err := idsInputFor(pos, "artifacts", "artifact")
 	if err != nil {
 		return fail(env, "%v", err)
@@ -156,6 +159,11 @@ func runCreateArtifact(env Env, args []string) int {
 	in, err := readItems(env, argAt(pos, 0), "artifacts", "artifact")
 	if err != nil {
 		return fail(env, "%v", err)
+	}
+	if len(in.items) > 0 {
+		if _, ok := in.items[0]["request_id"]; ok {
+			return createRequestArtifacts(env, *dbPath, *dryRun, in)
+		}
 	}
 	id := ""
 	if len(in.items) > 0 {
@@ -624,4 +632,89 @@ func (b *artifactBatch) finish(ids []string) (func(io.Writer) error, error) {
 		out[i] = a
 	}
 	return func(w io.Writer) error { return plan.EncodeArtifacts(w, out, b.in.list) }, nil
+}
+
+// requestArtifactRef splits a request's artifact as people name it, "r16:note-1", into the request and the artifact.
+func requestArtifactRef(ref string) (request, artifact string, ok bool) {
+	request, artifact, ok = strings.Cut(ref, ":")
+	if !ok || len(request) < 2 || request[0] != 'r' || strings.Trim(request[1:], "0123456789") != "" || artifact == "" {
+		return "", "", false
+	}
+	return request, artifact, true
+}
+
+// getRequestArtifact prints one artifact of a request (r16:note-1), with its text when withText.
+func getRequestArtifact(env Env, dbPath string, pos []string, withText bool) int {
+	if len(pos) > 1 {
+		return usageError(env, "artifacts get: one request's artifact at a time")
+	}
+	request, artifact, _ := requestArtifactRef(pos[0])
+	st, code := openFor(env, dbPath, "request", request)
+	if st == nil {
+		return code
+	}
+	defer st.Close() //nolint:errcheck // read-only
+	ctx := context.Background()
+	var out struct {
+		store.RequestArtifact
+		Text *string `json:"text,omitempty"`
+	}
+	err := st.View(ctx, func(tx *store.Tx) (err error) {
+		if out.RequestArtifact, err = tx.RequestArtifact(ctx, request, artifact); err != nil {
+			return err
+		}
+		if withText {
+			out.Text, err = tx.ArtifactText(ctx, out.ID)
+		}
+		return err
+	})
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	return output(env, encodeIndented(map[string]any{"artifact": out}))
+}
+
+// createRequestArtifacts adds notes or links to a request: every item names it, with request_id ("16", "r16" or its
+// ID). It prints the request, with its artifacts.
+func createRequestArtifacts(env Env, dbPath string, dryRun bool, in bulkInput) int {
+	first, _, _ := in.items[0].str("request_id")
+	return refsCommand(env, dbPath, dryRun, "request", first, "to see it: gad requests get "+first,
+		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
+			var r store.Request
+			for i, obj := range in.items {
+				if err := obj.checkKeys("request_id", "kind", "title", "target", "text"); err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				ref, ok, err := obj.str("request_id")
+				if err != nil || !ok || ref == "" {
+					return nil, in.itemErr(i, errors.Join(err, errors.New("request_id is required in each, or in none")))
+				}
+				var a store.NewRequestArtifact
+				kind, _, err := obj.str("kind")
+				if err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				a.Kind = plan.ArtifactKind(kind)
+				if a.Title, _, err = obj.str("title"); err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				if a.Target, _, err = obj.str("target"); err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				if a.Text, _, err = obj.nullable("text"); err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				made, err := tx.AddRequestArtifact(ctx, ref, a)
+				if err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				if r.ID != "" && made.RequestID != r.ID { // the output is the one request
+					return nil, in.itemErr(i, fmt.Errorf("request %s isn't request %s, which the first item names: one request at a time", ref, r.Slug))
+				}
+				if r, err = tx.Request(ctx, made.RequestID); err != nil {
+					return nil, err
+				}
+			}
+			return encodeIndented(map[string]any{"request": r}), nil
+		})
 }

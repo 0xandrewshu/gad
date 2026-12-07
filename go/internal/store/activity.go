@@ -316,6 +316,11 @@ func (a *Activity) Task(ctx context.Context, planID, id string) (plan.Task, erro
 	if err != nil {
 		return plan.Task{}, err
 	}
+	if w, _ := row["watched_task_id"].(string); w != "" && w != id { // a blocker that waits on a task: the task
+		t, err := a.Task(ctx, planID, w)
+		tasks[id] = t
+		return t, err
+	}
 	t := plan.Task{ID: id}
 	t.Slug, _ = row["slug"].(string)
 	t.Title, _ = row["title"].(string)

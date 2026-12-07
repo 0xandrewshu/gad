@@ -78,10 +78,6 @@ func waitsOn(b plan.Blocker, d plan.Document) string {
 		return string(b.BlockingTaskID)
 	case plan.BlockerQuestion, plan.BlockerAction:
 		return "user"
-	case plan.BlockerDate:
-		if b.NotBefore != nil {
-			return *b.NotBefore
-		}
 	}
 	return "—"
 }
@@ -107,10 +103,6 @@ func state(b plan.Blocker, d plan.Document, today string) string {
 			return "satisfied"
 		}
 		if s := b.BlockingTaskStatus; s != nil && (*s == plan.StatusCompleted || *s == plan.StatusSkipped) {
-			return "satisfied"
-		}
-	case plan.BlockerDate:
-		if b.NotBefore != nil && *b.NotBefore <= today {
 			return "satisfied"
 		}
 	}
@@ -617,12 +609,6 @@ func (p *parser) blockerRow(start int, cells []string, d *plan.Document, taskByS
 		}
 		b.Kind, b.TaskID = plan.BlockerAction, ""
 		d.Waits = append(d.Waits, plan.Wait{ID: plan.WaitID(t.ID, id), PlanID: d.Plan.ID, TaskID: plan.NullID(t.ID), BlockingBlockerID: plan.NullID(id)})
-	case plan.BlockerDate:
-		if _, err := time.Parse("2006-01-02", waits); err != nil {
-			p.fail(start, "## Blockers: Waits on %q: a date blocker's Waits on is a day, YYYY-MM-DD", waits)
-			return
-		}
-		b.NotBefore = &waits
 	case plan.BlockerExternal:
 		if waits != "—" && waits != "-" && waits != "" {
 			p.fail(start, "## Blockers: Waits on %q: an external blocker's Waits on is —; put what it waits for in Note", waits)

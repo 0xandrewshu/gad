@@ -39,9 +39,6 @@ type Proposed struct {
 	Why     string `json:"why"`
 }
 
-// planStatusFor is the status that each kind of request may give the plans it's about.
-var planStatusFor = map[string]plan.PlanStatus{RequestClose: plan.PlanCompleted, RequestArchive: plan.PlanArchived, RequestCombine: plan.PlanArchived}
-
 // CarryOut makes the changes a request's last check proposed, once it has no open issue, and marks it done. Each change
 // says what it did as a step comment, and the history names the request, so undoing it undoes them all. ErrPlansChanged
 // when a plan changed since the check: nothing is changed. Any other error leaves nothing changed either.
@@ -50,16 +47,16 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 	if err != nil {
 		return r, err
 	}
-	if r.Status != RequestChecking || r.Proposal == nil {
+	if r.Status != RequestChecking && !r.Drafted() || r.Proposal == nil {
 		return r, fmt.Errorf("request %s is %s, with nothing to carry out", r.Slug, r.Status)
 	}
-	issues, err := t.Issues(ctx, r.ID)
+	bs, err := t.RequestBlockers(ctx, r.ID)
 	if err != nil {
 		return r, err
 	}
-	for _, x := range issues {
-		if x.Answer == nil {
-			return r, fmt.Errorf("request %s has an issue without an answer", r.Slug)
+	for _, b := range bs {
+		if b.Open() {
+			return r, fmt.Errorf("request %s has an open blocker, %s: answer it first", r.Slug, b.Slug)
 		}
 	}
 	about := map[string]bool{}
@@ -79,13 +76,10 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 			return r, ErrPlansChanged
 		}
 	}
-	// A close or archive writes a section in the parent plan: one its plan came from, in the same repo. An origin link
-	// alone doesn't let any other kind of request, nor one about another repo's plan, write there.
+	// A request may write a section in a parent plan of the plans it's about: one its plan came from, in the same repo, as
+	// closing or archiving a plan does. An origin link to another repo's plan doesn't let it write there.
 	parents := map[string]bool{}
 	for id := range about {
-		if r.Kind != RequestClose && r.Kind != RequestArchive {
-			break
-		}
 		d, err := t.LoadByID(ctx, id)
 		if err != nil {
 			return r, err
@@ -114,6 +108,11 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 		return r, fmt.Errorf("the proposal isn't one gad can read: %w", err)
 	}
 	c := carry{t: t, ctx: ctx, r: r, about: about, parents: parents, docs: map[string]*plan.Document{}, status: map[string]plan.PlanStatus{}}
+	if r.Kind == RequestSpinOff {
+		if err := c.spinsOff(proposal.Changes); err != nil {
+			return r, err
+		}
+	}
 	if r.Kind == RequestUndo { // the undo first, all of it, then what gives the later work its place
 		i := slices.IndexFunc(proposal.Changes, func(p Proposed) bool { return p.Op == "undo" })
 		if i < 0 {
@@ -166,6 +165,9 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 		}
 		c.steps = append(c.steps, step)
 	}
+	if err := c.reopenBlocked(); err != nil {
+		return r, err
+	}
 	for _, slug := range c.order {
 		if _, err := t.Save(ctx, *c.docs[slug]); err != nil {
 			return r, fmt.Errorf("saving %s: %w", slug, err)
@@ -200,16 +202,79 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 
 // carry is one CarryOut: the plans it loaded, in the order they're first changed.
 type carry struct {
-	t       *Tx
-	ctx     context.Context
-	r       Request
-	about   map[string]bool
-	parents map[string]bool // plans that may get a note: the parents of those it's about
-	docs    map[string]*plan.Document
-	order   []string
-	status  map[string]plan.PlanStatus // by plan ID
-	steps   []string
-	made    map[string]string // the plans it made, slug to ID: where tasks may move
+	t        *Tx
+	ctx      context.Context
+	r        Request
+	about    map[string]bool
+	parents  map[string]bool // plans that may get a note: the parents of those it's about
+	docs     map[string]*plan.Document
+	order    []string
+	status   map[string]plan.PlanStatus // by plan ID
+	steps    []string
+	made     map[string]string // the plans it made, slug to ID: where tasks may move
+	reopened []reopened        // the tasks taken up again, to set 🚫 once all the changes are made
+}
+
+// reopened is a task that a change took up again: its plan, its ID, and the step that says so.
+type reopened struct {
+	doc  *plan.Document
+	id   string
+	step int    // its index in carry.steps
+	head string // the step up to the status it sets
+}
+
+// reopenBlocked makes each task taken up again 🚫, not ⬜, when it still waits on an open blocker. A task blocker is
+// open by the status the changes give its task, so a proposal can finish what a task waits on and take the task up
+// again in either order.
+func (c *carry) reopenBlocked() error {
+	statusOf := func(id string) (plan.Status, error) {
+		for _, d := range c.docs {
+			if i := slices.IndexFunc(d.Tasks, func(t plan.Task) bool { return t.ID == id }); i >= 0 {
+				return d.Tasks[i].Status, nil
+			}
+		}
+		tk, err := c.t.q.GetTaskByID(c.ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil // the view counts a task blocker on no task as open
+		}
+		return plan.Status(tk.Status), err
+	}
+	for _, r := range c.reopened {
+		i := slices.IndexFunc(r.doc.Tasks, func(t plan.Task) bool { return t.ID == r.id })
+		if i < 0 || r.doc.Tasks[i].Status != plan.StatusTodo {
+			continue
+		}
+		bs, err := c.t.q.ListBlockersByTask(c.ctx, r.id)
+		if err != nil {
+			return err
+		}
+		open := false
+		for _, b := range bs {
+			if b.ResolvedAt.Valid {
+				continue
+			}
+			if plan.BlockerKind(b.Kind) != plan.BlockerTask || !b.WatchedTaskID.Valid {
+				open = true
+				break
+			}
+			st, err := statusOf(b.WatchedTaskID.String)
+			if err != nil {
+				return err
+			}
+			if !st.Done() {
+				open = true
+				break
+			}
+		}
+		if !open {
+			continue
+		}
+		r.doc.Tasks[i].Status = plan.StatusBlocked
+		if r.step < len(c.steps) && strings.HasPrefix(c.steps[r.step], r.head+string(plan.StatusTodo)) {
+			c.steps[r.step] = r.head + string(plan.StatusBlocked) + c.steps[r.step][len(r.head)+len(plan.StatusTodo):]
+		}
+	}
+	return nil
 }
 
 // doc loads a plan by its slug, once. mine says it has to be one the request is about.
@@ -267,9 +332,14 @@ func (c *carry) make(p Proposed) (string, error) {
 		if c.made[d.Plan.Slug] != "" {
 			return "", fmt.Errorf("the plan %s was made by this request: it stays active", d.Plan.Slug)
 		}
-		want, ok := planStatusFor[c.r.Kind]
-		if !ok || plan.PlanStatus(p.Status) != want {
-			return "", fmt.Errorf("a %s request doesn't make a plan %s", c.r.Kind, p.Status)
+		// Any request may close or archive a plan it's about: its kind is what the user asked first, and the check may
+		// find, and ask, otherwise.
+		want := plan.PlanStatus(p.Status)
+		switch {
+		case want == plan.PlanActive && d.Plan.Status == plan.PlanActive:
+			return "", fmt.Errorf("the plan %s is active already", d.Plan.Slug)
+		case want != plan.PlanCompleted && want != plan.PlanArchived && want != plan.PlanActive:
+			return "", fmt.Errorf("a plan's status can become completed, archived or active (to reopen it), not %q", p.Status)
 		}
 		c.status[d.Plan.ID] = want // after the save, which doesn't set it
 		return fmt.Sprintf("%s: status %s → %s", d.Plan.Slug, d.Plan.Status, want), nil
@@ -279,12 +349,15 @@ func (c *carry) make(p Proposed) (string, error) {
 			return "", err
 		}
 		to := plan.Status(p.Status)
-		if to != plan.StatusCompleted && to != plan.StatusSkipped {
-			return "", fmt.Errorf("a task's status %q: want completed or skipped", p.Status)
+		if to != plan.StatusCompleted && to != plan.StatusSkipped && to != plan.StatusTodo {
+			return "", fmt.Errorf("a task's status %q: want completed, skipped, or todo to take it up again", p.Status)
 		}
-		was := t.Status
+		head := fmt.Sprintf("%s:%s %s: status %s → ", d.Plan.Slug, t.Slug, t.Title, t.Status)
+		if to == plan.StatusTodo { // taken up again: whether it's 🚫 waits for the rest of the changes (reopenBlocked)
+			c.reopened = append(c.reopened, reopened{doc: d, id: t.ID, step: len(c.steps), head: head})
+		}
 		t.Status = to
-		return fmt.Sprintf("%s:%s %s: status %s → %s", d.Plan.Slug, t.Slug, t.Title, was, to), nil
+		return head + string(to), nil
 	case "note":
 		d, err := c.doc(p.Plan, false)
 		if err != nil {
@@ -298,6 +371,8 @@ func (c *carry) make(p Proposed) (string, error) {
 		}
 		d.Notes = append(d.Notes, plan.Note{ID: c.t.newID(), PlanID: d.Plan.ID, Title: p.Title, Kind: plan.NoteSection, Body: strings.TrimSpace(p.Body) + "\n"})
 		return fmt.Sprintf("%s: added the section %s", d.Plan.Slug, p.Title), nil
+	case "task":
+		return c.addTask(p)
 	case "todo":
 		d, err := c.doc(p.Plan, true)
 		if err != nil {
@@ -342,11 +417,9 @@ func (c *carry) make(p Proposed) (string, error) {
 	return "", fmt.Errorf("gad doesn't know the change %q", p.Op)
 }
 
-// reshape makes a new plan, or moves a task into one, for a request that combines or spins off. Each is saved at once, in the request's transaction, so the changes after it see it.
+// reshape makes a new plan, or moves a task into one, for a request of any kind.
+// Each is saved at once, in the request's transaction, so the changes after it see it.
 func (c *carry) reshape(p Proposed) (string, error) {
-	if c.r.Kind != RequestCombine && c.r.Kind != RequestSpinOff {
-		return "", fmt.Errorf("a %s request doesn't make plans or move tasks", c.r.Kind)
-	}
 	if p.Op == "new_plan" {
 		return c.newPlan(p)
 	}
@@ -419,6 +492,15 @@ func (c *carry) newPlan(p Proposed) (string, error) {
 		if err := c.t.SetPlanOrigin(c.ctx, d.Plan.ID, first.Repo.String, first.Branch.String, first.Worktree.String); err != nil {
 			return "", err
 		}
+	} else if pl := c.t.by.place(); first == nil && pl.Repo != "" { // a request about no plan: the repo gad runs in
+		if err := c.t.SetPlanOrigin(c.ctx, d.Plan.ID, pl.Repo, pl.Branch, pl.Directory); err != nil {
+			return "", err
+		}
+	}
+	if err := c.t.q.InsertRequestPlan(c.ctx, db.InsertRequestPlanParams{
+		ID: c.t.newID(), RequestID: c.r.ID, PlanID: d.Plan.ID, PlanSlug: slug, Role: "new", CreatedAt: c.t.now, UpdatedAt: c.t.now,
+	}); err != nil {
+		return "", err
 	}
 	c.made = map[string]string{slug: d.Plan.ID}
 	c.about[d.Plan.ID] = true // the changes after it may write in it
@@ -464,9 +546,6 @@ func (c *carry) moveTask(p Proposed) (string, error) {
 		return c.t.MoveQuestion(c.ctx, from, src.Blockers[k].ID, to)
 	}
 	t := src.Tasks[i]
-	if c.r.Kind == RequestSpinOff && !slices.ContainsFunc(c.r.Tasks, func(x RequestTask) bool { return x.TaskID == t.ID }) {
-		return "", fmt.Errorf("the user didn't pick %s to spin off: ask them", p.Task)
-	}
 	phase := ""
 	if k := findPhase(src, string(t.PhaseID)); k >= 0 {
 		phase = src.Phases[k].Slug
@@ -498,6 +577,37 @@ func (c *carry) moveTask(p Proposed) (string, error) {
 	}
 	_, note, err := c.t.MoveTask(c.ctx, nil, t.ID, dst.Phases[k].ID, p.Slug)
 	return note, err
+}
+
+// spinsOff checks that a spin-off's proposal moves each task it asked for: the task its ID is now, by the number it has
+// now, which is the one its check saw (the plan hasn't changed since). A task that has left the plan fails the request:
+// its number could name another task by now. The proposal may move other tasks too, as any request may.
+func (c *carry) spinsOff(changes []Proposed) error {
+	tasks, err := c.t.SpinOffTasks(c.ctx, c.r)
+	if err != nil {
+		return err
+	}
+	from := ""
+	if i := slices.IndexFunc(c.r.Plans, func(p RequestPlan) bool { return p.Role == "source" }); i >= 0 {
+		row, err := c.t.q.GetPlanByID(c.ctx, c.r.Plans[i].PlanID)
+		if err != nil {
+			return err
+		}
+		from = row.Slug
+	}
+	for _, tk := range tasks {
+		if tk.Slug == "" {
+			return fmt.Errorf("task %s, which the spin-off asked to move, is no longer in plan %s: cancel the request, and ask again for the tasks you want", tk.AskedSlug, from)
+		}
+		if !slices.ContainsFunc(changes, func(p Proposed) bool { return p.Op == "move_task" && p.Task == from+":"+tk.Slug }) {
+			was := ""
+			if tk.AskedSlug != tk.Slug {
+				was = fmt.Sprintf(" (%s when it was asked)", tk.AskedSlug)
+			}
+			return fmt.Errorf("the proposal doesn't move %s:%s%s, which the spin-off asked to move", from, tk.Slug, was)
+		}
+	}
+	return nil
 }
 
 // moveAsks moves the questions and actions still open in the plans a combine archives into the plan it made.
@@ -586,8 +696,8 @@ func (t *Tx) RetryRequest(ctx context.Context, ref string) (Request, error) {
 	if err != nil {
 		return r, err
 	}
-	if r.Status != RequestFailed {
-		return r, fmt.Errorf("request %s is %s: only one that failed is tried again", r.Slug, r.Status)
+	if r.Status != RequestFailed && !r.Drafted() {
+		return r, fmt.Errorf("request %s is %s: only one that failed, or drafts, are checked again", r.Slug, r.Status)
 	}
 	for _, p := range r.Plans {
 		open, err := t.q.OpenRequestOfPlan(ctx, p.PlanID)
@@ -602,4 +712,89 @@ func (t *Tx) RetryRequest(ctx context.Context, ref string) (Request, error) {
 		return r, err
 	}
 	return t.Request(ctx, r.ID)
+}
+
+// Drafted reports whether a request is a draft whose changes wait for the user:
+// one that only checks, with a proposal of at least one change. Apply the drafts carries them out (CarryOut), and
+// Discard the drafts drops them (DiscardDrafts).
+func (r Request) Drafted() bool {
+	if r.Status != RequestChecked || len(r.Proposal) == 0 {
+		return false
+	}
+	var p struct {
+		Changes []json.RawMessage `json:"changes"`
+	}
+	return json.Unmarshal(r.Proposal, &p) == nil && len(p.Changes) > 0
+}
+
+// DiscardDrafts drops a draft's proposal and marks the request done, with nothing changed.
+func (t *Tx) DiscardDrafts(ctx context.Context, ref string) (Request, error) {
+	r, err := t.Request(ctx, ref)
+	if err != nil {
+		return r, err
+	}
+	if !r.Drafted() {
+		return r, fmt.Errorf("request %s is %s, with no drafts to discard", r.Slug, r.Status)
+	}
+	done := sql.NullString{String: t.now, Valid: true}
+	if _, err := t.q.SetRequestCheck(ctx, db.SetRequestCheckParams{
+		Proposal: sql.NullString{}, CheckSession: nullStr(r.CheckSession), Status: RequestDone, FinishedAt: done, UpdatedAt: t.now, ID: r.ID,
+	}); err != nil {
+		return r, err
+	}
+	err = t.q.InsertRequestComment(ctx, db.InsertRequestCommentParams{
+		ID: t.newID(), RequestID: nullID(r.ID), Kind: "step", Body: "The drafts were discarded: nothing changed", Actor: t.actor(),
+		CreatedAt: t.now, UpdatedAt: t.now,
+	})
+	if err != nil {
+		return r, err
+	}
+	return t.Request(ctx, r.ID)
+}
+
+// addTask adds a task to a plan the request is about or made: its number is p.Slug, or the next in the plan's last
+// phase. A phase that the number names and the plan hasn't is made.
+func (c *carry) addTask(p Proposed) (string, error) {
+	d, err := c.doc(p.Plan, true)
+	if err != nil {
+		return "", err
+	}
+	title := strings.TrimSpace(p.Title)
+	if title == "" {
+		return "", errors.New("a task needs a title")
+	}
+	slug := p.Slug
+	if slug != "" && !plan.ValidTaskSlug(slug) {
+		return "", fmt.Errorf("number %q doesn't look like 1.1 or 2B.3: give one, or leave it out", slug)
+	}
+	if slices.ContainsFunc(d.Tasks, func(t plan.Task) bool { return t.Slug == slug && slug != "" }) {
+		return "", fmt.Errorf("%s has a task %s already", d.Plan.Slug, slug)
+	}
+	// A question or action that was in the Task List keeps its number.
+	if slices.ContainsFunc(d.Blockers, func(b plan.Blocker) bool { return b.Kind.OnUser() && b.Slug == slug && slug != "" }) {
+		return "", fmt.Errorf("%s has a question %s already", d.Plan.Slug, slug)
+	}
+	phase := "1"
+	if slug != "" {
+		phase, _, _ = strings.Cut(slug, ".")
+	} else if n := len(d.Phases); n > 0 {
+		phase = d.Phases[n-1].Slug
+	}
+	k := slices.IndexFunc(d.Phases, func(ph plan.Phase) bool { return ph.Slug == phase })
+	if k < 0 {
+		d.Phases = append(d.Phases, plan.Phase{ID: c.t.newID(), PlanID: d.Plan.ID, Slug: phase, Title: "Phase " + phase})
+		k = len(d.Phases) - 1
+	}
+	if slug == "" {
+		slug = plan.NextTaskSlug(*d, phase) // past the questions' numbers too
+	}
+	t := plan.Task{
+		ID: c.t.newID(), PlanID: d.Plan.ID, PhaseID: plan.NullID(d.Phases[k].ID), Slug: slug, Title: title, Kind: plan.KindTask,
+		Status: plan.StatusTodo, Priority: plan.PriorityMedium,
+	}
+	if b := strings.TrimSpace(p.Body); b != "" {
+		t.Design = &b
+	}
+	d.Tasks = append(d.Tasks, t)
+	return fmt.Sprintf("%s: added the task %s %s", d.Plan.Slug, slug, title), nil
 }

@@ -167,7 +167,7 @@ echo '`+good+"'\n")
 	}
 	d := literal(dir)
 	if want := []string{
-		"Read(/" + d + "/**/.env)", "Read(/" + d + "/**/.env.*)", "Read(/" + d + "/.git)", "Read(/" + d + "/.git/**)",
+		"Read(/" + d + "/**/.env)", "Read(/" + d + "/**/.env.*)", "Read(/" + d + "/**/.git/**)", "Read(/" + d + "/.git)", "Read(/" + d + "/.git/**)",
 		"Read(/" + d + "/.env)", "Read(/" + d + "/secret??1???.txt)", "Read(/" + d + "/secretcl*)", "Read(/" + d + "/tmp/**)",
 	}; !reflect.DeepEqual(s.Permissions.Deny, want) {
 		t.Errorf("deny\n%q\nwant\n%q", s.Permissions.Deny, want)
@@ -339,5 +339,158 @@ func TestStop(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAddDirs: a run over two checkouts reads the second with --add-dir, is kept out of what's closed in each,
+// and has both instructions, each under its folder.
+func TestAddDirs(t *testing.T) {
+	saw := t.TempDir()
+	dir := fake(t, `
+printf '%s\n' "$@" > "$SAW/args"; cp "${12}" "$SAW/settings"; cp "${14}" "$SAW/instructions"
+echo '`+good+"'\n")
+	t.Setenv("SAW", saw)
+	other := checkout(t)
+	write(t, dir, map[string]string{".gitignore": "tmp/\n", "AGENTS.md": "Here."})
+	write(t, other, map[string]string{".gitignore": "build/\n", "build/x": "x", "AGENTS.md": "There."})
+	if _, err := (Claude{}).Run(context.Background(), Request{Dir: dir, AddDirs: []string{other, dir}, Schema: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(saw, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	args := strings.Split(strings.TrimSpace(read("args")), "\n")
+	if i := slices.Index(args, "--add-dir"); i < 0 || args[i+1] != other || slices.Index(args[i+1:], "--add-dir") >= 0 {
+		t.Errorf("args %q: want one --add-dir %s", args, other)
+	}
+	var s struct {
+		Permissions struct{ Deny []string }
+	}
+	if err := json.Unmarshal([]byte(read("settings")), &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Read(/" + literal(dir) + "/.git/**)", "Read(/" + literal(dir) + "/**/.env)",
+		"Read(/" + literal(other) + "/.git/**)", "Read(/" + literal(other) + "/**/.env)", "Read(/" + literal(other) + "/build/**)",
+	} {
+		if !slices.Contains(s.Permissions.Deny, want) {
+			t.Errorf("deny lacks %s: %q", want, s.Permissions.Deny)
+		}
+	}
+	want := "# The instructions of " + dir + "\n\nHere.\n\n# The instructions of " + other + "\n\nThere.\n\n"
+	if got := read("instructions"); got != want {
+		t.Errorf("instructions %q, want %q", got, want)
+	}
+}
+
+// TestReadDirs: a folder opened to agents is read with --add-dir and kept out of what's closed in it, as a
+// checkout is, but its AGENTS.md isn't given to the agent; one that's gone is left out.
+func TestReadDirs(t *testing.T) {
+	saw := t.TempDir()
+	dir := fake(t, `
+printf '%s\n' "$@" > "$SAW/args"; cp "${12}" "$SAW/settings"; cp "${14}" "$SAW/instructions" 2>/dev/null; true
+echo '`+good+"'\n")
+	t.Setenv("SAW", saw)
+	other := checkout(t)
+	write(t, dir, map[string]string{"AGENTS.md": "Here."})
+	write(t, other, map[string]string{".gitignore": "build/\n", "build/x": "x", "AGENTS.md": "There."})
+	gone := filepath.Join(t.TempDir(), "gone")
+	if _, err := (Claude{}).Run(context.Background(), Request{Dir: dir, ReadDirs: []string{other, gone, dir}, Schema: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(saw, "args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if i := slices.Index(args, "--add-dir"); i < 0 || args[i+1] != other || slices.Index(args[i+1:], "--add-dir") >= 0 {
+		t.Errorf("args %q: want one --add-dir %s", args, other)
+	}
+	if b, _ := os.ReadFile(filepath.Join(saw, "settings")); !strings.Contains(string(b), "Read(/"+literal(other)+"/build/**)") {
+		t.Errorf("settings don't close %s/build: %s", other, b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(saw, "instructions")); string(b) != "Here." {
+		t.Errorf("instructions %q, want only this checkout's", b)
+	}
+}
+
+// TestFolders: a folder read whole is read with --add-dir, with the .git and git-ignored files of every repo in it
+// closed, however deep, and none of its AGENTS.md given.
+func TestFolders(t *testing.T) {
+	saw := t.TempDir()
+	dir := fake(t, `
+printf '%s\n' "$@" > "$SAW/args"; cp "${12}" "$SAW/settings"; true
+echo '`+good+"'\n")
+	t.Setenv("SAW", saw)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deep := filepath.Join(folder, "a", "b", "c", "d")
+	pkg := filepath.Join(folder, "node_modules", "pkg") // a checkout there has ignored files too
+	for _, d := range []string{filepath.Join(folder, "loose"), deep, pkg} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, repo := range []string{deep, pkg} {
+		git := exec.Command("git", "init", "-q", repo)
+		git.Env = environ(os.Environ(), repo) // in a git hook, GIT_DIR names the hook's repo
+		if out, err := git.CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v %s", err, out)
+		}
+		write(t, repo, map[string]string{".gitignore": "secret/\n", "secret/key": "k", "AGENTS.md": "Deep."})
+	}
+	write(t, folder, map[string]string{"notes.txt": "n", "AGENTS.md": "Folder."})
+	if _, err := (Claude{}).Run(context.Background(), Request{Dir: dir, Folders: []string{folder}, Schema: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(saw, "args"))
+	if args := strings.Split(strings.TrimSpace(string(b)), "\n"); !slices.Contains(args, folder) {
+		t.Errorf("args %q: want --add-dir %s", args, folder)
+	}
+	b, _ = os.ReadFile(filepath.Join(saw, "settings"))
+	for _, want := range []string{
+		"Read(/" + literal(folder) + "/**/.git/**)", "Read(/" + literal(deep) + "/secret/**)", "Read(/" + literal(pkg) + "/secret/**)",
+		"Read(/" + literal(folder) + "/**/.env)",
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("settings lack %s: %s", want, b)
+		}
+	}
+	if strings.Contains(string(b), "notes.txt") {
+		t.Errorf("a loose file is closed: %s", b)
+	}
+}
+
+// TestFoldersInCheckout: a folder read whole inside a checkout has what that checkout ignores in it closed, and one
+// that git ignores stops the run.
+func TestFoldersInCheckout(t *testing.T) {
+	saw := t.TempDir()
+	dir := fake(t, `cp "${12}" "$SAW/settings"; echo '`+good+"'\n")
+	t.Setenv("SAW", saw)
+	repo := checkout(t)
+	write(t, repo, map[string]string{".gitignore": "*.key\nbuild/\n", "docs/a.md": "a", "docs/x.key": "k", "build/docs/b.md": "b"})
+	docs := filepath.Join(repo, "docs")
+	if _, err := (Claude{}).Run(context.Background(), Request{Dir: dir, Folders: []string{docs}, Schema: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(saw, "settings"))
+	if want := "Read(/" + literal(docs) + "/x.key)"; !strings.Contains(string(b), want) {
+		t.Errorf("settings lack %s: %s", want, b)
+	}
+	if strings.Contains(string(b), "a.md") {
+		t.Errorf("a file git doesn't ignore is closed: %s", b)
+	}
+
+	_, err := (Claude{}).Run(context.Background(), Request{Dir: dir, Folders: []string{filepath.Join(repo, "build", "docs")}, Schema: "{}"})
+	var e *Error
+	if !errors.As(err, &e) || e.Problem != Failed || !strings.Contains(e.Detail, "delegation.read_dirs") {
+		t.Errorf("an ignored folder: got %v, want it refused", err)
 	}
 }

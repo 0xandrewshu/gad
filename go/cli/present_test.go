@@ -76,8 +76,8 @@ func TestWriteDaemon(t *testing.T) {
 		want string
 	}{
 		{daemonStatus{DB: "/g/gad.db"}, "Daemon:        not installed\nDatabase:      /g/gad.db\nLog:           -\nService file:  -\n"},
-		{daemonStatus{Installed: true, Running: true, URL: "http://127.0.0.1:4321", Version: "v0.4.0", PID: 42}, "Daemon:        running at http://127.0.0.1:4321 (gad v0.4.0, pid 42)\n"},
-		{daemonStatus{Installed: true, URL: "http://127.0.0.1:4321"}, "Daemon:        installed, not running, at http://127.0.0.1:4321\n"},
+		{daemonStatus{Installed: true, Running: true, URL: "http://127.0.0.1:8989", Version: "v0.4.0", PID: 42}, "Daemon:        running at http://127.0.0.1:8989 (gad v0.4.0, pid 42)\n"},
+		{daemonStatus{Installed: true, URL: "http://127.0.0.1:8989"}, "Daemon:        installed, not running, at http://127.0.0.1:8989\n"},
 	} {
 		var b strings.Builder
 		if err := writeDaemon(&b, tc.d); err != nil || !strings.HasPrefix(b.String(), tc.want) {

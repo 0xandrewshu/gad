@@ -87,6 +87,8 @@ func (t *Tx) recordChange(ctx context.Context, c Change, newID plan.IDGen) error
 		case !ok:
 			order = append(order, key)
 			items[key] = &p
+		case prev == nil: // inserted and deleted already: this is as if it were the first
+			items[key] = &p
 		case prev.op == "create" && p.op == "delete":
 			items[key] = nil
 		case prev.op == "create" || prev.op == "delete" && p.op == "create":
@@ -343,14 +345,14 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 			})
 		case "blockers":
 			blockers = append(blockers, db.Blocker{
-				ID: s("id"), PlanID: s("plan_id"), TaskID: ns("task_id"), BlockingTaskID: ns("blocking_task_id"),
-				Slug: s("slug"), Title: s("title"), Kind: s("kind"), Body: ns("body"), RelevantFiles: ns("relevant_files"), NotBefore: ns("not_before"), Outcome: ns("outcome"),
+				ID: s("id"), PlanID: ns("plan_id"), RequestID: ns("request_id"), WatchedTaskID: ns("watched_task_id"),
+				Slug: s("slug"), Title: s("title"), Kind: s("kind"), Body: ns("body"), RelevantFiles: ns("relevant_files"), Outcome: ns("outcome"),
 				ResolvedAt: ns("resolved_at"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
 			})
 		case "blocker_waits":
 			waits = append(waits, db.BlockerWait{
-				ID: s("id"), PlanID: s("plan_id"), TaskID: ns("task_id"), BlockerID: ns("blocker_id"), BlockingTaskID: ns("blocking_task_id"),
-				BlockingBlockerID: ns("blocking_blocker_id"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
+				ID: s("id"), PlanID: s("plan_id"), TaskID: ns("task_id"), WaitingBlockerID: ns("waiting_blocker_id"),
+				BlockerID: s("blocker_id"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
 			})
 		case "links":
 			links = append(links, db.Link{
@@ -360,7 +362,7 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 			})
 		case "artifacts":
 			artifacts = append(artifacts, db.Artifact{
-				ID: s("id"), PlanID: s("plan_id"), Slug: s("slug"), Title: s("title"), Kind: s("kind"),
+				ID: s("id"), PlanID: ns("plan_id"), Text: ns("text"), Slug: s("slug"), Title: s("title"), Kind: s("kind"),
 				Target: s("target"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
 			})
 		case "artifact_tasks":
@@ -374,7 +376,11 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 		return plan.Document{}, notFound{"plan", planID}
 	}
 	d := buildDoc(*p, phases, tasks, notes, blockers, waits, links, artifacts, ties)
-	return d, fillRefs(ctx, t.q, &d)
+	if err := fillRefs(ctx, t.q, &d); err != nil {
+		return d, err
+	}
+	docSlugs(&d)
+	return d, nil
 }
 
 // PlanVersion returns a plan's updated_at, which a markdown file carries as the version it was
@@ -414,11 +420,15 @@ func (t *Tx) PlanAtVersion(ctx context.Context, planID, version string) (plan.Do
 	if err != nil {
 		return plan.Document{}, err
 	}
-	return d, t.refsAsOf(ctx, &d, changeID)
+	if err := t.refsAsOf(ctx, &d, changeID); err != nil {
+		return d, err
+	}
+	docSlugs(&d) // from the names then
+	return d, nil
 }
 
-// refsAsOf renames d's targets in other plans to what they were called right after a change. A target
-// with no history then keeps the name it has.
+// refsAsOf renames d's targets in other plans to what they were called right after a change, and gives a blocker on
+// a task there the task's status then. A target with no history then keeps the name and status it has.
 func (t *Tx) refsAsOf(ctx context.Context, d *plan.Document, changeID string) error {
 	plans := map[string]plan.Document{}
 	at := func(planID string) (plan.Document, error) {
@@ -432,7 +442,7 @@ func (t *Tx) refsAsOf(ctx context.Context, d *plan.Document, changeID string) er
 		plans[planID] = p
 		return p, nil
 	}
-	taskRef := func(taskID string, ref **string) error {
+	taskRef := func(taskID string, ref **string, status **plan.Status) error {
 		planID, err := t.TaskPlanID(ctx, taskID)
 		if errors.Is(err, ErrNotFound) || planID == d.Plan.ID {
 			return nil
@@ -446,15 +456,18 @@ func (t *Tx) refsAsOf(ctx context.Context, d *plan.Document, changeID string) er
 		}
 		for _, tk := range p.Tasks {
 			if tk.ID == taskID {
-				s := plan.TaskRef(p.Plan.Slug, tk.Slug)
+				s, st := plan.TaskRef(p.Plan.Slug, tk.Slug), tk.Status
 				*ref = &s
+				if status != nil {
+					*status = &st
+				}
 			}
 		}
 		return nil
 	}
 	for i := range d.Blockers {
 		if b := &d.Blockers[i]; b.BlockingTaskID != "" {
-			if err := taskRef(string(b.BlockingTaskID), &b.BlockingTaskRef); err != nil {
+			if err := taskRef(string(b.BlockingTaskID), &b.BlockingTaskRef, &b.BlockingTaskStatus); err != nil {
 				return err
 			}
 		}
@@ -464,7 +477,7 @@ func (t *Tx) refsAsOf(ctx context.Context, d *plan.Document, changeID string) er
 		switch {
 		case l.Orphan || l.ToPlanID == "" || string(l.ToPlanID) == d.Plan.ID:
 		case l.ToTaskID != "":
-			if err := taskRef(string(l.ToTaskID), &l.ToRef); err != nil {
+			if err := taskRef(string(l.ToTaskID), &l.ToRef, nil); err != nil {
 				return err
 			}
 		default:

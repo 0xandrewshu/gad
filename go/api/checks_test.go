@@ -2,6 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,7 +148,7 @@ func TestRequestChecks(t *testing.T) {
 	}, "changes": []any{map[string]any{"op": "task_status", "task": "demo:1.2", "status": "completed"}}})
 	r := f.status("1", store.RequestWaiting)
 	_, said := f.requestNow("1")
-	if strings.Join(said, "\n") != "check fine: **Summary**\ncheck fine: **Tasks**\ncheck fix: **1.2 is done**\nissue: **Dependabot**" ||
+	if strings.Join(said, "\n") != "check fine: **Summary**\ncheck fine: **Tasks**\ncheck fix: **1.2 is done**" || len(f.requestPage("1").Issues) != 1 ||
 		!strings.Contains(string(r.Proposal), `"op":"task_status"`) || r.CheckSession == nil || *r.CheckSession != "run-session" || r.Plans[0].PlanVersion == nil {
 		t.Errorf("after the check: %+v\n%s", r, said)
 	}
@@ -160,10 +165,10 @@ func TestRequestChecks(t *testing.T) {
 		}},
 	}, "changes": []any{}})
 	f.status("3", store.RequestWaiting) // an ask without options is answered in words
-	if _, said := f.requestNow("3"); len(said) != 2 || said[0] != "issue: **Which?**" {
-		t.Errorf("asks: %q", said)
+	if p := f.requestPage("3"); len(p.Issues) != 2 || p.Issues[0].Body != "**Which?**\n\nEvidence: x" {
+		t.Errorf("asks: %+v", p.Issues)
 	}
-	if p := f.requestPage("3"); !strings.HasSuffix(p.Issues[0].Body, "Evidence: x\n") || !strings.HasSuffix(p.Issues[1].Body, "- B: Drop\n\nRecommendation: B.") {
+	if p := f.requestPage("3"); !strings.HasSuffix(p.Issues[0].Body, "Evidence: x") || !strings.HasSuffix(p.Issues[1].Body, "- B: Drop\n\nRecommendation: B.") {
 		t.Errorf("issues: %q", []string{p.Issues[0].Body, p.Issues[1].Body})
 	}
 }
@@ -218,5 +223,262 @@ func TestRequestCheckEnds(t *testing.T) {
 	f.status("3", store.RequestDone) // checked, and with nothing in the way carried out
 	if _, said := f.requestNow("3"); len(said) != 2 {
 		t.Errorf("after a restart: %v", said)
+	}
+}
+
+// TestCheckAcrossRepos: a check over plans of two repos reads this server's checkout and the other repo's. One about a
+// plan whose repo has no checkout here is left to another machine's gad, unless it's in words.
+func TestCheckAcrossRepos(t *testing.T) {
+	f := newAgentFixture(t)
+	f.addPlan("api")
+	f.addPlan("web")
+	other := t.TempDir()
+	f.agents.Checkout = func(_ context.Context, _ *store.Tx, origin plan.StoredPlan) string {
+		if origin.Repo != nil && *origin.Repo == "github.com/acme/api" {
+			return other
+		}
+		return ""
+	}
+	var ids []string
+	err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		for slug, repo := range map[string]string{"demo": "github.com/acme/shop", "api": "github.com/acme/api", "web": "github.com/acme/web"} {
+			id, err := tx.PlanIDBySlug(context.Background(), slug)
+			if err != nil {
+				return err
+			}
+			if err := tx.SetPlanOrigin(context.Background(), id, repo, "main", ""); err != nil {
+				return err
+			}
+			if slug == "web" {
+				_, err = tx.CreateRequest(context.Background(), store.NewRequest{Kind: store.RequestArchive, CheckOnly: true, Plans: []string{id}})
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			ids = append(ids, id)
+		}
+		_, err := tx.CreateRequest(context.Background(), store.NewRequest{Kind: store.RequestArchive, CheckOnly: true, Plans: ids})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.checkQueued()
+	run := f.runFor("2")
+	if run.req.Dir != f.agents.Dir || len(run.req.AddDirs) != 1 || run.req.AddDirs[0] != other {
+		t.Errorf("ran in %s with %q, want %s with %s", run.req.Dir, run.req.AddDirs, f.agents.Dir, other)
+	}
+	for _, want := range []string{"- Its code: the checkout in " + other, "- Its code: the checkout in " + f.agents.Dir} {
+		if !strings.Contains(run.req.Prompt, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, run.req.Prompt)
+		}
+	}
+	run.reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{}})
+	f.status("2", store.RequestChecked)
+	if r, _ := f.requestNow("1"); r.Status != store.RequestQueued {
+		t.Errorf("the request about web: %s", r.Status)
+	}
+	// One in words about web is checked here, as the page promised when it took it.
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.SetRequestStatus(context.Background(), "1", store.RequestCancelled, ""); err != nil {
+			return err
+		}
+		id, err := tx.PlanIDBySlug(context.Background(), "web")
+		if err != nil {
+			return err
+		}
+		_, err = tx.CreateRequest(context.Background(), store.NewRequest{Kind: store.RequestGeneral, Body: new("Is web done?"), Plans: []string{id}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.checkQueued()
+	if p := f.runFor("3").req.Prompt; !strings.Contains(p, "- Its code: in github.com/acme/web, which has no checkout on this machine.") {
+		t.Errorf("prompt:\n%s", p)
+	}
+}
+
+// TestRequestsInWordsChecked: a request in words is checked with the steps for words and the open plans; its agent's
+// notes and links are kept on it, and it can explain, make a plan with tasks, change a plan (as drafts) or archive one.
+func TestRequestsInWordsChecked(t *testing.T) {
+	f := newAgentFixture(t)
+	f.addPlan("two")
+	words := func(in store.NewRequest) string {
+		t.Helper()
+		var r store.Request
+		if err := f.st.Update(context.Background(), func(tx *store.Tx) (err error) { r, err = tx.CreateRequest(context.Background(), in); return err }); err != nil {
+			t.Fatal(err)
+		}
+		f.checkQueued()
+		return r.Slug
+	}
+
+	explain := words(store.NewRequest{Body: new("Why does 1.5 wait on 1.4?")})
+	run := f.runFor(explain)
+	if !strings.Contains(run.req.Prompt, "To explain something: answer in a note") || !strings.Contains(run.req.Prompt, "# The open plans gad keeps") ||
+		!strings.Contains(run.req.Prompt, "- two: ") {
+		t.Errorf("prompt:\n%s", run.req.Prompt)
+	}
+	run.reply(map[string]any{
+		"title": "Why 1.5 waits on 1.4", "summary": "It needs the approval.", "checks": []any{fine}, "changes": []any{},
+		"notes": []any{map[string]any{"title": "Why 1.5 waits", "text": "Because 1.4 approves it."}, map[string]any{"title": "", "text": "dropped"}},
+		"links": []any{map[string]any{"title": "The PR", "url": "https://github.com/x/y/pull/1"}, map[string]any{"title": "Bad", "url": "notes/x.md"}},
+	})
+	r := f.status(explain, store.RequestDone)
+	if r.Title != "Why 1.5 waits on 1.4" || len(r.Artifacts) != 2 || r.Artifacts[0].Label != "Note 1" || r.Artifacts[1].Label != "Link 1" {
+		t.Errorf("explained: %q %+v", r.Title, r.Artifacts)
+	}
+
+	made := words(store.NewRequest{Action: new("New plan"), Body: new("A plan for the CLI's follow-ups: docs, then tests.")})
+	f.runFor(made).reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{
+		map[string]any{"op": "new_plan", "slug": "2026-12-06-cli-follow-ups", "title": "CLI follow-ups", "body": "Finish the CLI."},
+		map[string]any{"op": "task", "plan": "2026-12-06-cli-follow-ups", "title": "Write the docs", "body": "In docs/cli.md."},
+		map[string]any{"op": "task", "plan": "2026-12-06-cli-follow-ups", "title": "Test it"},
+		map[string]any{"op": "task", "plan": "2026-12-06-cli-follow-ups", "slug": "2.1", "title": "Ship it"},
+	}})
+	r = f.status(made, store.RequestDone)
+	d := f.load("2026-12-06-cli-follow-ups")
+	var tasks []string
+	for _, x := range d.Tasks {
+		tasks = append(tasks, x.Slug+" "+x.Title)
+	}
+	if strings.Join(tasks, ", ") != "1.1 Write the docs, 1.2 Test it, 2.1 Ship it" || len(d.Phases) != 2 || d.Tasks[0].Design == nil ||
+		len(r.Plans) != 1 || r.Plans[0].Role != "new" {
+		t.Errorf("new plan: %v %+v %+v", tasks, d.Phases, r.Plans)
+	}
+
+	update := f.newRequest(store.NewRequest{Kind: store.RequestUpdate, CheckOnly: true, Body: new("1.3 is done.")}, "demo").Slug
+	f.checkQueued()
+	f.runFor(update).reply(map[string]any{
+		"summary": "", "checks": []any{fine}, "changes": []any{change("task_status", "task", "demo:1.3", "status", "completed")},
+		"notes": []any{map[string]any{"title": "What changes, plan by plan", "text": "## demo\n\n```diff\n-| 1.3 | Build it | 🚫 Blocked |\n+| 1.3 | Build it | ✅ Done |\n```"}},
+	})
+	if r := f.status(update, store.RequestChecked); !r.Drafted() || len(r.Artifacts) != 1 || r.Artifacts[0].Title != "What changes, plan by plan" {
+		t.Errorf("update: %+v", r)
+	}
+
+	archive := f.newRequest(store.NewRequest{Kind: store.RequestGeneral, Body: new("Stop two: it's superseded.")}, "two").Slug
+	f.checkQueued()
+	f.runFor(archive).reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{change("plan_status", "plan", "two", "status", "archived")}})
+	f.status(archive, store.RequestDone)
+	if s := f.load("two").Plan.Status; s != plan.PlanArchived {
+		t.Errorf("two is %s", s)
+	}
+}
+
+// TestReadDirs: the folders of delegation.read_dirs are read whole, and a request's own folders as the repos in them;
+// the prompt lists both.
+func TestReadDirs(t *testing.T) {
+	f := newAgentFixture(t)
+	co := t.TempDir()
+	for _, d := range []string{"a/.git", "b/c/.git", "loose"} {
+		if err := os.MkdirAll(filepath.Join(co, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := t.TempDir()
+	f.agents.ReadDirs = []string{co, empty, co}
+	var r store.Request
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) (err error) {
+		r, err = tx.CreateRequest(context.Background(), store.NewRequest{Body: new("What repos are in it?")})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.checkQueued()
+	run := f.runFor(r.Slug)
+	if !slices.Equal(run.req.Folders, []string{co, empty}) || len(run.req.ReadDirs) != 0 {
+		t.Errorf("Folders %v, ReadDirs %v: want the config's folders whole", run.req.Folders, run.req.ReadDirs)
+	}
+	for _, want := range []string{
+		"# More folders you can read", "- " + co + ": all of it. The git repos in it, up to 3 levels down: " + filepath.Join(co, "a") + ", " + filepath.Join(co, "b", "c") + "\n",
+		"- " + empty + ": all of it. No git repos found in it\n",
+	} {
+		if !strings.Contains(run.req.Prompt, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, run.req.Prompt)
+		}
+	}
+	if strings.Count(run.req.Prompt, "- "+co+":") != 1 {
+		t.Errorf("a folder listed twice:\n%s", run.req.Prompt)
+	}
+	run.reply(map[string]any{"summary": "Two.", "checks": []any{fine}, "changes": []any{}})
+	f.status(r.Slug, store.RequestDone)
+
+	// A request's own folders, from the page, besides those of the config; one that isn't there is refused.
+	f.agents.ReadDirs = nil
+	other := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, "d", ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if w := f.post("/api/requests", `{"body": "And here?", "folders": ["`+filepath.Join(other, "nope")+`"]}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no such folder") {
+		t.Errorf("a folder that isn't there: %d %s", w.Code, w.Body)
+	}
+	w := f.post("/api/requests", `{"body": "And here?", "folders": ["`+other+`"]}`)
+	var made struct{ Request store.Request }
+	if err := json.Unmarshal(w.Body.Bytes(), &made); err != nil || w.Code != http.StatusCreated || !slices.Equal(made.Request.Folders, []string{other}) {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	f.checkQueued()
+	if run := f.runFor(made.Request.Slug); !slices.Equal(run.req.ReadDirs, []string{filepath.Join(other, "d")}) || len(run.req.Folders) != 0 ||
+		!strings.Contains(run.req.Prompt, "- "+other+": only its git repos: "+filepath.Join(other, "d")+"\n") {
+		t.Errorf("a request's folder: ReadDirs %v, Folders %v, prompt:\n%s", run.req.ReadDirs, run.req.Folders, run.req.Prompt)
+	}
+}
+
+// TestRequestAgent: a request's page can see its check run, wait behind others, and be gone once it's done.
+func TestRequestAgent(t *testing.T) {
+	f := newAgentFixture(t)
+	f.addPlan("two")
+	f.addPlan("three")
+	var slugs []string
+	for _, p := range []string{"demo", "two", "three"} {
+		slugs = append(slugs, f.newRequest(store.NewRequest{Kind: store.RequestClose}, p).Slug)
+	}
+	f.checkQueued()
+	get := func(n string) RequestAgent {
+		t.Helper()
+		var a RequestAgent
+		w := request(f.h, "GET", "/api/requests/"+n+"/agent", "localhost")
+		if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return a
+	}
+	first := f.runFor(slugs[0])
+	if a := get(slugs[0]); len(a.Runs) != 1 || a.Runs[0].Task != "check" || a.Runs[0].State != "running" || a.Runs[0].StartedAt == "" || a.Off != "" {
+		t.Errorf("running: %+v", a)
+	}
+	if a := get(slugs[2]); len(a.Runs) != 1 || a.Runs[0].State != "waiting" || a.Runs[0].Ahead != 0 || a.Running != 2 || a.Max != 2 {
+		t.Errorf("waiting: %+v", a)
+	}
+	first.reply(proposing(change("plan_status", "plan", "demo", "status", "completed")))
+	f.status(slugs[0], store.RequestDone)
+	if a := get(slugs[0]); len(a.Runs) != 0 {
+		t.Errorf("done: %+v", a)
+	}
+	if w := request(f.h, "GET", "/api/requests/99/agent", "localhost"); w.Code != http.StatusNotFound {
+		t.Errorf("no request: %d", w.Code)
+	}
+}
+
+// TestCheckPromptHasActionAndTalk: the check gets the user's whole action, not only the title's first
+// line, and what the user said on the request since it was made.
+func TestCheckPromptHasActionAndTalk(t *testing.T) {
+	f := newAgentFixture(t)
+	action := "Update: mark 1.1 done\nDo not archive the plan"
+	r := f.newRequest(store.NewRequest{Action: &action}, "demo")
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.AddRequestComment(context.Background(), r.Slug, "Also leave 1.3 alone.")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.checkQueued()
+	p := f.runFor(r.Slug).req.Prompt
+	for _, want := range []string{"Do not archive the plan", "The user, ", "Also leave 1.3 alone."} {
+		if !strings.Contains(p, want) {
+			t.Errorf("no %q in the prompt:\n%s", want, p)
+		}
 	}
 }

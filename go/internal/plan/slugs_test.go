@@ -34,20 +34,16 @@ func TestBlockerSlugs(t *testing.T) {
 		{id: "a", kind: "task", task: "1.2", waitsOn: "1.1"},
 		{id: "b", kind: "task", task: "1.2", waitsOn: "plan-b:1.1"},
 		{id: "c", kind: "task", task: "1.2", waitsOn: "1.1"}, // the same pair twice: a counter
-		{id: "d", kind: "date", task: "1.3", notBefore: "2026-12-04"},
-		{id: "e", kind: "date", task: "1.3", notBefore: "2026-12-05T09:00:00Z"},
 		{id: "f", kind: "external", task: "1.4"},
 		{id: "g", kind: "external", task: "1.4"},
 		{id: "h", kind: "external", task: "1.4"},
 		{id: "i", kind: "external", task: "1.5"},
 		{id: "j", kind: "task", task: "1.6"}, // no target: counted
-		{id: "k", kind: "date", task: "1.6"}, // no day: counted
 	})
 	want := map[string]string{
 		"a": "task_1.2_1.1", "b": "task_1.2_plan-b:1.1", "c": "task_1.2_1.1_2",
-		"d": "date_1.3_2026-12-04", "e": "date_1.3_2026-12-05",
 		"f": "external_1.4_1", "g": "external_1.4_2", "h": "external_1.4_3", "i": "external_1.5_1",
-		"j": "task_1.6_1", "k": "date_1.6_1",
+		"j": "task_1.6_1",
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v\nwant %v", got, want)
@@ -129,7 +125,7 @@ func TestDeriveSlugs(t *testing.T) {
 	for _, l := range d.Links {
 		got = append(got, l.Slug)
 	}
-	want := "task_1.2_1.1 B1 task_1.3_plan-b:1.1 date_1.3_2026-12-04 external_1.3_1 " +
+	want := "task_1.2_1.1 B1 task_1.3_plan-b:1.1 external_1.3_1 external_1.3_2 " +
 		"origin_plan_plans-2026-11-29-plan-editing.md related_plan_plan-b replaced_by_1.4_1.3 related_1.4_pr-12"
 	if strings.Join(got, " ") != want {
 		t.Errorf("got  %s\nwant %s", strings.Join(got, " "), want)

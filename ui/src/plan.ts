@@ -15,6 +15,9 @@ export type Page = {
   agent: PageAgent
   started: Started[]
   next: Next | null
+  created_at: string | null // YYYY-MM-DD
+  created_time: string | null // the moment, when gad knows it: from the plan's ID, if that's on created_at's day
+  updated_at: string // when it or any of its rows last changed
 }
 
 /** The plan that a completed or archived one goes on in. same has what both ask of the user, by its key here. */
@@ -74,7 +77,7 @@ export type WorkedIn = {
 export type WaitsOn = {
   id: string
   updated_at: string
-  kind: 'task' | 'user_question' | 'user_action' | 'date' | 'external'
+  kind: 'task' | 'user_question' | 'user_action' | 'external'
   yours: boolean // it's one of the page's actions
   task: string
   text: string

@@ -149,7 +149,7 @@ func TestPlanAsMarkdown(t *testing.T) {
 	if doc.Plan.Slug != newPlan || len(doc.Phases) != 2 || len(doc.Tasks) != 3 {
 		t.Fatalf("stored %s, %d phases, %d tasks", doc.Plan.Slug, len(doc.Phases), len(doc.Tasks))
 	}
-	for _, want := range []string{"2 phases, 3 tasks, 4 waits", "1.2 waits on 1.1", "2.1 waits on 1.2, 2026-12-20, B1"} {
+	for _, want := range []string{"2 phases, 3 tasks, 4 waits", "1.2 waits on 1.1", `2.1 waits on 1.2, "Not before 2026-12-20", B1`} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)
 		}
@@ -261,8 +261,22 @@ func TestTaskAsMarkdown(t *testing.T) {
 		t.Errorf("the plan doesn't have 1.2's waits:\n%s", md)
 	}
 
-	// Free text is kept as it is, and becomes fields when that's all it is.
+	// The day 2.1 waits on, named bare beside its blocker's title, is the same wait.
 	entry := get("2.1")
+	if !strings.Contains(entry, `**Waits on**: 1.2, "Not before 2026-12-20", B1`) {
+		t.Fatalf("2.1's waits:\n%s", entry)
+	}
+	runOK(t, edit(t, entry, `"Not before 2026-12-20", B1`, `"Not before 2026-12-20", B1, 2026-12-20`), "tasks", "update", "--db", db)
+	if md := mustRun(t, "plans", "render", newPlan, "--db", db); strings.Count(md, "| Not before 2026-12-20 |") != 1 {
+		t.Errorf("waiting on the day twice:\n%s", md)
+	}
+	runOK(t, edit(t, get("2.1"), `"Not before 2026-12-20", B1`, `2026-12-20, B1`), "tasks", "update", "--db", db)
+	if md := mustRun(t, "plans", "render", newPlan, "--db", db); strings.Count(md, "| Not before 2026-12-20 |") != 1 {
+		t.Errorf("the day, named bare:\n%s", md)
+	}
+
+	// Free text is kept as it is, and becomes fields when that's all it is.
+	entry = get("2.1")
 	if !strings.Contains(entry, "**Entry**:\n\n**Decision (from the call)**: no pictures.") {
 		t.Fatalf("2.1's entry:\n%s", entry)
 	}

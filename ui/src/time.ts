@@ -10,6 +10,13 @@ export function when(at: string, now = new Date()): string {
   return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year })}, ${time}`
 }
 
+/** A moment as ISO 8601 in local time, to the minute: "2026-12-07 21:58". */
+export function isoMinute(at: string): string {
+  const d = new Date(at)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
 /** Seconds as a clock: "0:28", "12:05". */
 export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 

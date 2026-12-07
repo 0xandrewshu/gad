@@ -1,9 +1,10 @@
 usage: gad requests get <number>
 
-Print one request, by its number (or ID): what it asks, its status, the plans it's about and the
-tasks a spin-off moves, and what the last check proposed.
-status is queued, checking or waiting (an issue waits for the user's answer) while it's open, then
-done, checked (done, for a request that only checks), failed (see error) or cancelled.
+Print one request, by its number (r16, or ID): what it asks, its status, the plans it's about or
+made, what the last check proposed, its blockers (B1, B2) and its notes and links (Note 1, Link 1:
+gad artifacts get r16:note-1 --text).
+status is queued, checking or waiting (a blocker waits for the user) while it's open, then done,
+checked (a draft: its changes wait to be applied), failed (see error) or cancelled.
 Prints {"request": {…}}.
 
 example:

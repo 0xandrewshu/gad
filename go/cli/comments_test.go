@@ -30,29 +30,30 @@ func TestCommentsCommands(t *testing.T) {
 	t.Parallel()
 	db, _ := twoPlans(t)
 	mustRun(t, "blockers", "create", `{"holds": ["basic:1.2"], "kind": "user_action", "title": "say yes"}`, "--db", db)
+	mustRun(t, "blockers", "create", `{"holds": ["basic:1.1"], "kind": "user_action", "title": "say no"}`, "--db", db)
 
-	// create: on a task, a reply, a reply to that, and on a blocker.
-	out := mustRun(t, "comments", "create", `{"task_id": "basic:1.1", "body": "One"}`, "--db", db)
+	// create: on a blocker, a reply, a reply to that, and on another blocker.
+	out := mustRun(t, "comments", "create", `{"blocker_id": "basic:B2", "body": "One"}`, "--db", db)
 	checkSchema(t, "comment.v1.json", out)
 	one := commentsOf(t, out)[0]
-	if one.Kind != plan.CommentPlain || one.Body != "One" || one.TaskID == "" || one.BlockerID != "" || one.ParentID != "" || one.PlanID == "" {
+	if one.Kind != plan.CommentPlain || one.Body != "One" || one.BlockerID == "" || one.ParentID != "" || one.PlanID == "" {
 		t.Errorf("create: %+v", one)
 	}
 	two := commentsOf(t, mustRun(t, "comments", "create", `{"parent_id": "`+one.ID+`", "body": "Two"}`, "--db", db))[0]
-	if two.TaskID != one.TaskID || string(two.ParentID) != one.ID {
+	if two.BlockerID != one.BlockerID || string(two.ParentID) != one.ID {
 		t.Errorf("a reply is on what its parent is on: %+v", two)
 	}
 	out = mustRun(t, "comments", "create", `{"comments": [
 		{"parent_id": "`+two.ID+`", "body": "Three"},
-		{"plan_id": "basic", "task_id": "1.2", "body": "Four"},
+		{"plan_id": "basic", "blocker_id": "basic:B1", "body": "Four"},
 		{"blocker_id": "basic:B1", "body": "Five"}]}`, "--db", db)
 	checkSchema(t, "comments.v1.json", out)
 	more := commentsOf(t, out)
-	if len(more) != 3 || more[2].BlockerID == "" || more[2].TaskID != "" {
+	if len(more) != 3 || more[2].BlockerID == "" {
 		t.Fatalf("bulk create: %+v", more)
 	}
 
-	// list, its filter, and get.
+	// list and get.
 	bodies := func(args ...string) string {
 		t.Helper()
 		out := mustRun(t, append(args, "--db", db)...)
@@ -65,9 +66,6 @@ func TestCommentsCommands(t *testing.T) {
 	}
 	if got := bodies("comments", "list", "basic"); got != "One Two Three Four Five" {
 		t.Errorf("list: %s", got)
-	}
-	if got := bodies("comments", "list", "basic", "--task", "1.1"); got != "One Two Three" {
-		t.Errorf("--task: %s", got)
 	}
 	if got := bodies("comments", "list", "other"); got != "" {
 		t.Errorf("another plan's: %s", got)
@@ -87,7 +85,7 @@ func TestCommentsCommands(t *testing.T) {
 	}
 
 	// delete takes the replies along and prints them, also when one is named too, and create restores them.
-	before := mustRun(t, "comments", "list", "basic", "--task", "1.1", "--db", db)
+	before := mustRun(t, "comments", "get", one.ID, two.ID, more[0].ID, "--db", db)
 	deleted := mustRun(t, "comments", "delete", two.ID, one.ID, "--db", db)
 	checkSchema(t, "comments.v1.json", deleted)
 	if deleted != before {
@@ -97,7 +95,7 @@ func TestCommentsCommands(t *testing.T) {
 		t.Errorf("after delete: %s", got)
 	}
 	mustRun(t, "comments", "create", deleted, "--db", db)
-	back := commentsOf(t, mustRun(t, "comments", "list", "basic", "--task", "1.1", "--db", db))
+	back := commentsOf(t, mustRun(t, "comments", "get", one.ID, two.ID, more[0].ID, "--db", db))
 	if len(back) != 3 || back[0].ID != one.ID || string(back[2].ParentID) != two.ID || back[0].Actor != one.Actor {
 		t.Errorf("restored: %+v", back)
 	}
@@ -121,7 +119,8 @@ func TestCommentPostedBy(t *testing.T) {
 		Getwd:    func() (string, error) { return "/home/me/shop", nil },
 		Repo:     func(string) gitrepo.Repo { return gitrepo.Repo{Name: "github.com/acme/shop"} },
 	}
-	if code := Run(env, []string{"comments", "create", `{"task_id": "basic:1.1", "body": "Hi"}`, "--db", db}); code != ExitOK {
+	mustRun(t, "blockers", "create", `{"holds": ["basic:1.2"], "kind": "user_action", "title": "say yes"}`, "--db", db)
+	if code := Run(env, []string{"comments", "create", `{"blocker_id": "basic:B1", "body": "Hi"}`, "--db", db}); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errs.String())
 	}
 	who := func(c plan.Comment) string {
@@ -147,33 +146,34 @@ func TestCommentPostedBy(t *testing.T) {
 
 func TestCommentsErrors(t *testing.T) {
 	t.Parallel()
-	db, other := twoPlans(t)
+	db, _ := twoPlans(t)
 	mustRun(t, "blockers", "create", `{"holds": ["basic:1.2"], "kind": "user_action", "title": "say yes"}`, "--db", db)
 	mustRun(t, "blockers", "create", `{"task_id": "basic:1.2", "kind": "task", "blocking_task_id": "other:1.1"}`, "--db", db)
-	c := commentsOf(t, mustRun(t, "comments", "create", `{"task_id": "basic:1.1", "body": "One"}`, "--db", db))[0]
+	mustRun(t, "blockers", "create", `{"holds": ["other:1.1"], "kind": "user_action", "title": "say so"}`, "--db", db)
+	c := commentsOf(t, mustRun(t, "comments", "create", `{"blocker_id": "basic:B1", "body": "One"}`, "--db", db))[0]
 	before := mustRun(t, "comments", "list", "basic", "--db", db)
 	missing := plan.NewID()
 	for name, tc := range map[string]struct {
 		args []string
 		want string
 	}{
-		"no body":         {[]string{"create", `{"task_id": "basic:1.1"}`}, "body is required"},
-		"empty body":      {[]string{"create", `{"task_id": "basic:1.1", "body": " "}`}, "body"},
-		"on nothing":      {[]string{"create", `{"body": "x"}`}, "a comment is on one thing"},
-		"on two things":   {[]string{"create", `{"task_id": "basic:1.1", "blocker_id": "basic:B1", "body": "x"}`}, "a comment is on one thing"},
-		"no such task":    {[]string{"create", `{"task_id": "` + missing + `", "body": "x"}`}, "task not found: " + missing},
+		"no body":         {[]string{"create", `{"blocker_id": "basic:B1"}`}, "body is required"},
+		"empty body":      {[]string{"create", `{"blocker_id": "basic:B1", "body": " "}`}, "body"},
+		"on nothing":      {[]string{"create", `{"body": "x"}`}, "a comment is on a blocker"},
+		"on a task":       {[]string{"create", `{"task_id": "basic:1.1", "body": "x"}`}, `unknown field "task_id"`},
+		"no such blocker": {[]string{"create", `{"blocker_id": "` + missing + `", "body": "x"}`}, "blocker not found: " + missing},
 		"no such parent":  {[]string{"create", `{"parent_id": "` + missing + `", "body": "x"}`}, "comment not found: " + missing},
-		"other plan":      {[]string{"create", `{"parent_id": "` + c.ID + `", "task_id": "` + taskID(other, "1.1") + `", "body": "x"}`}, "a comment in another plan"},
-		"wrong plan_id":   {[]string{"create", `{"plan_id": "other", "task_id": "basic:1.1", "body": "x"}`}, "not in plan_id"},
-		"a task blocker":  {[]string{"create", `{"blocker_id": "basic:task_1.2_other:1.1", "body": "x"}`}, "comment on that task"},
-		"says who":        {[]string{"create", `{"task_id": "basic:1.1", "body": "x", "actor": "user"}`}, "leave actor out"},
-		"says what kind":  {[]string{"create", `{"task_id": "basic:1.1", "body": "x", "kind": "review"}`}, "leave kind out"},
-		"bad verdict":     {[]string{"create", `{"id": "` + missing + `", "task_id": "basic:1.1", "body": "x", "kind": "review"}`}, "a review has the verdict"},
-		"bad kind":        {[]string{"create", `{"id": "` + missing + `", "task_id": "basic:1.1", "body": "x", "kind": "joke"}`}, `unknown kind "joke"`},
-		"already there":   {[]string{"create", `{"id": "` + c.ID + `", "task_id": "basic:1.1", "body": "x"}`}, "already exists"},
-		"unknown field":   {[]string{"create", `{"task_id": "basic:1.1", "text": "x"}`}, `unknown field "text"`},
-		"all or none":     {[]string{"create", `{"comments": [{"task_id": "basic:1.1", "body": "x"}, {"body": "y"}]}`}, "comments[1] (null): a comment is on one thing"},
-		"moved":           {[]string{"update", c.ID, `{"task_id": "basic:1.2"}`}, "task_id can't be updated"},
+		"other plan":      {[]string{"create", `{"parent_id": "` + c.ID + `", "blocker_id": "other:B1", "body": "x"}`}, "a comment in another plan"},
+		"wrong plan_id":   {[]string{"create", `{"plan_id": "other", "blocker_id": "basic:B1", "body": "x"}`}, "not in plan_id"},
+		"a task blocker":  {[]string{"create", `{"blocker_id": "basic:task_1.2_other:1.1", "body": "x"}`}, "waits on a task, and has no comments"},
+		"says who":        {[]string{"create", `{"blocker_id": "basic:B1", "body": "x", "actor": "user"}`}, "leave actor out"},
+		"says what kind":  {[]string{"create", `{"blocker_id": "basic:B1", "body": "x", "kind": "review"}`}, "leave kind out"},
+		"bad verdict":     {[]string{"create", `{"id": "` + missing + `", "blocker_id": "basic:B1", "body": "x", "kind": "review"}`}, "a review has the verdict"},
+		"bad kind":        {[]string{"create", `{"id": "` + missing + `", "blocker_id": "basic:B1", "body": "x", "kind": "joke"}`}, `unknown kind "joke"`},
+		"already there":   {[]string{"create", `{"id": "` + c.ID + `", "blocker_id": "basic:B1", "body": "x"}`}, "already exists"},
+		"unknown field":   {[]string{"create", `{"blocker_id": "basic:B1", "text": "x"}`}, `unknown field "text"`},
+		"all or none":     {[]string{"create", `{"comments": [{"blocker_id": "basic:B1", "body": "x"}, {"body": "y"}]}`}, "comments[1] (null): a comment is on a blocker"},
+		"moved":           {[]string{"update", c.ID, `{"blocker_id": "other:B1"}`}, "blocker_id can't be updated"},
 		"emptied":         {[]string{"update", c.ID, `{"body": ""}`}, "body"},
 		"stale":           {[]string{"update", c.ID, `{"body": "x", "updated_at": "2020-01-01T00:00:00.000000Z"}`}, "changed since you read it"},
 		"get unknown":     {[]string{"get", missing}, "comment not found: " + missing},
@@ -187,7 +187,7 @@ func TestCommentsErrors(t *testing.T) {
 			}
 		})
 	}
-	mustRun(t, "comments", "create", `{"task_id": "basic:1.1", "body": "x"}`, "--dry-run", "--db", db)
+	mustRun(t, "comments", "create", `{"blocker_id": "basic:B1", "body": "x"}`, "--dry-run", "--db", db)
 	mustRun(t, "comments", "delete", c.ID, "--dry-run", "--db", db)
 	if after := mustRun(t, "comments", "list", "basic", "--db", db); after != before {
 		t.Errorf("a refused command or a dry run changed something:\n%s", after)
@@ -214,8 +214,10 @@ func TestCommentsSync(t *testing.T) {
 		}
 		return string(b)
 	}
+	mustRun(t, "blockers", "create", `{"holds": ["basic:1.2"], "kind": "user_action", "title": "say yes"}`, "--db", db)
+	mustRun(t, "sync", "pull", "basic", "--dir", dir, "--db", db)
 	was := read()
-	mustRun(t, "comments", "create", `{"task_id": "basic:1.1", "body": "only in the database"}`, "--db", db)
+	mustRun(t, "comments", "create", `{"blocker_id": "basic:B1", "body": "only in the database"}`, "--db", db)
 	list := mustRun(t, "comments", "list", "basic", "--db", db)
 	mustRun(t, "sync", "pull", "basic", "--dir", dir, "--db", db)
 	if got := read(); got != was {

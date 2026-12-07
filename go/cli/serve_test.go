@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -187,3 +188,60 @@ func TestServeOutcomeLikeCLI(t *testing.T) {
 		t.Errorf("the CLI's:\n%s\nthe page's:\n%s", got[0], got[1])
 	}
 }
+
+// TestCheckoutOf: an agent reads a plan of another repo in the checkout it was stored from, else in the one of its
+// repo used last on this machine. A folder that's no longer a checkout of the repo, or another machine's, is passed over.
+func TestCheckoutOf(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "gad.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // test cleanup
+	for i, w := range [][3]string{
+		{"box", "~/old", "2026-12-01T00:00:00Z"},
+		{"box", "~/new", "2026-12-02T00:00:00Z"},
+		{"box", "~/gone", "2026-12-03T00:00:00Z"},
+		{"elsewhere", "~/far", "2026-12-04T00:00:00Z"},
+	} {
+		if _, err := st.DB().Exec(`INSERT INTO workspaces (id, slug, host, repo, directory, created_at, updated_at) VALUES (?, ?, ?, 'github.com/acme/api', ?, ?, ?)`,
+			plan.NewID(), fmt.Sprint("w", i), w[0], w[1], w[2], w[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := Env{
+		Getenv:   func(k string) string { return map[string]string{"HOME": home}[k] },
+		Hostname: func() (string, error) { return "box", nil },
+		Repo: func(d string) gitrepo.Repo {
+			switch filepath.Base(d) {
+			case "old", "new", "far", "stored":
+				return gitrepo.Repo{Name: "github.com/acme/api", Folder: "api", Worktree: d}
+			}
+			return gitrepo.Repo{Name: "github.com/acme/other", Worktree: d}
+		},
+	}
+	find := env.checkoutOf()
+	repo := "github.com/acme/api"
+	for name, tc := range map[string]struct {
+		origin plan.StoredPlan
+		want   string
+	}{
+		"its own checkout": {plan.StoredPlan{Repo: &repo, Worktree: strPtr("~/stored")}, filepath.Join(home, "stored")},
+		"the newest":       {plan.StoredPlan{Repo: &repo, Worktree: strPtr("~/moved")}, filepath.Join(home, "new")},
+		"no repo":          {plan.StoredPlan{}, ""},
+		// Stored before the repo had a remote, under its folder name.
+		"a folder name": {plan.StoredPlan{Repo: strPtr("api"), Worktree: strPtr("~/moved")}, filepath.Join(home, "new")},
+		"no checkout":   {plan.StoredPlan{Repo: strPtr("github.com/acme/web")}, ""},
+	} {
+		var got string
+		if err := st.View(context.Background(), func(tx *store.Tx) error { got = find(context.Background(), tx, tc.origin); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func strPtr(s string) *string { return &s }

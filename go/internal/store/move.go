@@ -90,7 +90,7 @@ func (tx *Tx) MoveTask(ctx context.Context, newID func() string, id, phaseID, sl
 		}
 		dst.Blockers = append(dst.Blockers, plan.Blocker{
 			ID: newID(), PlanID: dst.Plan.ID, TaskID: plan.NullID(cp.ID), BlockingTaskID: b.BlockingTaskID,
-			Title: b.Title, Kind: b.Kind, NotBefore: b.NotBefore,
+			Title: b.Title, Kind: b.Kind,
 		})
 		now, outcome := tx.Now(), "moved to "+to
 		b.ResolvedAt, b.Outcome = &now, &outcome
@@ -211,7 +211,7 @@ func (tx *Tx) MoveQuestion(ctx context.Context, from, id, to string) (string, er
 	}
 	cp := plan.Blocker{
 		ID: tx.newID(), PlanID: dst.Plan.ID, Title: b.Title, Kind: b.Kind, Body: b.Body, RelevantFiles: b.RelevantFiles,
-		NotBefore: b.NotBefore, Outcome: b.Outcome,
+		Outcome: b.Outcome,
 	}
 	dst.Blockers = append(dst.Blockers, cp)
 
@@ -227,7 +227,7 @@ func (tx *Tx) MoveQuestion(ctx context.Context, from, id, to string) (string, er
 		return true
 	})
 	// What waits on it, in any plan, waits on the copy.
-	rows, err := tx.q.ListWaitsOnBlocker(ctx, nullID(id))
+	rows, err := tx.q.ListWaitsOnBlocker(ctx, id)
 	if err != nil {
 		return "", err
 	}

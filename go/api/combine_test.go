@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 
 	"gad/internal/plan"
@@ -150,11 +149,12 @@ func TestCombine(t *testing.T) {
 		t.Errorf("after the undo: %s, 1.3 %s", two.Plan.Status, taskStatus(two, "1.3"))
 	}
 
-	// Other kinds don't make plans, and a task moves only to the plan the request makes.
+	// Any kind of request may make a plan.
 	closing := f.newRequest(store.NewRequest{Kind: store.RequestClose}, "two")
 	f.checkQueued()
-	f.runFor(closing.Slug).reply(proposing(change("new_plan", "title", "X")))
-	if q := f.status(closing.Slug, store.RequestFailed); !strings.Contains(*q.Error, "doesn't make plans") {
-		t.Errorf("close: %s", *q.Error)
+	f.runFor(closing.Slug).reply(proposing(change("new_plan", "title", "X", "slug", "x")))
+	f.status(closing.Slug, store.RequestDone)
+	if f.load("x").Plan.Title != "X" {
+		t.Error("a close didn't make its plan")
 	}
 }

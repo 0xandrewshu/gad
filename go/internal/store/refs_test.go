@@ -130,9 +130,16 @@ func TestDeletingTargetsInOtherPlans(t *testing.T) {
 
 	b.Tasks = b.Tasks[1:] // drop plan-b:1.1
 	save(t, s, b)
-	// blockers-links isn't saved, so the blocker keeps its slug until it is (the design note's
-	// staleness across plans).
-	got := blockerBySlug(load(t, s, "blockers-links"), "task_1.3_plan-b:1.1")
+	// The blocker on it is external now.
+	var got *plan.Blocker
+	for _, b := range load(t, s, "blockers-links").Blockers {
+		if b.Title == "plan-b:1.1 (deleted)" {
+			got = &b
+		}
+	}
+	if got == nil {
+		t.Fatalf("no blocker on plan-b:1.1: %+v", load(t, s, "blockers-links").Blockers)
+	}
 	if got.Kind != plan.BlockerExternal || got.Title != "plan-b:1.1 (deleted)" || got.BlockingTaskID != "" || got.BlockingTaskRef != nil || got.ResolvedAt != nil {
 		t.Errorf("task_1.3_plan-b:1.1 after its task was deleted: %+v", *got)
 	}
@@ -143,6 +150,144 @@ func TestDeletingTargetsInOtherPlans(t *testing.T) {
 	l := linkBySlug(load(t, s, "blockers-links"), "related_plan_plan-b")
 	if !l.Orphan || l.ToRef == nil || *l.ToRef != "plan-b" || l.ToPlanID != "" {
 		t.Errorf("related_plan_plan-b after its plan was deleted: %+v", *l)
+	}
+}
+
+// TestDeletedTaskSplitsItsBlocker: when a task that two tasks and a question of another plan wait on is
+// deleted, or its plan is, each task gets an external blocker of its own, under the ID it had, so that resolving one
+// leaves the other open; and the question no longer waits, without a save of its plan.
+func TestDeletedTaskSplitsItsBlocker(t *testing.T) {
+	for _, name := range []string{"task", "plan"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openTemp(t)
+			fakeClock(s)
+			b := save(t, s, planB()).Doc
+			other := clone(save(t, s, basic(t)).Doc)
+			q := plan.Blocker{ID: plan.NewID(), PlanID: other.Plan.ID, Kind: plan.BlockerQuestion, Title: "Which?"}
+			var ids []string
+			for _, tk := range other.Tasks[:2] {
+				id := plan.NewID()
+				ids = append(ids, id)
+				other.Blockers = append(other.Blockers, plan.Blocker{ID: id, PlanID: other.Plan.ID, TaskID: plan.NullID(tk.ID), BlockingTaskID: planB11, Kind: plan.BlockerTask})
+			}
+			other.Blockers = append(other.Blockers, q)
+			other.Waits = append(other.Waits, plan.Wait{ID: plan.NewID(), PlanID: other.Plan.ID, BlockerID: plan.NullID(q.ID), BlockingTaskID: planB11})
+			save(t, s, other)
+
+			if name == "task" {
+				b.Tasks = b.Tasks[1:]
+				save(t, s, b)
+			} else if _, err := s.Delete(ctx, planBID); err != nil {
+				t.Fatal(err)
+			}
+			var n int
+			if err := s.DB().QueryRowContext(ctx, `SELECT count(*) FROM blocker_waits WHERE waiting_blocker_id = ?`, q.ID).Scan(&n); err != nil || n != 0 {
+				t.Errorf("the question still waits: %d rows, %v", n, err)
+			}
+			if err := s.DB().QueryRowContext(ctx, `SELECT count(DISTINCT blocker_id) FROM blocker_waits WHERE task_id IS NOT NULL AND plan_id = ?`, other.Plan.ID).Scan(&n); err != nil || n != 2 {
+				t.Errorf("the two tasks wait on %d blockers, want 2: %v", n, err)
+			}
+			got := load(t, s, other.Plan.Slug)
+			for _, id := range ids {
+				k := slices.IndexFunc(got.Blockers, func(x plan.Blocker) bool { return x.ID == id })
+				if k < 0 || got.Blockers[k].Kind != plan.BlockerExternal || got.Blockers[k].Title != "plan-b:1.1 (deleted)" {
+					t.Fatalf("blocker %s after the delete: %+v", id, got.Blockers)
+				}
+			}
+			k := slices.IndexFunc(got.Blockers, func(x plan.Blocker) bool { return x.ID == ids[0] })
+			at, done := "2026-12-01T00:00:00Z", "done by hand"
+			got.Blockers[k].ResolvedAt, got.Blockers[k].Outcome = &at, &done
+			got = save(t, s, got).Doc
+			for i, id := range ids {
+				k := slices.IndexFunc(got.Blockers, func(x plan.Blocker) bool { return x.ID == id })
+				if k < 0 || (got.Blockers[k].ResolvedAt != nil) != (i == 0) {
+					t.Errorf("blocker %d after resolving the first: %+v", i, got.Blockers)
+				}
+			}
+		})
+	}
+}
+
+// TestExternalBecomesQuestion: an external blocker changed to a question keeps its ID: its blockers
+// row goes with its task's wait, before the question's is made.
+func TestExternalBecomesQuestion(t *testing.T) {
+	s, _ := openTemp(t)
+	d := clone(save(t, s, planB()).Doc)
+	id := plan.NewID()
+	d.Blockers = append(d.Blockers, plan.Blocker{ID: id, PlanID: planBID, TaskID: planB11, Kind: plan.BlockerExternal, Title: "the vendor"})
+	d = clone(save(t, s, d).Doc)
+	b := last(d)
+	b.Kind, b.TaskID, b.Slug, b.Title = plan.BlockerQuestion, "", "", "Which vendor?"
+	got := save(t, s, d).Doc
+	if b := last(got); b.ID != id || b.Kind != plan.BlockerQuestion || b.Title != "Which vendor?" {
+		t.Errorf("after the change: %+v", got.Blockers)
+	}
+	if n := count(t, s, "blocker_waits"); n != 0 {
+		t.Errorf("%d waits left", n)
+	}
+}
+
+// TestSharedTaskBlockerBecomesQuestion: a task's wait whose ID its task blocker shares, as migration
+// 00014 names one, changed to a question: the other task's wait keeps waiting, on that blocker under a new ID.
+func TestSharedTaskBlockerBecomesQuestion(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	d := waits(waits(save(t, s, basic(t)).Doc, "1.1", "2B.1"), "1.2", "2B.1")
+	x, y := d.Blockers[len(d.Blockers)-2].ID, last(d).ID
+	d = save(t, s, d).Doc
+	for _, q := range []string{
+		`INSERT INTO blockers (id, plan_id, slug, title, kind, created_at, updated_at)
+		 SELECT ?, plan_id, 'moving', '', 'task', created_at, updated_at FROM blockers WHERE kind = 'task'`,
+		`UPDATE blocker_waits SET blocker_id = ? WHERE task_id IS NOT NULL`,
+		`DELETE FROM blockers WHERE kind = 'task' AND id <> ?`,
+		`UPDATE blockers SET watched_task_id = '` + task(d, "2B.1").ID + `' WHERE id = ?`,
+	} {
+		if _, err := s.DB().ExecContext(ctx, q, x); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	d = clone(load(t, s, d.Plan.Slug))
+	k := slices.IndexFunc(d.Blockers, func(b plan.Blocker) bool { return b.ID == x })
+	d.Blockers[k] = plan.Blocker{ID: x, PlanID: d.Plan.ID, Kind: plan.BlockerQuestion, Title: "Which?"}
+	got := save(t, s, d).Doc
+	k = slices.IndexFunc(got.Blockers, func(b plan.Blocker) bool { return b.ID == x })
+	j := slices.IndexFunc(got.Blockers, func(b plan.Blocker) bool { return b.ID == y })
+	if k < 0 || got.Blockers[k].Kind != plan.BlockerQuestion || j < 0 || got.Blockers[j].Kind != plan.BlockerTask ||
+		string(got.Blockers[j].BlockingTaskID) != task(got, "2B.1").ID {
+		t.Errorf("after the change: %+v", got.Blockers)
+	}
+}
+
+// TestPointingAtNamesDocumentRows: what points at a plan names each task's blocker as its plan's
+// document does, and a question that waits on one of its tasks by its number, not the task blocker they share.
+func TestPointingAtNamesDocumentRows(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	save(t, s, planB())
+	d := clone(save(t, s, refsFixture(t)).Doc)
+	q := plan.Blocker{ID: plan.NewID(), PlanID: d.Plan.ID, Kind: plan.BlockerQuestion, Title: "Which?"}
+	d.Blockers = append(d.Blockers, q)
+	d.Waits = append(d.Waits, plan.Wait{ID: plan.NewID(), PlanID: d.Plan.ID, BlockerID: plan.NullID(q.ID), BlockingTaskID: planB11})
+	d = save(t, s, d).Doc
+	var got []Pointer
+	if err := s.View(ctx, func(tx *Tx) (err error) { got, err = tx.PointingAt(ctx, planBID); return err }); err != nil {
+		t.Fatal(err)
+	}
+	var want []Pointer
+	for _, b := range d.Blockers {
+		if b.BlockingTaskID == planB11 {
+			want = append(want, Pointer{d.Plan.Slug, "blocker", b.Slug})
+		}
+	}
+	want = append(want, Pointer{d.Plan.Slug, "question", last(d).Slug})
+	for _, w := range want {
+		if !slices.Contains(got, w) {
+			t.Errorf("no %+v in %+v", w, got)
+		}
+	}
+	if slices.Contains(got, Pointer{d.Plan.Slug, "blocker", "task_plan-b:1.1"}) {
+		t.Errorf("the shared blocker's slug: %+v", got)
 	}
 }
 
@@ -205,7 +350,7 @@ func TestRefSlugsIgnored(t *testing.T) {
 	s, _ := openTemp(t)
 	save(t, s, planB())
 	d := save(t, s, refsFixture(t)).Doc
-	d.Blockers[3].Slug = "blocker-7" // stored as date_1.3_2026-12-04
+	d.Blockers[3].Slug = "blocker-7" // stored as external_1.3_1
 	nb := d.Blockers[4]
 	nb.ID, nb.Slug, nb.Title = plan.NewID(), "external_1.3_1", "Pick a name"
 	d.Links[0].Slug = "origin-7"
@@ -222,10 +367,10 @@ func TestRefSlugsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := got.Blockers[3]; b.Slug != "date_1.3_2026-12-04" {
+	if b := got.Blockers[3]; b.Slug != "external_1.3_1" {
 		t.Errorf("stored blocker's slug changed: %+v", b)
 	}
-	if b := got.Blockers[len(got.Blockers)-1]; b.Slug != "external_1.3_2" || b.Title != "Pick a name" {
+	if b := got.Blockers[len(got.Blockers)-1]; b.Slug != "external_1.3_3" || b.Title != "Pick a name" {
 		t.Errorf("new external blocker on 1.3: got %+v", b)
 	}
 	if l := got.Links[len(got.Links)-1]; l.Slug != "origin_plan_pr-900" {
@@ -318,7 +463,7 @@ func TestSlugsRename(t *testing.T) {
 	if byID(d, a.ID) != "task_1.3_1.1" || byID(d, b.ID) != "task_1.3_1.2" {
 		t.Fatalf("new blockers: %s, %s", byID(d, a.ID), byID(d, b.ID))
 	}
-	stamp := updatedAt(t, s, "blockers", d.Blockers[0].ID)
+	stamp := updatedAt(t, s, "blocker_waits", d.Blockers[0].ID) // a task's wait on a task
 	d = clone(d)
 	for i := range d.Blockers {
 		switch d.Blockers[i].ID {
@@ -351,7 +496,7 @@ func TestSlugsRename(t *testing.T) {
 	if byID(d, logID) != "log_task_1.9" || byID(d, d.Blockers[0].ID) != "task_1.9_1.1" || byID(d, a.ID) != "task_1.3_1.9" {
 		t.Errorf("after renumbering 1.2 to 1.9: log %s, blocker %s, blocker %s", byID(d, logID), byID(d, d.Blockers[0].ID), byID(d, a.ID))
 	}
-	if got := updatedAt(t, s, "blockers", d.Blockers[0].ID); got != stamp {
+	if got := updatedAt(t, s, "blocker_waits", d.Blockers[0].ID); got != stamp {
 		t.Errorf("a slug-only rename moved updated_at: %s -> %s", stamp, got)
 	}
 	var temp int

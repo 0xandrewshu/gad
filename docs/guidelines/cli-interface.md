@@ -199,8 +199,8 @@ Every JSON input is a single object. Which kind of object it is depends on its k
   | `notes list`, several IDs, any bulk notes command | `{"notes": […]}` (`notes.v1.json`) |                                       |
   | `changes list [<plan-id>]`      | `{"changes": […], "change_items": […]}` (`changes.v1.json`) |                        |
   | `changes undo <change-id>…`     | `{"change_id", "undone", "rows", "kept", "started"}` (`undo.v1.json`) | what was undone, what later work was kept, and the tasks started since |
-  | `backups list`                  | `{"backups": […]}` (`backups.v1.json`)     |                                         |
-  | `backups restore <name>`        | `{"restored", "plans", "saved"}` (`restore.v1.json`) | the backup of what was there before |
+  | `db backup-ls`                  | `{"backups": […]}` (`backups.v1.json`)     |                                         |
+  | `db backup-restore <name>`      | `{"restored", "plans", "saved"}` (`restore.v1.json`) | the backup of what was there before |
   | `workspaces get <workspace>`    | `{"workspace": {…}}` (`workspace.v1.json`) |                                         |
   | `workspaces list`, several IDs  | `{"workspaces": […]}` (`workspaces.v1.json`) |                                       |
   | `tasks start <task>`            | `{"task", "notes", "artifacts", "steps"}` (`tasks-start.v1.json`) |                  |

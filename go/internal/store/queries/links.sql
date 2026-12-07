@@ -40,15 +40,19 @@ DELETE FROM links WHERE id = ?;
 SELECT * FROM links WHERE orphan = 1 ORDER BY created_at, id;
 
 -- name: ListPointingAt :many
--- What other plans have that points at a plan: blockers that wait on one of its tasks, and links to it or its tasks.
--- For archiving a plan whose copy goes on in its place, so not a copy's own origin. No index on blocking_task_id: a scan
--- of blockers is cheap.
-SELECT p.slug AS plan_slug, 'blocker' AS what, b.slug AS slug FROM blockers b JOIN plans p ON p.id = b.plan_id
-WHERE b.plan_id <> sqlc.arg(plan_id) AND b.blocking_task_id IN (SELECT t.id FROM tasks t WHERE t.plan_id = sqlc.arg(plan_id))
-UNION ALL
-SELECT p.slug AS plan_slug, 'link' AS what, l.slug AS slug FROM links l JOIN plans p ON p.id = l.plan_id
+-- The links other plans have to a plan or its tasks. For archiving a plan whose copy goes on in its place, so not a
+-- copy's own origin. What waits on its tasks is ListWaitsPointingAt.
+SELECT p.slug AS plan_slug, l.slug AS slug FROM links l JOIN plans p ON p.id = l.plan_id
 WHERE l.plan_id <> sqlc.arg(plan_id) AND l.to_plan_id = sqlc.arg(plan_id) AND NOT (l.kind = 'origin' AND l.title = 'copy')
-ORDER BY 1, 2, 3;
+ORDER BY 1, 2;
+
+-- name: ListWaitsPointingAt :many
+-- The waits of other plans' tasks and questions on a plan's tasks, by the plan they're in, which names them in its
+-- document. No index on watched_task_id alone: a scan of blockers is cheap.
+SELECT w.* FROM blocker_waits w JOIN blockers b ON b.id = w.blocker_id
+WHERE w.plan_id <> CAST(sqlc.arg(plan_id) AS TEXT)
+  AND b.watched_task_id IN (SELECT t.id FROM tasks t WHERE t.plan_id = CAST(sqlc.arg(plan_id) AS TEXT))
+ORDER BY w.plan_id, w.created_at, w.id;
 
 -- name: ListCopies :many
 -- Each plan that's a copy of another, with the other's slug: its plan-level origin link titled "copy".

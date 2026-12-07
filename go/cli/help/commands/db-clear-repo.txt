@@ -1,0 +1,11 @@
+usage: gad db clear-repo
+
+Delete the checkout's own database, .config/gad/gad.db beside its .config/gad/config.toml, with
+SQLite's -wal and -shm files. Its backups stay. Nothing there is fine: it removes nothing.
+Stop gad serve and other gads using it first: one that has it open writes to the deleted file.
+Refused when db.path in the global config names that file, since it's then the shared database.
+Prints {"db", "removed"}.
+A branch with a migration that isn't released uses that database, since only an installed gad may
+upgrade the shared one (gad db set-config --help).
+
+see also: gad db copy-global --help

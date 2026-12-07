@@ -114,11 +114,15 @@ trusted_dirs = ["~/code/apps"]
   migration may never be merged, and every other gad would then refuse the database. A checkout's
   `bin/gad` refuses to, and so do `make db`, `make db-down` and `make db-redo` (`Makefile`, `not-shared`).
   Install the release first (`docs/releasing.md`). To create it, store a plan with the installed gad
-  (`GAD_DELEGATED=1 gad sync push <file>`), or restore a backup (`gad backups restore`); a command that only
+  (`GAD_DELEGATED=1 gad sync push <file>`), or restore a backup (`gad db backup-restore`); a command that only
   reads, such as `plans list`, creates nothing. To bring it up to a new release: `GAD_DELEGATED=1 gad plans list`.
-- **A branch with a migration that isn't released** gives its checkout its own database: add
-  `path = ".config/gad/gad.db"` under `[db]` in `.config/gad/config.toml`, run `make dev-local`, and take
-  the setting out before the branch merges. That checkout's plans don't show in the shared database meanwhile.
+- **A branch with a migration that isn't released** gives its checkout its own database. For one command,
+  pass `--db repo`: `bin/gad serve --db repo` uses `.config/gad/gad.db` in the checkout, as the refusal
+  suggests; `make dev` sets the checkout up that way. For all of them, `gad db set-config repo`
+  adds `path = ".config/gad/gad.db"` under `[db]` in `.config/gad/config.toml`; `set-config global` takes it
+  out again before the branch merges. `gad db copy-global` starts it as a copy of the shared
+  database, to try the migration on real plans, and `gad db clear-repo` deletes it. That checkout's plans don't
+  show in the shared database meanwhile.
 - **History:** each checkout had its own `.config/gad/gad.db` until 2026-12-05;
   before that `.gad/gad.db`, and `./gad.db` until 2026-12-01. Those files stay where they were, as the
   record of the changes made in them.
@@ -201,19 +205,22 @@ To set one up:
 
 ```sh
 bin/wt add feat/my-thing && cd ../gad-featMyThing
-make dev                        # build gad, then load the plans the shared database doesn't have
+make dev                        # build gad, then load plans into the checkout's own database (--db repo)
 ```
 
-- **Which plans:** each `plans/*.md` in the checkout; this repo commits none, so with the shared database there's
-  usually nothing to load. To name some: `make dev PLAN="plans/a.md plans/b.md"`. A plan named is pushed even when it's
-  already there, which brings that file up to date with the database.
+- **Which database:** `make dev` passes `--db repo` to every command, so it uses the checkout's own
+  `.config/gad/gad.db` (see "The database") and a migration that isn't released yet doesn't stop it.
+  See its page with `bin/gad serve --db repo`.
+- **Which plans:** each `plans/*.md` in the checkout; this repo commits none, so there's usually nothing to
+  load. To name some: `make dev PLAN="plans/a.md plans/b.md"`. A plan file it loads stays as it is, except one
+  with edits that aren't committed, or with no version in its title line yet; those get a new version there,
+  to commit with your work.
 - **Running it again** rebuilds gad and loads only the plans the database doesn't have.
-- **It stops if `GAD_DB` or the config points at the checkout's own database:** that's `make dev-local`.
-- **If the shared database doesn't exist yet, it stops:** only an installed gad may create it.
 
-`make dev-local` is the same for a checkout with its own database (see "The database"), which it creates.
-A plan file it loads stays as it is, except one with edits that aren't committed, or with no version in
-its title line yet; those get a new version there, to commit with your work.
+`make dev-shared` does the same on the shared database, once the checkout's migrations are released. A plan
+named is pushed even when it's already there, which brings that file up to date with the database. It stops
+if `GAD_DB` or the config points at the checkout's own database, or if the shared database doesn't exist yet:
+only an installed gad may create it.
 
 Agents use the database gad picks from where they run, and don't ask (AGENTS.md). A worktree that
 hasn't rebased past the switch (2026-12-05) still has `db.path` in its config, and so its own database,
@@ -235,7 +242,7 @@ until it does.
 ## Common tasks
 
 ```sh
-make dev                         # set up a new worktree or clone on the shared database (see Worktrees)
+make dev                         # set up a new worktree or clone on its own database (see Worktrees)
 make gad                         # rebuild the local binary
 gad config show                  # what's in effect: settings and their sources; runtime: mode (local or global), exe, built_in, delegated_from, log_dir
 gad config logs -n 20            # this binary's recent log lines

@@ -1,5 +1,6 @@
 daemon (keeps gad serve running in the background, on this machine only):
-  start [--port 4321]   start it now and at each login, and print its address; again: restart it
+  start [--port 8989]   start it now and at each login, and print its address; again: restart it
+  restart [--port N]    stop it and start it again, on the port it had
   stop                  stop it, and don't start it at login any more
   status                whether it runs, its address, version and log
 It shows the database that repos share (~/.config/gad/gad.db), whatever repo you run this in. It

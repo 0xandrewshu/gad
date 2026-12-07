@@ -21,9 +21,16 @@ import (
 
 // Request is what an agent is asked.
 type Request struct {
-	Dir    string // the root of the git checkout it works in and can read
-	Prompt string
-	Schema string // the JSON schema of the reply
+	Dir     string   // the root of the git checkout it works in and can read
+	AddDirs []string // the roots of more checkouts it can read, such as other repos' (--add-dir)
+	// ReadDirs are the roots of more checkouts it can read, like AddDirs, but whose AGENTS.md it isn't
+	// given: those of the folders the user opened to agents (Repos).
+	ReadDirs []string
+	// Folders are folders it can read whole, but their git repos' .git and git-ignored files and every .env: those
+	// of delegation.read_dirs. Their AGENTS.md isn't given to it either.
+	Folders []string
+	Prompt  string
+	Schema  string // the JSON schema of the reply
 }
 
 // Reply is what it answered.
@@ -92,13 +99,34 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 	if bin, err = filepath.Abs(bin); err != nil { // it runs in another directory
 		return Reply{}, failed(err)
 	}
-	dir, err := filepath.EvalSymlinks(r.Dir) // the rules below name files as the agent sees them
-	if err == nil {
-		dir, err = filepath.Abs(dir)
+	var dirs []string // the rules below name files as the agent sees them
+	add := func(d string, must bool) error {
+		d, err := filepath.EvalSymlinks(d)
+		if err == nil {
+			d, err = filepath.Abs(d)
+		}
+		switch {
+		case err != nil && must:
+			return err
+		case err == nil && !slices.Contains(dirs, d):
+			dirs = append(dirs, d)
+		}
+		return nil
 	}
-	if err != nil {
-		return Reply{}, failed(err)
+	for _, d := range append([]string{r.Dir}, r.AddDirs...) {
+		if err := add(d, true); err != nil {
+			return Reply{}, failed(err)
+		}
 	}
+	own := len(dirs) // the first ones, whose instructions it gets
+	for _, d := range r.ReadDirs {
+		_ = add(d, false) // one gone since it was found is left out
+	}
+	checkouts := len(dirs) // the rest are folders, read whole
+	for _, d := range r.Folders {
+		_ = add(d, false)
+	}
+	dir := dirs[0]
 	timeout := c.Timeout
 	if timeout == 0 {
 		timeout = DefaultTimeout
@@ -112,11 +140,31 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 		return Reply{}, failed(err)
 	}
 	defer os.RemoveAll(tmp) //nolint:errcheck // a leftover holds file names and AGENTS.md, readable only by the user
-	closed, err := ignored(ctx, dir)
-	if err != nil {
-		return Reply{}, stopOr(ctx, fmt.Errorf("list the files that git ignores, to keep the agent out of them: %w", err))
+	closed := make([][]string, len(dirs))
+	for i, d := range dirs {
+		if i >= checkouts {
+			closed[i], err = folderClosed(ctx, d)
+		} else {
+			closed[i], err = ignored(ctx, d)
+		}
+		if err != nil {
+			return Reply{}, stopOr(ctx, fmt.Errorf("list the files that git ignores in %s, to keep the agent out of them: %w", d, err))
+		}
 	}
-	settings, err := settings(dir, closed)
+	home, _ := os.UserHomeDir() // without one, any checkout around a folder counts
+	if home != "" {
+		if h, err := filepath.EvalSymlinks(home); err == nil {
+			home = h // as dirs are
+		}
+	}
+	around, err := enclosingClosed(ctx, dirs[checkouts:], home)
+	if err != nil {
+		return Reply{}, stopOr(ctx, err)
+	}
+	for i, names := range around {
+		closed[checkouts+i] = append(closed[checkouts+i], names...)
+	}
+	settings, err := settings(dirs, closed)
 	if err != nil {
 		return Reply{}, failed(err)
 	}
@@ -125,14 +173,14 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 		return Reply{}, failed(err)
 	}
 	instructionsFile := ""
-	if text := instructions(dir, closed); text != nil {
+	if text := allInstructions(dirs[:own], closed[:own]); text != nil {
 		instructionsFile = filepath.Join(tmp, "instructions.md")
 		if err := os.WriteFile(instructionsFile, text, 0o600); err != nil {
 			return Reply{}, failed(err)
 		}
 	}
 
-	cmd := exec.CommandContext(ctx, bin, args(settingsFile, instructionsFile, r.Schema)...) //nolint:gosec // claude on the user's PATH, with fixed flags; the prompt is on stdin
+	cmd := exec.CommandContext(ctx, bin, args(settingsFile, instructionsFile, r.Schema, dirs[1:])...) //nolint:gosec // claude on the user's PATH, with fixed flags; the prompt is on stdin
 	cmd.Dir, cmd.Env = dir, environ(os.Environ(), dir)
 	cmd.Stdin = strings.NewReader(r.Prompt)
 	stdout, stderr := &capped{max: maxOutput, full: cancel}, &capped{max: maxErrors}
@@ -175,7 +223,7 @@ func stopOr(ctx context.Context, err error) error {
 
 // args are the flags that keep the agent read-only, inside the checkout, and without the hooks, MCP
 // servers, plugins and skills of the user or the project. An older Claude Code that doesn't know one of them refuses to start.
-func args(settingsFile, instructionsFile, schema string) []string {
+func args(settingsFile, instructionsFile, schema string, addDirs []string) []string {
 	a := []string{
 		"-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands",
 		"--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk", "--permission-prompts", "none",
@@ -183,6 +231,9 @@ func args(settingsFile, instructionsFile, schema string) []string {
 	}
 	if instructionsFile != "" {
 		a = append(a, "--append-system-prompt-file", instructionsFile)
+	}
+	for _, d := range addDirs {
+		a = append(a, "--add-dir", d)
 	}
 	return append(a, "--output-format", "json", "--json-schema", schema, "--no-session-persistence")
 }
@@ -266,11 +317,15 @@ func lsFiles(ctx context.Context, dir string, flags ...string) ([]string, error)
 	return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }), nil
 }
 
-// settings keeps the agent out of closed, and of every .env: its reply can end up in a committed plan.
-func settings(dir string, closed []string) ([]byte, error) {
-	deny := []string{"Read(/" + literal(dir) + "/**/.env)", "Read(/" + literal(dir) + "/**/.env.*)"}
-	for _, name := range closed {
-		deny = append(deny, rule(dir, name))
+// settings keeps the agent out of what is closed in each checkout, and of every .env: its reply can end up
+// in a committed plan.
+func settings(dirs []string, closed [][]string) ([]byte, error) {
+	var deny []string
+	for i, dir := range dirs {
+		deny = append(deny, "Read(/"+literal(dir)+"/**/.env)", "Read(/"+literal(dir)+"/**/.env.*)", "Read(/"+literal(dir)+"/**/.git/**)")
+		for _, name := range closed[i] {
+			deny = append(deny, rule(dir, name))
+		}
 	}
 	return json.Marshal(map[string]any{"permissions": map[string]any{"deny": deny}})
 }
@@ -296,6 +351,24 @@ var (
 func literal(path string) string {
 	path = strings.ReplaceAll(path, "*", "?")
 	return specialRe.ReplaceAllString(foreignRe.ReplaceAllString(path, "*"), "?")
+}
+
+// allInstructions are those of each checkout: the one of a single checkout as it is, and with several each under
+// a heading that names its folder.
+func allInstructions(dirs []string, closed [][]string) []byte {
+	if len(dirs) == 1 {
+		return instructions(dirs[0], closed[0])
+	}
+	var b bytes.Buffer
+	for i, dir := range dirs {
+		if text := instructions(dir, closed[i]); text != nil {
+			fmt.Fprintf(&b, "# The instructions of %s\n\n%s\n\n", dir, bytes.TrimSpace(text))
+		}
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	return b.Bytes()
 }
 
 // instructions are the project's, which the flags leave out. They're read here, so that a link to a file

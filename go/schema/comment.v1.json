@@ -15,14 +15,13 @@
   },
   "$defs": {
     "comment": {
-      "title": "what the user or an agent wrote on a task or blocker",
-      "description": "A comment as stored. It's on a task or on a blocker, and may also reply to another comment. Comments aren't part of a plan document or its markdown. Send updated_at back on update or delete to turn on the stale-write check.",
+      "title": "what the user or an agent wrote on a blocker",
+      "description": "A comment as stored. It's on a blocker, and may also reply to another comment. Comments aren't part of a plan document or its markdown. Send updated_at back on update or delete to turn on the stale-write check.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "id",
         "plan_id",
-        "task_id",
         "blocker_id",
         "parent_id",
         "kind",
@@ -45,11 +44,7 @@
         },
         "plan_id": {
           "title": "the plan of what it's on",
-          "$ref": "plan.v1.json#/$defs/uuidv7"
-        },
-        "task_id": {
-          "title": "the task it's on; a question is a task",
-          "description": "The task it's on. Null when it's on a blocker.",
+          "description": "The plan of what it's on; null on a request's comment, which has no plan.",
           "oneOf": [
             {
               "$ref": "plan.v1.json#/$defs/uuidv7"
@@ -60,8 +55,8 @@
           ]
         },
         "blocker_id": {
-          "title": "the blocker it's on, when that has no question",
-          "description": "The blocker it's on, such as a question. One of kind task has none. Null when it's on a task.",
+          "title": "the blocker it's on",
+          "description": "The blocker it's on, such as a question. One of kind task has none.",
           "oneOf": [
             {
               "$ref": "plan.v1.json#/$defs/uuidv7"

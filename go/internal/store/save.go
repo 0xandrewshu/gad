@@ -95,7 +95,8 @@ type saver struct {
 	touched     map[string]bool   // tasks this save created or changed
 	statusFrom  map[string]string // tasks whose status this save changed -> the status before
 	newBlockers map[string]bool   // blockers this save created, and "<blocker>/<task>" for each new wait of a task
-	wrote       []string          // blockers this save created or changed, or that a task now waits on
+	wrote       []string          // blockers this save created or changed, and "<blocker>/<task>" for each wait of a task it wrote
+	pending     []pendingWait     // waits saveBlockers adds last
 
 	warn func(format string, a ...any) // reported once the transaction commits
 }
@@ -139,7 +140,7 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	} else {
 		err := q.InsertPlan(ctx, db.InsertPlanParams{
 			ID: planID, Slug: in.Slug, Title: in.Title, Status: string(cmp.Or(in.Status, plan.PlanActive)),
-			Objective: nullStr(in.Objective), CreatedAt: nullStr(in.CreatedAt), UpdatedAt: sv.now,
+			Objective: nullStr(in.Objective), CreatedAt: nullStr(in.CreatedAt), InsertedAt: nullStr(&sv.now), UpdatedAt: sv.now,
 		})
 		if err != nil {
 			return "", fmt.Errorf("insert plan %s: %w", in.Slug, err)
@@ -214,6 +215,7 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	// would first turn them external or orphan (the schema's BEFORE DELETE triggers). Then notes, which
 	// frees their slugs. Then tasks, before their phases can cascade to tasks that only moved to
 	// another phase.
+	refs.keptTasks = taskMatch.claimed
 	if err := sv.deleteDroppedRefs(ctx, refs, taskMatch.claimed); err != nil {
 		return "", err
 	}
@@ -562,7 +564,11 @@ func loadRow(ctx context.Context, q *db.Queries, p db.Plan, err error) (plan.Doc
 		return plan.Document{}, err
 	}
 	d := buildDoc(p, phases, tasks, notes, blockers, waits, links, artifacts, ties)
-	return d, fillRefs(ctx, q, &d)
+	if err := fillRefs(ctx, q, &d); err != nil {
+		return d, err
+	}
+	docSlugs(&d)
+	return d, nil
 }
 
 // buildDoc makes a plan document from its rows, in plan order.
@@ -674,12 +680,44 @@ func (s *Store) List(ctx context.Context) ([]plan.StoredPlan, error) {
 // Pointer is something in another plan that points at a plan: a blocker that waits on one of its tasks, or a link.
 type Pointer struct{ PlanSlug, What, Slug string }
 
-// PointingAt lists what other plans have that points at a plan or its tasks.
+// PointingAt lists what other plans have that points at a plan or its tasks. A task that waits on one of its tasks is
+// named by its blocker in its plan's document, and a question by its number: what an agent updates.
 func (t *Tx) PointingAt(ctx context.Context, planID string) ([]Pointer, error) {
 	rows, err := t.q.ListPointingAt(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Pointer, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Pointer{r.PlanSlug, r.What, r.Slug})
+		out = append(out, Pointer{r.PlanSlug, "link", r.Slug})
 	}
-	return out, err
+	waits, err := t.q.ListWaitsPointingAt(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
+	var doc plan.Document
+	for _, w := range waits {
+		if doc.Plan.ID != w.PlanID {
+			if doc, err = t.LoadByID(ctx, w.PlanID); err != nil {
+				return nil, err
+			}
+		}
+		what, id := "blocker", w.ID // a task's wait is its document blocker, under the wait's ID
+		if w.WaitingBlockerID.Valid {
+			id = w.WaitingBlockerID.String
+		}
+		if k := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == id }); k >= 0 {
+			switch doc.Blockers[k].Kind {
+			case plan.BlockerQuestion:
+				what = "question"
+			case plan.BlockerAction:
+				what = "action"
+			}
+			out = append(out, Pointer{doc.Plan.Slug, what, doc.Blockers[k].Slug})
+		}
+	}
+	slices.SortFunc(out, func(a, b Pointer) int {
+		return cmp.Or(strings.Compare(a.PlanSlug, b.PlanSlug), strings.Compare(a.What, b.What), strings.Compare(a.Slug, b.Slug))
+	})
+	return out, nil
 }

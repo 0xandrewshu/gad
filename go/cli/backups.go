@@ -7,18 +7,18 @@ import (
 	"gad/internal/store"
 )
 
-// The backups commands list and restore the copies that gad makes of its database
+// gad db backup-ls and backup-restore list and restore the copies that gad makes of its database
 
 // runListBackups prints the backups beside the database. It doesn't open the database, which may be gone.
 func runListBackups(env Env, args []string) int {
-	fs := newFlagSet(env, "gad backups list")
+	fs := newFlagSet(env, "gad db backup-ls")
 	dbPath := dbFlag(env, fs)
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
 	}
 	if len(pos) != 0 {
-		return usageError(env, "backups list: takes no arguments")
+		return usageError(env, "db backup-ls: takes no arguments")
 	}
 	all, err := store.Backups(*dbPath)
 	if err != nil {
@@ -35,7 +35,7 @@ type restoreOut struct {
 
 // runRestoreBackup replaces the database's content with a backup's.
 func runRestoreBackup(env Env, args []string) int {
-	fs := newFlagSet(env, "gad backups restore")
+	fs := newFlagSet(env, "gad db backup-restore")
 	dbPath := dbFlag(env, fs)
 	dryRun := dryRunFlag(fs)
 	pos, code, done := env.parseFlags(fs, args)
@@ -43,13 +43,13 @@ func runRestoreBackup(env Env, args []string) int {
 		return code
 	}
 	if len(pos) != 1 {
-		return usageError(env, "backups restore: want one <name>, from gad backups list")
+		return usageError(env, "db backup-restore: want one <name>, from gad db backup-ls")
 	}
 	ctx := context.Background()
 	// Checked before the database is opened, which would create a missing one.
 	plans, err := store.CheckBackup(ctx, *dbPath, pos[0])
 	if err != nil {
-		return fail(env, "%v (gad backups list shows them)", err)
+		return fail(env, "%v (gad db backup-ls shows them)", err)
 	}
 	out := restoreOut{Restored: pos[0], Plans: plans}
 	if !*dryRun {

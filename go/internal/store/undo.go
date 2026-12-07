@@ -102,12 +102,12 @@ var undoRefs = map[string]map[string]string{
 	"phases":         {},
 	"tasks":          {"phase_id": "phases"},
 	"notes":          {"task_id": "tasks"},
-	"blockers":       {"task_id": "tasks", "blocking_task_id": "tasks"},
-	"blocker_waits":  {"task_id": "tasks", "blocker_id": "blockers", "blocking_task_id": "tasks", "blocking_blocker_id": "blockers"},
+	"blockers":       {"watched_task_id": "tasks"},
+	"blocker_waits":  {"task_id": "tasks", "waiting_blocker_id": "blockers", "blocker_id": "blockers"},
 	"links":          {"from_task_id": "tasks", "to_plan_id": "plans", "to_task_id": "tasks"},
 	"artifacts":      {},
 	"artifact_tasks": {"artifact_id": "artifacts", "task_id": "tasks"},
-	"comments":       {"task_id": "tasks", "blocker_id": "blockers", "parent_id": "comments"},
+	"comments":       {"blocker_id": "blockers", "parent_id": "comments"},
 }
 
 func init() {
@@ -518,12 +518,12 @@ func (u *undo) neededBy(ctx context.Context, key string) (string, error) {
 		return strings.TrimSuffix(entity, "s") + " " + plan.TaskRef(p.Slug, slug), err
 	}
 	if e == "tasks" {
-		bs, err := u.t.q.ListBlockersByBlockingTask(ctx, nullID(id))
+		bs, err := u.t.q.ListBlockersByWatchedTask(ctx, id)
 		if err != nil {
 			return "", err
 		}
 		for _, b := range bs {
-			if s, err := name("blockers", b.ID, b.PlanID, b.Slug); s != "" || err != nil {
+			if s, err := name("blockers", b.ID, b.PlanID.String, b.Slug); s != "" || err != nil {
 				return s, err
 			}
 		}
@@ -533,7 +533,7 @@ func (u *undo) neededBy(ctx context.Context, key string) (string, error) {
 		if e == "blockers" {
 			list = u.t.q.ListWaitsOnBlocker
 		}
-		ws, err := list(ctx, nullID(id))
+		ws, err := list(ctx, id)
 		if err != nil {
 			return "", err
 		}
@@ -541,7 +541,7 @@ func (u *undo) neededBy(ctx context.Context, key string) (string, error) {
 			if _, known := u.hist["blocker_waits/"+w.ID]; known {
 				continue // checked with the rows
 			}
-			ref, err := refName(ctx, u.t.q, w.TaskID.String+w.BlockerID.String)
+			ref, err := refName(ctx, u.t.q, w.TaskID.String+w.WaitingBlockerID.String)
 			return "the wait of " + ref, err
 		}
 	}
@@ -766,10 +766,7 @@ func (u *undo) block(ctx context.Context, rows []UndoRow, plans map[string]bool)
 				waiting = append(waiting, id)
 			}
 		case r.Entity == "blockers":
-			if id, _ := u.cur["blockers/"+r.RowID]["task_id"].(string); id != "" {
-				waiting = append(waiting, id)
-			}
-			ws, err := u.t.q.ListWaitsOnBlocker(ctx, nullID(r.RowID))
+			ws, err := u.t.q.ListWaitsOnBlocker(ctx, r.RowID)
 			if err != nil {
 				return err
 			}
@@ -779,12 +776,14 @@ func (u *undo) block(ctx context.Context, rows []UndoRow, plans map[string]bool)
 				}
 			}
 		case r.Entity == "tasks":
-			bs, err := u.t.q.ListBlockersByBlockingTask(ctx, nullID(r.RowID))
+			ws, err := u.t.q.ListWaitsOnTask(ctx, r.RowID)
 			if err != nil {
 				return err
 			}
-			for _, b := range bs {
-				waiting = append(waiting, b.TaskID.String)
+			for _, w := range ws {
+				if w.TaskID.Valid {
+					waiting = append(waiting, w.TaskID.String)
+				}
 			}
 		}
 	}
@@ -867,10 +866,12 @@ func (u *undo) ref(key string) string {
 	case "tasks":
 		return plan.TaskRef(u.slugs[s("plan_id")], s("slug"))
 	case "comments":
-		if s("task_id") != "" {
-			return "comment on " + u.ref("tasks/"+s("task_id"))
-		}
 		return "comment on " + u.ref("blockers/"+s("blocker_id"))
+	case "blocker_waits":
+		if s("task_id") != "" {
+			return "the wait of " + u.ref("tasks/"+s("task_id")) + " on " + u.ref("blockers/"+s("blocker_id"))
+		}
+		return "the wait of " + u.ref("blockers/"+s("waiting_blocker_id")) + " on " + u.ref("blockers/"+s("blocker_id"))
 	case "artifact_tasks":
 		return u.ref("artifacts/"+s("artifact_id")) + " for " + u.ref("tasks/"+s("task_id"))
 	}

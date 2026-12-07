@@ -73,7 +73,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
           )}
           {off === 'other_repo' && (
             <>
-              This plan is from another repo, <code>{where}</code>. An agent started here would read the wrong code. Run <code>gad serve</code> in that repo to ask one.
+              This plan is from another repo, <code>{where}</code>, with no checkout on this machine. An agent started here would read the wrong code. Check it out, or run <code>gad serve</code> where it is, to ask one.
             </>
           )}
         </p>

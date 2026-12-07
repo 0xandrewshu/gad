@@ -498,11 +498,14 @@ Moving tasks.
 		"| 1.1 | Base | ⏩ Skipped | High | Moved to b:1.3",
 		"| 1.2 | On top | ⏩ Skipped | Medium | Moved to b:1.2",
 		"| 1.3 | Stays | ⬜ TODO | Low |",
-		"| 1.2 | 1.1 | task | | resolved ",
 	} {
 		if !strings.Contains(a, want) {
 			t.Errorf("a.md lacks %q:\n%s", want, a)
 		}
+	}
+	// The moved task's wait on 1.1 went with it: resolving a wait on a task ends it (migration 00014).
+	if strings.Contains(a, "| 1.2 | 1.1 | task |") {
+		t.Errorf("a.md still has 1.2's wait on 1.1:\n%s", a)
 	}
 	for _, want := range []string{
 		"| 1.2 | On top | 🚫 Blocked | Medium | Waits on 1.3; Moved from a:1.2",

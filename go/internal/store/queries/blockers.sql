@@ -1,21 +1,29 @@
 -- name: ListBlockersByPlan :many
 -- A plan's blockers, oldest first (slug order would sort blocker-10 before blocker-2).
-SELECT * FROM blockers WHERE plan_id = ? ORDER BY created_at, id;
+SELECT * FROM blockers WHERE plan_id = CAST(sqlc.arg(plan_id) AS TEXT) ORDER BY created_at, id;
 
 -- name: ListBlockersByTask :many
--- The blockers a task has, oldest first: its own, and the questions and actions that it waits on.
+-- The blockers a task waits on, oldest first.
 SELECT * FROM blockers b
-WHERE b.task_id = sqlc.arg(task_id)
-   OR b.id IN (SELECT w.blocking_blocker_id FROM blocker_waits w WHERE w.task_id = sqlc.arg(task_id))
+WHERE b.id IN (SELECT w.blocker_id FROM blocker_waits w WHERE w.task_id = CAST(sqlc.arg(task_id) AS TEXT))
 ORDER BY b.created_at, b.id;
 
--- name: ListBlockersByBlockingTask :many
--- The task blockers waiting on a task, in any plan: what finishing it unblocks.
-SELECT * FROM blockers WHERE blocking_task_id = ? ORDER BY created_at, id;
+-- name: ListBlockersByWatchedTask :many
+-- The task blockers of a task, one in each plan that has something waiting on it: what finishing it unblocks.
+SELECT * FROM blockers WHERE watched_task_id = CAST(sqlc.arg(watched_task_id) AS TEXT) ORDER BY created_at, id;
+
+-- name: GetWatchedBlocker :one
+-- A plan's task blocker for a task, which whatever in the plan waits on that task shares.
+SELECT * FROM blockers WHERE watched_task_id = CAST(sqlc.arg(watched_task_id) AS TEXT) AND plan_id = CAST(sqlc.arg(plan_id) AS TEXT);
+
+-- name: DeleteUnwaitedBlockers :exec
+-- A plan's task and external blockers that nothing waits on any more: a wait made them, and they go with the last one.
+DELETE FROM blockers WHERE blockers.plan_id = CAST(sqlc.arg(plan_id) AS TEXT) AND blockers.kind IN ('task', 'external')
+  AND NOT EXISTS (SELECT 1 FROM blocker_waits w WHERE w.blocker_id = blockers.id);
 
 -- name: ListOpenBlockersByPlan :many
 -- A plan's open blockers, by the rule in the open_blockers view.
-SELECT * FROM open_blockers WHERE plan_id = ? ORDER BY created_at, id;
+SELECT * FROM open_blockers WHERE plan_id = CAST(sqlc.arg(plan_id) AS TEXT) ORDER BY created_at, id;
 
 -- name: ListOpenBlockersOfTasks :many
 -- What holds up a plan's tasks: its own open blockers, and questions and actions in other plans.
@@ -29,8 +37,8 @@ SELECT * FROM open_blockers WHERE kind = ? ORDER BY created_at, id;
 SELECT * FROM blockers WHERE id = ?;
 
 -- name: InsertBlocker :exec
-INSERT INTO blockers (id, plan_id, task_id, blocking_task_id, slug, title, kind, body, relevant_files, not_before, outcome, resolved_at, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO blockers (id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetBlockerSlug :exec
 -- A blocker's slug, which the store recomputes at the end of every save. A label, not a content
@@ -38,31 +46,32 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 UPDATE blockers SET slug = ? WHERE id = ?;
 
 -- name: UpdateBlocker :exec
--- plan_id never changes, and the slug is set by SetBlockerSlug; task_id can move within the plan.
-UPDATE blockers SET task_id = ?, blocking_task_id = ?, title = ?, kind = ?, body = ?, relevant_files = ?, not_before = ?, outcome = ?, resolved_at = ?, updated_at = ?
+-- plan_id, request_id and watched_task_id never change (deleting the task does, in a trigger), and the slug is set by
+-- SetBlockerSlug.
+UPDATE blockers SET title = ?, kind = ?, body = ?, relevant_files = ?, outcome = ?, resolved_at = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: DeleteBlocker :exec
 DELETE FROM blockers WHERE id = ?;
 
 -- name: ListBlockerWaitsByPlan :many
--- What waits on a question or an action, or is one that waits, for the plan of what waits; oldest first.
+-- Every wait of a plan's tasks and blockers, on a blocker in any plan; oldest first.
 SELECT * FROM blocker_waits WHERE plan_id = ? ORDER BY created_at, id;
 
 -- name: ListWaitsOnBlocker :many
--- What a question or an action holds up, in any plan.
-SELECT * FROM blocker_waits WHERE blocking_blocker_id = ? ORDER BY created_at, id;
+-- What a blocker holds up, in any plan.
+SELECT * FROM blocker_waits WHERE blocker_id = ? ORDER BY created_at, id;
 
 -- name: ListWaitsOnTask :many
--- The questions and actions that wait on a task, in any plan.
-SELECT * FROM blocker_waits WHERE blocking_task_id = ? ORDER BY created_at, id;
+-- What waits on a task, in any plan: the waits on its task blockers.
+SELECT w.* FROM blocker_waits w JOIN blockers b ON b.id = w.blocker_id WHERE b.watched_task_id = CAST(sqlc.arg(watched_task_id) AS TEXT) ORDER BY w.created_at, w.id;
 
 -- name: GetBlockerWaitByID :one
 SELECT * FROM blocker_waits WHERE id = ?;
 
 -- name: InsertBlockerWait :exec
-INSERT INTO blocker_waits (id, plan_id, task_id, blocker_id, blocking_task_id, blocking_blocker_id, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO blocker_waits (id, plan_id, task_id, waiting_blocker_id, blocker_id, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: DeleteBlockerWait :exec
 -- A wait is added or deleted, never changed.
@@ -70,7 +79,11 @@ DELETE FROM blocker_waits WHERE id = ?;
 
 -- name: ListWaitsByBlocker :many
 -- What a question or an action waits on.
-SELECT * FROM blocker_waits WHERE blocker_id = ? ORDER BY created_at, id;
+SELECT * FROM blocker_waits WHERE waiting_blocker_id = CAST(sqlc.arg(waiting_blocker_id) AS TEXT) ORDER BY created_at, id;
+
+-- name: ListWaitsByTask :many
+-- What a task waits on.
+SELECT * FROM blocker_waits WHERE task_id = CAST(sqlc.arg(task_id) AS TEXT) ORDER BY created_at, id;
 
 -- name: GetBlockerBySlug :one
 -- A blocker by its plan's slug and its own, such as B1: what markdown names one in another plan by.
@@ -80,10 +93,18 @@ WHERE p.slug = sqlc.arg(plan_slug) AND b.slug = sqlc.arg(blocker_slug);
 -- name: ListBlockerSlugsEver :many
 -- Every number a plan's questions and actions have had, deleted ones included, so that one isn't used
 -- again. change_pending has the rows this command has deleted so far.
-SELECT slug FROM blockers WHERE blockers.plan_id = sqlc.arg(plan_id)
+SELECT slug FROM blockers WHERE blockers.plan_id = CAST(sqlc.arg(plan_id) AS TEXT)
 UNION
 SELECT CAST(json_extract(change_items.row, '$.slug') AS TEXT) FROM change_items
 WHERE change_items.plan_id = sqlc.arg(plan_id) AND change_items.entity = 'blockers'
 UNION
 SELECT CAST(json_extract(change_pending.row, '$.slug') AS TEXT) FROM change_pending
 WHERE change_pending.plan_id = sqlc.arg(plan_id) AND change_pending.entity = 'blockers';
+
+-- name: ListBlockersByRequest :many
+-- A request's questions and actions, oldest first. The UNIQUE (request_id, slug) index finds them.
+SELECT * FROM blockers WHERE request_id = ? ORDER BY created_at, id;
+
+-- name: ListRequestBlockerComments :many
+-- What was said on a request's blockers, oldest first.
+SELECT c.* FROM comments c JOIN blockers b ON b.id = c.blocker_id WHERE b.request_id = ? ORDER BY c.created_at, c.id;

@@ -53,6 +53,7 @@ const (
 	KeyActor        = "identity.actor"
 	KeyBinaryPath   = "binary.path"
 	KeyTrustedDirs  = "delegation.trusted_dirs"
+	KeyReadDirs     = "delegation.read_dirs"
 	KeyStaleDays    = "plans.stale_after_days"
 	KeyServePort    = "serve.port"
 	KeyUpdateAuto   = "update.auto"
@@ -60,7 +61,7 @@ const (
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyStaleDays, KeyServePort, KeyUpdateAuto, KeyUpdateHours}
+var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyUpdateAuto, KeyUpdateHours}
 
 // Sources of a value.
 const (
@@ -78,7 +79,7 @@ const (
 	DefaultLogBackups   = 3
 	DefaultActor        = "unknown"
 	DefaultStaleDays    = 14 // plans.stale_after_days: a plan untouched this many days is stale
-	DefaultServePort    = 4321
+	DefaultServePort    = 8989
 	DefaultUpdateAuto   = true // an installed gad installs new releases by itself
 	DefaultUpdateHours  = 24
 )
@@ -104,6 +105,7 @@ type file struct {
 	} `toml:"identity"`
 	Delegation struct {
 		TrustedDirs *[]string `toml:"trusted_dirs"`
+		ReadDirs    *[]string `toml:"read_dirs"`
 	} `toml:"delegation"`
 	Plans struct {
 		StaleAfterDays *int    `toml:"stale_after_days"`
@@ -140,6 +142,9 @@ type Resolved struct {
 	Actor       string
 	BinaryPath  string   // the repo layer's [binary] path; empty when unset
 	TrustedDirs []string // from the global layer only; ~ expanded
+	// ReadDirs are the folders every agent gad serve starts may read, besides the checkouts it reads
+	// anyway (delegation.read_dirs): the repo layer's when it's trusted, else the global one; ~ expanded.
+	ReadDirs []string
 	// StaleDays is plans.stale_after_days: `gad plans list` marks a plan stale when its
 	// updated_at is at least this many days old.
 	StaleDays int
@@ -281,10 +286,10 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 		StaleDays: DefaultStaleDays, ServePort: DefaultServePort,
 		Sources: map[string]string{
 			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault,
-			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyStaleDays: SourceDefault,
+			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyReadDirs: SourceDefault, KeyStaleDays: SourceDefault,
 			KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault,
 		},
-		TrustedDirs: []string{}, Update: defaultUpdate,
+		TrustedDirs: []string{}, ReadDirs: []string{}, Update: defaultUpdate,
 	}, nil
 }
 
@@ -332,7 +337,7 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 			f = &file{}
 		}
 		if f.Delegation.TrustedDirs != nil {
-			return nil, fmt.Errorf("%s: [delegation] is read from the global config only: a repo can't trust itself", path)
+			return nil, fmt.Errorf("%s: %s is read from the global config only: a repo can't trust itself", path, KeyTrustedDirs)
 		}
 		if f.Update != (updateTable{}) {
 			return nil, fmt.Errorf("%s: [update] is read from the global config only: a repo doesn't decide which gad is installed", path)
@@ -387,7 +392,7 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 
 	r.Values = map[string]any{
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
-		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyStaleDays: r.StaleDays,
+		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyReadDirs: r.ReadDirs, KeyStaleDays: r.StaleDays,
 		KeyServePort: r.ServePort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
 	}
 	return r, nil
@@ -422,7 +427,7 @@ func untrustedLayer(f *file, root, home string) (*file, []string, error) {
 	for key, set := range map[string]bool{
 		KeyLogLevel: f.Log.Level != nil, KeyLogMaxSizeMB: f.Log.MaxSizeMB != nil, KeyLogBackups: f.Log.Backups != nil,
 		KeyActor: f.Identity.Actor != nil, KeyBinaryPath: f.Binary.Path != nil, KeyStaleDays: f.Plans.StaleAfterDays != nil,
-		KeyServePort: f.Serve.Port != nil,
+		KeyServePort: f.Serve.Port != nil, KeyReadDirs: f.Delegation.ReadDirs != nil,
 	} {
 		if set {
 			ignored = append(ignored, key)
@@ -543,20 +548,47 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 		r.Sources[KeyUpdateHours] = source
 	}
 	if f.Delegation.TrustedDirs != nil {
-		dirs := make([]string, 0, len(*f.Delegation.TrustedDirs))
-		for _, d := range *f.Delegation.TrustedDirs {
-			if d != "~" && !strings.HasPrefix(d, "~/") && !filepath.IsAbs(d) {
-				return fmt.Errorf("%s: %q must be absolute or start with ~/", KeyTrustedDirs, d)
-			}
-			p, err := expand(d, home)
-			if err != nil {
-				return fmt.Errorf("%s: %w", KeyTrustedDirs, err)
-			}
-			dirs = append(dirs, filepath.Clean(p))
+		dirs, err := dirsOf(KeyTrustedDirs, *f.Delegation.TrustedDirs, home)
+		if err != nil {
+			return err
 		}
 		r.TrustedDirs, r.Sources[KeyTrustedDirs] = dirs, source
 	}
+	if f.Delegation.ReadDirs != nil {
+		// A repo's replaces the global one, and may be relative to the repo root ("../other"); a global one is absolute.
+		dirs, err := dirsOf(KeyReadDirs, *f.Delegation.ReadDirs, home)
+		if source == SourceRepo {
+			dirs, err = nil, nil
+			for _, d := range *f.Delegation.ReadDirs {
+				p, err := resolvePath(d, root, home)
+				if err != nil {
+					return fmt.Errorf("%s: %w", KeyReadDirs, err)
+				}
+				dirs = append(dirs, p)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		r.ReadDirs, r.Sources[KeyReadDirs] = dirs, source
+	}
 	return nil
+}
+
+// dirsOf is a list of folders from the config, each absolute or under ~/, with ~ expanded.
+func dirsOf(key string, list []string, home string) ([]string, error) {
+	dirs := make([]string, 0, len(list))
+	for _, d := range list {
+		if d != "~" && !strings.HasPrefix(d, "~/") && !filepath.IsAbs(d) {
+			return nil, fmt.Errorf("%s: %q must be absolute or start with ~/", key, d)
+		}
+		p, err := expand(d, home)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		dirs = append(dirs, filepath.Clean(p))
+	}
+	return dirs, nil
 }
 
 // envPort sets serve.port, as an env var or as a line in <repo>/.config/gad/env.

@@ -53,9 +53,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "gad: warning: %s\n", w) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	closeLog := openLog(&env, cwd)
-	for _, w := range warnings {
-		env.Logger.Warn(w)
-	}
+	env.Warnings = warnings // logged by cli.Run
 	code := cli.Run(env, os.Args[1:])
 	closeLog()
 	os.Exit(code)

@@ -61,7 +61,7 @@ func TestSlugReferences(t *testing.T) {
 	// A slug with a colon of its own: the reference splits at the first colon.
 	has(gad("blockers", "get", "basic:task_2B.1_other:1.1"), `"slug": "task_2B.1_other:1.1"`, "blockers get basic:task_2B.1_other:1.1")
 	// Bare, in a body that names its plan: "task_2B.1_other" isn't a plan, so it's the whole slug.
-	has(gad("blockers", "update", `{"blockers": [{"plan_id": "basic", "id": "task_2B.1_other:1.1", "title": "bare"}]}`), `"title": "bare"`, "blockers update by a bare slug with a colon")
+	has(gad("blockers", "update", `{"blockers": [{"plan_id": "basic", "id": "task_2B.1_other:1.1", "task_id": "1.2"}]}`), `"task_id": "`+task12ID+`"`, "blockers update by a bare slug with a colon")
 	has(gad("blockers", "list", "basic", "--task", "1.2"), `"task_id": "`+task12ID+`"`, "blockers list --task 1.2")
 
 	// Refs resolve before the command changes anything: a body that renames 1.2 to 1.8 can't

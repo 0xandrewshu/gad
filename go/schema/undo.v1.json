@@ -15,7 +15,7 @@
     "request": {"title": "the number of the request the undo is saved as, done already (gad requests get)", "type": "string"}
   },
   "$defs": {
-    "entity": {"enum": ["plans", "phases", "tasks", "notes", "blockers", "links", "artifacts", "artifact_tasks", "comments"]},
+    "entity": {"enum": ["plans", "phases", "tasks", "notes", "blockers", "blocker_waits", "links", "artifacts", "artifact_tasks", "comments"]},
     "row": {
       "title": "a row that went back, went away or returned",
       "type": "object",

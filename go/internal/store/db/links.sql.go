@@ -322,23 +322,18 @@ func (q *Queries) ListOrphanLinks(ctx context.Context) ([]Link, error) {
 }
 
 const listPointingAt = `-- name: ListPointingAt :many
-SELECT p.slug AS plan_slug, 'blocker' AS what, b.slug AS slug FROM blockers b JOIN plans p ON p.id = b.plan_id
-WHERE b.plan_id <> ?1 AND b.blocking_task_id IN (SELECT t.id FROM tasks t WHERE t.plan_id = ?1)
-UNION ALL
-SELECT p.slug AS plan_slug, 'link' AS what, l.slug AS slug FROM links l JOIN plans p ON p.id = l.plan_id
+SELECT p.slug AS plan_slug, l.slug AS slug FROM links l JOIN plans p ON p.id = l.plan_id
 WHERE l.plan_id <> ?1 AND l.to_plan_id = ?1 AND NOT (l.kind = 'origin' AND l.title = 'copy')
-ORDER BY 1, 2, 3
+ORDER BY 1, 2
 `
 
 type ListPointingAtRow struct {
 	PlanSlug string
-	What     string
 	Slug     string
 }
 
-// What other plans have that points at a plan: blockers that wait on one of its tasks, and links to it or its tasks.
-// For archiving a plan whose copy goes on in its place, so not a copy's own origin. No index on blocking_task_id: a scan
-// of blockers is cheap.
+// The links other plans have to a plan or its tasks. For archiving a plan whose copy goes on in its place, so not a
+// copy's own origin. What waits on its tasks is ListWaitsPointingAt.
 func (q *Queries) ListPointingAt(ctx context.Context, planID string) ([]ListPointingAtRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPointingAt, planID)
 	if err != nil {
@@ -348,7 +343,47 @@ func (q *Queries) ListPointingAt(ctx context.Context, planID string) ([]ListPoin
 	items := []ListPointingAtRow{}
 	for rows.Next() {
 		var i ListPointingAtRow
-		if err := rows.Scan(&i.PlanSlug, &i.What, &i.Slug); err != nil {
+		if err := rows.Scan(&i.PlanSlug, &i.Slug); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWaitsPointingAt = `-- name: ListWaitsPointingAt :many
+SELECT w.id, w.plan_id, w.task_id, w.waiting_blocker_id, w.blocker_id, w.created_at, w.updated_at FROM blocker_waits w JOIN blockers b ON b.id = w.blocker_id
+WHERE w.plan_id <> CAST(?1 AS TEXT)
+  AND b.watched_task_id IN (SELECT t.id FROM tasks t WHERE t.plan_id = CAST(?1 AS TEXT))
+ORDER BY w.plan_id, w.created_at, w.id
+`
+
+// The waits of other plans' tasks and questions on a plan's tasks, by the plan they're in, which names them in its
+// document. No index on watched_task_id alone: a scan of blockers is cheap.
+func (q *Queries) ListWaitsPointingAt(ctx context.Context, planID string) ([]BlockerWait, error) {
+	rows, err := q.db.QueryContext(ctx, listWaitsPointingAt, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BlockerWait{}
+	for rows.Next() {
+		var i BlockerWait
+		if err := rows.Scan(
+			&i.ID,
+			&i.PlanID,
+			&i.TaskID,
+			&i.WaitingBlockerID,
+			&i.BlockerID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

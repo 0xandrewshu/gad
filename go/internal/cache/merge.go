@@ -46,7 +46,7 @@ var (
 		}},
 		{list: "notes", fields: []string{"task_id", "title", "kind", "body"}, fixed: []string{"slug"}},
 		{
-			list: "blockers", fields: []string{"task_id", "blocking_task_id", "title", "kind", "body", "relevant_files", "not_before", "outcome", "resolved_at"},
+			list: "blockers", fields: []string{"task_id", "blocking_task_id", "title", "kind", "body", "relevant_files", "outcome", "resolved_at"},
 			fixed: []string{"slug"}, readOnly: []string{"blocking_task_ref", "blocking_task_status"},
 		},
 		{
@@ -611,7 +611,7 @@ func (m *merger) defaults(list string, n item) {
 		set("body", `""`)
 		set("slug", `""`)
 	case "blockers":
-		for _, k := range []string{"task_id", "blocking_task_id", "not_before", "outcome", "resolved_at"} {
+		for _, k := range []string{"task_id", "blocking_task_id", "outcome", "resolved_at"} {
 			set(k, "null")
 		}
 		set("title", `""`)
@@ -760,7 +760,7 @@ func marshalDoc(p item, lists map[string][]item, withDeleted bool) ([]byte, erro
 		},
 		"notes": {"id", "plan_id", "task_id", "slug", "title", "kind", "body"},
 		"blockers": {
-			"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "not_before",
+			"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files",
 			"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status",
 		},
 		"waits":     {"id", "plan_id", "task_id", "blocker_id", "blocking_task_id", "blocking_blocker_id", "blocking_ref", "blocking_open"},

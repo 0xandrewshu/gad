@@ -81,14 +81,26 @@ func runConfigShow(env Env, args []string) int {
 	if cfg == nil {
 		return code
 	}
+	out, err := env.configShown(cfg)
+	if err != nil { // the rest is still worth printing
+		fmt.Fprintf(env.Stderr, "gad: warning: can't tell whether this gad was built in a checkout: %v\n", err) //nolint:errcheck // stderr: nowhere left to report a failed write
+	}
+	if *asJSON {
+		return output(env, encodeIndented(map[string]configShow{"config": out}))
+	}
+	return output(env, presented(false, out, writeConfigShow))
+}
+
+// configShown is what `gad config show` prints for cfg, which the Server page shows too. The error says why its
+// mode is empty: whether this gad was built in a checkout can't be told.
+func (env Env) configShown(cfg *config.Resolved) (configShow, error) {
 	mode := "global"
 	builtIn, err := env.builtIn()
 	if builtIn != "" {
 		mode = "local"
 	}
 	if err != nil {
-		mode = ""                                                                                               // the rest is still worth printing
-		fmt.Fprintf(env.Stderr, "gad: warning: can't tell whether this gad was built in a checkout: %v\n", err) //nolint:errcheck // stderr: nowhere left to report a failed write
+		mode = ""
 	}
 	out := configShow{Settings: map[string]configValue{}, Runtime: configRuntime{
 		Mode: mode, Exe: env.exe(), BuiltIn: builtIn, DelegatedFrom: env.Getenv(config.EnvDelegatedFrom),
@@ -101,10 +113,7 @@ func runConfigShow(env Env, args []string) int {
 	for _, k := range config.Keys {
 		out.Settings[k] = configValue{Value: cfg.Values[k], Source: cfg.Sources[k]}
 	}
-	if *asJSON {
-		return output(env, encodeIndented(map[string]configShow{"config": out}))
-	}
-	return output(env, presented(false, out, writeConfigShow))
+	return out, err
 }
 
 func writeConfigShow(w io.Writer, c configShow) error {

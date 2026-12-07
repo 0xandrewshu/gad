@@ -25,13 +25,20 @@ const problemTaken agent.Problem = "taken"
 // what it was when it was sent.
 func (c Config) answerAsked(ctx context.Context, q asked, started string) error {
 	review := q.what == mdplan.SubmitReview
-	r := agent.Request{Dir: c.Agents.Dir, Schema: clarifySchema}
+	origin, err := c.origin(ctx, q.slug)
+	if err != nil {
+		return err
+	}
+	r := agent.Request{Schema: clarifySchema}
 	by := c.Agents.Change
 	by.Session = q.session()
-	err := c.Store.Update(ctx, func(tx *store.Tx) error {
+	err = c.Store.Update(ctx, func(tx *store.Tx) error {
 		doc, b, err := askedQuestion(ctx, tx, q)
 		if err != nil {
 			return err
+		}
+		if r.Dir = c.Agents.checkout(ctx, tx, origin); r.Dir == "" {
+			return &agent.Error{Problem: agent.Failed, Detail: "no checkout of the plan's repo is on this machine"}
 		}
 		tx.As(by)
 		var taken *store.TakenError
@@ -41,15 +48,18 @@ func (c Config) answerAsked(ctx context.Context, q asked, started string) error 
 			return err
 		}
 		if review {
-			r.Prompt, r.Schema = c.reviewPrompt(doc, b), reviewSchema
+			r.Prompt, r.Schema = c.reviewPrompt(doc, b, r.Dir), reviewSchema
 		} else {
-			r.Prompt = c.clarifyPrompt(doc, b)
+			r.Prompt = c.clarifyPrompt(doc, b, r.Dir)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	var more string
+	r.ReadDirs, r.Folders, more = c.Agents.opened(nil) // delegation.read_dirs, as for every agent
+	r.Prompt += more
 	defer func() {
 		// Also when the run was stopped. If this can't be saved, others are told to ask the user, as after a crash.
 		err := c.Store.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
@@ -178,7 +188,7 @@ const clarifySchema = `{"type":"object","additionalProperties":false,"required":
 
 // clarifyPrompt asks for a question to be rewritten. What the plan and the user wrote is marked as such, since it
 // could read like orders.
-func (c Config) clarifyPrompt(doc plan.Document, q *plan.Blocker) string {
+func (c Config) clarifyPrompt(doc plan.Document, q *plan.Blocker, dir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `A plan needs an answer from the user. They read the question, found it unclear, and sent it back. Rewrite
 the question so that it answers what they asked, for someone who hasn't seen the code or the plan. You can read
@@ -203,7 +213,7 @@ These are the rules for "design", which they call the body:
 %s</rules>
 
 `, mdplan.QuestionRules)
-	c.material(&b, doc, q)
+	c.material(&b, doc, q, dir)
 	b.WriteString("What the user wrote when they sent it back:\n\n")
 	tagged(&b, "user", strings.TrimSpace(strings.TrimPrefix(*q.Outcome, plan.MarkClarify)))
 	return b.String()
@@ -212,8 +222,9 @@ These are the rules for "design", which they call the body:
 // maxPlan is the most of a plan that goes into a prompt, when the agent can't read its file.
 const maxPlan = 150 << 10
 
-// material is the question, the tasks it holds up, and where the plan is.
-func (c Config) material(b *strings.Builder, doc plan.Document, q *plan.Blocker) {
+// material is the question, the tasks it holds up, and where the plan is: its file in dir, the checkout the agent
+// reads, or all of it when that has none.
+func (c Config) material(b *strings.Builder, doc plan.Document, q *plan.Blocker, dir string) {
 	fmt.Fprintf(b, "This is question %s of the plan %q (%s).\n\n", q.Slug, doc.Plan.Title, doc.Plan.Slug)
 	design := "Title: " + q.Title + "\n"
 	if q.Body != nil {
@@ -238,7 +249,7 @@ func (c Config) material(b *strings.Builder, doc plan.Document, q *plan.Blocker)
 	}
 
 	file := filepath.ToSlash(filepath.Join(c.Files.Plans, doc.Plan.Slug+".md"))
-	if info, err := os.Stat(filepath.Join(c.Agents.Dir, file)); err == nil && info.Mode().IsRegular() && c.Files.Plans != "" {
+	if info, err := os.Stat(filepath.Join(dir, file)); err == nil && info.Mode().IsRegular() && c.Files.Plans != "" {
 		fmt.Fprintf(b, "The plan is in `%s`. The question above is newer than the one in that file.\n\n", file)
 		return
 	}

@@ -17,17 +17,13 @@ import (
 
 // BlockerStamps returns the timestamps of every blocker and wait of a plan, by ID.
 func (t *Tx) BlockerStamps(ctx context.Context, planID string) (map[string]Stamps, error) {
-	rows, err := t.q.ListBlockersByPlan(ctx, planID)
+	rows, waits, err := loadDocRows(ctx, t.q, planID)
 	if err != nil {
 		return nil, err
 	}
-	m := make(map[string]Stamps, len(rows))
+	m := make(map[string]Stamps, len(rows)+len(waits))
 	for _, r := range rows {
 		m[r.ID] = Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
-	}
-	waits, err := t.q.ListBlockerWaitsByPlan(ctx, planID)
-	if err != nil {
-		return nil, err
 	}
 	for _, w := range waits {
 		m[w.ID] = Stamps{CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt}
@@ -50,7 +46,7 @@ func (t *Tx) LinkStamps(ctx context.Context, planID string) (map[string]Stamps, 
 
 // BlockerPlanID returns the ID of the plan the blocker with the given ID belongs to.
 func (t *Tx) BlockerPlanID(ctx context.Context, id string) (string, error) {
-	b, err := t.q.GetBlockerByID(ctx, id)
+	b, err := docBlockerByID(ctx, t.q, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -66,15 +62,26 @@ func (t *Tx) LinkPlanID(ctx context.Context, id string) (string, error) {
 	return l.PlanID, err
 }
 
-// OpenBlockerIDs returns the plan's open blockers (the open_blockers view), as a set of IDs.
+// OpenBlockerIDs returns the plan's open document blockers (by the open_blockers view), as a set of IDs: a question's
+// or an action's, or for a task's wait on a task or an external blocker, the wait's row as the document has it.
 func (t *Tx) OpenBlockerIDs(ctx context.Context, planID string) (map[string]bool, error) {
 	rows, err := t.q.ListOpenBlockersByPlan(ctx, planID)
 	if err != nil {
 		return nil, err
 	}
-	m := make(map[string]bool, len(rows))
+	open := make(map[string]bool, len(rows))
 	for _, r := range rows {
-		m[r.ID] = true
+		open[r.ID] = true
+	}
+	bs, _, err := loadDocRows(ctx, t.q, planID)
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]bool{}
+	for _, b := range bs {
+		if open[b.blockerID] {
+			m[b.ID] = true
+		}
 	}
 	return m, nil
 }
@@ -180,17 +187,8 @@ func (t *Tx) resolveOrphans(ctx context.Context, planID, slug string) (bool, err
 // PlansWaitingOn returns the IDs of the plans holding a task blocker that waits on the given
 // task and isn't resolved, or a question or an action that waits on it, each plan once.
 func (t *Tx) PlansWaitingOn(ctx context.Context, taskID string) ([]string, error) {
-	rows, err := t.q.ListBlockersByBlockingTask(ctx, nullID(taskID))
-	if err != nil {
-		return nil, err
-	}
 	var ids []string
-	for _, r := range rows {
-		if !r.ResolvedAt.Valid && !slices.Contains(ids, r.PlanID) {
-			ids = append(ids, r.PlanID)
-		}
-	}
-	waits, err := t.q.ListWaitsOnTask(ctx, nullID(taskID))
+	waits, err := t.q.ListWaitsOnTask(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +212,12 @@ func (t *Tx) SaveResolved(ctx context.Context, doc plan.Document, resolved []str
 	}
 	logged := false
 	for _, id := range resolved {
-		for _, bl := range res.Doc.Blockers {
+		// A task's wait on a task that was resolved is deleted with it: the document given still has it.
+		blockers := res.Doc.Blockers
+		if !slices.ContainsFunc(blockers, func(bl plan.Blocker) bool { return bl.ID == id }) {
+			blockers = doc.Blockers
+		}
+		for _, bl := range blockers {
 			if bl.ID == id && bl.ResolvedAt != nil && bl.Kind != plan.BlockerQuestion { // an answer is kept on its question
 				logResolved(&res.Doc, bl, newID)
 				logged = true
@@ -256,8 +259,6 @@ func resolvedLine(bl plan.Blocker, slugOf func(id string) string) string {
 		what = "waits on " + on
 	case plan.BlockerAction:
 		what = "user: " + bl.Title
-	case plan.BlockerDate:
-		what = "until " + *bl.NotBefore
 	}
 	line := fmt.Sprintf("- %s: blocker resolved (%s)", (*bl.ResolvedAt)[:10], what)
 	if bl.Outcome != nil && *bl.Outcome != "" {
@@ -307,7 +308,7 @@ func logLine(doc *plan.Document, taskID, slug, line string, newID plan.IDGen) {
 
 // HeldTasks returns the stored tasks that a question or an action holds up, in any plan, as task ID -> plan ID.
 func (t *Tx) HeldTasks(ctx context.Context, blockerID string) (map[string]string, error) {
-	rows, err := t.q.ListWaitsOnBlocker(ctx, nullID(blockerID))
+	rows, err := t.q.ListWaitsOnBlocker(ctx, blockerID)
 	if err != nil {
 		return nil, err
 	}
@@ -318,4 +319,25 @@ func (t *Tx) HeldTasks(ctx context.Context, blockerID string) (map[string]string
 		}
 	}
 	return held, nil
+}
+
+// PlanInsertedAt returns when gad inserted a plan's row (RFC 3339, UTC), or "" for a plan stored before it kept that.
+func (t *Tx) PlanInsertedAt(ctx context.Context, planID string) (string, error) {
+	p, err := t.q.GetPlanByID(ctx, planID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("plan not found: %s: %w", planID, ErrNotFound)
+	}
+	return p.InsertedAt.String, err
+}
+
+// PlanOrigin returns where a plan was first stored from: its repo, branch and checkout, with its ID and slug.
+func (t *Tx) PlanOrigin(ctx context.Context, planID string) (plan.StoredPlan, error) {
+	p, err := t.q.GetPlanByID(ctx, planID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return plan.StoredPlan{}, fmt.Errorf("plan not found: %s: %w", planID, ErrNotFound)
+	}
+	if err != nil {
+		return plan.StoredPlan{}, err
+	}
+	return plan.StoredPlan{Plan: plan.Plan{ID: p.ID, Slug: p.Slug, Title: p.Title}, Repo: strPtr(p.Repo), Branch: strPtr(p.Branch), Worktree: strPtr(p.Worktree)}, nil
 }

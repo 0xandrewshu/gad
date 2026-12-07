@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -17,7 +18,7 @@ import (
 
 func comment(c db.Comment) plan.Comment {
 	return plan.Comment{
-		ID: c.ID, PlanID: c.PlanID.String, TaskID: plan.NullID(c.TaskID.String), BlockerID: plan.NullID(c.BlockerID.String),
+		ID: c.ID, PlanID: plan.NullID(c.PlanID.String), BlockerID: plan.NullID(c.BlockerID.String),
 		ParentID: plan.NullID(c.ParentID.String), Kind: plan.CommentKind(c.Kind), Verdict: strPtr(c.Verdict), Body: c.Body,
 		Actor: c.Actor, Agent: strPtr(c.Agent), Session: strPtr(c.Session), Host: strPtr(c.Host), Repo: strPtr(c.Repo),
 		Cwd: strPtr(c.Cwd), StartedAt: strPtr(c.StartedAt), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
@@ -66,21 +67,24 @@ func (t *Tx) AddComment(ctx context.Context, c plan.Comment) (plan.Comment, erro
 		if parent, err = t.Comment(ctx, string(c.ParentID)); err != nil {
 			return plan.Comment{}, fmt.Errorf("parent_id: %w", err)
 		}
-		if c.TaskID == "" && c.BlockerID == "" {
-			c.TaskID, c.BlockerID = parent.TaskID, parent.BlockerID
+		if c.BlockerID == "" {
+			c.BlockerID = parent.BlockerID
 		}
 	}
 	planID, err := t.commentedPlan(ctx, c)
 	if err != nil {
 		return plan.Comment{}, err
 	}
-	if c.PlanID != "" && c.PlanID != planID {
+	if c.PlanID != "" && string(c.PlanID) != planID {
 		return plan.Comment{}, fmt.Errorf("what it's on is in plan %s, not in plan_id %s", planID, c.PlanID)
 	}
-	if c.ParentID != "" && parent.PlanID != planID {
+	if c.ParentID != "" && string(parent.PlanID) != planID {
 		return plan.Comment{}, fmt.Errorf("parent_id %s is a comment in another plan", c.ParentID)
 	}
-	c.PlanID = planID
+	if c.ParentID != "" && planID == "" && parent.BlockerID != c.BlockerID {
+		return plan.Comment{}, fmt.Errorf("parent_id %s is on another blocker: a reply on a request's blocker is on the same one", c.ParentID)
+	}
+	c.PlanID = plan.NullID(planID)
 	if c.ID == "" {
 		c.ID = t.newID()
 	} else if _, err := t.Comment(ctx, c.ID); err == nil {
@@ -92,37 +96,41 @@ func (t *Tx) AddComment(ctx context.Context, c plan.Comment) (plan.Comment, erro
 		c.Actor = "unknown"
 	}
 	c.CreatedAt, c.UpdatedAt = t.now, t.now
-	return c, t.q.InsertComment(ctx, db.InsertCommentParams{
-		ID: c.ID, PlanID: nullID(c.PlanID), TaskID: nullID(string(c.TaskID)), BlockerID: nullID(string(c.BlockerID)),
+	err = t.q.InsertComment(ctx, db.InsertCommentParams{
+		ID: c.ID, PlanID: nullID(string(c.PlanID)), BlockerID: nullID(string(c.BlockerID)),
 		ParentID: nullID(string(c.ParentID)), Kind: string(c.Kind), Verdict: nullStr(c.Verdict), Body: c.Body,
 		Actor: c.Actor, Agent: nullStr(c.Agent), Session: nullStr(c.Session), Host: nullStr(c.Host), Repo: nullStr(c.Repo),
 		Cwd: nullStr(c.Cwd), StartedAt: nullStr(c.StartedAt), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	})
+	if err != nil {
+		return plan.Comment{}, err
+	}
+	// A check of a request that started before this comment isn't saved, as after an edit.
+	return c, t.q.TouchRequestOfComment(ctx, db.TouchRequestOfCommentParams{UpdatedAt: t.now, CommentID: c.ID})
 }
 
 // commentedPlan checks what c is on, and returns its plan.
 func (t *Tx) commentedPlan(ctx context.Context, c plan.Comment) (string, error) {
-	switch {
-	case (c.TaskID == "") == (c.BlockerID == ""):
-		return "", errors.New("a comment is on one thing: give task_id or blocker_id, or parent_id to reply to a comment")
-	case c.TaskID != "":
-		id, err := t.TaskPlanID(ctx, string(c.TaskID))
-		if errors.Is(err, ErrNotFound) {
-			return "", fmt.Errorf("task_id: %w", notFound{"task", string(c.TaskID)})
-		}
-		return id, err
+	if c.BlockerID == "" {
+		return "", errors.New("a comment is on a blocker: give blocker_id, or parent_id to reply to a comment")
 	}
 	b, err := t.q.GetBlockerByID(ctx, string(c.BlockerID))
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, werr := t.q.GetBlockerWaitByID(ctx, string(c.BlockerID)); werr == nil { // a task's wait on a task
+			return "", fmt.Errorf("blocker %s waits on a task, and has no comments", c.BlockerID)
+		}
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", fmt.Errorf("blocker_id: %w", notFound{"blocker", string(c.BlockerID)})
 	case err != nil:
 		return "", err
 	case b.Kind == string(plan.BlockerTask):
-		// Several tasks may wait on one question, each with a blocker, and a comment is about the question.
-		return "", fmt.Errorf("blocker %s waits on a task: comment on that task (task_id %s)", c.BlockerID, b.BlockingTaskID.String)
+		return "", fmt.Errorf("blocker %s waits on a task, and has no comments", c.BlockerID)
+	case !b.PlanID.Valid: // a request's: the comment has no plan either
+		return "", nil
 	}
-	return b.PlanID, nil
+	return b.PlanID.String, nil
 }
 
 // EditComment changes what a comment says, and returns it as stored.
@@ -142,7 +150,11 @@ func (t *Tx) setComment(ctx context.Context, c plan.Comment, kind plan.CommentKi
 		return c, errors.New("body is empty")
 	}
 	c.Kind, c.Body, c.UpdatedAt = kind, body, t.now
-	return c, t.q.SetComment(ctx, db.SetCommentParams{Kind: string(c.Kind), Body: c.Body, UpdatedAt: c.UpdatedAt, ID: c.ID})
+	if err := t.q.SetComment(ctx, db.SetCommentParams{Kind: string(c.Kind), Body: c.Body, UpdatedAt: c.UpdatedAt, ID: c.ID}); err != nil {
+		return c, err
+	}
+	// A check of a request that read this comment before the edit isn't saved.
+	return c, t.q.TouchRequestOfComment(ctx, db.TouchRequestOfCommentParams{UpdatedAt: t.now, CommentID: c.ID})
 }
 
 // RecordAnswer keeps the thread of a question in step with what the user wrote on it. before and after are
@@ -179,38 +191,49 @@ func (t *Tx) RecordAnswer(ctx context.Context, before, after plan.Blocker, by pl
 }
 
 // DeleteComments deletes comments with all their replies, and returns every one it deleted, as they
-// were: plan by plan, oldest first, so that each comes before its replies.
+// were: plan by plan (a request's come with no plan), oldest first, so that each comes before its replies.
 func (t *Tx) DeleteComments(ctx context.Context, ids []string) ([]plan.Comment, error) {
 	gone := map[string]bool{}
 	var plans []string
+	byPlan := map[string][]plan.Comment{}
 	for _, id := range ids {
 		c, err := t.Comment(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		gone[id] = true
-		if !slices.Contains(plans, c.PlanID) {
-			plans = append(plans, c.PlanID)
+		if gone[id] { // a reply to one given before it
+			continue
+		}
+		// The thread from it down, read by reply rather than by plan: a request's comments have none.
+		for next := []plan.Comment{c}; len(next) > 0; {
+			c, next = next[0], next[1:]
+			if gone[c.ID] {
+				continue
+			}
+			gone[c.ID] = true
+			p := string(c.PlanID)
+			if _, ok := byPlan[p]; !ok {
+				plans = append(plans, p)
+			}
+			byPlan[p] = append(byPlan[p], c)
+			rows, err := t.q.ListCommentReplies(ctx, nullID(c.ID))
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range rows {
+				next = append(next, comment(r))
+			}
 		}
 	}
 	var out []plan.Comment
 	for _, p := range plans {
-		cs, err := t.Comments(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		// Ones saved at the same moment can come before what they reply to, so look until nothing is new.
-		for n := -1; n != len(gone); {
-			n = len(gone)
-			for _, c := range cs {
-				if gone[string(c.ParentID)] {
-					gone[c.ID] = true
-				}
-			}
-		}
-		cs = slices.DeleteFunc(cs, func(c plan.Comment) bool { return !gone[c.ID] })
+		cs := byPlan[p]
+		slices.SortFunc(cs, func(a, b plan.Comment) int {
+			return cmp.Or(strings.Compare(a.CreatedAt, b.CreatedAt), strings.Compare(a.ID, b.ID))
+		})
 		for len(cs) > 0 {
-			// The oldest one that replies to none of the others that are left.
+			// The oldest one that replies to none of the others that are left: ones saved at the same moment can
+			// come before what they reply to.
 			i := slices.IndexFunc(cs, func(c plan.Comment) bool {
 				return !slices.ContainsFunc(cs, func(p plan.Comment) bool { return p.ID == string(c.ParentID) })
 			})
@@ -218,6 +241,10 @@ func (t *Tx) DeleteComments(ctx context.Context, ids []string) ([]plan.Comment, 
 		}
 	}
 	for _, id := range ids {
+		// A check of a request that read this comment before it went isn't saved. The lookup needs the row.
+		if err := t.q.TouchRequestOfComment(ctx, db.TouchRequestOfCommentParams{UpdatedAt: t.now, CommentID: id}); err != nil {
+			return nil, err
+		}
 		if err := t.q.DeleteComment(ctx, id); err != nil {
 			return nil, err
 		}

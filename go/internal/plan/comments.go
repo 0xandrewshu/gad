@@ -5,14 +5,13 @@ import (
 	"slices"
 )
 
-// Comment is something the user or an agent wrote on a task or a blocker, and may be a reply to another
+// Comment is something the user or an agent wrote on a blocker, and may be a reply to another
 // comment. It's a row of the comments table, with its fields in that order. Comments aren't part of a
 // plan document, so the markdown doesn't have them. Task.Comments is something else: the Brief comments.
 type Comment struct {
 	ID        string      `json:"id"`
-	PlanID    string      `json:"plan_id"`
-	TaskID    NullID      `json:"task_id"`    // what it's on: a task (a question is one), or
-	BlockerID NullID      `json:"blocker_id"` // a blocker that has no question
+	PlanID    NullID      `json:"plan_id"`    // null on a request's comment, which has no plan
+	BlockerID NullID      `json:"blocker_id"` // what it's on: a question, an action or an external blocker
 	ParentID  NullID      `json:"parent_id"`  // the comment it replies to
 	Kind      CommentKind `json:"kind"`
 	Verdict   *string     `json:"verdict"` // a review's: VerdictFine or VerdictConcern

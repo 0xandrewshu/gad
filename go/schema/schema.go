@@ -196,7 +196,12 @@ var RequestV1 []byte
 //go:embed requests.v1.json
 var RequestsV1 []byte
 
-// BackupsV1 is the output of `gad backups list`; RestoreV1, of `gad backups restore`.
+// RequestArtifactV1 is the output of `gad artifacts get` for a request's artifact (r16:note-1).
+//
+//go:embed request-artifact.v1.json
+var RequestArtifactV1 []byte
+
+// BackupsV1 is the output of `gad db backup-ls`; RestoreV1, of `gad db backup-restore`.
 //
 //go:embed backups.v1.json
 var BackupsV1 []byte
@@ -283,7 +288,7 @@ func Compile(name string) (*jsonschema.Schema, error) {
 		"artifact.v1.json": ArtifactV1, "artifacts.v1.json": ArtifactsV1, "artifacts-create.v1.json": ArtifactsCreateV1,
 		"artifacts-update.v1.json": ArtifactsUpdateV1, "artifacts-delete.v1.json": ArtifactsDeleteV1,
 		"workspace.v1.json": WorkspaceV1, "workspaces.v1.json": WorkspacesV1,
-		"run.v1.json": RunV1, "runs.v1.json": RunsV1, "request.v1.json": RequestV1, "requests.v1.json": RequestsV1,
+		"run.v1.json": RunV1, "runs.v1.json": RunsV1, "request.v1.json": RequestV1, "requests.v1.json": RequestsV1, "request-artifact.v1.json": RequestArtifactV1,
 		"backups.v1.json": BackupsV1, "restore.v1.json": RestoreV1,
 		"comment.v1.json": CommentV1, "comments.v1.json": CommentsV1, "comments-create.v1.json": CommentsCreateV1,
 		"comments-update.v1.json": CommentsUpdateV1, "comments-delete.v1.json": CommentsDeleteV1,

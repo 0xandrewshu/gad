@@ -3,14 +3,11 @@
 SELECT CAST(COALESCE(MAX(CAST(slug AS INTEGER)), 0) + 1 AS TEXT) AS slug FROM requests;
 
 -- name: InsertRequest :exec
-INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, check_only, new_title, actor, session, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertRequestPlan :exec
 INSERT INTO request_plans (id, request_id, plan_id, plan_slug, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?);
-
--- name: InsertRequestTask :exec
-INSERT INTO request_tasks (id, request_id, task_id, task_slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: ListRequests :many
 -- Every request, by number.
@@ -19,9 +16,6 @@ SELECT * FROM requests ORDER BY CAST(slug AS INTEGER);
 -- name: ListRequestPlans :many
 -- Every request's plans, sources first, in the order they were given.
 SELECT * FROM request_plans ORDER BY request_id, role DESC, id;
-
--- name: ListRequestTasks :many
-SELECT * FROM request_tasks ORDER BY request_id, id;
 
 -- name: OpenRequestOfPlan :many
 -- The open requests about a plan: at most one, which Go checks. Uses request_plans_plan_id.
@@ -41,6 +35,10 @@ SELECT * FROM comments WHERE request_id = ? ORDER BY created_at, id;
 -- The requests that changes were made for, to tell what an undo undoes.
 SELECT DISTINCT request_id FROM changes WHERE id IN (sqlc.slice(ids)) AND request_id IS NOT NULL;
 
+-- name: SetRequestTitle :exec
+-- The title the first check gave a request that the user gave none.
+UPDATE requests SET title = ?, updated_at = ? WHERE id = ?;
+
 -- name: SetRequestCheck :execrows
 -- What a check found, once it's done: the proposal, the agent's session, and the status it leads to.
 UPDATE requests SET proposal = ?, check_session = ?, status = ?, finished_at = ?, updated_at = ? WHERE id = ?;
@@ -58,6 +56,18 @@ SELECT id FROM changes WHERE request_id = ? ORDER BY id DESC;
 SELECT CAST(r.slug AS TEXT) AS slug FROM changes c JOIN changes u ON u.id = c.undone_by JOIN requests r ON r.id = u.request_id
 WHERE c.request_id = ? LIMIT 1;
 
+-- name: TouchRequestOfComment :exec
+-- Moves updated_at of the request a comment is on, itself or through its blocker, so a check that read the comment
+-- before an edit isn't saved (SaveCheck). A plan's comment has none, and changes nothing.
+UPDATE requests SET updated_at = sqlc.arg(updated_at)
+WHERE id = (SELECT coalesce(c.request_id, b.request_id) FROM comments c LEFT JOIN blockers b ON b.id = c.blocker_id WHERE c.id = sqlc.arg(comment_id));
+
+-- name: TouchRequestOfArtifact :exec
+-- Moves updated_at of the request an artifact is on, so that open pages load its new text (DataVersion). A plan's
+-- artifact has none, and changes nothing.
+UPDATE requests SET updated_at = sqlc.arg(updated_at)
+WHERE id = (SELECT a.request_id FROM artifacts a WHERE a.id = sqlc.arg(artifact_id));
+
 -- name: TouchRequest :exec
 -- Marks a request changed, as an answer to its issue does, so that open pages load it again (DataVersion).
 UPDATE requests SET updated_at = ? WHERE id = ?;
@@ -65,3 +75,11 @@ UPDATE requests SET updated_at = ? WHERE id = ?;
 -- name: PlansOfChanges :many
 -- The plans that some changes touched, for a request to undo them. A full scan of change_items, which is rare.
 SELECT DISTINCT CAST(plan_id AS TEXT) AS plan_id FROM change_items WHERE change_id IN (sqlc.slice(ids)) AND plan_id IS NOT NULL;
+
+-- name: InsertRequestTask :exec
+-- A task that a spin-off moves, by ID, with its number when it was asked.
+INSERT INTO request_tasks (id, request_id, task_id, task_slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: ListRequestTasks :many
+-- A spin-off's tasks, in the order they were given. Uses the UNIQUE (request_id, task_id) index.
+SELECT * FROM request_tasks WHERE request_id = ? ORDER BY created_at, id;

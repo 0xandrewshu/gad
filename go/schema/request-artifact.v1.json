@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/request-artifact.v1.json",
+  "title": "gad artifacts get of a request's artifact, version 1",
+  "description": "Output of `gad artifacts get r16:note-1`: one note or link of a request, with its text when --text asks for it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifact"
+  ],
+  "properties": {
+    "artifact": {
+      "$ref": "request.v1.json#/$defs/artifact"
+    }
+  }
+}

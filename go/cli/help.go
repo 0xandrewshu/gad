@@ -29,26 +29,26 @@ type helpGroup struct {
 var helpGroups = []helpGroup{
 	{"whole plans", []string{"plans", "requests", "sync", "changes", "workspaces", "runs"}},
 	{"parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "artifacts", "comments"}},
-	{"gad itself", []string{"config", "backups", "daemon"}},
+	{"gad itself", []string{"config", "db", "daemon"}},
 }
 
 // nounDescriptions is each noun's line in the top-level help.
 var nounDescriptions = map[string]string{
 	"plans":      "A whole plan, as one document.",
 	"sync":       "Plans between files and the database.",
-	"phases":     "Groups of tasks (1, 2, 2B…).",
+	"phases":     "Groups of tasks.",
 	"tasks":      "Work items and to-dos.",
 	"notes":      "Sections, such as the Work Log.",
-	"blockers":   "What a task waits on (🚫 while open).",
+	"blockers":   "What a task waits on.",
 	"links":      "Where a plan came from and went.",
-	"artifacts":  "The plan's files and web pages.",
+	"artifacts":  "Files and web pages.",
 	"comments":   "Talk on a blocker.",
 	"changes":    "Every write, and who.",
 	"workspaces": "Checkouts gad ran in.",
 	"runs":       "What agents started on.",
-	"requests":   "Close, archive, combine or spin off plans.",
+	"requests":   "Close, archive, merge or split plans.",
 	"config":     "Settings.",
-	"backups":    "Copies of the database.",
+	"db":         "Backups and checkout DBs.",
 	"daemon":     "Keeps gad serve running.",
 }
 
@@ -68,7 +68,7 @@ var retiredCommands = map[string]string{
 // ownVerbOrder gives their order.
 var crudVerbs = []string{"list", "get", "create", "update", "delete"}
 
-var ownVerbOrder = map[string][]string{"sync": {"push", "pull", "copy"}, "config": {"show", "init", "logs"}, "tasks": {"next", "start", "finish", "check", "move"}, "daemon": {"start", "stop", "status"}}
+var ownVerbOrder = map[string][]string{"sync": {"push", "pull", "copy"}, "config": {"show", "init", "logs"}, "tasks": {"next", "start", "finish", "check", "move"}, "daemon": {"start", "restart", "stop", "status"}, "db": {"backup-ls", "backup-restore", "copy-global", "set-config", "clear-repo"}}
 
 // nounVerbs lists a noun's verbs for help: CRUD verbs first, then its own, without retired ones.
 func nounVerbs(noun string) []string {

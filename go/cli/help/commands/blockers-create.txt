@@ -6,7 +6,8 @@ Add something a task waits on. An open blocker marks its task 🚫.
   {"holds": […], "kind": "user_question", "title", "body"}   an answer only the user can give
   {"holds": […], "kind": "user_action", "title", "body"}     something only the user can do
   {"task_id", "kind": "external", "title"}          anything else
-  {"task_id", "kind": "date", "not_before": "YYYY-MM-DD"}
+  {"request_id", "kind": "user_question" or "user_action", "title", "body"}
+                   on a request ("16" or "r16"): numbered B1, B2 within it; prints the request
   --dry-run   run every check and print the result; save nothing
 A question or an action can have:
   holds            the tasks that wait on it, in any plan; with none, give plan_id

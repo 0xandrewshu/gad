@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func TestBlockerBlocksAndUnblocks(t *testing.T) {
 	if got := task(d, "1.1").Status; got != plan.StatusBlocked {
 		t.Fatalf("1.1 with an open blocker: %s", got)
 	}
-	if len(*warns) != 1 || (*warns)[0] != "plan-b:1.1: ⌛ → 🚫: it has an open blocker (task_1.1_1.2: waits on 1.2)" {
+	if len(*warns) != 1 || (*warns)[0] != "plan-b:1.1: ⌛ → 🚫: it has an open blocker (waits on 1.2)" {
 		t.Errorf("warnings: %q", *warns)
 	}
 	// 1.2 done: 1.1 has no Work Log entry, so it goes back to ⬜.
@@ -122,56 +123,6 @@ func TestApprovalWithNothingToLookAt(t *testing.T) {
 	}
 }
 
-// TestDateBlockerUnblocksOnWrite: a date blocker whose day has come unblocks on the next write,
-// in any plan, but a read leaves the status as stored.
-func TestDateBlockerUnblocksOnWrite(t *testing.T) {
-	s, d, _ := blockedFixture(t)
-	d = clone(d)
-	d.Blockers = []plan.Blocker{{
-		ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: plan.NullID(task(d, "1.2").ID),
-		Slug: "blocker-1", Kind: plan.BlockerDate, NotBefore: str("2999-01-01"),
-	}}
-	save(t, s, d)
-	if got := statusOf(t, s, "plan-b", "1.2"); got != plan.StatusBlocked {
-		t.Fatalf("1.2 with a date blocker: %s", got)
-	}
-	// The day arrives (written outside gad, as time passing would).
-	if _, err := s.DB().Exec("UPDATE blockers SET not_before = '2000-01-01'"); err != nil {
-		t.Fatal(err)
-	}
-	if got := statusOf(t, s, "plan-b", "1.2"); got != plan.StatusBlocked {
-		t.Errorf("a read changed the status: %s", got)
-	}
-	save(t, s, basic(t)) // a write to another plan
-	if got := statusOf(t, s, "plan-b", "1.2"); got != plan.StatusTodo {
-		t.Errorf("after a write: %s", got)
-	}
-}
-
-// Editing a 🚫 task whose only blocker has expired isn't refused: the save unblocks it.
-func TestEditTaskWithExpiredBlocker(t *testing.T) {
-	s, d, _ := blockedFixture(t)
-	d = clone(d)
-	d.Blockers = []plan.Blocker{{
-		ID: plan.NewID(), PlanID: d.Plan.ID, TaskID: plan.NullID(task(d, "1.2").ID),
-		Slug: "blocker-1", Kind: plan.BlockerDate, NotBefore: str("2999-01-01"),
-	}}
-	save(t, s, d)
-	if _, err := s.DB().Exec("UPDATE blockers SET not_before = '2000-01-01'"); err != nil {
-		t.Fatal(err)
-	}
-	d = load(t, s, "plan-b")
-	for i := range d.Tasks {
-		if d.Tasks[i].Slug == "1.2" {
-			d.Tasks[i].Title = "Renamed" // status still 🚫, as loaded
-		}
-	}
-	save(t, s, d)
-	if got := statusOf(t, s, "plan-b", "1.2"); got != plan.StatusTodo {
-		t.Errorf("after the edit: %s", got)
-	}
-}
-
 func wantStatusError(t *testing.T, err error, want string) {
 	t.Helper()
 	var se *StatusError
@@ -191,7 +142,7 @@ func TestStatusRefusalsAndForce(t *testing.T) {
 	// ⌛ by hand while a blocker it had is open.
 	d = save(t, s, waits(d, "1.2", "1.1")).Doc // 1.2 ⬜ → 🚫
 	_, err = s.Save(ctx, withStatus(d, "1.2", plan.StatusInProgress))
-	wantStatusError(t, err, "1.2: status in_progress while blockers are open: task_1.2_1.1: waits on 1.1; resolve them first")
+	wantStatusError(t, err, "1.2: status in_progress while blockers are open: waits on 1.1; resolve them first")
 
 	// Both pass with --force, and the forced ⌛ sticks through a later write.
 	s.SetForce(true)
@@ -276,4 +227,33 @@ func TestStoredBlockedWithoutBlocker(t *testing.T) {
 	wantStatusError(t, err, "1.2: status blocked is invalid")
 	s.SetForce(true)
 	save(t, s, retitled)
+}
+
+// TestResolveTaskWaitUnblocks: resolving by hand a task's only wait on a task deletes the wait, and
+// still unblocks the task and logs the outcome in its Work Log.
+func TestResolveTaskWaitUnblocks(t *testing.T) {
+	s, d, _ := blockedFixture(t)
+	d = save(t, s, waits(d, "1.1", "1.2")).Doc
+	if got := task(d, "1.1").Status; got != plan.StatusBlocked {
+		t.Fatalf("1.1 is %s, want blocked", got)
+	}
+	b := &d.Blockers[0]
+	outcome, at := "done by hand", "2026-11-28T12:00:00.000000Z"
+	b.Outcome, b.ResolvedAt = &outcome, &at
+	id := b.ID
+	err := s.Update(context.Background(), func(tx *Tx) (err error) {
+		d, err = tx.SaveResolved(context.Background(), d, []string{id}, plan.NewID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(t, s, "plan-b", "1.1"); got == plan.StatusBlocked {
+		t.Errorf("1.1 is still blocked")
+	}
+	if !slices.ContainsFunc(d.Notes, func(n plan.Note) bool {
+		return n.Kind == plan.NoteLog && string(n.TaskID) == task(d, "1.1").ID && strings.Contains(n.Body, outcome)
+	}) {
+		t.Errorf("1.1 has no Work Log entry: %+v", d.Notes)
+	}
 }

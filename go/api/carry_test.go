@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -85,8 +87,7 @@ func TestCarryOut(t *testing.T) {
 		t.Errorf("a failed request changed 1.3: %s", got)
 	}
 	for _, bad := range []map[string]any{
-		change("plan_status", "plan", "four", "status", "archived"), // a close completes
-		change("new_plan", "slug", "x", "title", "X"),
+		change("plan_status", "plan", "four", "status", "active"), // a close completes or archives
 		change("rename", "plan", "four"),
 		change("link", "plan", "demo", "to_plan", "four", "kind", "related"), // a plan the request isn't about
 		change("blocker", "task", "demo:1.3", "waits_on", "four:1.1"),        // as above
@@ -181,13 +182,11 @@ func TestCarryOutParent(t *testing.T) {
 		t.Errorf("another plan: %s", *r.Error)
 	}
 
-	// an origin link lets only a close or archive write in the parent, and only a parent in the
-	// same repo.
+	// an origin link lets a request write only in a parent in the same repo.
 	for i, c := range []struct {
 		kind, repo string
 		plans      []string
 	}{
-		{store.RequestSpinOff, "", []string{"kid3"}},
 		{store.RequestClose, "github.com/acme/elsewhere", []string{"kid4"}},
 	} {
 		f.addPlan(c.plans[0])
@@ -228,5 +227,63 @@ func (f agentFixture) childOf(slug, parent, repo string) {
 	})
 	if err != nil {
 		f.t.Fatal(err)
+	}
+}
+
+// TestCloseArchives: a close whose check finds the work was never done can archive the plan instead, as the user chose
+// in answer to its question; an archive can complete one whose work is all done.
+func TestCloseArchives(t *testing.T) {
+	f := newAgentFixture(t)
+	f.addPlan("two")
+	f.newRequest(store.NewRequest{Kind: store.RequestClose}, "demo")
+	f.newRequest(store.NewRequest{Kind: store.RequestArchive}, "two")
+	f.checkQueued()
+	f.runFor("1").reply(proposing(change("plan_status", "plan", "demo", "status", "archived")))
+	f.runFor("2").reply(proposing(change("plan_status", "plan", "two", "status", "completed")))
+	f.status("1", store.RequestDone)
+	f.status("2", store.RequestDone)
+	if a, c := f.load("demo").Plan.Status, f.load("two").Plan.Status; a != plan.PlanArchived || c != plan.PlanCompleted {
+		t.Errorf("demo %s, two %s", a, c)
+	}
+}
+
+// TestReopen: a reopen is about closed plans only; its check sets the plan active again, and can take a
+// skipped task up again, as 🚫 when it still waits on an open blocker. A request in words can name a closed plan too;
+// a close can't.
+func TestReopen(t *testing.T) {
+	f := newAgentFixture(t)
+	f.addPlan("two")
+	f.newRequest(store.NewRequest{Kind: store.RequestArchive}, "two")
+	f.checkQueued()
+	f.runFor("1").reply(proposing(
+		change("task_status", "task", "two:1.3", "status", "skipped"),
+		change("plan_status", "plan", "two", "status", "archived"),
+	))
+	f.status("1", store.RequestDone)
+
+	if w := f.post("/api/requests", `{"kind": "reopen", "plans": ["demo"]}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "only a completed or archived plan is reopened") {
+		t.Errorf("an active plan: %d %s", w.Code, w.Body)
+	}
+	if w := f.post("/api/requests", `{"kind": "close", "plans": ["two"]}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "is archived already") {
+		t.Errorf("a close of a closed plan: %d %s", w.Code, w.Body)
+	}
+	w := f.post("/api/requests", `{"action": "Reopen", "plans": ["two"]}`)
+	var made struct{ Request store.Request }
+	if err := json.Unmarshal(w.Body.Bytes(), &made); err != nil || w.Code != http.StatusCreated || made.Request.Kind != store.RequestReopen || made.Request.Title != "Reopen: Demo" {
+		t.Fatalf("reopen: %d %s", w.Code, w.Body)
+	}
+	f.checkQueued()
+	run := f.runFor(made.Request.Slug)
+	if !strings.Contains(run.req.Prompt, "To reopen a closed plan, check:") {
+		t.Errorf("prompt:\n%s", run.req.Prompt)
+	}
+	run.reply(proposing(
+		change("plan_status", "plan", "two", "status", "active"),
+		change("task_status", "task", "two:1.3", "status", "todo"),
+		change("note", "plan", "two", "title", "Reopened", "body", "The user wants it back."),
+	))
+	f.status(made.Request.Slug, store.RequestDone)
+	if d := f.load("two"); d.Plan.Status != plan.PlanActive || taskStatus(d, "1.3") != plan.StatusBlocked { // 1.3 still waits on 1.1's question
+		t.Errorf("after: %s, 1.3 %s", d.Plan.Status, taskStatus(d, "1.3"))
 	}
 }

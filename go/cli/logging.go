@@ -26,11 +26,16 @@ func logged(env Env, args []string, run func(Env, []string) int) int {
 	}
 	start := time.Now()
 	cmd := commandName(args)
+	log = log.With("source", logSource(env, cmd, args))
+	env.Logger = log
 	attrs := []any{"cmd", cmd}
 	if env.Config != nil {
 		attrs = append(attrs, "db", env.Config.DBPath, "repo_root", env.Config.RepoRoot)
 	}
 	log.Info("start", attrs...)
+	for _, w := range env.Warnings {
+		log.Warn(w)
+	}
 	// An unknown command's usage error quotes the words typed, which could be anything (a
 	// token pasted in the wrong place), so its stderr isn't copied: the end line's exit code
 	// and cmd "unknown" are enough.
@@ -41,6 +46,20 @@ func logged(env Env, args []string, run func(Env, []string) int) int {
 	tee.flush()
 	log.Info("end", "cmd", cmd, "flags", flagNames(*env.flagSets), "exit", code, "duration_ms", time.Since(start).Milliseconds())
 	return code
+}
+
+// logSource is what kind of gad wrote a line, which the Server page's log shows: ui for a gad serve in dev mode,
+// which runs the page's dev server (and a gad serve behind it for the API), api for any other gad serve, and cli for
+// every other command.
+func logSource(env Env, cmd string, args []string) string {
+	switch {
+	case cmd != "serve":
+		return "cli"
+	case !wantsHelp(args[1:]) && servesDev(env):
+		return "ui"
+	default:
+		return "api"
+	}
 }
 
 // commandName is "<noun> <verb>" for a registered command, "help", or "unknown": never a word the

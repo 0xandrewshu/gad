@@ -100,7 +100,7 @@ func TestServeDev(t *testing.T) {
 			if code := Run(env, append([]string{"serve"}, tc.args...)); code != tc.code || stderr.String() != tc.want {
 				t.Errorf("exit %d, stderr:\n%s\nwant exit %d and:\n%s", code, &stderr, tc.code, tc.want)
 			}
-			if !strings.Contains(log.String(), `"msg":"dev mode","root":"`+root+`"`) {
+			if !strings.Contains(log.String(), `"msg":"dev mode","source":"ui","root":"`+root+`"`) {
 				t.Errorf("not in the log: %s", &log)
 			}
 		})

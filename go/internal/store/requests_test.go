@@ -91,7 +91,7 @@ func TestRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Title != "Spin off: 1 task of "+d.Plan.Title || len(r.Tasks) != 1 || r.Tasks[0].TaskSlug != d.Tasks[0].Slug {
+	if r.Title != "Spin off: 1 task of "+d.Plan.Title || r.Body == nil || !strings.Contains(*r.Body, SpinOffLabel+d.Tasks[0].Slug) {
 		t.Errorf("spin-off: %+v", r)
 	}
 	if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.Delete(ctx, d.Plan.ID); return err }); err != nil {
@@ -101,7 +101,215 @@ func TestRequests(t *testing.T) {
 	if err := s.View(ctx, func(tx *Tx) error { all, err = tx.Requests(ctx); return err }); err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 5 || all[4].Plans[0].PlanSlug != d.Plan.Slug || len(all[4].Tasks) != 1 {
+	if len(all) != 5 || all[4].Plans[0].PlanSlug != d.Plan.Slug || all[4].Body == nil || !strings.Contains(*all[4].Body, SpinOffLabel) {
 		t.Errorf("after the plan was deleted: %d requests, %+v", len(all), all[len(all)-1])
+	}
+}
+
+// TestRequestsInWords: a request in words takes its kind from the action's first word, else is general; general and
+// new_plan may name no plan; archive and update take several plans of different repos, combine only of one; the first
+// check names a request that the user didn't.
+func TestRequestsInWords(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	var ids []string
+	for i, repo := range []string{"github.com/acme/shop", "github.com/acme/api", "github.com/acme/shop"} {
+		d := basic(t)
+		d.Plan.ID, d.Plan.Slug = plan.NewID(), []string{"a", "b", "c"}[i]
+		for j := range d.Phases {
+			d.Phases[j].ID, d.Phases[j].PlanID = plan.NewID(), d.Plan.ID
+		}
+		d.Tasks, d.Notes, d.Blockers, d.Waits, d.Links, d.Artifacts = nil, nil, nil, nil, nil, nil
+		save(t, s, d)
+		if err := s.Update(ctx, func(tx *Tx) error { return tx.SetPlanOrigin(ctx, d.Plan.ID, repo, "main", "") }); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, d.Plan.ID)
+	}
+	str := func(s string) *string { return &s }
+	create := func(in NewRequest) (r Request, err error) {
+		err = s.Update(ctx, func(tx *Tx) error { r, err = tx.CreateRequest(ctx, in); return err })
+		return r, err
+	}
+	cancel := func(r Request) {
+		t.Helper()
+		if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.SetRequestStatus(ctx, r.ID, RequestCancelled, ""); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		action, body string
+		plans        []string
+		kind, title  string
+	}{
+		{"", "Why does 1.2 wait on 1.1?", nil, RequestGeneral, "Why does 1.2 wait on 1.1?"},
+		{"Explain the schema", "", nil, RequestGeneral, "Explain the schema"},
+		{"New plan", "For the CSV export.", nil, RequestNewPlan, "New plan"},
+		{"create one from these", "x", ids[:1], RequestNewPlan, "create one from these"},
+		{"Update: mark 1.1 done", "", ids[:2], RequestUpdate, "Update: mark 1.1 done"},
+		{"Archive", "", ids[:2], RequestArchive, "Archive: 2 plans"},
+	} {
+		in := NewRequest{Plans: tc.plans}
+		if tc.action != "" {
+			in.Action = str(tc.action)
+		}
+		if tc.body != "" {
+			in.Body = str(tc.body)
+		}
+		r, err := create(in)
+		if err != nil || r.Kind != tc.kind || r.Title != tc.title || len(r.Plans) != len(tc.plans) {
+			t.Errorf("%q %q: %+v, %v; want kind %s, title %q", tc.action, tc.body, r, err, tc.kind, tc.title)
+			continue
+		}
+		cancel(r)
+	}
+	for in, want := range map[*NewRequest]string{
+		{Kind: RequestGeneral}:                                       "general needs a body",
+		{Action: str("Update")}:                                      "update needs a plan",
+		{Kind: RequestCombine, Plans: []string{ids[0], ids[1]}}:      "of different repos",
+		{Kind: RequestClose, Plans: []string{ids[0], ids[2]}}:        "close is for one plan",
+		{Kind: RequestGeneral, Body: str(" "), Action: str("  ")}:    "general needs a body",
+		{Kind: RequestArchive, Plans: []string{ids[0], ids[0]}}:      "given twice",
+		{Kind: RequestGeneral, Body: str("x"), NewTitle: str("New")}: "only combine, spin_off and new_plan",
+	} {
+		if _, err := create(*in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v, want %q", *in, err, want)
+		}
+	}
+	if r, err := create(NewRequest{Kind: RequestCombine, Plans: []string{ids[0], ids[2]}}); err != nil {
+		t.Errorf("combine of one repo: %v", err)
+	} else {
+		cancel(r)
+	}
+
+	// The first check names it, unless the user did.
+	check := func(r Request, title string) Request {
+		t.Helper()
+		err := s.Update(ctx, func(tx *Tx) (err error) {
+			if r, err = tx.StartCheck(ctx, r.ID); err != nil {
+				return err
+			}
+			r, err = tx.SaveCheck(ctx, r.ID, r.UpdatedAt, Check{Title: title, Checked: []CheckNote{{Verdict: "fine", Body: "ok"}}})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r, _ := create(NewRequest{Body: str("why is it slow?")})
+	if r = check(r, "Why the page is slow"); r.Title != "Why the page is slow" {
+		t.Errorf("named by the check: %q", r.Title)
+	}
+	cancel(r)
+	r, _ = create(NewRequest{Title: "Mine", Body: str("why is it slow?")})
+	if r = check(r, "Why the page is slow"); r.Title != "Mine" {
+		t.Errorf("the user's title: %q", r.Title)
+	}
+}
+
+// TestMessageMovesVersion: a message on a request, or the agent's reply, changes the data version, so an
+// open request page loads it, though neither is in a change.
+func TestMessageMovesVersion(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	var r Request
+	err := s.Update(ctx, func(tx *Tx) (err error) {
+		r, err = tx.CreateRequest(ctx, NewRequest{Kind: RequestGeneral, Body: new("Explain 1.2.")})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, _ := s.Version(ctx)
+	var c plan.Comment
+	if err := s.Update(ctx, func(tx *Tx) (err error) { c, err = tx.AddRequestComment(ctx, r.Slug, "Why?"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	mid, _ := s.Version(ctx)
+	if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.AnswerRequestComment(ctx, r.Slug, c.ID, "Because."); return err }); err != nil {
+		t.Fatal(err)
+	}
+	now, _ := s.Version(ctx)
+	if was == mid || mid == now {
+		t.Errorf("versions %q, %q, %q: want each different", was, mid, now)
+	}
+}
+
+// TestUnansweredByParent: a message sent while the agent answered an earlier one still waits for its
+// own answer, though that answer is saved after it.
+func TestUnansweredByParent(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	err := s.Update(ctx, func(tx *Tx) error {
+		r, err := tx.CreateRequest(ctx, NewRequest{Kind: RequestGeneral, Body: new("Explain 1.2.")})
+		if err != nil {
+			return err
+		}
+		u1, err := tx.AddRequestComment(ctx, r.Slug, "Why?")
+		if err != nil {
+			return err
+		}
+		u2, err := tx.AddRequestComment(ctx, r.Slug, "And 1.3?")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.AnswerRequestComment(ctx, r.Slug, u1.ID, "Because."); err != nil {
+			return err
+		}
+		if got, err := tx.Unanswered(ctx, r.ID); err != nil || got == nil || got.ID != u2.ID {
+			t.Errorf("unanswered %+v, %v; want the second message", got, err)
+		}
+		if _, err := tx.AnswerRequestComment(ctx, r.Slug, u2.ID, "Also."); err != nil {
+			return err
+		}
+		if got, err := tx.Unanswered(ctx, r.ID); err != nil || got != nil {
+			t.Errorf("after both answers: %+v, %v", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestEditedBlockerCommentMovesRequest: editing what the user wrote on a request's blocker moves the
+// request's updated_at, so a check that read the old text isn't saved.
+func TestEditedBlockerCommentMovesRequest(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	tick := fakeClock(s)
+	var r Request
+	var b RequestBlocker
+	err := s.Update(ctx, func(tx *Tx) (err error) {
+		if r, err = tx.CreateRequest(ctx, NewRequest{Kind: RequestGeneral, Body: new("Explain 1.2.")}); err != nil {
+			return err
+		}
+		if _, err = tx.AddRequestBlocker(ctx, r.Slug, NewRequestBlocker{Kind: plan.BlockerQuestion, Title: "Which?"}); err != nil {
+			return err
+		}
+		b, err = tx.SendBackRequestBlocker(ctx, r.Slug, "B1", "Say more.")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func() string {
+		var got Request
+		if err := s.View(ctx, func(tx *Tx) (err error) { got, err = tx.Request(ctx, r.Slug); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return got.UpdatedAt
+	}
+	before := get()
+	tick()
+	if err := s.Update(ctx, func(tx *Tx) error {
+		_, err := tx.EditComment(ctx, b.Thread[len(b.Thread)-1].ID, "Say much more.")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if after := get(); after == before {
+		t.Errorf("updated_at stayed %s", after)
 	}
 }

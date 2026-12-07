@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -40,11 +41,11 @@ var builtUI = fstest.MapFS{
 func TestHost(t *testing.T) {
 	h := New(Config{Store: newStore(t), UI: builtUI})
 	for host, want := range map[string]int{
-		"127.0.0.1:4321":           http.StatusOK,
-		"localhost:4321":           http.StatusOK,
+		"127.0.0.1:8989":           http.StatusOK,
+		"localhost:8989":           http.StatusOK,
 		"LOCALHOST":                http.StatusOK,
 		"evil.example":             http.StatusForbidden,
-		"evil.example:4321":        http.StatusForbidden,
+		"evil.example:8989":        http.StatusForbidden,
 		"localhost.evil.example":   http.StatusForbidden,
 		"127.0.0.1.evil.example:1": http.StatusForbidden,
 		"":                         http.StatusForbidden,
@@ -71,6 +72,8 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/api/plans", http.StatusOK, "application/json", `"plans":[]`},
 		{"GET", "/api/inbox", http.StatusOK, "application/json", `"plans":[]`},
 		{"GET", "/inbox", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/server", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/api/server", http.StatusOK, "application/json", `"pid":`},
 		{"GET", "/api/nope", http.StatusNotFound, "application/json", `"error"`},
 		{"GET", "/api/", http.StatusNotFound, "application/json", `"error"`},
 		{"GET", "/plans/any-plan", http.StatusOK, "text/html", "<title>gad</title>"},
@@ -128,6 +131,20 @@ func TestStoreError(t *testing.T) {
 		w := request(New(Config{Store: brokenStore{}, UI: builtUI}), "GET", path, "localhost")
 		if want := `{"error":"disk on fire"}` + "\n"; w.Code != http.StatusInternalServerError || w.Body.String() != want {
 			t.Errorf("GET %s: %d %q, want 500 %q", path, w.Code, w.Body, want)
+		}
+	}
+}
+
+// TestCreatedTime: a plan's ID gives the time it was made, when that's on its Created day; else there's none.
+func TestCreatedTime(t *testing.T) {
+	id := "01a24337-fb40-7000-8000-000000000000" // 2026-12-04T22:41:12Z
+	day := func(s string) *string { return &s }
+	if got := createdTime(plan.Plan{ID: id, CreatedAt: day("2026-12-04")}, time.UTC); got == nil || *got != "2026-12-04T22:41:12Z" {
+		t.Errorf("same day: %v", got)
+	}
+	for _, p := range []plan.Plan{{ID: id, CreatedAt: day("2026-11-28")}, {ID: id}, {ID: "not-a-uuid", CreatedAt: day("2026-12-04")}} {
+		if got := createdTime(p, time.UTC); got != nil {
+			t.Errorf("%+v: %s, want none", p, *got)
 		}
 	}
 }

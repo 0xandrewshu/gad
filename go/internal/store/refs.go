@@ -25,21 +25,43 @@ import (
 // refRows are the stored blockers and links of the plan being saved, and how the document's
 // rows match them.
 type refRows struct {
-	blockers     map[string]db.Blocker
+	blockers     map[string]docBlocker
+	waits        []docWait
+	unshown      []string        // waits the document can't show: a question's wait on something outside gad, which goes
+	keptTasks    map[string]bool // the stored tasks this save keeps, for refuseHeld
 	links        map[string]db.Link
 	blockerMatch matching
 	linkMatch    matching
+	planID       string
 }
 
 func (sv *saver) matchRefs(ctx context.Context, planID string, doc plan.Document) (refRows, error) {
 	q := sv.q
-	r := refRows{blockers: map[string]db.Blocker{}, links: map[string]db.Link{}}
-	bs, err := q.ListBlockersByPlan(ctx, planID)
+	r := refRows{blockers: map[string]docBlocker{}, links: map[string]db.Link{}, planID: planID}
+	bs, ws, err := loadDocRows(ctx, q, planID)
+	if err != nil {
+		return r, err
+	}
+	// Their slugs, as the stored document has them, for the slug match.
+	stored, err := sv.storedSlugs(ctx, planID)
 	if err != nil {
 		return r, err
 	}
 	for _, b := range bs {
+		if !onUser(b.Kind) {
+			b.Slug = stored[b.ID]
+		}
 		r.blockers[b.ID] = b
+	}
+	r.waits = ws
+	raw, err := q.ListBlockerWaitsByPlan(ctx, planID)
+	if err != nil {
+		return r, err
+	}
+	for _, w := range raw {
+		if !slices.ContainsFunc(ws, func(d docWait) bool { return d.ID == w.ID }) && w.WaitingBlockerID.Valid {
+			r.unshown = append(r.unshown, w.ID)
+		}
 	}
 	ls, err := q.ListLinksByPlan(ctx, planID)
 	if err != nil {
@@ -50,8 +72,8 @@ func (sv *saver) matchRefs(ctx context.Context, planID string, doc plan.Document
 	}
 	if r.blockerMatch, err = match(ctx, doc.Blockers, r.blockers,
 		func(b plan.Blocker) (string, string) { return b.ID, b.Slug },
-		func(b db.Blocker) string { return b.Slug },
-		func(id string) (string, error) { x, err := q.GetBlockerByID(ctx, id); return x.PlanID, err },
+		func(b docBlocker) string { return b.Slug },
+		func(id string) (string, error) { x, err := docBlockerByID(ctx, q, id); return x.PlanID, err },
 		"blocker", sv.byID); err != nil {
 		return r, err
 	}
@@ -72,16 +94,19 @@ func (sv *saver) matchRefs(ctx context.Context, planID string, doc plan.Document
 func (sv *saver) deleteDroppedRefs(ctx context.Context, r refRows, keptTasks map[string]bool) error {
 	for id, b := range r.blockers {
 		if !r.blockerMatch.claimed[id] {
-			if plan.BlockerKind(b.Kind).OnUser() && !b.ResolvedAt.Valid {
+			if onUser(b.Kind) && !b.ResolvedAt.Valid {
 				if err := sv.refuseHeld(ctx, b, r, keptTasks); err != nil {
 					return err
 				}
 			}
-			if err := sv.q.DeleteBlocker(ctx, id); err != nil {
+			if err := sv.deleteDocBlocker(ctx, b); err != nil {
 				return err
 			}
-			sv.changed = true
 		}
+	}
+	// Before any task goes: a task blocker on one would turn external (tasks_before_delete).
+	if err := sv.q.DeleteUnwaitedBlockers(ctx, r.planID); err != nil {
+		return err
 	}
 	for id := range r.links {
 		if !r.linkMatch.claimed[id] {
@@ -114,7 +139,7 @@ func nullID(id string) sql.NullString { return sql.NullString{String: id, Valid:
 func (sv *saver) saveBlockers(ctx context.Context, planID string, blockers []plan.Blocker, r refRows, taskID map[string]string) error {
 	for _, b := range blockers {
 		id := r.blockerMatch.storedID(b.ID)
-		var blocking sql.NullString
+		var blocking string
 		kind, title := b.Kind, b.Title
 		switch {
 		case b.BlockingTaskID != "":
@@ -122,14 +147,14 @@ func (sv *saver) saveBlockers(ctx context.Context, planID string, blockers []pla
 			if err != nil {
 				return fmt.Errorf("blocker %s: blocking_task_id %w", b.Slug, err)
 			}
-			blocking = nullID(sid)
+			blocking = sid
 		case b.Kind == plan.BlockerTask && b.BlockingTaskRef != nil:
 			// From markdown: "plan-b:1.1", found by slugs.
 			ps, ts, _ := plan.SplitTaskRef(*b.BlockingTaskRef)
 			t, err := sv.q.GetTaskBySlug(ctx, db.GetTaskBySlugParams{PlanSlug: ps, TaskSlug: ts})
 			switch {
 			case err == nil:
-				blocking = nullID(t.ID)
+				blocking = t.ID
 			case errors.Is(err, sql.ErrNoRows):
 				kind, title = plan.BlockerExternal, *b.BlockingTaskRef
 				if b.Title != "" {
@@ -140,52 +165,216 @@ func (sv *saver) saveBlockers(ctx context.Context, planID string, blockers []pla
 				return err
 			}
 		}
-		row := db.Blocker{
-			TaskID: nullID(taskID[string(b.TaskID)]), BlockingTaskID: blocking, Title: title, Kind: string(kind),
-			Body: nullStr(b.Body), RelevantFiles: nullStr(b.RelevantFiles), NotBefore: nullStr(b.NotBefore), Outcome: nullStr(b.Outcome), ResolvedAt: nullStr(b.ResolvedAt),
-		}
 		st, ok := r.blockers[id]
-		if ok && sameDay(st.ResolvedAt, row.ResolvedAt) {
-			row.ResolvedAt = st.ResolvedAt // markdown carries only the day
-		}
-		slug := tempSlug(id)
-		if kind.OnUser() {
-			if slug = b.Slug; slug == "" && !ok {
-				var err error
-				if slug, err = sv.nextNumber(ctx, planID, blockers); err != nil {
+		if ok && st.Kind != string(kind) && (!onUser(st.Kind) || !kind.OnUser()) {
+			// Another kind is another row: a wait, or a blockers row. An open question or action that something
+			// else still waits on isn't deleted this way either.
+			if onUser(st.Kind) && !st.ResolvedAt.Valid {
+				if err := sv.refuseHeld(ctx, st, r, r.keptTasks); err != nil {
 					return err
 				}
 			}
+			if err := sv.deleteDocBlocker(ctx, st); err != nil {
+				return err
+			}
+			if err := sv.freeBlockerID(ctx, id, st, r); err != nil {
+				return err
+			}
+			ok = false
 		}
+		task := taskID[string(b.TaskID)]
 		var err error
-		switch {
-		case !ok:
-			err = sv.q.InsertBlocker(ctx, db.InsertBlockerParams{
-				ID: id, PlanID: planID, TaskID: row.TaskID, BlockingTaskID: row.BlockingTaskID,
-				Slug: slug, Title: row.Title, Kind: row.Kind, Body: row.Body, RelevantFiles: row.RelevantFiles, NotBefore: row.NotBefore,
-				Outcome: row.Outcome, ResolvedAt: row.ResolvedAt, CreatedAt: sv.now, UpdatedAt: sv.now,
-			})
-		case st.TaskID != row.TaskID || st.BlockingTaskID != row.BlockingTaskID || st.Title != row.Title ||
-			st.Kind != row.Kind || st.Body != row.Body || st.RelevantFiles != row.RelevantFiles || st.NotBefore != row.NotBefore || st.Outcome != row.Outcome || st.ResolvedAt != row.ResolvedAt:
-			err = sv.q.UpdateBlocker(ctx, db.UpdateBlockerParams{
-				TaskID: row.TaskID, BlockingTaskID: row.BlockingTaskID, Title: row.Title, Kind: row.Kind,
-				Body: row.Body, RelevantFiles: row.RelevantFiles, NotBefore: row.NotBefore, Outcome: row.Outcome, ResolvedAt: row.ResolvedAt, UpdatedAt: sv.now, ID: id,
-			})
+		switch kind {
+		case plan.BlockerTask:
+			err = sv.saveTaskWait(ctx, planID, id, task, blocking, b, st, ok)
+		case plan.BlockerExternal:
+			err = sv.saveExternal(ctx, planID, id, task, title, b, st, ok)
 		default:
-			continue
+			err = sv.saveUserBlocker(ctx, planID, id, title, kind, b, blockers, st, ok)
 		}
 		if err != nil {
 			return fmt.Errorf("blocker %s: %w", b.Slug, err)
 		}
-		sv.changed = true
-		sv.wrote = append(sv.wrote, id)
-		if !ok {
-			if sv.newBlockers == nil {
-				sv.newBlockers = map[string]bool{}
-			}
-			sv.newBlockers[id] = true
+	}
+	// The new waits after every changed one is gone, so that two rows can trade what they wait on.
+	for _, w := range sv.pending {
+		if err := sv.insertWait(ctx, w.id, planID, w.task, "", w.on); err != nil {
+			return fmt.Errorf("blocker %s: %w", w.slug, err)
+		}
+		sv.noteWrote(w.on, w.task, w.created)
+	}
+	sv.pending = nil
+	return nil
+}
+
+// freeBlockerID makes way for a row of another kind under id, the ID of st, a task's wait that's gone now. When the blockers row it waited on has that ID too (an external blocker's, or a task blocker that migration
+// 00014 named after its first wait), that row goes; whatever else waits on it moves to a copy under a new ID.
+func (sv *saver) freeBlockerID(ctx context.Context, id string, st docBlocker, r refRows) error {
+	if st.waitID == "" || st.blockerID != id {
+		return nil
+	}
+	b, err := sv.q.GetBlockerByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	waits, err := sv.q.ListWaitsOnBlocker(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, w := range waits {
+		if err := sv.q.DeleteBlockerWait(ctx, w.ID); err != nil {
+			return err
 		}
 	}
+	if err := sv.q.DeleteBlocker(ctx, id); err != nil {
+		return err
+	}
+	sv.changed = true
+	held := slices.ContainsFunc(sv.pending, func(w pendingWait) bool { return w.on == id })
+	if len(waits) == 0 && !held {
+		return nil
+	}
+	moved := sv.newID()
+	b.ID, b.Slug, b.UpdatedAt = moved, tempSlug(moved), sv.now
+	if err := sv.q.InsertBlocker(ctx, db.InsertBlockerParams(b)); err != nil {
+		return err
+	}
+	for _, w := range waits {
+		w.BlockerID = moved
+		if err := sv.q.InsertBlockerWait(ctx, db.InsertBlockerWaitParams(w)); err != nil {
+			return err
+		}
+	}
+	for i := range sv.pending {
+		if sv.pending[i].on == id {
+			sv.pending[i].on = moved
+		}
+	}
+	for k, x := range r.blockers {
+		if x.blockerID == id {
+			x.blockerID = moved
+			r.blockers[k] = x
+		}
+	}
+	return nil
+}
+
+// pendingWait is a task's wait that saveBlockers adds once it has deleted the ones that changed.
+type pendingWait struct {
+	id, task, on, slug string
+	created            bool
+}
+
+// noteWrote records, for the status sync, that a task now waits on blocker, or with task "" that the blocker itself
+// was made or changed.
+func (sv *saver) noteWrote(blocker, task string, created bool) {
+	key := blocker
+	if task != "" {
+		key += "/" + task
+	}
+	sv.wrote = append(sv.wrote, key)
+	if created {
+		if sv.newBlockers == nil {
+			sv.newBlockers = map[string]bool{}
+		}
+		sv.newBlockers[key] = true
+	}
+}
+
+// saveTaskWait saves a document row of kind task: the task's wait, under the row's ID, on the plan's blocker for the
+// task it waits on. Resolving one by hand ends it: a wait has no state of its own.
+func (sv *saver) saveTaskWait(ctx context.Context, planID, id, task, blocking string, b plan.Blocker, st docBlocker, ok bool) error {
+	if b.ResolvedAt != nil {
+		if ok {
+			return sv.deleteDocBlocker(ctx, st)
+		}
+		return nil
+	}
+	on, err := sv.watchedBlocker(ctx, planID, blocking)
+	if err != nil {
+		return err
+	}
+	if ok && st.TaskID.String == task && st.blockerID == on {
+		return nil
+	}
+	if ok {
+		if err := sv.deleteDocBlocker(ctx, st); err != nil {
+			return err
+		}
+	}
+	sv.pending = append(sv.pending, pendingWait{id: id, task: task, on: on, slug: b.Slug, created: !ok})
+	return nil
+}
+
+// saveExternal saves a document row of kind external: its blocker, and its task's wait on it.
+func (sv *saver) saveExternal(ctx context.Context, planID, id, task, title string, b plan.Blocker, st docBlocker, ok bool) error {
+	outcome, resolved := nullStr(b.Outcome), nullStr(b.ResolvedAt)
+	if ok && sameDay(st.ResolvedAt, resolved) {
+		resolved = st.ResolvedAt // markdown carries only the day
+	}
+	if !ok {
+		if err := sv.q.InsertBlocker(ctx, db.InsertBlockerParams{
+			ID: id, PlanID: nullID(planID), Slug: tempSlug(id), Title: title, Kind: string(plan.BlockerExternal),
+			Outcome: outcome, ResolvedAt: resolved, CreatedAt: sv.now, UpdatedAt: sv.now,
+		}); err != nil {
+			return err
+		}
+		if err := sv.insertWait(ctx, plan.OldWaitID(id), planID, task, "", id); err != nil {
+			return err
+		}
+		sv.noteWrote(id, "", true)
+		return nil
+	}
+	if st.Title != title || st.Outcome != outcome || st.ResolvedAt != resolved {
+		if err := sv.q.UpdateBlocker(ctx, db.UpdateBlockerParams{
+			Title: title, Kind: string(plan.BlockerExternal), Outcome: outcome, ResolvedAt: resolved, UpdatedAt: sv.now, ID: st.blockerID,
+		}); err != nil {
+			return err
+		}
+		sv.changed = true
+		sv.noteWrote(st.blockerID, "", false)
+	}
+	if st.TaskID.String != task {
+		if err := sv.q.DeleteBlockerWait(ctx, st.waitID); err != nil {
+			return err
+		}
+		sv.pending = append(sv.pending, pendingWait{id: st.waitID, task: task, on: st.blockerID, slug: b.Slug})
+	}
+	return nil
+}
+
+// saveUserBlocker saves a question or an action: its blockers row.
+func (sv *saver) saveUserBlocker(ctx context.Context, planID, id, title string, kind plan.BlockerKind, b plan.Blocker, blockers []plan.Blocker, st docBlocker, ok bool) error {
+	body, files, outcome, resolved := nullStr(b.Body), nullStr(b.RelevantFiles), nullStr(b.Outcome), nullStr(b.ResolvedAt)
+	if ok && sameDay(st.ResolvedAt, resolved) {
+		resolved = st.ResolvedAt // markdown carries only the day
+	}
+	slug := b.Slug
+	if slug == "" && !ok {
+		var err error
+		if slug, err = sv.nextNumber(ctx, planID, blockers); err != nil {
+			return err
+		}
+	}
+	var err error
+	switch {
+	case !ok:
+		err = sv.q.InsertBlocker(ctx, db.InsertBlockerParams{
+			ID: id, PlanID: nullID(planID), Slug: slug, Title: title, Kind: string(kind), Body: body, RelevantFiles: files,
+			Outcome: outcome, ResolvedAt: resolved, CreatedAt: sv.now, UpdatedAt: sv.now,
+		})
+	case st.Title != title || st.Kind != string(kind) || st.Body != body || st.RelevantFiles != files || st.Outcome != outcome || st.ResolvedAt != resolved:
+		err = sv.q.UpdateBlocker(ctx, db.UpdateBlockerParams{
+			Title: title, Kind: string(kind), Body: body, RelevantFiles: files, Outcome: outcome, ResolvedAt: resolved, UpdatedAt: sv.now, ID: id,
+		})
+	default:
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	sv.changed = true
+	sv.noteWrote(id, "", !ok)
 	return nil
 }
 
@@ -278,27 +467,25 @@ func taskRef(ctx context.Context, q *db.Queries, id string) (string, error) {
 	return plan.TaskRef(p.Slug, t.Slug), nil
 }
 
-// buildRefs converts blockers and links rows to the document's, oldest first.
+// buildRefs converts blockers, waits and links rows to the document's, oldest first.
 func buildRefs(d *plan.Document, blockers []db.Blocker, waits []db.BlockerWait, links []db.Link) {
-	slices.SortFunc(blockers, func(a, b db.Blocker) int {
-		return cmp.Or(strings.Compare(a.CreatedAt, b.CreatedAt), strings.Compare(a.ID, b.ID))
-	})
 	slices.SortFunc(links, func(a, b db.Link) int {
 		return cmp.Or(strings.Compare(a.CreatedAt, b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
-	d.Blockers = make([]plan.Blocker, 0, len(blockers))
-	for _, b := range blockers {
-		d.Blockers = append(d.Blockers, plan.Blocker{
-			ID: b.ID, PlanID: b.PlanID, TaskID: plan.NullID(b.TaskID.String), BlockingTaskID: plan.NullID(b.BlockingTaskID.String),
-			Slug: b.Slug, Title: b.Title, Kind: plan.BlockerKind(b.Kind), Body: strPtr(b.Body), RelevantFiles: strPtr(b.RelevantFiles), NotBefore: strPtr(b.NotBefore),
-			Outcome: strPtr(b.Outcome), ResolvedAt: strPtr(b.ResolvedAt),
-		})
-	}
 	slices.SortFunc(waits, func(a, b db.BlockerWait) int {
 		return cmp.Or(strings.Compare(a.CreatedAt, b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
-	d.Waits = make([]plan.Wait, 0, len(waits))
-	for _, w := range waits {
+	bs, ws := docRows(blockers, waits)
+	d.Blockers = make([]plan.Blocker, 0, len(bs))
+	for _, b := range bs {
+		d.Blockers = append(d.Blockers, plan.Blocker{
+			ID: b.ID, PlanID: b.PlanID, TaskID: plan.NullID(b.TaskID.String), BlockingTaskID: plan.NullID(b.BlockingTaskID.String),
+			Slug: b.Slug, Title: b.Title, Kind: plan.BlockerKind(b.Kind), Body: strPtr(b.Body), RelevantFiles: strPtr(b.RelevantFiles),
+			Outcome: strPtr(b.Outcome), ResolvedAt: strPtr(b.ResolvedAt),
+		})
+	}
+	d.Waits = make([]plan.Wait, 0, len(ws))
+	for _, w := range ws {
 		d.Waits = append(d.Waits, plan.Wait{
 			ID: w.ID, PlanID: w.PlanID, TaskID: plan.NullID(w.TaskID.String), BlockerID: plan.NullID(w.BlockerID.String),
 			BlockingTaskID: plan.NullID(w.BlockingTaskID.String), BlockingBlockerID: plan.NullID(w.BlockingBlockerID.String),

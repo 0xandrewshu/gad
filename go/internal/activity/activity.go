@@ -408,10 +408,7 @@ func (d *describer) answers() {
 			continue
 		}
 		row := cmpRow(r)
-		on := str(row, "task_id")
-		if on == "" {
-			on = str(row, "blocker_id")
-		}
+		on := str(row, "blocker_id")
 		q := d.task(on)
 		if q.Slug == "" {
 			q.Title = "a blocker"
@@ -720,10 +717,11 @@ func sectionName(kind string) string {
 
 func (d *describer) blockers() {
 	var ts []plan.Task
+	ext := map[string][]plan.Task{} // external blockers resolved or reopened, by verb
 	for _, r := range d.rows {
 		row := cmpRow(r)
 		if r.Entity == "blocker_waits" {
-			t, on := d.task(str(row, "task_id")+str(row, "blocker_id")), d.slugOf(str(row, "blocking_task_id")+str(row, "blocking_blocker_id"))
+			t, on := d.task(str(row, "task_id")+str(row, "waiting_blocker_id")), d.slugOf(str(row, "blocker_id"))
 			if on == "" {
 				on = "something in another plan"
 			}
@@ -737,37 +735,29 @@ func (d *describer) blockers() {
 			}
 			continue
 		}
-		if r.Entity != "blockers" || plan.BlockerKind(str(row, "kind")).OnUser() {
+		// An external blocker: the waits on it say who waits, and here only its resolving is said.
+		if r.Entity != "blockers" || plan.BlockerKind(str(row, "kind")) != plan.BlockerExternal || r.Before == nil || r.After == nil {
 			continue
 		}
-		id := str(row, "task_id")
-		t := d.task(id)
 		on := str(row, "title")
-		if b := str(row, "blocking_task_id"); b != "" {
-			if on = d.slugOf(b); on == "" {
-				on = "a task of another plan"
-			}
-		} else if day := str(row, "not_before"); day != "" {
-			on = day
-		}
+		b := plan.Task{ID: r.ID, Title: on}
 		switch {
-		case r.Before == nil:
-			d.detail(t.Slug+" waits on", on)
-		case r.After == nil:
-			d.detail(t.Slug+" no longer waits on", on)
 		case str(r.Before, "resolved_at") == "" && str(r.After, "resolved_at") != "":
-			d.detail(t.Slug+" no longer waits on", strings.TrimSuffix(on+": "+str(r.After, "outcome"), ": "))
+			d.detail("Resolved", strings.TrimSuffix(on+": "+str(r.After, "outcome"), ": "))
+			ext["resolved"] = append(ext["resolved"], b)
 		case str(r.Before, "resolved_at") != "" && str(r.After, "resolved_at") == "":
-			d.detail(t.Slug+" waits again on", on)
-		default:
-			continue
-		}
-		if !slices.ContainsFunc(ts, func(x plan.Task) bool { return x.ID == t.ID }) {
-			ts = append(ts, t)
+			d.detail("Open again", on)
+			ext["reopened"] = append(ext["reopened"], b)
 		}
 	}
 	if len(ts) > 0 && len(d.clauses) == 0 {
 		d.say(KindTask, append([]Part{text("changed what ")}, append(named(ts, "task"), text(map[bool]string{true: " waits on", false: " wait on"}[len(ts) == 1]))...)...)
+	}
+	// What the tasks that wait on it do then, between blocked and todo, gad does by itself, so that isn't said.
+	for _, v := range []string{"resolved", "reopened"} {
+		if bs := ext[v]; len(bs) > 0 {
+			d.say(KindTask, append([]Part{text(v + map[bool]string{true: " the blocker ", false: " "}[len(bs) == 1])}, named(bs, "blocker")...)...)
+		}
 	}
 }
 

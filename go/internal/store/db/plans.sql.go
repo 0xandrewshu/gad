@@ -59,7 +59,7 @@ func (q *Queries) DeletePlan(ctx context.Context, id string) (int64, error) {
 }
 
 const getPlanByID = `-- name: GetPlanByID :one
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree FROM plans WHERE id = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at FROM plans WHERE id = ?
 `
 
 func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
@@ -76,12 +76,13 @@ func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
 		&i.Repo,
 		&i.Branch,
 		&i.Worktree,
+		&i.InsertedAt,
 	)
 	return i, err
 }
 
 const getPlanBySlug = `-- name: GetPlanBySlug :one
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree FROM plans WHERE slug = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at FROM plans WHERE slug = ?
 `
 
 func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) {
@@ -98,23 +99,25 @@ func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) 
 		&i.Repo,
 		&i.Branch,
 		&i.Worktree,
+		&i.InsertedAt,
 	)
 	return i, err
 }
 
 const insertPlan = `-- name: InsertPlan :exec
-INSERT INTO plans (id, slug, title, objective, status, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO plans (id, slug, title, objective, status, created_at, inserted_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertPlanParams struct {
-	ID        string
-	Slug      string
-	Title     string
-	Objective sql.NullString
-	Status    string
-	CreatedAt sql.NullString
-	UpdatedAt string
+	ID         string
+	Slug       string
+	Title      string
+	Objective  sql.NullString
+	Status     string
+	CreatedAt  sql.NullString
+	InsertedAt sql.NullString
+	UpdatedAt  string
 }
 
 func (q *Queries) InsertPlan(ctx context.Context, arg InsertPlanParams) error {
@@ -125,6 +128,7 @@ func (q *Queries) InsertPlan(ctx context.Context, arg InsertPlanParams) error {
 		arg.Objective,
 		arg.Status,
 		arg.CreatedAt,
+		arg.InsertedAt,
 		arg.UpdatedAt,
 	)
 	return err
@@ -209,7 +213,7 @@ func (q *Queries) ListPlanWorkspaces(ctx context.Context) ([]ListPlanWorkspacesR
 }
 
 const listPlans = `-- name: ListPlans :many
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree FROM plans ORDER BY created_at IS NULL, created_at, slug
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at FROM plans ORDER BY created_at IS NULL, created_at, slug
 `
 
 // Oldest first by the **Created** date (YYYY-MM-DD sorts correctly as text); plans without one
@@ -234,6 +238,7 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.Repo,
 			&i.Branch,
 			&i.Worktree,
+			&i.InsertedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -252,14 +257,12 @@ const listYours = `-- name: ListYours :many
 SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title FROM open_blockers b
 WHERE b.kind IN ('user_question', 'user_action')
   AND NOT EXISTS (
-    SELECT 1 FROM blocker_waits w WHERE w.blocker_id = b.id AND (
-      w.blocking_blocker_id IN (SELECT o.id FROM open_blockers o)
-      OR w.blocking_task_id IN (SELECT t.id FROM tasks t WHERE t.status NOT IN ('completed', 'skipped'))))
+    SELECT 1 FROM blocker_waits w WHERE w.waiting_blocker_id = b.id AND w.blocker_id IN (SELECT o.id FROM open_blockers o))
 ORDER BY b.plan_id, b.slug
 `
 
 type ListYoursRow struct {
-	PlanID string
+	PlanID sql.NullString
 	Slug   string
 	Kind   string
 	Title  string

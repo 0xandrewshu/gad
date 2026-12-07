@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ActionBar, madePath, RequestDialog, type Action } from './PlanActions'
 import { useGet } from './api'
 import {
@@ -20,6 +20,7 @@ import {
   type Plan,
   type Sort,
 } from './planOrder'
+import { RequestForm } from './RequestForm'
 import { requestPath } from './requestsData'
 import { Stale } from './Stale'
 import { TopBar } from './TopBar'
@@ -52,9 +53,13 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   const [filters, setFilters] = useState(() => readFilters(location.search))
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const [asking, setAsking] = useState<Action>()
+  const [form, setForm] = useState<{ action: string; plans: string[]; n: number }>()
   const head = (
     <div className="list-head">
       <h1>Plans</h1>
+      <button type="button" className="btn new" onClick={() => setForm({ action: 'New plan', plans: [], n: Date.now() })}>
+        + New plan
+      </button>
       {plans && plans.length > 0 && (
         <label>
           Group by{' '}
@@ -67,20 +72,30 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
       )}
     </div>
   )
-  if (!plans)
-    return (
-      <>
-        {head}
-        {error ? <p role="alert">Can't load the plans: {error}</p> : <p>Loading…</p>}
-      </>
-    )
-  if (plans.length === 0)
-    return (
-      <>
-        {head}
+  // In every state of the list, so + New plan works with no plans yet, and in the same place in each, so the form and
+  // what's typed in it stay when the plans load.
+  const drawer = form && (
+    <Drawer close={() => setForm(undefined)}>
+      <RequestForm key={form.n} plans={plans ?? []} action={form.action} picked={form.plans} made={(r) => location.assign(requestPath(r.slug))} autoFocus />
+    </Drawer>
+  )
+  return (
+    <>
+      {head}
+      {!plans ? (
+        error ? (
+          <p role="alert">Can't load the plans: {error}</p>
+        ) : (
+          <p>Loading…</p>
+        )
+      ) : plans.length === 0 ? (
         <p>No plans yet.</p>
-      </>
-    )
+      ) : (
+        list(plans)
+      )}
+      {drawer}
+    </>
+  )
 
   function show(s: Sort, f: Filters) {
     history.replaceState(null, '', writeQuery(s, f))
@@ -95,73 +110,103 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
     setSort(next)
     show(next, filters)
   }
-  const repos = [...new Set(plans.map((p) => p.repo).filter((r) => r !== null))].sort()
-  const chosen = plans.filter((p) => picked.has(p.slug) && pickable(p))
-  function pick(slugs: string[], on: boolean) {
-    const next = new Set(picked)
-    for (const s of slugs) {
-      if (on) next.add(s)
-      else next.delete(s)
+
+  function list(plans: Plan[]) {
+    const repos = [...new Set(plans.map((p) => p.repo).filter((r) => r !== null))].sort()
+    const chosen = plans.filter((p) => picked.has(p.slug) && pickable(p))
+    function pick(slugs: string[], on: boolean) {
+      const next = new Set(picked)
+      for (const s of slugs) {
+        if (on) next.add(s)
+        else next.delete(s)
+      }
+      setPicked(next)
     }
-    setPicked(next)
-  }
-  const shown = filterPlans(plans, filters)
-  const filtered = filters.q || filters.repo || filters.workspace || filters.state
-  return (
-    <>
-      {head}
-      <div className="filters">
-        <input type="search" placeholder="Find a plan" aria-label="Find a plan" value={filters.q} onChange={(e) => change({ q: e.target.value })} />
-        <select aria-label="Repository" value={filters.repo} onChange={(e) => change({ repo: e.target.value })}>
-          <option value="">All repositories</option>
-          {repos.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Workspace" value={filters.workspace} onChange={(e) => change({ workspace: e.target.value })}>
-          <option value="">All workspaces</option>
-          {workspacesOf(plans).map((w) => (
-            <option key={w.slug} value={w.slug}>
-              {workspaceName(w)}
-            </option>
-          ))}
-        </select>
-        <select aria-label="State" value={filters.state} onChange={(e) => change({ state: e.target.value as Filters['state'] })}>
-          <option value="">Any state</option>
-          <option value="you">Waiting on you</option>
-          <option value="finished">Finished, not closed</option>
-          <option value="working">An agent is working</option>
-        </select>
-        {filtered && (
-          <button type="button" className="text" onClick={() => change({ q: '', repo: '', workspace: '', state: '' })}>
-            Clear
-          </button>
+    const shown = filterPlans(plans, filters)
+    const filtered = filters.q || filters.repo || filters.workspace || filters.state
+    return (
+      <>
+        <div className="filters">
+          <input type="search" placeholder="Find a plan" aria-label="Find a plan" value={filters.q} onChange={(e) => change({ q: e.target.value })} />
+          <select aria-label="Repository" value={filters.repo} onChange={(e) => change({ repo: e.target.value })}>
+            <option value="">All repositories</option>
+            {repos.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+          <select aria-label="Workspace" value={filters.workspace} onChange={(e) => change({ workspace: e.target.value })}>
+            <option value="">All workspaces</option>
+            {workspacesOf(plans).map((w) => (
+              <option key={w.slug} value={w.slug}>
+                {workspaceName(w)}
+              </option>
+            ))}
+          </select>
+          <select aria-label="State" value={filters.state} onChange={(e) => change({ state: e.target.value as Filters['state'] })}>
+            <option value="">Any state</option>
+            <option value="you">Waiting on you</option>
+            <option value="finished">Finished, not closed</option>
+            <option value="working">An agent is working</option>
+          </select>
+          {filtered && (
+            <button type="button" className="text" onClick={() => change({ q: '', repo: '', workspace: '', state: '' })}>
+              Clear
+            </button>
+          )}
+          <span className="soft" role="status">
+            {shown.length} {shown.length === 1 ? 'plan' : 'plans'}
+          </span>
+        </div>
+        <ActionBar
+          picked={chosen}
+          clear={() => setPicked(new Set())}
+          open={setAsking}
+          form={(action) => setForm({ action, plans: chosen.map((p) => p.slug), n: Date.now() })}
+        />
+        {asking && <RequestDialog action={asking} picked={chosen} close={() => setAsking(undefined)} done={(made) => location.assign(madePath(made))} />}
+        {shown.length === 0 && (
+          <p>
+            No plans match.{' '}
+            <button type="button" className="text" onClick={() => change({ q: '', repo: '', workspace: '', state: '' })}>
+              Clear the filters
+            </button>
+          </p>
         )}
-        <span className="soft" role="status">
-          {shown.length} {shown.length === 1 ? 'plan' : 'plans'}
-        </span>
+        {sections(shown, filters.group, filters.workspace).map((s) => (
+          <section key={s.title + (s.directory ?? '')} aria-label={`${s.title} plans`}>
+            <h2>
+              {s.title} {s.directory && <small className="soft">in <code>{s.directory}</code></small>} <span className="num">{s.plans.length}</span>
+            </h2>
+            <PlanTable plans={sortPlans(s.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={s.title} />
+          </section>
+        ))}
+      </>
+    )
+  }
+}
+
+/** The request form, in a drawer on the right: it stays open beside the plans until it's sent or closed. */
+function Drawer({ close, children }: { close: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    addEventListener('keydown', esc)
+    return () => removeEventListener('keydown', esc)
+  }, [close])
+  return (
+    <aside className="drawer" aria-labelledby="drawer-title">
+      <div className="drawer-head">
+        <div>
+          <h2 id="drawer-title">New request</h2>
+          <p className="soft">An agent works on it. It can read every plan gad keeps, the code of this checkout and of the plans' repos, and the folders opened to agents. It can't change code.</p>
+        </div>
+        <button type="button" className="text" aria-label="Close the request form" onClick={close}>
+          Close
+        </button>
       </div>
-      <ActionBar picked={chosen} clear={() => setPicked(new Set())} open={setAsking} />
-      {asking && <RequestDialog action={asking} picked={chosen} close={() => setAsking(undefined)} done={(made) => location.assign(madePath(made))} />}
-      {shown.length === 0 && (
-        <p>
-          No plans match.{' '}
-          <button type="button" className="text" onClick={() => change({ q: '', repo: '', workspace: '', state: '' })}>
-            Clear the filters
-          </button>
-        </p>
-      )}
-      {sections(shown, filters.group, filters.workspace).map((s) => (
-        <section key={s.title + (s.directory ?? '')} aria-label={`${s.title} plans`}>
-          <h2>
-            {s.title} {s.directory && <small className="soft">in <code>{s.directory}</code></small>} <span className="num">{s.plans.length}</span>
-          </h2>
-          <PlanTable plans={sortPlans(s.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={s.title} />
-        </section>
-      ))}
-    </>
+      {children}
+    </aside>
   )
 }
 
@@ -209,7 +254,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group }: {
                   aria-label={`Select ${p.title}`}
                   checked={picked.has(p.slug) && pickable(p)}
                   disabled={!pickable(p)}
-                  title={pickable(p) ? undefined : 'It has a request already, or is closed'}
+                  title={pickable(p) ? undefined : 'It has a request already'}
                   onChange={(e) => pick([p.slug], e.target.checked)}
                 />
               </td>

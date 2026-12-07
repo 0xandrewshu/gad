@@ -1,4 +1,4 @@
-requests (ask an agent to close, archive, combine or spin off plans, as the Plans page does):
+requests (ask an agent about plans, in words or to close, archive, combine or spin them off):
   list   [<plan>] [--open]          requests by number
   get    <number>                   one request, with its plans and tasks
   create <json>                     ask; queued for an agent to check

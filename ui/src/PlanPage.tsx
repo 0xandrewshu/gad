@@ -6,9 +6,11 @@ import { Html } from './Html'
 import { useLive } from './live'
 import { blockersOf, dropPicks, type Drafts } from './needs'
 import { PlanTab } from './PlanTab'
+import { PlanMeta } from './Summary'
 import type { Page } from './plan'
 import { Stale } from './Stale'
 import { countOnYou } from './status'
+import { useStickyHead } from './stickyHead'
 import { setUnsaved } from './Updated'
 
 export function PlanPage({ slug }: { slug: string }) {
@@ -65,6 +67,7 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
 }) {
   const anchor = useAnchor()
   const [open, setOpen] = useState(startOpen)
+  const head = useStickyHead()
   const live = useLive(page, setPage, hold)
   useForgetSent(page, drafts, setDrafts)
   useEffect(() => setUnsaved(Object.values(drafts).some(Boolean)), [drafts])
@@ -75,9 +78,14 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
   const onBlockers = any && /^blockers(-|$)/.test(anchor)
   return (
     <>
-      <header className="plan-head">
-        <Crumb slug={page.slug} />
-        <Html as="h1" html={page.title_html} />
+      <header className="plan-head" ref={head}>
+        <div className="head-row">
+          <div>
+            <Crumb slug={page.slug} />
+            <Html as="h1" html={page.title_html} />
+          </div>
+          <PlanMeta page={page} />
+        </div>
         <nav className="tabs" aria-label="Views of this plan">
           <a href="#summary" aria-current={onBlockers ? undefined : 'page'}>
             Plan

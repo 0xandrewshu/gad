@@ -44,6 +44,13 @@
 # ~/code/myrepo-my-branch. Entries must be absolute or start with ~/, and symlinks are
 # resolved before comparing. Only this global file is read for this key: a repo can't trust itself.
 # trusted_dirs = ["~/code/myrepo"]
+# The folders every agent gad serve starts may read, besides the checkouts it reads for a request.
+# Each is read whole, so an agent can list it. In every git repo inside it, the file tools (Read,
+# Grep and Glob) refuse .git, every .env and what git ignores; a folder inside a checkout also has
+# what that checkout ignores refused, and one it ignores is refused whole. That holds the file tools only: an
+# agent can run shell commands, and a command can read those files. A trusted repo's config can set its
+# own, which replaces this one.
+# read_dirs = ["~/code"]
 
 [plans]
 # `gad plans list` marks a plan stale ("stale": true) when its last change in gad's database is at
@@ -55,7 +62,7 @@
 # The port `gad serve` listens on without --port; env GAD_API_PORT. A trusted repo can also keep
 # GAD_API_PORT=<port> in .config/gad/env (gitignored), to give each worktree its own: it beats
 # both config files.
-# port = 4321
+# port = 8989
 
 # An installed gad updates itself: at most once in check_hours, a command looks for a new release in the
 # background and installs it, and the next command uses it. `gad update` does it right away, also with

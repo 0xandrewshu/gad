@@ -34,11 +34,17 @@ type Runner interface {
 // AgentConfig is what Agents need.
 type AgentConfig struct {
 	Runner Runner
-	Dir    string       // the checkout the agents read; "" for none
-	Repos  []string     // what its repo is called; none when it isn't known
-	Change store.Change // how what they change is recorded, but for the session
-	By     plan.Comment // who their comments are from, but for the session
-	Log    *slog.Logger // gets a line when a run starts and when it ends; nil logs none
+	Dir    string   // the checkout the agents read; "" for none
+	Repos  []string // what its repo is called; none when it isn't known
+	// ReadDirs are the folders every agent may read as well (delegation.read_dirs), as the git repos
+	// in them (agent.Repos). A request can name more.
+	ReadDirs []string
+	Change   store.Change // how what they change is recorded, but for the session
+	By       plan.Comment // who their comments are from, but for the session
+	Log      *slog.Logger // gets a line when a run starts and when it ends; nil logs none
+	// Checkout finds a checkout on this machine of a plan of another repo than Dir's, for an agent to read: "" when
+	// there's none. Nil finds none, and then agents only read plans of Dir's repo.
+	Checkout func(ctx context.Context, tx *store.Tx, origin plan.StoredPlan) string
 	// MergedPRs lists a branch's merged PRs in the repo of dir, for a check: the agent can't ask GitHub. Nil asks no one.
 	MergedPRs func(ctx context.Context, dir, branch string) ([]gitrepo.PR, error)
 }
@@ -284,9 +290,10 @@ type PageRun struct {
 }
 
 // page is the state of the plan's runs, in the order of its questions.
-func (a *Agents) page(doc plan.Document, origin plan.StoredPlan) PageAgent {
+// dir is the plan's checkout, as checkout finds it.
+func (a *Agents) page(doc plan.Document, origin plan.StoredPlan, dir string) PageAgent {
 	p := PageAgent{Max: maxRuns, Runs: []PageRun{}}
-	p.Off, p.Where = a.off(origin)
+	p.Off, p.Where = a.off(origin, dir)
 	if a == nil {
 		return p
 	}
@@ -343,17 +350,35 @@ func (a *Agents) has(u store.Unfinished) bool {
 	return false
 }
 
-func (a *Agents) off(origin plan.StoredPlan) (why, where string) {
+// checkout is where an agent reads a plan's code: Dir for a plan of its repo, else a checkout of the plan's repo on
+// this machine, or "" when there's none. It reads in tx: the store has one connection, which tx holds.
+func (a *Agents) checkout(ctx context.Context, tx *store.Tx, origin plan.StoredPlan) string {
+	switch {
+	case a == nil || a.Dir == "":
+		return ""
+	case store.InRepo(origin.Repo, a.Repos):
+		return a.Dir
+	case a.Checkout != nil:
+		return a.Checkout(ctx, tx, origin)
+	}
+	return ""
+}
+
+// off says why no agent can be started on a plan whose checkout is dir.
+func (a *Agents) off(origin plan.StoredPlan, dir string) (why, where string) {
 	switch {
 	case a != nil && a.Dir == "": // first: the daemon has no checkout, nor a PATH that Claude Code is on
 		return "no_checkout", ""
 	case a == nil || !a.Runner.Installed():
 		return "not_installed", ""
-	case !store.InRepo(origin.Repo, a.Repos): // it would read the wrong code
-		if origin.Worktree != nil {
+	case dir == "": // it would read the wrong code
+		switch {
+		case origin.Worktree != nil:
 			return "other_repo", *origin.Worktree
+		case origin.Repo != nil:
+			return "other_repo", *origin.Repo
 		}
-		return "other_repo", *origin.Repo
+		return "other_repo", ""
 	}
 	return "", ""
 }
@@ -374,7 +399,12 @@ func (c Config) getAgents(w http.ResponseWriter, r *http.Request) {
 		writeRefusal(w, err, Page{})
 		return
 	}
-	writeValue(w, http.StatusOK, c.Agents.page(doc, origin))
+	var dir string
+	if err := c.Store.View(r.Context(), func(tx *store.Tx) error { dir = c.Agents.checkout(r.Context(), tx, origin); return nil }); err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
+	writeValue(w, http.StatusOK, c.Agents.page(doc, origin, dir))
 }
 
 // refused is a question of a batch that wasn't sent.
@@ -406,7 +436,7 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 	no := []refused{}
 	var asked []asked
 	page, err := c.change(r.Context(), slug, func(tx *store.Tx, doc *plan.Document, page mdplan.Page) error {
-		if off, _ := c.Agents.off(origin); off != "" {
+		if off, _ := c.Agents.off(origin, c.Agents.checkout(r.Context(), tx, origin)); off != "" {
 			return refuse(http.StatusConflict, "no agent can be started on this plan")
 		}
 		if len(in.Questions) == 0 {
@@ -530,4 +560,67 @@ func (c Config) stopAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	c.Agents.halt(doc.Plan.ID, id, false)
 	c.getAgents(w, r)
+}
+
+// RequestAgent is what a request's agents are doing: its check and its reply to the user's last message, while
+// they wait, run, or failed. A run that's done is gone: what it did is on the page.
+type RequestAgent struct {
+	Off     string       `json:"off"`     // not_installed or no_checkout when no agent can be started; "" when one can
+	Max     int          `json:"max"`     // how many work at a time
+	Running int          `json:"running"` // how many work now, on any plan or request
+	Runs    []RequestRun `json:"runs"`
+}
+
+// RequestRun is a run of a request's: task is check or reply, as PageRun's is a question's number.
+type RequestRun struct {
+	PageRun
+	Ahead int `json:"ahead"` // while it waits: how many runs wait before it
+}
+
+// request is the state of the runs of the request id.
+func (a *Agents) request(id string) RequestAgent {
+	p := RequestAgent{Max: maxRuns, Runs: []RequestRun{}}
+	switch {
+	case a == nil || !a.Runner.Installed():
+		p.Off = "not_installed"
+		return p
+	case a.Dir == "":
+		p.Off = "no_checkout"
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p.Running = a.running
+	for _, k := range []struct{ what, key string }{{"check", requestRuns}, {"reply", replyRuns}} {
+		r := a.runs[runKey{k.key, id}]
+		if r == nil || r.state == runChanged {
+			continue
+		}
+		pr := RequestRun{PageRun: PageRun{Task: k.what, State: r.state, Problem: r.problem, Detail: r.detail}}
+		if !r.started.IsZero() {
+			pr.StartedAt = r.started.UTC().Format(time.RFC3339Nano)
+		}
+		if r.state == runWaiting {
+			pr.Ahead = slices.Index(a.queue, r)
+		}
+		p.Runs = append(p.Runs, pr)
+	}
+	return p
+}
+
+// getRequestAgent is GET /api/requests/{number}/agent: what its agents are doing, which the page asks every few seconds.
+func (c Config) getRequestAgent(w http.ResponseWriter, r *http.Request) {
+	var id string
+	err := c.Store.View(r.Context(), func(tx *store.Tx) error {
+		req, err := tx.Request(r.Context(), r.PathValue("number"))
+		id = req.ID
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		err = refuse(http.StatusNotFound, "no request %s", r.PathValue("number"))
+	}
+	if err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
+	writeValue(w, http.StatusOK, c.Agents.request(id))
 }

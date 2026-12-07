@@ -97,3 +97,18 @@ func TestInRepo(t *testing.T) {
 		}
 	}
 }
+
+// TestPlanInsertedAt: gad keeps when it inserted a plan, and a later save leaves it alone.
+func TestPlanInsertedAt(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	tick := fakeClock(s)
+	d := save(t, s, basic(t)).Doc
+	tick()
+	d.Plan.Title = "Renamed"
+	save(t, s, d)
+	var got string
+	if err := s.View(ctx, func(tx *Tx) (err error) { got, err = tx.PlanInsertedAt(ctx, d.Plan.ID); return err }); err != nil || got != "2026-11-28T12:00:00.000000Z" {
+		t.Errorf("inserted at: %q, %v", got, err)
+	}
+}

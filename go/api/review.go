@@ -28,7 +28,7 @@ const reviewSchema = `{"type":"object","additionalProperties":false,"required":[
 	`"tasks":{"type":"array","items":{"type":"string"},"description":"The numbers of the tasks that need its answer, such as 2.3"}}}}}}`
 
 // reviewPrompt asks what's wrong with an answer, or left open by it.
-func (c Config) reviewPrompt(doc plan.Document, q *plan.Blocker) string {
+func (c Config) reviewPrompt(doc plan.Document, q *plan.Blocker, dir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `A plan needed an answer from the user, and they answered it. Agents will now do the work that waited for
 it. Check the answer before they go far. You can read the files of this checkout, and nothing else. You can't
@@ -61,7 +61,7 @@ These are the rules for "design", which they call the body:
 %s</rules>
 
 `, maxRaised, mdplan.QuestionRules)
-	c.material(&b, doc, q)
+	c.material(&b, doc, q, dir)
 	b.WriteString("What the user answered:\n\n")
 	tagged(&b, "answer", *q.Outcome)
 

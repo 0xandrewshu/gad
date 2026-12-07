@@ -62,8 +62,9 @@ export function useGet<T>(path: string, changed?: (was: T, now: T) => void): { d
       let version: string | undefined
       try {
         // The version first: a change between the two requests is then found by the next check.
-        const now = await request<{ changes: string }>('/api/version', { signal })
-        version = now.changes
+        // With the pid: a restarted gad serve may serve the same data with other details (the Server page).
+        const now = await request<{ changes: string; pid: number }>('/api/version', { signal })
+        version = `${now.changes}:${now.pid}`
         if (version !== l.seen) {
           const sets = l.sets
           const now = await request<T>(path, { signal })

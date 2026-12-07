@@ -38,7 +38,7 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 			level := slog.LevelInfo
 			if !finished || rec.status >= http.StatusInternalServerError {
 				level = slog.LevelError
-			} else if rec.status == http.StatusOK && r.Pattern == agentsPattern {
+			} else if rec.status == http.StatusOK && (r.Pattern == agentsPattern || r.Pattern == requestAgentPattern || r.Pattern == logsPattern) {
 				level = slog.LevelDebug
 			}
 			log.Log(r.Context(), level, "Request received",

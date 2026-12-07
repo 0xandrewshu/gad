@@ -168,8 +168,16 @@ func TestRestore(t *testing.T) {
 	ctx := context.Background()
 	s, path, day := dailyStore(t)
 	addPlan(t, s, "one")
-	if _, err := s.db.Exec(`INSERT INTO comments (id, plan_id, task_id, kind, body, actor, created_at, updated_at)
-		SELECT 'c', plan_id, id, 'comment', 'hello', 'user', 'now', 'now' FROM tasks LIMIT 1`); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO comments (id, request_id, kind, body, actor, created_at, updated_at)
+		VALUES ('c', NULL, 'comment', 'hello', 'user', 'now', 'now')`); err == nil {
+		t.Fatal("a comment on nothing was stored")
+	}
+	if _, err := s.db.Exec(`INSERT INTO blockers (id, plan_id, slug, title, kind, created_at, updated_at)
+		SELECT 'b', id, 'B1', 'say yes', 'user_action', 'now', 'now' FROM plans LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO comments (id, plan_id, blocker_id, kind, body, actor, created_at, updated_at)
+		SELECT 'c', plan_id, id, 'comment', 'hello', 'user', 'now', 'now' FROM blockers LIMIT 1`); err != nil {
 		t.Fatal(err)
 	}
 	dump := func(st *Store) string {

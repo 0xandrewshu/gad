@@ -168,8 +168,41 @@ func TestDaemon(t *testing.T) {
 	if code, d, _, stderr := f.run("status"); code != ExitOK || d != on {
 		t.Errorf("status: exit %d, %+v, %s", code, d, stderr)
 	}
+	starts := f.starts
+	if code, d, _, stderr := f.run("restart"); code != ExitOK || d != on || f.starts != starts+1 || stderr != "" {
+		t.Errorf("restart keeps its port: exit %d, %+v, %d starts, %s", code, d, f.starts, stderr)
+	}
+	port = freePort(t)
+	on.URL = "http://127.0.0.1:" + port
+	if code, d, _, stderr := f.run("restart", "--port", port); code != ExitOK || d != on {
+		t.Errorf("restart --port: exit %d, %+v, %s", code, d, stderr)
+	}
 	if code, d, _, stderr := f.run("stop"); code != ExitOK || d != off || stderr != "" {
 		t.Errorf("stop: exit %d, %+v, %s", code, d, stderr)
+	}
+
+	// With no daemon, restart starts one on serve.port.
+	port = freePort(t)
+	on.URL = "http://127.0.0.1:" + port
+	writeCfg(t, filepath.Join(f.global, "config.toml"), "[serve]\nport = "+port+"\n")
+	if code, d, _, stderr := f.run("restart"); code != ExitOK || d != on || !strings.Contains(stderr, "no daemon to restart") {
+		t.Errorf("restart with none: exit %d, %+v, %s", code, d, stderr)
+	}
+	if code, _, _, stderr := f.run("stop"); code != ExitOK {
+		t.Errorf("stop: %s", stderr)
+	}
+	port = freePort(t)
+	on.URL = "http://127.0.0.1:" + port
+	if code, d, _, stderr := f.run("restart", "--port", port); code != ExitOK || d != on || !strings.Contains(stderr, "no daemon to restart") {
+		t.Errorf("restart --port with none: exit %d, %+v, %s", code, d, stderr)
+	}
+	if code, _, _, stderr := f.run("stop"); code != ExitOK {
+		t.Errorf("stop: %s", stderr)
+	}
+	// A restart that fails says nothing about having started one.
+	f.broken = true
+	if code, _, _, stderr := f.run("restart"); code != ExitError || strings.Contains(stderr, "no daemon to restart") {
+		t.Errorf("failed restart: exit %d, %s", code, stderr)
 	}
 }
 
@@ -185,6 +218,14 @@ func TestDaemonOtherServer(t *testing.T) {
 	f.srv = serveVersion(t, 7, port)
 	if code, d, _, stderr := f.run("status"); code != ExitOK || d.Running || d.Version != "" || !d.Installed {
 		t.Errorf("exit %d, %+v, %s", code, d, stderr)
+	}
+	// restart refuses, and leaves the daemon's service as it was.
+	starts := f.starts
+	if code, _, _, stderr := f.run("restart"); code != ExitError || !strings.Contains(stderr, "a gad serve is already running on port "+port) || f.starts != starts {
+		t.Errorf("restart: exit %d, %d starts, %s", code, f.starts, stderr)
+	}
+	if _, err := os.Stat(f.plist); err != nil {
+		t.Errorf("restart removed the service: %v", err)
 	}
 }
 

@@ -184,7 +184,7 @@ func ignoreSlug(obj object) error {
 // blockerFields are the keys a blocker item may have: a stored blocker's fields, as `blockers get`
 // prints them. blocking_task_ref, blocking_task_status, open and task_ref are read-only and ignored.
 var blockerFields = []string{
-	"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "holds", "waits_on", "not_before",
+	"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "holds", "waits_on",
 	"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status", "created_at", "updated_at", "open", "task_ref",
 }
 
@@ -193,8 +193,8 @@ var blockerFields = []string{
 func runListBlockers(env Env, args []string) int {
 	fs := newFlagSet(env, "gad blockers list")
 	dbPath := dbFlag(env, fs)
-	kind := fs.String("kind", "", "only blockers of this kind (task, user_action, date, external), or user for all that wait on the user")
-	open := fs.Bool("open", false, "only open blockers (not resolved; a blocking task not yet ✅ or ⏩; a date not yet reached)")
+	kind := fs.String("kind", "", "only blockers of this kind (task, user_question, user_action, external), or user for all that wait on the user")
+	open := fs.Bool("open", false, "only open blockers (not resolved; a blocking task not yet ✅ or ⏩)")
 	task := fs.String("task", "", "only the blockers of the task with this ID")
 	allRepos := allReposFlag(fs)
 	pos, code, done := env.parseFlags(fs, args)
@@ -356,6 +356,11 @@ func runCreateBlocker(env Env, args []string) int {
 	in, err := readItems(env, argAt(pos, 0), "blockers", "blocker")
 	if err != nil {
 		return fail(env, "%v", err)
+	}
+	if len(in.items) > 0 {
+		if _, ok := in.items[0]["request_id"]; ok {
+			return createRequestBlockers(env, *dbPath, *dryRun, in)
+		}
 	}
 	id := ""
 	if len(in.items) > 0 {
@@ -738,7 +743,7 @@ func (b *blockerBatch) apply(obj object, doc *plan.Document, bl *plan.Blocker) (
 	for _, f := range []struct {
 		key string
 		dst **string
-	}{{"body", &bl.Body}, {"relevant_files", &bl.RelevantFiles}, {"not_before", &bl.NotBefore}, {"outcome", &bl.Outcome}, {"resolved_at", &bl.ResolvedAt}} {
+	}{{"body", &bl.Body}, {"relevant_files", &bl.RelevantFiles}, {"outcome", &bl.Outcome}, {"resolved_at", &bl.ResolvedAt}} {
 		if v, ok, err := obj.nullable(f.key); err != nil {
 			return false, err
 		} else if ok {
@@ -859,6 +864,24 @@ func (b *blockerBatch) finish(ids []string) (func(io.Writer) error, error) {
 			}
 		}
 	}
+	// A task's wait on a task that's resolved by hand is deleted on save (a wait has no state of its own): print it
+	// as it was given, resolved.
+	ended := map[string]plan.StoredBlocker{}
+	for _, id := range b.order {
+		if len(b.resolved) == 0 {
+			break
+		}
+		bs, err := storedBlockers(b.ctx, b.tx, *b.docs[id])
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range bs {
+			if x.Kind == plan.BlockerTask && x.ResolvedAt != nil && slices.Contains(b.resolved, x.ID) {
+				x.Open = false
+				ended[x.ID] = x
+			}
+		}
+	}
 	for _, id := range b.order {
 		saved, err := b.tx.SaveResolved(b.ctx, *b.docs[id], b.resolved, b.newID)
 		if err != nil {
@@ -906,6 +929,9 @@ func (b *blockerBatch) finish(ids []string) (func(io.Writer) error, error) {
 	out := make([]plan.StoredBlocker, len(ids))
 	for i, id := range ids {
 		x, ok := byID[id]
+		if !ok {
+			x, ok = ended[id]
+		}
 		if !ok {
 			return nil, fmt.Errorf("blocker %s missing after save", id)
 		}
@@ -1457,4 +1483,46 @@ func (b *linkBatch) finish(ids []string) (func(io.Writer) error, error) {
 		out[i] = x
 	}
 	return func(w io.Writer) error { return plan.EncodeLinks(w, out, b.in.list) }, nil
+}
+
+// createRequestBlockers files questions or actions on a request: every item names it, with request_id ("16", "r16" or
+// its ID). It prints the request, with its blockers.
+func createRequestBlockers(env Env, dbPath string, dryRun bool, in bulkInput) int {
+	first, _, _ := in.items[0].str("request_id")
+	return refsCommand(env, dbPath, dryRun, "request", first, "to see it: gad requests get "+first,
+		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
+			var r store.Request
+			for i, obj := range in.items {
+				if err := obj.checkKeys("request_id", "kind", "title", "body"); err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				ref, ok, err := obj.str("request_id")
+				if err != nil || !ok || ref == "" {
+					return nil, in.itemErr(i, errors.Join(err, errors.New("request_id is required in each, or in none")))
+				}
+				var b store.NewRequestBlocker
+				kind, _, err := obj.str("kind")
+				if err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				b.Kind = plan.BlockerKind(kind)
+				if b.Title, _, err = obj.str("title"); err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				if b.Body, _, err = obj.nullable("body"); err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				made, err := tx.AddRequestBlocker(ctx, ref, b)
+				if err != nil {
+					return nil, in.itemErr(i, err)
+				}
+				if r.ID != "" && made.RequestID != r.ID { // the output is the one request
+					return nil, in.itemErr(i, fmt.Errorf("request %s isn't request %s, which the first item names: one request at a time", ref, r.Slug))
+				}
+				if r, err = tx.Request(ctx, made.RequestID); err != nil {
+					return nil, err
+				}
+			}
+			return encodeIndented(map[string]any{"request": r}), nil
+		})
 }

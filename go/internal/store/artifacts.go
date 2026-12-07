@@ -36,7 +36,7 @@ func (sv *saver) matchArtifacts(ctx context.Context, planID string, artifacts []
 	r.match, err = match(ctx, artifacts, r.byID,
 		func(a plan.Artifact) (string, string) { return a.ID, a.Slug },
 		func(a db.Artifact) string { return a.Slug },
-		func(id string) (string, error) { x, err := q.GetArtifactByID(ctx, id); return x.PlanID, err },
+		func(id string) (string, error) { x, err := q.GetArtifactByID(ctx, id); return x.PlanID.String, err },
 		"artifact", sv.byID)
 	sv.kept += r.match.kept
 	return r, err
@@ -94,7 +94,7 @@ func (sv *saver) saveArtifacts(ctx context.Context, planID string, artifacts []p
 				slug = next(a.Kind)
 			}
 			if err := sv.q.InsertArtifact(ctx, db.InsertArtifactParams{
-				ID: id, PlanID: planID, Slug: slug, Title: a.Title, Kind: string(a.Kind), Target: a.Target,
+				ID: id, PlanID: nullID(planID), Slug: slug, Title: a.Title, Kind: string(a.Kind), Target: a.Target,
 				CreatedAt: sv.now, UpdatedAt: sv.now,
 			}); err != nil {
 				return fmt.Errorf("artifact %s: %w", slug, err)
@@ -181,7 +181,7 @@ func buildArtifacts(d *plan.Document, artifacts []db.Artifact, ties []db.Artifac
 	d.Artifacts = make([]plan.Artifact, 0, len(artifacts))
 	for _, a := range artifacts {
 		d.Artifacts = append(d.Artifacts, plan.Artifact{
-			ID: a.ID, PlanID: a.PlanID, Slug: a.Slug, Title: a.Title, Kind: plan.ArtifactKind(a.Kind),
+			ID: a.ID, PlanID: a.PlanID.String, Slug: a.Slug, Title: a.Title, Kind: plan.ArtifactKind(a.Kind),
 			Target: a.Target, TaskIDs: append([]string{}, tasks[a.ID]...),
 		})
 	}
@@ -203,10 +203,10 @@ func (t *Tx) ArtifactStamps(ctx context.Context, planID string) (map[string]Stam
 // ArtifactPlanID returns the ID of the plan the artifact with the given ID belongs to.
 func (t *Tx) ArtifactPlanID(ctx context.Context, id string) (string, error) {
 	a, err := t.q.GetArtifactByID(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !a.PlanID.Valid { // a request's
 		return "", ErrNotFound
 	}
-	return a.PlanID, err
+	return a.PlanID.String, err
 }
 
 // ArtifactTargets returns the targets of every plan's artifacts, by plan slug, for the plans of repos, a
@@ -247,7 +247,11 @@ func (t *Tx) SetArtifactText(ctx context.Context, id string, text string) error 
 	if len(text) > MaxArtifactText {
 		return fmt.Errorf("the text is %d KB, over the limit of %d KB", len(text)>>10, MaxArtifactText>>10)
 	}
-	return t.q.SetArtifactText(ctx, db.SetArtifactTextParams{Text: sql.NullString{String: text, Valid: true}, UpdatedAt: t.now, ID: id})
+	if err := t.q.SetArtifactText(ctx, db.SetArtifactTextParams{Text: sql.NullString{String: text, Valid: true}, UpdatedAt: t.now, ID: id}); err != nil {
+		return err
+	}
+	// A request's note moves its request, so an open page loads the new text.
+	return t.q.TouchRequestOfArtifact(ctx, db.TouchRequestOfArtifactParams{UpdatedAt: t.now, ArtifactID: id})
 }
 
 // ArtifactsWithText are the IDs of a plan's artifacts whose files have text in the database.

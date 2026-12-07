@@ -484,7 +484,39 @@ var oldResolvedAt = regexp.MustCompile(`"cleared_at"(\s*:)`)
 // RenameOldFields gives fields of a document's JSON the names they have now. The sync files beside each plan
 // were written by the gad before this one. (A quote inside a string is escaped, so only a key matches.)
 func RenameOldFields(data []byte) []byte {
-	return oldDecisions(oldUserBlockers(oldResolvedAt.ReplaceAll(data, []byte(`"resolved_at"$1`))))
+	// oldDates goes before oldDecisions, which reads the document strictly and so gives up on a not_before field.
+	return oldDecisions(oldDates(oldUserBlockers(oldResolvedAt.ReplaceAll(data, []byte(`"resolved_at"$1`)))))
+}
+
+var oldNotBefore = regexp.MustCompile(`"not_before"\s*:`)
+
+// oldDates reads a document written before migration 00014, whose blockers each had not_before (null but for kind
+// date): it drops the field, and turns a date blocker into an external one titled "Not before <date>", as the migration
+// does. Data it can't read is returned as it is, for the caller to report.
+func oldDates(data []byte) []byte {
+	if !oldNotBefore.Match(data) {
+		return data
+	}
+	var doc map[string]json.RawMessage
+	var blockers []map[string]any
+	if json.Unmarshal(data, &doc) != nil || json.Unmarshal(doc["blockers"], &blockers) != nil {
+		return data
+	}
+	for _, b := range blockers {
+		if date, ok := b["not_before"].(string); ok && b["kind"] == "date" {
+			b["kind"], b["title"] = string(BlockerExternal), "Not before "+date
+		}
+		delete(b, "not_before")
+	}
+	var err error
+	if doc["blockers"], err = json.Marshal(blockers); err != nil {
+		return data
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return data
+	}
+	return out
 }
 
 var oldUserKind = regexp.MustCompile(`"kind"\s*:\s*"user"`)

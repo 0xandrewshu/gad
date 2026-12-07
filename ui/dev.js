@@ -11,7 +11,7 @@ import { createLogger, createServer } from 'vite'
 const ui = import.meta.dirname
 const root = path.dirname(ui)
 const goDir = path.join(root, 'go') + path.sep
-const usage = `usage: bin/gad serve [--port N] [--dir plans] [--db path]
+const usage = `usage: bin/gad serve [--port N] [--dir plans] [--db path|repo]
 Ports: this worktree's own, from .config/gad/env (./bin/wt ports); $GAD_UI_PORT, or --port, and $GAD_API_PORT override them.`
 
 let args

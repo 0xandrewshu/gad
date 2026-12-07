@@ -11,8 +11,8 @@ import (
 )
 
 const copyArtifactTexts = `-- name: CopyArtifactTexts :exec
-UPDATE artifacts SET text = (SELECT o.text FROM artifacts o WHERE o.plan_id = ?1 AND o.slug = artifacts.slug)
-WHERE artifacts.plan_id = ?2
+UPDATE artifacts SET text = (SELECT o.text FROM artifacts o WHERE o.plan_id = CAST(?1 AS TEXT) AND o.slug = artifacts.slug)
+WHERE artifacts.plan_id = CAST(?2 AS TEXT)
 `
 
 type CopyArtifactTextsParams struct {
@@ -45,7 +45,7 @@ func (q *Queries) DeleteArtifactTask(ctx context.Context, id string) error {
 }
 
 const getArtifactByID = `-- name: GetArtifactByID :one
-SELECT id, plan_id, slug, title, kind, target, created_at, updated_at, text FROM artifacts WHERE id = ?
+SELECT id, plan_id, request_id, slug, title, kind, target, text, created_at, updated_at FROM artifacts WHERE id = ?
 `
 
 func (q *Queries) GetArtifactByID(ctx context.Context, id string) (Artifact, error) {
@@ -54,13 +54,14 @@ func (q *Queries) GetArtifactByID(ctx context.Context, id string) (Artifact, err
 	err := row.Scan(
 		&i.ID,
 		&i.PlanID,
+		&i.RequestID,
 		&i.Slug,
 		&i.Title,
 		&i.Kind,
 		&i.Target,
+		&i.Text,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.Text,
 	)
 	return i, err
 }
@@ -72,7 +73,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 
 type InsertArtifactParams struct {
 	ID        string
-	PlanID    string
+	PlanID    sql.NullString
 	Slug      string
 	Title     string
 	Kind      string
@@ -121,8 +122,41 @@ func (q *Queries) InsertArtifactTask(ctx context.Context, arg InsertArtifactTask
 	return err
 }
 
+const insertRequestArtifact = `-- name: InsertRequestArtifact :exec
+INSERT INTO artifacts (id, request_id, slug, title, kind, target, text, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertRequestArtifactParams struct {
+	ID        string
+	RequestID sql.NullString
+	Slug      string
+	Title     string
+	Kind      string
+	Target    string
+	Text      sql.NullString
+	CreatedAt string
+	UpdatedAt string
+}
+
+// A request's note or link. A request has no history, so its numbers come from the artifacts it has.
+func (q *Queries) InsertRequestArtifact(ctx context.Context, arg InsertRequestArtifactParams) error {
+	_, err := q.db.ExecContext(ctx, insertRequestArtifact,
+		arg.ID,
+		arg.RequestID,
+		arg.Slug,
+		arg.Title,
+		arg.Kind,
+		arg.Target,
+		arg.Text,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
 const listArtifactIDsWithText = `-- name: ListArtifactIDsWithText :many
-SELECT id FROM artifacts WHERE plan_id = ? AND text IS NOT NULL
+SELECT id FROM artifacts WHERE plan_id = CAST(?1 AS TEXT) AND text IS NOT NULL
 `
 
 // A plan's artifacts that have a file's text, for the page to tell which files it can show.
@@ -150,7 +184,7 @@ func (q *Queries) ListArtifactIDsWithText(ctx context.Context, planID string) ([
 }
 
 const listArtifactSlugsEver = `-- name: ListArtifactSlugsEver :many
-SELECT slug FROM artifacts WHERE artifacts.plan_id = ?1
+SELECT slug FROM artifacts WHERE artifacts.plan_id = CAST(?1 AS TEXT)
 UNION
 SELECT CAST(json_extract(change_items.row, '$.slug') AS TEXT) FROM change_items
 WHERE change_items.plan_id = ?1 AND change_items.entity = 'artifacts'
@@ -256,7 +290,7 @@ func (q *Queries) ListArtifactTasksByPlan(ctx context.Context, planID string) ([
 }
 
 const listArtifactsByPlan = `-- name: ListArtifactsByPlan :many
-SELECT id, plan_id, slug, title, kind, target, created_at, updated_at, text FROM artifacts WHERE plan_id = ? ORDER BY created_at, id
+SELECT id, plan_id, request_id, slug, title, kind, target, text, created_at, updated_at FROM artifacts WHERE plan_id = CAST(?1 AS TEXT) ORDER BY created_at, id
 `
 
 // A plan's artifacts, oldest first; Go sorts them by label.
@@ -272,13 +306,53 @@ func (q *Queries) ListArtifactsByPlan(ctx context.Context, planID string) ([]Art
 		if err := rows.Scan(
 			&i.ID,
 			&i.PlanID,
+			&i.RequestID,
 			&i.Slug,
 			&i.Title,
 			&i.Kind,
 			&i.Target,
+			&i.Text,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArtifactsByRequest = `-- name: ListArtifactsByRequest :many
+SELECT id, plan_id, request_id, slug, title, kind, target, text, created_at, updated_at FROM artifacts WHERE request_id = ? ORDER BY created_at, id
+`
+
+// A request's artifacts, oldest first. The UNIQUE (request_id, slug) index finds them.
+func (q *Queries) ListArtifactsByRequest(ctx context.Context, requestID sql.NullString) ([]Artifact, error) {
+	rows, err := q.db.QueryContext(ctx, listArtifactsByRequest, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Artifact{}
+	for rows.Next() {
+		var i Artifact
+		if err := rows.Scan(
+			&i.ID,
+			&i.PlanID,
+			&i.RequestID,
+			&i.Slug,
+			&i.Title,
+			&i.Kind,
+			&i.Target,
 			&i.Text,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -326,7 +326,7 @@ func TestCreateFillsDocument(t *testing.T) {
 			{"phase_id": "1", "slug": "1.1", "title": "Schema", "kind": "task", "status": "todo", "priority": "high", "comments": null},
 			{"phase_id": "`+keep+`", "slug": "1.2", "title": "Handler", "kind": "task", "status": "todo", "priority": "medium", "comments": null}
 		],
-		"blockers": [{"task_id": "1.2", "kind": "task", "blocking_task_id": "1.1", "title": "", "not_before": null, "outcome": null, "resolved_at": null}]
+		"blockers": [{"task_id": "1.2", "kind": "task", "blocking_task_id": "1.1", "title": "", "outcome": null, "resolved_at": null}]
 	}`)
 	checkSchema(t, "plan.v1.json", out)
 	var d plan.Document

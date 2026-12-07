@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -135,32 +136,34 @@ func writeDaemon(w io.Writer, d daemonStatus) error {
 	return writeFields(w, "", field{"Daemon", state}, field{"Database", d.DB}, field{"Log", d.Log}, field{"Service file", d.Service})
 }
 
-// daemonCommand parses what start, stop and status have in common. A nil manager means: return code.
-func daemonCommand(env Env, verb string, args []string, port *int, asJSON *bool) (m *service.Manager, code int) {
+// daemonCommand parses what start, restart, stop and status have in common. A nil manager means: return code.
+// portGiven is whether --port was.
+func daemonCommand(env Env, verb string, args []string, port *int, asJSON *bool) (m *service.Manager, portGiven bool, code int) {
 	name := "daemon " + verb
 	fs := newFlagSet(env, "gad "+name)
 	fs.BoolVar(asJSON, "json", false, jsonUsage)
 	if port != nil && env.Config != nil {
-		fs.IntVar(port, "port", env.Config.ServePort, "the port to listen on (default: serve.port from the global config, else 4321)")
+		fs.IntVar(port, "port", env.Config.ServePort, "the port to listen on (default: serve.port from the global config, else 8989)")
 	}
 	pos, code, done := parseFlags(fs, args)
 	if done {
-		return nil, code
+		return nil, false, code
 	}
 	if len(pos) > 0 {
-		return nil, usageError(env, "%s: takes no arguments", name)
+		return nil, false, usageError(env, "%s: takes no arguments", name)
 	}
 	if cfg, code := loadedConfig(env, name); cfg == nil {
-		return nil, code
+		return nil, false, code
 	}
+	fs.Visit(func(f *flag.Flag) { portGiven = portGiven || f.Name == "port" })
 	if port != nil && (*port < 1 || *port > 65535) {
-		return nil, usageError(env, "%s: --port %d: want 1 to 65535", name, *port)
+		return nil, false, usageError(env, "%s: --port %d: want 1 to 65535", name, *port)
 	}
 	m, err := env.services()
 	if err != nil {
-		return nil, daemonFail(env, name, err)
+		return nil, false, daemonFail(env, name, err)
 	}
-	return m, ExitOK
+	return m, portGiven, ExitOK
 }
 
 func daemonFail(env Env, name string, err error) int {
@@ -175,50 +178,75 @@ func daemonFail(env Env, name string, err error) int {
 func runDaemonStart(env Env, args []string) int {
 	var port int
 	var asJSON bool
-	m, code := daemonCommand(env, "start", args, &port, &asJSON)
+	m, _, code := daemonCommand(env, "start", args, &port, &asJSON)
 	if m == nil {
 		return code
 	}
+	return startDaemon(env, m, "start", port, false, asJSON)
+}
+
+// runDaemonRestart stops the daemon and starts it again, on the port it had unless --port says another. With no
+// daemon, it starts one.
+func runDaemonRestart(env Env, args []string) int {
+	var port int
+	var asJSON bool
+	m, portGiven, code := daemonCommand(env, "restart", args, &port, &asJSON)
+	if m == nil {
+		return code
+	}
+	return startDaemon(env, m, "restart", port, !portGiven, asJSON)
+}
+
+// startDaemon installs the daemon on port, in place of the one that's there, and waits for its page. keepPort:
+// the one that's there keeps its own port.
+func startDaemon(env Env, m *service.Manager, verb string, port int, keepPort, asJSON bool) int {
+	name := "daemon " + verb
 	_, exe, err := env.installed()
 	if err != nil { // its own words are about updating
-		return fail(env, "daemon start: the daemon has to be an installed release, and this gad (%s, %s) isn't one. "+
-			"Use the gad on your PATH, or install one: docs/releasing.md", env.exe(), buildVersion())
+		return fail(env, "%s: the daemon has to be an installed release, and this gad (%s, %s) isn't one. "+
+			"Use the gad on your PATH, or install one: docs/releasing.md", name, env.exe(), buildVersion())
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	unlock, err := m.Lock()
 	if err != nil {
-		return daemonFail(env, "daemon start", err)
+		return daemonFail(env, name, err)
 	}
 	defer unlock()
 	was, err := m.State(ctx)
 	if err != nil {
-		return daemonFail(env, "daemon start", err)
+		return daemonFail(env, name, err)
 	}
-	if was.PID == 0 || was.Port != port { // else it's the daemon that has the port
+	if keepPort && was.Installed && was.Port != 0 {
+		port = was.Port
+	}
+	if !daemonHasPort(ctx, was, port) {
 		if err := portFree(ctx, port); err != nil {
-			return fail(env, "daemon start: %v", err)
+			return fail(env, "%s: %v", name, err)
 		}
 	}
 	// Only launchd needs this file. It starts empty, so what's in it is about this start.
 	logs := filepath.Join(env.Config.GlobalDir, "logs")
 	errLog := filepath.Join(logs, "daemon.err")
 	if err := os.MkdirAll(logs, 0o700); err != nil {
-		return fail(env, "daemon start: %v", err)
+		return fail(env, "%s: %v", name, err)
 	}
 	if err := os.Remove(errLog); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fail(env, "daemon start: %v", err)
+		return fail(env, "%s: %v", name, err)
 	}
 	if err := m.Install(ctx, service.Spec{Exe: exe, Port: port, Home: env.Config.GlobalDir, ErrLog: errLog}); err != nil {
-		return daemonFail(env, "daemon start", err)
+		return daemonFail(env, name, err)
 	}
 	d, err := env.awaitDaemon(ctx, m)
 	if err != nil {
 		// Left there, the service manager would go on trying, now and at each login.
 		if _, undo := m.Remove(context.WithoutCancel(ctx)); undo != nil {
-			return fail(env, "daemon start: %v. It couldn't be removed either: %v", err, undo)
+			return fail(env, "%s: %v. It couldn't be removed either: %v", name, err, undo)
 		}
-		return fail(env, "daemon start: %v, so it's removed again. See %s%s", err, d.Log, orErrLog(errLog))
+		return fail(env, "%s: %v, so it's removed again. See %s%s", name, err, d.Log, orErrLog(errLog))
+	}
+	if verb == "restart" && !was.Installed {
+		fmt.Fprintln(env.Stderr, "There was no daemon to restart, so it's started") //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	if cwd, err := env.Getwd(); err == nil {
 		if here, err := config.Load(env.Getenv, cwd); err == nil && here.DBPath != d.DB {
@@ -226,6 +254,17 @@ func runDaemonStart(env Env, args []string) int {
 		}
 	}
 	return printDaemon(env, d, asJSON)
+}
+
+// daemonHasPort reports whether the daemon that was there may have port, so portFree would only find it there. Another
+// gad serve answering on the port means it's not the daemon's: replacing the daemon then would only fail. A port where
+// nothing answers is still the daemon's, which may be starting or stuck: restarting it is the way out.
+func daemonHasPort(ctx context.Context, was service.State, port int) bool {
+	if was.PID == 0 || was.Port != port {
+		return false
+	}
+	_, pid := served(ctx, port)
+	return pid == 0 || pid == was.PID
 }
 
 func orErrLog(path string) string {
@@ -276,7 +315,7 @@ func (env Env) awaitDaemon(ctx context.Context, m *service.Manager) (daemonStatu
 // runDaemonStop stops the daemon and removes its service. It's fine when there's none.
 func runDaemonStop(env Env, args []string) int {
 	var asJSON bool
-	m, code := daemonCommand(env, "stop", args, nil, &asJSON)
+	m, _, code := daemonCommand(env, "stop", args, nil, &asJSON)
 	if m == nil {
 		return code
 	}
@@ -303,7 +342,7 @@ func runDaemonStop(env Env, args []string) int {
 // runDaemonStatus prints whether there's a daemon, and where.
 func runDaemonStatus(env Env, args []string) int {
 	var asJSON bool
-	m, code := daemonCommand(env, "status", args, nil, &asJSON)
+	m, _, code := daemonCommand(env, "status", args, nil, &asJSON)
 	if m == nil {
 		return code
 	}

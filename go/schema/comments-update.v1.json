@@ -34,10 +34,6 @@
           "$ref": "comment.v1.json#/$defs/comment/properties/plan_id",
           "description": "Optional; must equal the stored value."
         },
-        "task_id": {
-          "$ref": "comment.v1.json#/$defs/comment/properties/task_id",
-          "description": "Optional; must equal the stored value."
-        },
         "blocker_id": {
           "$ref": "comment.v1.json#/$defs/comment/properties/blocker_id",
           "description": "Optional; must equal the stored value."

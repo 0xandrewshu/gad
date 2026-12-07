@@ -272,7 +272,6 @@ function Later({ page, b }: { page: Page; b: Blocker }) {
       </p>
     )
   }
-  if (b.waits.kind === 'date') return <p className="lead">This resolves by itself on that day.</p>
   return <p className="lead">This isn’t part of the plan. {b.waits.kind === 'task' ? 'It resolves by itself when that task is done.' : 'An agent resolves it once it has happened.'}</p>
 }
 

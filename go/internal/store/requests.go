@@ -14,7 +14,7 @@ import (
 )
 
 // Requests (migration 00012): the user, or an agent, asks to close, archive, combine or spin off
-// plans. An agent that can only read checks it, and gad makes the changes it proposes. Requests outlive their plans, and
+// plans, or anything else in their own words (kind general, migration 00014). An agent that can only read checks it, and gad makes the changes it proposes. Requests outlive their plans, and
 // have no history of their own.
 
 // Request kinds. Undo is made by an undo, not by CreateRequest.
@@ -24,10 +24,33 @@ const (
 	RequestCombine = "combine"
 	RequestSpinOff = "spin_off"
 	RequestUndo    = "undo"
+	RequestUpdate  = "update"   // change plans as the body says
+	RequestNewPlan = "new_plan" // make a plan, from the body and the plans it names
+	RequestGeneral = "general"  // anything else, such as explaining something: the agent works out what's asked
+	RequestReopen  = "reopen"   // make closed plans active again
 )
 
 // RequestKinds are the kinds that CreateRequest makes.
-var RequestKinds = []string{RequestClose, RequestArchive, RequestCombine, RequestSpinOff}
+var RequestKinds = []string{RequestClose, RequestArchive, RequestCombine, RequestSpinOff, RequestUpdate, RequestNewPlan, RequestGeneral, RequestReopen}
+
+// KindOfAction is the kind of request that the form's Action field asks for, from its first word: "Archive these" is
+// archive, "New plan" new_plan. Any other words make a general request.
+func KindOfAction(action string) string {
+	first, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(action)), " ")
+	switch strings.Trim(first, ".,:;!") {
+	case "archive":
+		return RequestArchive
+	case "close":
+		return RequestClose
+	case "update":
+		return RequestUpdate
+	case "new", "create":
+		return RequestNewPlan
+	case "reopen":
+		return RequestReopen
+	}
+	return RequestGeneral
+}
 
 // Request statuses. The first three are open.
 const (
@@ -56,8 +79,10 @@ type Request struct {
 	Kind         string          `json:"kind"`
 	Status       string          `json:"status"`
 	Body         *string         `json:"body"`
+	Action       *string         `json:"action"` // the user's words for what to do: "Update", "New plan"
 	CheckOnly    bool            `json:"check_only"`
 	NewTitle     *string         `json:"new_title"`
+	Folders      []string        `json:"folders,omitempty"` // more folders its agent reads, with the home directory as ~
 	UndoOfID     *string         `json:"undo_of_id"`
 	Proposal     json.RawMessage `json:"proposal"`
 	Error        *string         `json:"error"`
@@ -68,7 +93,10 @@ type Request struct {
 	CreatedAt    string          `json:"created_at"`
 	UpdatedAt    string          `json:"updated_at"`
 	Plans        []RequestPlan   `json:"plans"`
-	Tasks        []RequestTask   `json:"tasks"`
+	// Blockers are its questions and actions: Request fills them in, Requests doesn't.
+	Blockers []RequestBlocker `json:"blockers,omitempty"`
+	// Artifacts are its notes and links: Request fills them in, Requests doesn't.
+	Artifacts []RequestArtifact `json:"artifacts,omitempty"`
 }
 
 // RequestPlan is a plan that a request is about (role source), or that it made (new).
@@ -79,40 +107,62 @@ type RequestPlan struct {
 	PlanVersion *string `json:"plan_version"`
 }
 
-// RequestTask is a task that a spin-off moves.
-type RequestTask struct {
-	TaskID   string `json:"task_id"`
-	TaskSlug string `json:"task_slug"`
-}
+// SpinOffLabel starts the line of a spin-off's body that names the tasks to move, which CreateRequest writes:
+// "Tasks to spin off: 2.1, 2.3".
+const SpinOffLabel = "Tasks to spin off: "
 
 // NewRequest is what CreateRequest is asked for. Plans and Tasks are IDs.
 type NewRequest struct {
-	Kind      string
-	Title     string // "" for one made from the kind and the plans
-	Body      *string
+	Kind      string  // "" for the kind of Action, or general
+	Title     string  // "" for one made from the kind and the plans, which the first check replaces for a request in words
+	Body      *string // what the user asked, in their words
+	Action    *string
 	CheckOnly bool
 	NewTitle  *string
 	Plans     []string
 	Tasks     []string
+	// Folders are more folders its agent reads, the git repos in them: each absolute, with the home directory as
+	// ~, and a folder that exists, which the caller checks.
+	Folders []string
 }
+
+// severalPlans are the kinds of request that can be about several plans. Only combine keeps them to one repo: the
+// others can be about plans of several repos.
+var severalPlans = []string{RequestCombine, RequestArchive, RequestUpdate, RequestNewPlan, RequestGeneral, RequestReopen}
 
 // CreateRequest stores a request, queued, as made by this transaction's actor and session. A plan has at most one open
 // request.
 func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) {
+	if in.Action != nil && strings.TrimSpace(*in.Action) == "" {
+		in.Action = nil
+	}
+	if in.Body != nil && strings.TrimSpace(*in.Body) == "" {
+		in.Body = nil
+	}
+	if in.Kind == "" {
+		in.Kind = RequestGeneral
+		if in.Action != nil {
+			in.Kind = KindOfAction(*in.Action)
+		}
+	}
 	if !slices.Contains(RequestKinds, in.Kind) {
 		return Request{}, fmt.Errorf("kind %q: want %s", in.Kind, strings.Join(RequestKinds, ", "))
 	}
 	switch n := len(in.Plans); {
 	case in.Kind == RequestCombine && n < 2:
 		return Request{}, errors.New("combine needs two plans or more")
-	case in.Kind != RequestCombine && n != 1:
+	case n == 0 && in.Kind != RequestGeneral && in.Kind != RequestNewPlan:
+		return Request{}, fmt.Errorf("%s needs a plan", in.Kind)
+	case in.Body == nil && in.Action == nil && (in.Kind == RequestGeneral || in.Kind == RequestUpdate || in.Kind == RequestNewPlan):
+		return Request{}, fmt.Errorf("say what you ask: %s needs a body", in.Kind)
+	case n > 1 && !slices.Contains(severalPlans, in.Kind):
 		return Request{}, fmt.Errorf("%s is for one plan; for several, make one request each", in.Kind)
 	case in.Kind == RequestSpinOff && len(in.Tasks) == 0:
 		return Request{}, errors.New("spin_off needs the tasks to move")
 	case in.Kind != RequestSpinOff && len(in.Tasks) > 0:
 		return Request{}, errors.New("only spin_off takes tasks")
-	case in.NewTitle != nil && in.Kind != RequestCombine && in.Kind != RequestSpinOff:
-		return Request{}, errors.New("only combine and spin_off make a plan, with new_title")
+	case in.NewTitle != nil && in.Kind != RequestCombine && in.Kind != RequestSpinOff && in.Kind != RequestNewPlan:
+		return Request{}, errors.New("only combine, spin_off and new_plan make a plan, with new_title")
 	}
 	var plans []db.Plan
 	for _, id := range in.Plans {
@@ -126,10 +176,14 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 		if slices.ContainsFunc(plans, func(o db.Plan) bool { return o.ID == p.ID }) {
 			return Request{}, fmt.Errorf("plan %s is given twice", p.Slug)
 		}
-		if p.Status != string(plan.PlanActive) {
+		// A reopen is about closed plans; a request in words, about any; the others, about active ones.
+		switch active := p.Status == string(plan.PlanActive); {
+		case in.Kind == RequestReopen && active:
+			return Request{}, fmt.Errorf("plan %s is active: only a completed or archived plan is reopened", p.Slug)
+		case !active && in.Kind != RequestReopen && in.Kind != RequestUpdate && in.Kind != RequestGeneral:
 			return Request{}, fmt.Errorf("plan %s is %s already", p.Slug, p.Status)
 		}
-		if len(plans) > 0 && p.Repo != plans[0].Repo {
+		if len(plans) > 0 && p.Repo != plans[0].Repo && in.Kind == RequestCombine { // spin_off has one plan
 			return Request{}, fmt.Errorf("plans %s and %s are of different repos, so they can't be combined", plans[0].Slug, p.Slug)
 		}
 		open, err := t.q.OpenRequestOfPlan(ctx, p.ID)
@@ -141,7 +195,7 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 		}
 		plans = append(plans, p)
 	}
-	var tasks []RequestTask
+	var tasks []string // their numbers, by in.Tasks
 	for _, id := range in.Tasks {
 		planID, err := t.TaskPlanID(ctx, id)
 		if err != nil {
@@ -155,10 +209,19 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 			return Request{}, err
 		}
 		i := slices.IndexFunc(doc.Tasks, func(tk plan.Task) bool { return tk.ID == id })
-		if slices.ContainsFunc(tasks, func(o RequestTask) bool { return o.TaskID == id }) {
+		if slices.Contains(tasks, doc.Tasks[i].Slug) {
 			return Request{}, fmt.Errorf("task %s is given twice", doc.Tasks[i].Slug)
 		}
-		tasks = append(tasks, RequestTask{TaskID: id, TaskSlug: doc.Tasks[i].Slug})
+		tasks = append(tasks, doc.Tasks[i].Slug)
+	}
+	// They go in the body, for the user to read, and in request_tasks by ID, for the check and carry-out: a number can
+	// name another task once the plan is renumbered.
+	if len(tasks) > 0 {
+		line := SpinOffLabel + strings.Join(tasks, ", ")
+		if in.Body != nil && strings.TrimSpace(*in.Body) != "" {
+			line = strings.TrimRight(*in.Body, "\n") + "\n\n" + line
+		}
+		in.Body = &line
 	}
 	slug, err := t.q.NextRequestSlug(ctx)
 	if err != nil {
@@ -166,19 +229,41 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 	}
 	title := in.Title
 	if title == "" {
-		title = requestTitle(in.Kind, plans, len(tasks), in.NewTitle)
+		title = requestTitle(in.Kind, plans, len(tasks), in.NewTitle, in.Action, in.Body)
 	}
 	actor := t.by.Actor
 	if actor == "" {
 		actor = "unknown"
 	}
 	r := Request{ID: t.newID(), Slug: slug, Title: title, Kind: in.Kind, Status: RequestQueued}
+	var folders sql.NullString
+	for i, f := range in.Folders {
+		if f != "~" && !strings.HasPrefix(f, "~/") && !strings.HasPrefix(f, "/") {
+			return Request{}, fmt.Errorf("folder %q: want an absolute path, or one under ~/", f)
+		}
+		if slices.Contains(in.Folders[:i], f) {
+			return Request{}, fmt.Errorf("folder %s is given twice", f)
+		}
+	}
+	if len(in.Folders) > 0 {
+		b, err := json.Marshal(in.Folders)
+		if err != nil {
+			return Request{}, err
+		}
+		folders = sql.NullString{String: string(b), Valid: true}
+	}
 	err = t.q.InsertRequest(ctx, db.InsertRequestParams{
-		ID: r.ID, Slug: slug, Title: title, Kind: in.Kind, Status: RequestQueued, Body: nullStr(in.Body), CheckOnly: boolInt(in.CheckOnly),
-		NewTitle: nullStr(in.NewTitle), Actor: actor, Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
+		ID: r.ID, Slug: slug, Title: title, Kind: in.Kind, Status: RequestQueued, Body: nullStr(in.Body), Action: nullStr(in.Action), CheckOnly: boolInt(in.CheckOnly),
+		NewTitle: nullStr(in.NewTitle), Folders: folders, Actor: actor, Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
 	})
 	if err != nil {
 		return Request{}, err
+	}
+	for i, id := range in.Tasks {
+		err := t.q.InsertRequestTask(ctx, db.InsertRequestTaskParams{ID: t.newID(), RequestID: r.ID, TaskID: id, TaskSlug: tasks[i], CreatedAt: t.now, UpdatedAt: t.now})
+		if err != nil {
+			return Request{}, err
+		}
 	}
 	for _, p := range plans {
 		err := t.q.InsertRequestPlan(ctx, db.InsertRequestPlanParams{ID: t.newID(), RequestID: r.ID, PlanID: p.ID, PlanSlug: p.Slug, Role: "source", CreatedAt: t.now, UpdatedAt: t.now})
@@ -186,23 +271,60 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 			return Request{}, err
 		}
 	}
-	for _, tk := range tasks {
-		err := t.q.InsertRequestTask(ctx, db.InsertRequestTaskParams{ID: t.newID(), RequestID: r.ID, TaskID: tk.TaskID, TaskSlug: tk.TaskSlug, CreatedAt: t.now, UpdatedAt: t.now})
-		if err != nil {
-			return Request{}, err
+	return t.Request(ctx, r.ID)
+}
+
+// SpinOffTask is a task that a spin-off moves: its ID, its number when it was asked, and its number now in the plan the
+// request is about ("" once it's gone from it: deleted, or moved to another plan).
+type SpinOffTask struct {
+	ID        string
+	AskedSlug string
+	Slug      string
+}
+
+// SpinOffTasks returns a spin-off's tasks, in the order they were given, each with its number now. The body's numbers
+// are the ones when it was asked, which can name other tasks once the plan is renumbered.
+func (t *Tx) SpinOffTasks(ctx context.Context, r Request) ([]SpinOffTask, error) {
+	rows, err := t.q.ListRequestTasks(ctx, r.ID)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	var doc plan.Document
+	if i := slices.IndexFunc(r.Plans, func(p RequestPlan) bool { return p.Role == "source" }); i >= 0 {
+		doc, err = t.LoadByID(ctx, r.Plans[i].PlanID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
 		}
 	}
-	return t.Request(ctx, r.ID)
+	out := make([]SpinOffTask, len(rows))
+	for i, row := range rows {
+		out[i] = SpinOffTask{ID: row.TaskID, AskedSlug: row.TaskSlug}
+		if k := slices.IndexFunc(doc.Tasks, func(tk plan.Task) bool { return tk.ID == row.TaskID }); k >= 0 {
+			out[i].Slug = doc.Tasks[k].Slug
+		}
+	}
+	return out, nil
 }
 
 // requestTitle says what a request asks, in one line: the action, a colon and its target, as the user chose
 // ("Archive: CSV export", "Combine: 2 plans").
-func requestTitle(kind string, plans []db.Plan, tasks int, newTitle *string) string {
+// A request in words is called by its first words until the first check gives it a title (see AutoTitle).
+func requestTitle(kind string, plans []db.Plan, tasks int, newTitle *string, action, body *string) string {
+	of := func() string {
+		if len(plans) == 1 {
+			return plans[0].Title
+		}
+		return fmt.Sprintf("%d plans", len(plans))
+	}
 	switch kind {
 	case RequestClose:
 		return "Close: " + plans[0].Title
 	case RequestArchive:
-		return "Archive: " + plans[0].Title
+		return "Archive: " + of()
+	case RequestReopen:
+		return "Reopen: " + of()
+	case RequestUpdate, RequestNewPlan, RequestGeneral:
+		return AutoTitle(action, body)
 	case RequestCombine:
 		if newTitle != nil {
 			return fmt.Sprintf("Combine: %d plans into %s", len(plans), *newTitle)
@@ -216,7 +338,29 @@ func requestTitle(kind string, plans []db.Plan, tasks int, newTitle *string) str
 	}
 }
 
-// Requests returns every request, by number, with its plans and tasks.
+// AutoTitle is a request's title until its first check gives one: the action, else the start of the body.
+func AutoTitle(action, body *string) string {
+	words := ""
+	switch {
+	case action != nil:
+		words = *action
+	case body != nil:
+		words = *body
+	}
+	words, _, _ = strings.Cut(strings.TrimSpace(words), "\n")
+	words = strings.TrimSpace(words)
+	if r := []rune(words); len(r) > maxAutoTitle {
+		words = strings.TrimSpace(string(r[:maxAutoTitle])) + "…"
+	}
+	if words == "" {
+		return "Request"
+	}
+	return words
+}
+
+const maxAutoTitle = 60
+
+// Requests returns every request, by number, with its plans.
 func (t *Tx) Requests(ctx context.Context) ([]Request, error) {
 	rows, err := t.q.ListRequests(ctx)
 	if err != nil {
@@ -226,17 +370,18 @@ func (t *Tx) Requests(ctx context.Context) ([]Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := t.q.ListRequestTasks(ctx)
-	if err != nil {
-		return nil, err
-	}
 	out := make([]Request, 0, len(rows))
 	for _, r := range rows {
 		q := Request{
-			ID: r.ID, Slug: r.Slug, Title: r.Title, Kind: r.Kind, Status: r.Status, Body: strPtr(r.Body), CheckOnly: r.CheckOnly != 0,
+			ID: r.ID, Slug: r.Slug, Title: r.Title, Kind: r.Kind, Status: r.Status, Body: strPtr(r.Body), Action: strPtr(r.Action), CheckOnly: r.CheckOnly != 0,
 			NewTitle: strPtr(r.NewTitle), UndoOfID: strPtr(r.UndoOfID), Error: strPtr(r.Error), Actor: r.Actor, Session: strPtr(r.Session),
 			CheckSession: strPtr(r.CheckSession), FinishedAt: strPtr(r.FinishedAt), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-			Plans: []RequestPlan{}, Tasks: []RequestTask{},
+			Plans: []RequestPlan{},
+		}
+		if r.Folders.Valid {
+			if err := json.Unmarshal([]byte(r.Folders.String), &q.Folders); err != nil {
+				return nil, fmt.Errorf("request %s: folders: %w", r.Slug, err)
+			}
 		}
 		if r.Proposal.Valid {
 			q.Proposal = json.RawMessage(r.Proposal.String)
@@ -244,11 +389,6 @@ func (t *Tx) Requests(ctx context.Context) ([]Request, error) {
 		for _, p := range plans {
 			if p.RequestID == r.ID {
 				q.Plans = append(q.Plans, RequestPlan{PlanID: p.PlanID, PlanSlug: p.PlanSlug, Role: p.Role, PlanVersion: strPtr(p.PlanVersion)})
-			}
-		}
-		for _, tk := range tasks {
-			if tk.RequestID == r.ID {
-				q.Tasks = append(q.Tasks, RequestTask{TaskID: tk.TaskID, TaskSlug: tk.TaskSlug})
 			}
 		}
 		out = append(out, q)
@@ -262,11 +402,19 @@ func (t *Tx) Request(ctx context.Context, ref string) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
+	ref = strings.TrimPrefix(ref, "r") // r16, as artifacts and blockers name a request
 	i := slices.IndexFunc(all, func(r Request) bool { return r.Slug == ref || r.ID == ref })
 	if i < 0 {
 		return Request{}, fmt.Errorf("request not found: %s: %w", ref, ErrNotFound)
 	}
-	return all[i], nil
+	r := all[i]
+	if r.Blockers, err = t.RequestBlockers(ctx, r.ID); err != nil {
+		return r, err
+	}
+	if r.Artifacts, err = t.RequestArtifacts(ctx, r.ID); err != nil {
+		return r, err
+	}
+	return r, nil
 }
 
 // SetRequestStatus moves a request to a status. A finished one gets its finished_at, and only a failed one keeps an error.
@@ -423,12 +571,15 @@ func (t *Tx) StartCheck(ctx context.Context, ref string) (Request, error) {
 // Check is what a check found: what it looked at, the questions only the user can answer, the changes it proposes,
 // and the version of each plan it looked at.
 type Check struct {
+	Title    string // what the agent calls the request: the title of one in words that the user gave none
 	Session  string
 	Agent    string
 	Proposal json.RawMessage
 	Checked  []CheckNote       // kind check: verdict fine or fix
 	Issues   []string          // kind issue: each a question, in the format of a decision's design
 	Versions map[string]string // plan ID: its updated_at when the check started
+	// Artifacts are the notes and links it wrote. A note whose title the request has already is a new text for it.
+	Artifacts []NewRequestArtifact
 }
 
 // CheckNote is one thing a check looked at.
@@ -459,19 +610,36 @@ func (t *Tx) SaveCheck(ctx context.Context, ref, updatedAt string, c Check) (Req
 			return r, err
 		}
 	}
+	if err := t.takeUp(ctx, r.ID); err != nil {
+		return r, err
+	}
 	for _, q := range c.Issues {
-		if err := add("issue", nil, q); err != nil {
+		if err := t.fileQuestion(ctx, r.ID, q); err != nil {
 			return r, err
 		}
+	}
+	if title := strings.TrimSpace(c.Title); title != "" && r.Title == AutoTitle(r.Action, r.Body) && r.Title != title &&
+		(r.Kind == RequestGeneral || r.Kind == RequestUpdate || r.Kind == RequestNewPlan) {
+		if err := t.q.SetRequestTitle(ctx, db.SetRequestTitleParams{Title: title, UpdatedAt: t.now, ID: r.ID}); err != nil {
+			return r, err
+		}
+	}
+	if err := t.saveCheckArtifacts(ctx, r, c.Artifacts); err != nil {
+		return r, err
 	}
 	for planID, v := range c.Versions {
 		if err := t.q.SetRequestPlanVersion(ctx, db.SetRequestPlanVersionParams{PlanVersion: nullStr(&v), UpdatedAt: t.now, RequestID: r.ID, PlanID: planID}); err != nil {
 			return r, err
 		}
 	}
+	// A blocker the agent filed itself (gad blockers create) waits for the user too.
+	bs, err := t.RequestBlockers(ctx, r.ID)
+	if err != nil {
+		return r, err
+	}
 	status, finished := RequestChecking, sql.NullString{}
 	switch {
-	case len(c.Issues) > 0:
+	case len(c.Issues) > 0 || slices.ContainsFunc(bs, RequestBlocker.Open):
 		status = RequestWaiting
 	case r.CheckOnly:
 		status, finished = RequestChecked, sql.NullString{String: t.now, Valid: true}
@@ -485,42 +653,63 @@ func (t *Tx) SaveCheck(ctx context.Context, ref, updatedAt string, c Check) (Req
 	return t.Request(ctx, r.ID)
 }
 
-// Issues returns a request's issues, oldest first, each with the user's answer to it, if any: the last reply of kind answer.
+// Issues returns a request's blockers as issues, oldest first, each with the user's answer to it, if any. They're what the
+// page showed before request blockers had a page of their own.
 func (t *Tx) Issues(ctx context.Context, id string) ([]Issue, error) {
-	cs, err := t.RequestComments(ctx, id)
+	bs, err := t.RequestBlockers(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	var out []Issue
-	for _, c := range cs {
-		if c.Kind == "issue" {
-			out = append(out, Issue{Comment: c})
+	out := make([]Issue, 0, len(bs))
+	for _, b := range bs {
+		x := Issue{Comment: plan.Comment{
+			ID: b.ID, BlockerID: plan.NullID(b.ID), Kind: "issue", Body: "**" + b.Title + "**", Actor: "agent", CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
+		}, Slug: b.Slug, State: b.State}
+		if b.Body != nil {
+			x.Body += "\n\n" + *b.Body
 		}
-	}
-	for _, c := range cs {
-		if c.Kind != plan.CommentAnswer {
-			continue
-		}
-		for i := range out {
-			if string(c.ParentID) == out[i].ID {
-				a := c
-				out[i].Answer = &a
+		if b.ResolvedAt != nil {
+			for i := len(b.Thread) - 1; i >= 0; i-- {
+				if b.Thread[i].Kind == plan.CommentAnswer {
+					a := b.Thread[i]
+					x.Answer = &a
+					break
+				}
+			}
+			if x.Answer == nil && b.Outcome != nil {
+				x.Answer = &plan.Comment{ID: b.ID, Kind: plan.CommentAnswer, Body: *b.Outcome, Actor: "gad", CreatedAt: *b.ResolvedAt, UpdatedAt: *b.ResolvedAt}
 			}
 		}
+		out = append(out, x)
 	}
 	return out, nil
 }
 
-// Issue is a question that a check asked the user, with their answer.
+// Issue is a question that a check asked the user, with their answer: a request blocker, as the page shows it.
 type Issue struct {
 	plan.Comment
+	Slug   string        `json:"slug"`  // B1
+	State  string        `json:"state"` // open, sent_back or answered
 	Answer *plan.Comment `json:"answer"`
 }
 
-// AnswerIssue saves the user's answer to an issue of a request that waits for them, or changes the one they gave. It's
-// saved as they click, and the agent sees it only when they send the request back (ResubmitRequest).
+// AnswerIssue saves the user's answer to an issue of an open request, or changes the one they gave. It's saved as they
+// click, and the agent sees it only when they send the request back (ResubmitRequest).
 func (t *Tx) AnswerIssue(ctx context.Context, ref, issueID, body string) (Issue, error) {
 	r, err := t.Request(ctx, ref)
+	if err != nil {
+		return Issue{}, err
+	}
+	if r.Status != RequestWaiting {
+		if _, err := t.RequestBlocker(ctx, r.ID, issueID); err != nil {
+			return Issue{}, fmt.Errorf("request %s has no issue %s: %w", r.Slug, issueID, ErrNotFound)
+		}
+		return Issue{}, fmt.Errorf("request %s is %s, so it doesn't take answers", r.Slug, r.Status)
+	}
+	b, err := t.AnswerRequestBlocker(ctx, r.ID, issueID, body)
+	if errors.Is(err, ErrNotFound) {
+		return Issue{}, fmt.Errorf("request %s has no issue %s: %w", r.Slug, issueID, ErrNotFound)
+	}
 	if err != nil {
 		return Issue{}, err
 	}
@@ -528,39 +717,7 @@ func (t *Tx) AnswerIssue(ctx context.Context, ref, issueID, body string) (Issue,
 	if err != nil {
 		return Issue{}, err
 	}
-	i := slices.IndexFunc(issues, func(x Issue) bool { return x.ID == issueID })
-	if i < 0 {
-		return Issue{}, fmt.Errorf("request %s has no issue %s: %w", r.Slug, issueID, ErrNotFound)
-	}
-	if r.Status != RequestWaiting {
-		return Issue{}, fmt.Errorf("request %s is %s, so it doesn't take answers", r.Slug, r.Status)
-	}
-	if body = strings.TrimSpace(body); body == "" {
-		return Issue{}, errors.New("write an answer")
-	}
-	if a := issues[i].Answer; a != nil {
-		if err := t.q.SetComment(ctx, db.SetCommentParams{Kind: string(plan.CommentAnswer), Body: body, UpdatedAt: t.now, ID: a.ID}); err != nil {
-			return Issue{}, err
-		}
-	} else {
-		actor := t.by.Actor
-		if actor == "" {
-			actor = "unknown"
-		}
-		err := t.q.InsertRequestComment(ctx, db.InsertRequestCommentParams{
-			ID: t.newID(), RequestID: nullID(r.ID), ParentID: nullID(issueID), Kind: string(plan.CommentAnswer), Body: body, Actor: actor,
-			Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
-		})
-		if err != nil {
-			return Issue{}, err
-		}
-	}
-	if err := t.q.TouchRequest(ctx, db.TouchRequestParams{UpdatedAt: t.now, ID: r.ID}); err != nil {
-		return Issue{}, err
-	}
-	if issues, err = t.Issues(ctx, r.ID); err != nil {
-		return Issue{}, err
-	}
+	i := slices.IndexFunc(issues, func(x Issue) bool { return x.ID == b.ID })
 	return issues[i], nil
 }
 
@@ -574,19 +731,18 @@ func (t *Tx) ResubmitRequest(ctx context.Context, ref string) (Request, error) {
 	if r.Status != RequestWaiting {
 		return r, fmt.Errorf("request %s is %s: only one that waits for your answers goes back to the agent", r.Slug, r.Status)
 	}
-	issues, err := t.Issues(ctx, r.ID)
+	bs, err := t.RequestBlockers(ctx, r.ID)
 	if err != nil {
 		return r, err
 	}
 	var open []string
-	for _, x := range issues {
-		if x.Answer == nil {
-			title, _, _ := strings.Cut(x.Body, "\n")
-			open = append(open, strings.Trim(title, "* "))
+	for _, b := range bs {
+		if b.State == RequestBlockerOpen {
+			open = append(open, b.Slug+" "+b.Title)
 		}
 	}
 	if len(open) > 0 {
-		return r, fmt.Errorf("answer every issue first; %d %s open: %s", len(open), map[bool]string{true: "is", false: "are"}[len(open) == 1], strings.Join(open, "; "))
+		return r, fmt.Errorf("answer or send back every blocker first; %d %s open: %s", len(open), map[bool]string{true: "is", false: "are"}[len(open) == 1], strings.Join(open, "; "))
 	}
 	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: RequestQueued, UpdatedAt: t.now, ID: r.ID}); err != nil {
 		return r, err

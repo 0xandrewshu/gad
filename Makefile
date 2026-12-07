@@ -13,7 +13,7 @@ GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/i
 # `make ui gad` must finish the page before gad embeds it, even with -j in MAKEFLAGS.
 .NOTPARALLEL:
 
-.PHONY: gad dev dev-local ui ui-check tools hooks lint generate check-generated sql-check test check ci ci-static db db-status db-down db-redo
+.PHONY: gad dev dev-shared ui ui-check tools hooks lint generate check-generated sql-check test check ci ci-static db db-status db-down db-redo
 
 # The Go module is in go/; `go -C go` runs the go command there.
 
@@ -21,16 +21,17 @@ GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/i
 gad:
 	go -C go build -o ../bin/gad .
 
-# Set up a new worktree or clone on the database every checkout shares: build gad, then load every
-# plans/*.md it doesn't have. Safe to run again. PLAN pushes only those files, which also brings them up to date with the database:
-# `make dev PLAN="plans/a.md plans/b.md"`.
+# Set up a new worktree or clone: build gad, then load every plans/*.md that the checkout's own database,
+# .config/gad/gad.db, doesn't have. Every command it runs gets --db repo, so a migration that isn't
+# released works without touching the config; see the page with `bin/gad serve --db repo`. Safe to run
+# again. PLAN pushes only those files: `make dev PLAN="plans/a.md plans/b.md"`.
 dev: gad
-	@utils/make/dev-setup.sh global $(PLAN)
-
-# The same with the checkout's own database, .config/gad/gad.db, for a migration that isn't released yet.
-# Needs path = ".config/gad/gad.db" under [db] in .config/gad/config.toml, taken out before the branch merges.
-dev-local: gad
 	@utils/make/dev-setup.sh local $(PLAN)
+
+# The same on the database every checkout shares, ~/.config/gad/gad.db, once this checkout's migrations
+# are released. A plan named in PLAN is pushed even when it's there, which brings it up to date.
+dev-shared: gad
+	@utils/make/dev-setup.sh global $(PLAN)
 
 # The web page `gad serve` shows (ui/), built into go/api/dist, which the next `make gad` embeds.
 # Needs Node; gad builds without it, and then serves a page saying how to build this one. To work on

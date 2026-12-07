@@ -12,7 +12,7 @@ import (
 )
 
 // Blocker is something that stops a task from starting: another task (in this plan or any other),
-// the user, a date, or something outside gad. The task is blocked while any of its blockers is
+// the user, or something outside gad. The task is blocked while any of its blockers is
 // open. What only the user can do is a blocker of its own, with a number; the document's waits say
 // which tasks it holds up. Fields are in the blockers table's column order.
 type Blocker struct {
@@ -25,7 +25,6 @@ type Blocker struct {
 	Kind           BlockerKind `json:"kind"`
 	Body           *string     `json:"body,omitempty"`           // the user kinds: the question with its options, or the steps to take, as markdown
 	RelevantFiles  *string     `json:"relevant_files,omitempty"` // the user kinds: what to look at first, as markdown
-	NotBefore      *string     `json:"not_before"`               // kind date: YYYY-MM-DD, the day it opens by itself
 	Outcome        *string     `json:"outcome"`                  // how it was resolved: a question's answer. On an open question, why the user sent it back
 	ResolvedAt     *string     `json:"resolved_at"`              // when someone resolved it (RFC 3339, UTC)
 
@@ -47,12 +46,11 @@ const (
 	BlockerTask     BlockerKind = "task"          // a task, until it's completed or skipped
 	BlockerQuestion BlockerKind = "user_question" // an answer that only the user can give, until resolved
 	BlockerAction   BlockerKind = "user_action"   // something only the user can do, until resolved
-	BlockerDate     BlockerKind = "date"          // a day, until it arrives (local time)
 	BlockerExternal BlockerKind = "external"      // anything else, until resolved
 )
 
 // BlockerKinds lists the blocker kinds.
-var BlockerKinds = []BlockerKind{BlockerTask, BlockerQuestion, BlockerAction, BlockerDate, BlockerExternal}
+var BlockerKinds = []BlockerKind{BlockerTask, BlockerQuestion, BlockerAction, BlockerExternal}
 
 // Valid reports whether k is one of the BlockerKind constants.
 func (k BlockerKind) Valid() bool { return slices.Contains(BlockerKinds, k) }
@@ -210,12 +208,6 @@ func (k LinkKind) Valid() bool { return slices.Contains(LinkKinds, k) }
 
 var timestampRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$`)
 
-// validDate reports whether s is a real day written YYYY-MM-DD.
-func validDate(s string) bool {
-	_, err := time.Parse("2006-01-02", s)
-	return err == nil && dateRe.MatchString(s)
-}
-
 // refs checks the document's blockers and links. Targets in other plans (blocking_task_id,
 // to_plan_id, to_task_id) are only checked to be IDs here; the store checks they exist.
 func (d Document) refs(add func(string, ...any), checkID func(where, id string), tasks map[string]Task) {
@@ -292,12 +284,8 @@ func (d Document) refs(add func(string, ...any), checkID func(where, id string),
 			if strings.TrimSpace(b.Title) == "" {
 				add("%s: %s %s blocker needs a title (what it waits for)", where, map[bool]string{true: "a", false: "an"}[b.Kind.OnUser()], b.Kind)
 			}
-		case BlockerDate:
-			if b.NotBefore == nil {
-				add("%s: a date blocker needs not_before (YYYY-MM-DD)", where)
-			}
 		default:
-			add("%s: unknown kind %q (want task, user_question, user_action, date or external)", where, b.Kind)
+			add("%s: unknown kind %q (want task, user_question, user_action or external)", where, b.Kind)
 		}
 		if b.Kind != BlockerTask && b.BlockingTaskID != "" {
 			add("%s: only a task blocker has blocking_task_id", where)
@@ -307,13 +295,6 @@ func (d Document) refs(add func(string, ...any), checkID func(where, id string),
 		}
 		if b.BlockingTaskStatus != nil && !b.BlockingTaskStatus.Valid() {
 			add("%s: blocking_task_status: unknown status %q", where, *b.BlockingTaskStatus)
-		}
-		if b.NotBefore != nil {
-			if b.Kind != BlockerDate {
-				add("%s: only a date blocker has not_before", where)
-			} else if !validDate(*b.NotBefore) {
-				add("%s: not_before %q is not a day written YYYY-MM-DD", where, *b.NotBefore)
-			}
 		}
 		if b.ResolvedAt != nil && !validTimestamp(*b.ResolvedAt) {
 			add("%s: resolved_at %q is not an RFC 3339 UTC timestamp", where, *b.ResolvedAt)

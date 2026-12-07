@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blockersOf, dropPicks, headline, inline, needsOf, promptFor, startPrompt, stateOf, stillNeeds, tasksAfter } from './needs.ts'
 
-// Tasks are written short: t('1.2', { waits: ['1.1', 'user: say yes', 'plan-b:2.1', '2026-12-09', 'ext: a release'] }).
+// Tasks are written short: t('1.2', { waits: ['1.1', 'user: say yes', 'plan-b:2.1', 'ext: a release'] }).
 const t = (slug, { waits = [], ...more } = {}) => ({
   slug, title: `Do ${slug}`, title_html: '', kind: 'task', status: waits.length ? 'blocked' : 'todo', priority: 'medium', comments_html: '',
   anchor: `task_${slug}`, breakdown: [], log: [], question: null, ...more,
@@ -10,7 +10,6 @@ const t = (slug, { waits = [], ...more } = {}) => ({
     const [, kind, text] = w.match(/^(user|ext): (.*)/) ?? []
     const base = { yours: kind === 'user', id: `${slug}-${i}`, updated_at: 'now', task: '', href: '', text: text ?? w, text_html: text ?? w }
     if (kind) return { ...base, kind: kind === 'ext' ? 'external' : 'user_action' }
-    if (/^\d{4}-/.test(w)) return { ...base, kind: 'date' }
     return w.includes(':') ? { ...base, kind: 'task', href: '/plans/plan-b#task_2.1' } : { ...base, kind: 'task', task: w, href: `#task_${w}` }
   }),
 })
@@ -28,7 +27,7 @@ test('what a task needs', () => {
   const tasks = [
     q('1.1'), q('1.2'), q('1.3', { sent_back: 'clarify' }),
     t('2.1', { waits: ['1.1', '1.2'] }), t('2.2', { waits: ['1.1'] }), t('2.3', { waits: ['1.1', '2.1'] }), t('2.4', { waits: ['plan-b:2.1'] }),
-    t('2.5', { waits: ['2026-12-09'] }), t('2.6'), t('2.7', { waits: ['user: say yes', 'ext: a release'] }), t('2.8', { waits: ['1.3'] }),
+    t('2.5', { waits: ['ext: Not before 2026-12-09'] }), t('2.6'), t('2.7', { waits: ['user: say yes', 'ext: a release'] }), t('2.8', { waits: ['1.3'] }),
     q('2.9', { waits: ['2.1'], options: [{ key: 'Approve' }] }), q('3.1', { waits: ['2.1', '2.2'], options: [{ key: 'A' }] }),
     q('3.2', { sent_back: 'changes' }), t('3.3', { status: 'completed' }),
   ]
@@ -36,7 +35,7 @@ test('what a task needs', () => {
   assert.deepEqual(tasks.map((x) => text(needsOf(p, x))), [
     '', '', 'After an agent clarifies it',
     'Needs your answers to 1.1 and 1.2', 'Needs your answer to 1.1', 'Needs your answer to 1.1; after 2.1', 'After plan-b:2.1',
-    'After 2026-12-09', '', 'Needs you: say yes; after a release', 'After 1.3',
+    'After Not before 2026-12-09', '', 'Needs you: say yes; after a release', 'After 1.3',
     'Yours to approve, after 2.1', 'Yours to answer, after 2.1 and 2.2',
     'After an agent makes the changes', '',
   ])

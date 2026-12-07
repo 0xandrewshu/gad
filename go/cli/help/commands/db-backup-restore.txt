@@ -1,14 +1,14 @@
-usage: gad backups restore <name> [--dry-run]
+usage: gad db backup-restore <name> [--dry-run]
 
 Put a backup back in place of everything in the database: every plan of every repo, with its
 history and comments. What was saved since the backup is gone from the database, so gad first
 makes a backup of it as it is now, and prints its name.
-  <name>      from gad backups list, such as day-20261204
+  <name>      from gad db backup-ls, such as day-20261204
   --dry-run   check that the backup can be restored, and change nothing
-Prints {"restored", "plans", "saved"}. To go back: gad backups restore <saved>
+Prints {"restored", "plans", "saved"}. To go back: gad db backup-restore <saved>
 Other gads, and gad serve, can stay open. Let agents finish first: a write during the restore can
 be lost.
 Agents: only when the user asks. To take back your own changes, use gad changes undo.
 
 example:
-  gad backups restore day-20261204 --dry-run
+  gad db backup-restore day-20261204 --dry-run

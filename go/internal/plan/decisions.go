@@ -73,9 +73,6 @@ func (d *Document) ConvertDecisions() {
 		case isOld(b.TaskID): // a day, or something outside the plan
 			if b.ResolvedAt == nil {
 				on := b.Title
-				if b.NotBefore != nil {
-					on = *b.NotBefore
-				}
 				more[string(b.TaskID)] += "\n\nWaits for: " + on
 			}
 		default:

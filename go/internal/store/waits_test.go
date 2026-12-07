@@ -128,3 +128,40 @@ func TestLoopThroughAnotherPlansAction(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+// TestUnshownQuestionWaitGoes: a question that waits on a task that's gone, its blocker now external,
+// isn't held by a wait the document can't show: saving the plan deletes that wait.
+func TestUnshownQuestionWaitGoes(t *testing.T) {
+	ctx := context.Background()
+	s, d, _ := blockedFixture(t)
+	q := plan.Blocker{ID: plan.NewID(), PlanID: d.Plan.ID, Kind: plan.BlockerQuestion, Title: "Which?"}
+	d = clone(d)
+	d.Blockers = append(slices.Clone(d.Blockers), q)
+	d.Waits = append(slices.Clone(d.Waits), plan.Wait{ID: plan.NewID(), PlanID: d.Plan.ID, BlockerID: plan.NullID(q.ID), BlockingTaskID: plan.NullID(task(d, "1.2").ID)})
+	d = save(t, s, d).Doc
+	// As when the watched task is deleted from another plan (trigger tasks_before_delete): its blocker is external.
+	if _, err := s.DB().ExecContext(ctx, `UPDATE blockers SET kind = 'external', watched_task_id = NULL, title = 'gone' WHERE kind = 'task'`); err != nil {
+		t.Fatal(err)
+	}
+	save(t, s, load(t, s, d.Plan.Slug))
+	var n int
+	if err := s.DB().QueryRowContext(ctx, `SELECT count(*) FROM blocker_waits WHERE waiting_blocker_id = ?`, q.ID).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the question still waits: %d rows, %v", n, err)
+	}
+}
+
+// TestHeldCantChangeKind: an open action that another plan's task waits on isn't deleted by changing
+// it to another kind either, which would free that task without an outcome.
+func TestHeldCantChangeKind(t *testing.T) {
+	s, d, _ := blockedFixture(t)
+	d = save(t, s, action(d, "merge it")).Doc
+	other := save(t, s, basic(t)).Doc
+	other.Waits = append(other.Waits, plan.Wait{ID: plan.NewID(), PlanID: other.Plan.ID, TaskID: plan.NullID(other.Tasks[1].ID), BlockingBlockerID: plan.NullID(last(d).ID)})
+	save(t, s, other)
+	changed := clone(d)
+	b := last(changed)
+	b.Kind, b.TaskID = plan.BlockerExternal, plan.NullID(task(changed, "1.2").ID)
+	if err := tryToSave(s, changed); err == nil || !strings.Contains(err.Error(), "can't be deleted: "+other.Plan.Slug+":"+other.Tasks[1].Slug+" waits on it") {
+		t.Errorf("changed, or the wrong error: %v", err)
+	}
+}

@@ -88,7 +88,7 @@ h4 {
   margin: 1.35rem 0 0.4rem;
 }
 .page [id] {
-  scroll-margin-top: 1rem;
+  scroll-margin-top: calc(var(--head, 0px) + 1rem);
 }
 p,
 ul,
@@ -124,6 +124,57 @@ pre {
 pre code {
   background: none;
   padding: 0;
+}
+/* Syntax highlighting: the classes highlight.js adds to a code block that names its language. */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-meta .hljs-keyword {
+  color: light-dark(#a6266e, #ff8fc6);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-meta .hljs-string {
+  color: light-dark(#1d6b3a, #8fd6a4);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-variable.constant_ {
+  color: light-dark(#0b5cad, #7db7f2);
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: light-dark(#6d3fc0, #c4a5f5);
+}
+.hljs-type,
+.hljs-built_in,
+.hljs-title.class_,
+.hljs-attr,
+.hljs-attribute,
+.hljs-property {
+  color: light-dark(#8a5a00, #f0bd62);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--soft);
+  font-style: italic;
+}
+.hljs-deletion {
+  color: light-dark(#a3271d, #f2958c);
+}
+.hljs-name,
+.hljs-tag {
+  color: light-dark(#1d6b3a, #8fd6a4);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
 }
 .scroll {
   overflow-x: auto;
@@ -425,9 +476,16 @@ tr:target td {
 /* A plan's name and tabs, above its columns */
 
 .plan-head {
+  position: sticky; /* stickyHead.ts: --head is its height */
+  top: 0;
+  z-index: 5;
+  background: var(--bg);
   padding: 1rem 1.5rem 0;
   border-bottom: 1px solid var(--line);
   overflow-wrap: break-word;
+}
+.plan-head.unstuck {
+  position: static; /* too tall to stick: stickyHead.ts */
 }
 .plan-head h1 {
   font-size: 1.35rem;
@@ -520,8 +578,8 @@ tr:target td {
 .rail,
 .side {
   position: sticky;
-  top: 0;
-  height: 100vh;
+  top: var(--head, 0px);
+  height: calc(100vh - var(--head, 0px));
   background: var(--side);
   font-size: 0.9rem;
 }
@@ -1113,7 +1171,7 @@ a.btn:hover {
   .plan .side {
     position: fixed;
     inset: 0;
-    z-index: 2;
+    z-index: 6; /* over the sticky header */
     height: auto;
     border: 0;
   }
@@ -1493,4 +1551,296 @@ dialog.ask .tasks .t {
   .inbox tr.main td:last-child {
     display: none;
   }
+}
+
+/* The request form (RequestForm.tsx): on the Requests page, and in a drawer on the Plans page. */
+.request-form .head {
+  display: block;
+  margin: 1.4rem 0 0.4rem;
+  font-weight: 600;
+}
+.request-form .head .soft {
+  font-weight: 400;
+}
+.request-form textarea {
+  min-height: 12rem;
+  font-size: 1.05em;
+}
+.request-form .two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0 1rem;
+}
+.request-form .wide {
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.request-form .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  min-height: 2.6rem;
+}
+.request-form .chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.1rem 0.1rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--side);
+  font-size: 0.93em;
+}
+.request-form .chip button {
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  color: var(--soft);
+}
+.request-form .actions {
+  margin-top: 1.4rem;
+}
+.plan-picker {
+  position: relative;
+  flex: 1 1 14rem;
+}
+.plan-picker .suggest {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  margin: 0.25rem 0 0;
+  padding: 0.25rem;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.25);
+}
+.plan-picker .suggest li {
+  display: grid;
+  padding: 0.35rem 0.5rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.plan-picker .suggest li .soft {
+  font-size: 0.85em;
+}
+.plan-picker .suggest li[aria-selected='true'] {
+  background: var(--side);
+}
+.plan-picker .suggest-none {
+  margin: 0.25rem 0 0;
+}
+.pick.new {
+  grid-template-columns: 1fr;
+  color: var(--link);
+  font-weight: 600;
+}
+
+/* The Plans page's request form, in a drawer on the right (Plans.tsx). */
+.list-head h1 {
+  margin-right: auto;
+}
+.list-head .btn.new {
+  border-color: var(--link);
+  color: var(--link);
+  font-weight: 600;
+}
+.drawer {
+  position: fixed;
+  top: 3rem;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(32rem, 100vw);
+  overflow: auto;
+  padding: 1.1rem 1.5rem 2rem;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+  box-shadow: -4px 0 16px rgb(0 0 0 / 0.08);
+}
+.drawer-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.8rem;
+  border-bottom: 1px solid var(--line);
+}
+.drawer-head h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.drawer-head p {
+  margin: 0.15rem 0 0;
+}
+
+/* A request's page (RequestView.tsx): the Request tab's sections. */
+.request-tab .head {
+  display: block;
+  margin: 1rem 0 0.4rem;
+  font-weight: 600;
+}
+.request-tab .messages {
+  margin-top: 1.2rem;
+}
+.request-tab .messages > * {
+  margin-top: 0.9rem;
+}
+.request-tab .messages .said {
+  padding: 0.6rem 0.8rem;
+  border-radius: 6px;
+  background: var(--pick);
+}
+.request-tab .messages :is(p, ul, ol, pre) {
+  margin: 0.45rem 0 0;
+}
+.fold-plain {
+  margin-top: 1rem;
+}
+.fold-plain > summary {
+  cursor: pointer;
+  color: var(--soft);
+}
+table.artifacts {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93em;
+}
+table.artifacts :is(th, td) {
+  padding: 0.4rem 0.7rem 0.4rem 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+table.artifacts thead th {
+  color: var(--soft);
+  font-weight: 500;
+}
+table.artifacts .nowrap {
+  white-space: nowrap;
+}
+table.artifacts .note-row td {
+  padding: 0.2rem 0 1rem 1rem;
+}
+
+/* A ```diff block in a note or a plan's file (mdplan.FileHTML marks its lines): added green, removed red. */
+pre.diff .add,
+pre.diff .del {
+  display: inline-block;
+  min-width: 100%;
+}
+pre.diff .add {
+  color: var(--done);
+  background: color-mix(in srgb, var(--done) 12%, transparent);
+}
+pre.diff .del {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+}
+
+/* What a request's agents are doing (RequestView's AgentStatus), under its title. */
+.agent-status {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  margin: 0.2rem 0 0.6rem;
+  font-size: 0.95em;
+}
+.agent-status .dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--soft);
+}
+.agent-status.busy .dot {
+  background: var(--link);
+  animation: agent-pulse 1.4s ease-in-out infinite;
+}
+.agent-status.failed .dot,
+.agent-status.off .dot {
+  background: var(--bad);
+}
+@keyframes agent-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-status.busy .dot {
+    animation: none;
+  }
+}
+
+/* A plan's page header: the crumb and title, with its dates and status on the right (Summary's PlanMeta). */
+.head-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 0.2rem 1.5rem;
+}
+.head-row .plan-meta {
+  margin-bottom: 0.4rem;
+}
+.plan-meta {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.1rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--soft);
+}
+.plan-meta > :nth-child(even) {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.plan-meta .st {
+  font-weight: 600;
+}
+.plan-meta .st-you {
+  color: var(--you);
+}
+.plan-meta .st-agent {
+  color: var(--link);
+}
+.plan-meta .st-answered {
+  color: var(--done);
+}
+.plan-meta .st-closed {
+  color: var(--soft);
+}
+/* The Server page: label and value rows. */
+.fields th[scope='row'] {
+  width: 12rem;
+  font-weight: 500;
+}
+.fields td code {
+  overflow-wrap: anywhere;
+}
+.fields th code {
+  white-space: nowrap;
+}
+
+/* The Server page's log: one row a line, its details wrapping under a long value. */
+.log td:last-child {
+  font: 0.82rem ui-monospace, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.log td:nth-child(4) {
+  width: 30%;
+}
+.log tr.error td:nth-child(3) {
+  color: var(--bad);
+  font-weight: 600;
+}
+.log tr.warn td:nth-child(3) {
+  color: var(--you);
+  font-weight: 600;
 }

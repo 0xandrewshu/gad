@@ -5,8 +5,8 @@ SELECT * FROM plans WHERE id = ?;
 SELECT * FROM plans WHERE slug = ?;
 
 -- name: InsertPlan :exec
-INSERT INTO plans (id, slug, title, objective, status, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?);
+INSERT INTO plans (id, slug, title, objective, status, created_at, inserted_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdatePlan :exec
 -- Leaves status alone: the markdown has no line for it, so a push or a whole-document update
@@ -56,9 +56,7 @@ ORDER BY plan_id, last_at DESC;
 SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title FROM open_blockers b
 WHERE b.kind IN ('user_question', 'user_action')
   AND NOT EXISTS (
-    SELECT 1 FROM blocker_waits w WHERE w.blocker_id = b.id AND (
-      w.blocking_blocker_id IN (SELECT o.id FROM open_blockers o)
-      OR w.blocking_task_id IN (SELECT t.id FROM tasks t WHERE t.status NOT IN ('completed', 'skipped'))))
+    SELECT 1 FROM blocker_waits w WHERE w.waiting_blocker_id = b.id AND w.blocker_id IN (SELECT o.id FROM open_blockers o))
 ORDER BY b.plan_id, b.slug;
 
 -- name: ListAgentSaves :many

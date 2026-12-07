@@ -18,14 +18,14 @@ import (
 // ends, so a document's wait with another ID is the stored one if both ends are the same.
 
 // refuseHeld refuses to delete an open blocker that something still waits on.
-func (sv *saver) refuseHeld(ctx context.Context, b db.Blocker, r refRows, keptTasks map[string]bool) error {
-	waits, err := sv.q.ListWaitsOnBlocker(ctx, nullID(b.ID))
+func (sv *saver) refuseHeld(ctx context.Context, b docBlocker, r refRows, keptTasks map[string]bool) error {
+	waits, err := sv.q.ListWaitsOnBlocker(ctx, b.blockerID)
 	if err != nil {
 		return err
 	}
 	var held []string
 	for _, w := range waits {
-		id := w.TaskID.String + w.BlockerID.String
+		id := w.TaskID.String + w.WaitingBlockerID.String
 		if w.PlanID == b.PlanID && !keptTasks[id] && !r.blockerMatch.claimed[id] {
 			continue // goes in this save too
 		}
@@ -53,7 +53,7 @@ func (t *Tx) refuseHeldElsewhere(ctx context.Context, doc plan.Document, going [
 		if !b.Kind.OnUser() || b.ResolvedAt != nil {
 			continue
 		}
-		waits, err := t.q.ListWaitsOnBlocker(ctx, nullID(b.ID))
+		waits, err := t.q.ListWaitsOnBlocker(ctx, b.ID)
 		if err != nil {
 			return err
 		}
@@ -61,7 +61,7 @@ func (t *Tx) refuseHeldElsewhere(ctx context.Context, doc plan.Document, going [
 			if slices.Contains(going, w.PlanID) {
 				continue
 			}
-			name, err := refName(ctx, t.q, w.TaskID.String+w.BlockerID.String)
+			name, err := refName(ctx, t.q, w.TaskID.String+w.WaitingBlockerID.String)
 			if err != nil {
 				return err
 			}
@@ -94,57 +94,56 @@ func (sv *saver) nextNumber(ctx context.Context, planID string, blockers []plan.
 
 // saveWaits makes the plan's stored waits match the document's, after its tasks and blockers are saved.
 func (sv *saver) saveWaits(ctx context.Context, planID string, waits []plan.Wait, r refRows, taskID map[string]string) error {
-	rows := make([]db.BlockerWait, 0, len(waits))
-	ends := func(w db.BlockerWait) [4]string {
-		return [4]string{w.TaskID.String, w.BlockerID.String, w.BlockingTaskID.String, w.BlockingBlockerID.String}
-	}
-	want := map[[4]string]bool{}
+	type row struct{ id, task, waiting, on string }
+	key := func(x row) [3]string { return [3]string{x.task, x.waiting, x.on} }
+	var rows []row
+	want := map[[3]string]bool{}
 	for _, w := range waits {
-		row := db.BlockerWait{ID: w.ID, TaskID: nullID(taskID[string(w.TaskID)])}
+		x := row{id: w.ID, task: taskID[string(w.TaskID)]}
 		if w.BlockerID != "" {
-			row.BlockerID = nullID(r.blockerMatch.storedID(string(w.BlockerID)))
+			x.waiting = r.blockerMatch.storedID(string(w.BlockerID))
 		}
-		if err := sv.waitTarget(ctx, planID, w, r, taskID, &row); err != nil {
+		on, err := sv.waitTarget(ctx, planID, w, r, taskID)
+		if err != nil {
 			return err
 		}
-		if !want[ends(row)] {
-			want[ends(row)] = true
-			rows = append(rows, row)
+		x.on = on
+		if !want[key(x)] {
+			want[key(x)] = true
+			rows = append(rows, x)
 		}
 	}
-	stored, err := sv.q.ListBlockerWaitsByPlan(ctx, planID)
-	if err != nil {
-		return err
+	// A question's wait on something outside gad, such as a task that was deleted, can't be in the document, so the
+	// question would stay hidden behind it: it goes.
+	for _, id := range r.unshown {
+		if err := sv.q.DeleteBlockerWait(ctx, id); err != nil {
+			return err
+		}
+		sv.changed = true
 	}
-	have := map[[4]string]bool{}
-	for _, w := range stored {
-		if have[ends(w)] = true; !want[ends(w)] {
+	have := map[[3]string]bool{}
+	for _, w := range r.waits {
+		x := row{id: w.ID, task: w.TaskID.String, waiting: w.BlockerID.String, on: w.blockerID}
+		if have[key(x)] = true; !want[key(x)] {
 			if err := sv.q.DeleteBlockerWait(ctx, w.ID); err != nil {
 				return err
 			}
 			sv.changed = true
 		}
 	}
-	for _, w := range rows {
-		if have[ends(w)] {
+	for _, x := range rows {
+		if have[key(x)] {
 			continue
 		}
-		if err := sv.q.InsertBlockerWait(ctx, db.InsertBlockerWaitParams{
-			ID: w.ID, PlanID: planID, TaskID: w.TaskID, BlockerID: w.BlockerID, BlockingTaskID: w.BlockingTaskID,
-			BlockingBlockerID: w.BlockingBlockerID, CreatedAt: sv.now, UpdatedAt: sv.now,
-		}); err != nil {
-			return fmt.Errorf("wait %s: %w", w.ID, err)
+		if err := sv.insertWait(ctx, x.id, planID, x.task, x.waiting, x.on); err != nil {
+			return fmt.Errorf("wait %s: %w", x.id, err)
 		}
-		sv.changed = true
-		if w.TaskID.Valid {
-			sv.wrote = append(sv.wrote, w.BlockingBlockerID.String)
-			if sv.newBlockers == nil {
-				sv.newBlockers = map[string]bool{}
-			}
-			sv.newBlockers[w.BlockingBlockerID.String+"/"+w.TaskID.String] = true
+		if x.task != "" {
+			sv.noteWrote(x.on, x.task, true)
 		}
 	}
-	return nil
+	// What nothing waits on any more: a task's blocker, or an external one.
+	return sv.q.DeleteUnwaitedBlockers(ctx, planID)
 }
 
 // waitOnBlockers turns each blocker of kind task whose target is a question or an action of another plan into a wait.
@@ -190,43 +189,45 @@ func blockerTarget(ctx context.Context, q *db.Queries, b plan.Blocker) (on db.Bl
 	return on, err
 }
 
-// waitTarget sets what row waits on: a task or a blocker of this document (by its incoming ID), or a stored one in
-// any plan, by ID or, from markdown, by name.
-func (sv *saver) waitTarget(ctx context.Context, planID string, w plan.Wait, r refRows, taskID map[string]string, row *db.BlockerWait) error {
+// waitTarget is the ID of the blocker that w waits on: a question or an action of this document (by its incoming ID),
+// or a stored one in any plan, by ID or, from markdown, by name; or for a task, the plan's blocker for that task.
+func (sv *saver) waitTarget(ctx context.Context, planID string, w plan.Wait, r refRows, taskID map[string]string) (string, error) {
 	switch {
 	case w.BlockingTaskID != "":
 		id, _, err := sv.taskTarget(ctx, string(w.BlockingTaskID), planID, taskID)
 		if err != nil {
-			return fmt.Errorf("wait %s: blocking_task_id %w", w.ID, err)
+			return "", fmt.Errorf("wait %s: blocking_task_id %w", w.ID, err)
 		}
-		row.BlockingTaskID = nullID(id)
+		return sv.watchedBlocker(ctx, planID, id)
 	case w.BlockingBlockerID != "":
 		id := r.blockerMatch.storedID(string(w.BlockingBlockerID))
 		b, err := sv.q.GetBlockerByID(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("wait %s: blocking_blocker_id %s is not a stored blocker", w.ID, id)
+			return "", fmt.Errorf("wait %s: blocking_blocker_id %s is not a stored blocker", w.ID, id)
 		} else if err != nil {
-			return err
+			return "", err
 		}
-		if !plan.BlockerKind(b.Kind).OnUser() {
-			return fmt.Errorf("wait %s: blocking_blocker_id %s is a %s blocker; only one that waits on the user can be waited on", w.ID, id, b.Kind)
+		if !onUser(b.Kind) || !b.PlanID.Valid {
+			return "", fmt.Errorf("wait %s: blocking_blocker_id %s is a %s blocker; only a plan's question or action can be waited on", w.ID, id, b.Kind)
 		}
-		row.BlockingBlockerID = nullID(id)
+		return id, nil
 	default:
 		ps, slug, _ := plan.SplitTaskRef(*w.BlockingRef)
 		b, err := sv.q.GetBlockerBySlug(ctx, db.GetBlockerBySlugParams{PlanSlug: ps, BlockerSlug: slug})
-		if err == nil || !errors.Is(err, sql.ErrNoRows) {
-			row.BlockingBlockerID = nullID(b.ID)
-			return err
+		if err == nil && onUser(b.Kind) {
+			return b.ID, nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
 		}
 		t, err := sv.q.GetTaskBySlug(ctx, db.GetTaskBySlugParams{PlanSlug: ps, TaskSlug: slug})
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("a wait on %s: it isn't stored", *w.BlockingRef)
+			return "", fmt.Errorf("a wait on %s: it isn't stored", *w.BlockingRef)
+		} else if err != nil {
+			return "", err
 		}
-		row.BlockingTaskID = nullID(t.ID)
-		return err
+		return sv.watchedBlocker(ctx, planID, t.ID)
 	}
-	return nil
 }
 
 // fillWaits sets the read-only fields of waits on something in another plan (plan.Wait.BlockingRef).
@@ -280,40 +281,30 @@ func refName(ctx context.Context, q *db.Queries, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	p, err := q.GetPlanByID(ctx, b.PlanID)
+	p, err := q.GetPlanByID(ctx, b.PlanID.String)
 	return plan.TaskRef(p.Slug, b.Slug), err
 }
 
-// waitsOn lists what a stored task or blocker waits on, leaving out blockers that are resolved: those don't wait.
+// waitsOn lists what a stored task or blocker waits on: tasks, and blockers that aren't resolved (those don't wait).
 func (sv *saver) waitsOn(ctx context.Context, id string) ([]string, error) {
-	blockers, err := sv.q.ListBlockersByTask(ctx, nullID(id))
+	byTask, err := sv.q.ListWaitsByTask(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	byBlocker, err := sv.q.ListWaitsByBlocker(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, b := range blockers {
-		switch {
-		case b.ResolvedAt.Valid:
-		case plan.BlockerKind(b.Kind).OnUser():
-			out = append(out, b.ID)
-		case b.BlockingTaskID.Valid:
-			out = append(out, b.BlockingTaskID.String)
-		}
-	}
-	waits, err := sv.q.ListWaitsByBlocker(ctx, nullID(id))
-	if err != nil {
-		return nil, err
-	}
-	for _, w := range waits {
-		if w.BlockingTaskID.Valid {
-			out = append(out, w.BlockingTaskID.String)
-			continue
-		}
-		b, err := sv.q.GetBlockerByID(ctx, w.BlockingBlockerID.String)
+	for _, w := range append(byTask, byBlocker...) {
+		b, err := sv.q.GetBlockerByID(ctx, w.BlockerID)
 		if err != nil {
 			return nil, err
 		}
-		if !b.ResolvedAt.Valid {
+		switch {
+		case b.WatchedTaskID.Valid:
+			out = append(out, b.WatchedTaskID.String)
+		case !b.ResolvedAt.Valid:
 			out = append(out, b.ID)
 		}
 	}
@@ -324,17 +315,15 @@ func (sv *saver) waitsOn(ctx context.Context, id string) ([]string, error) {
 // (Validate already refused loops within the document.) It runs after everything is saved, so it reads every plan's
 // waits as they will be.
 func (sv *saver) checkLoops(ctx context.Context, planID string) error {
-	blockers, err := sv.q.ListBlockersByPlan(ctx, planID)
-	if err != nil {
-		return err
-	}
-	waits, err := sv.q.ListBlockerWaitsByPlan(ctx, planID)
+	blockers, waits, err := loadDocRows(ctx, sv.q, planID)
 	if err != nil {
 		return err
 	}
 	own := map[string]bool{}
 	for _, b := range blockers {
-		own[b.ID] = true
+		if onUser(b.Kind) {
+			own[b.ID] = true
+		}
 	}
 	var starts []string // what waits on something in another plan
 	start := func(id, on string) error {
@@ -356,10 +345,10 @@ func (sv *saver) checkLoops(ctx context.Context, planID string) error {
 		}
 	}
 	for _, w := range waits {
-		if i := slices.IndexFunc(blockers, func(b db.Blocker) bool { return b.ID == w.BlockerID.String }); i >= 0 && blockers[i].ResolvedAt.Valid {
+		if i := slices.IndexFunc(blockers, func(b docBlocker) bool { return b.ID == w.BlockerID.String }); i >= 0 && blockers[i].ResolvedAt.Valid {
 			continue
 		}
-		if err := start(w.TaskID.String+w.BlockerID.String, w.BlockingTaskID.String+w.BlockingBlockerID.String); err != nil {
+		if err := start(w.Waiting(), w.On()); err != nil {
 			return err
 		}
 	}

@@ -54,6 +54,7 @@ var (
 	q1      = row{"slug": "1.3", "title": "Keep it?", "kind": "user_question"}
 	q2      = row{"slug": "1.4", "title": "Sell it?", "kind": "user_question"}
 	b1      = row{"slug": "B1", "title": "Merge it", "kind": "user_action"}
+	ext1    = row{"slug": "B2", "title": "Vendor quota", "kind": "external"}
 	todo    = row{"slug": "todo-1", "title": "Polish it", "kind": "todo", "status": "todo"}
 )
 
@@ -103,11 +104,14 @@ func TestDescribe(t *testing.T) {
 		{"log alone", []store.ActivityRow{add("notes", "n", row{"kind": "log", "task_id": "t1", "body": "- Tried it"})}, KindTask, "Wrote in the Work Log about *1.1* Build it"},
 		{"log with the task", []store.ActivityRow{add("notes", "n", row{"kind": "log", "task_id": "t1", "body": "- Did it"}), upd("tasks", "t1", t1, "status", "completed")}, KindTask, "Completed *1.1* Build it"},
 		{"section", []store.ActivityRow{upd("notes", "n", row{"kind": "background", "body": "a"}, "body", "b")}, KindTask, "Edited the plan's text"},
-		{"blocker", []store.ActivityRow{add("blockers", "b", row{"task_id": "t2", "blocking_task_id": "t1", "kind": "task"})}, KindTask, "Changed what *1.2* Ship it waits on"},
-		{"action filed", []store.ActivityRow{add("blockers", "b1", b1), add("blocker_waits", "w", row{"task_id": "t2", "blocking_blocker_id": "b1"})}, KindAnswer, "Filed for the user: *B1* Merge it"},
+		{"blocker", []store.ActivityRow{add("blockers", "b", row{"watched_task_id": "t1", "kind": "task"}), add("blocker_waits", "w", row{"task_id": "t2", "blocker_id": "b"})}, KindTask, "Changed what *1.2* Ship it waits on"},
+		{"action filed", []store.ActivityRow{add("blockers", "b1", b1), add("blocker_waits", "w", row{"task_id": "t2", "blocker_id": "b1"})}, KindAnswer, "Filed for the user: *B1* Merge it"},
 		{"action resolved", []store.ActivityRow{upd("blockers", "b1", b1, "resolved_at", "now", "outcome", "done"), add("comments", "c", row{"kind": "answer", "blocker_id": "b1", "body": "done"})}, KindAnswer, "Resolved *B1* Merge it"},
 		{"comment on an action", []store.ActivityRow{add("comments", "c", row{"kind": "comment", "blocker_id": "b1", "body": "Soon."})}, KindAnswer, "Commented on *B1* Merge it"},
-		{"wait", []store.ActivityRow{add("blocker_waits", "w", row{"task_id": "t2", "blocking_blocker_id": "b1"})}, KindTask, "Changed what *1.2* Ship it waits on"},
+		{"wait", []store.ActivityRow{add("blocker_waits", "w", row{"task_id": "t2", "blocker_id": "b1"})}, KindTask, "Changed what *1.2* Ship it waits on"},
+		{"external resolved", []store.ActivityRow{upd("blockers", "e1", ext1, "resolved_at", "now", "outcome", "came"), upd("tasks", "t2", with(t2, "status", "blocked"), "status", "todo")}, KindTask, "Resolved the blocker *Vendor quota*"},
+		{"external reopened", []store.ActivityRow{upd("blockers", "e1", with(ext1, "resolved_at", "now", "outcome", "came"), "resolved_at", nil, "outcome", nil), upd("tasks", "t2", t2, "status", "blocked")}, KindTask, "Reopened the blocker *Vendor quota*"},
+		{"two external resolved", []store.ActivityRow{upd("blockers", "e1", ext1, "resolved_at", "now"), upd("blockers", "e2", with(ext1, "title", "Legal"), "resolved_at", "now")}, KindTask, "Resolved 2 blockers"},
 		{"changed back", []store.ActivityRow{upd("tasks", "t1", t1)}, KindTask, "Changed nothing that shows in the plan"},
 		{"many things", []store.ActivityRow{
 			upd("tasks", "t1", t1, "status", "completed"), upd("tasks", "t2", t2, "status", "in_progress"),
@@ -163,7 +167,7 @@ func TestDetails(t *testing.T) {
 		t.Errorf("%d details and %d more", len(d.Details), d.More)
 	}
 	broken := errors.New("broken")
-	if _, err := Describe([]store.ActivityRow{add("comments", "c", row{"task_id": "t1"})}, func(string) (plan.Task, error) { return plan.Task{}, broken }); !errors.Is(err, broken) {
+	if _, err := Describe([]store.ActivityRow{add("comments", "c", row{"blocker_id": "t1"})}, func(string) (plan.Task, error) { return plan.Task{}, broken }); !errors.Is(err, broken) {
 		t.Errorf("err = %v", err)
 	}
 }

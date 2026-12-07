@@ -1,5 +1,6 @@
 import { useRef, type MouseEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { headBottom } from './stickyHead'
 
 // Wide enough for both sidebars, and for a sidebar beside the plan at all. main.css has the same
 // second number.
@@ -62,7 +63,8 @@ export function Columns({ open, setOpen, left, right, className = '', children }
 
 /** Runs a change that rewraps the plan, keeping the line at the top of the window where it is. */
 function keepPlace(main: HTMLElement, change: () => void) {
-  const line = scrollY < 40 ? undefined : [...main.querySelectorAll('h2, h3, h4, p, li, tr')].find((e) => e.getBoundingClientRect().top >= 0)
+  const below = headBottom()
+  const line = scrollY < 40 ? undefined : [...main.querySelectorAll('h2, h3, h4, p, li, tr')].find((e) => e.getBoundingClientRect().top >= below)
   const was = line?.getBoundingClientRect().top ?? 0
   flushSync(change)
   if (line) scrollBy(0, line.getBoundingClientRect().top - was)

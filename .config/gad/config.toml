@@ -20,3 +20,4 @@ path = "bin/gad"
 [log]
 # The repo build logs to .config/gad/logs/ because the binary is in this repo. This key only sets the level.
 level = "debug"
+

@@ -180,7 +180,6 @@
       "slug": "task_1.2_1.1",
       "title": "",
       "kind": "task",
-      "not_before": null,
       "outcome": null,
       "resolved_at": null
     },
@@ -194,7 +193,6 @@
       "kind": "user_action",
       "body": "1. Open the branch.\n2. Read `schema.sql`, and say yes or no.",
       "relevant_files": "- `schema.sql`: the tables",
-      "not_before": null,
       "outcome": null,
       "resolved_at": null
     },
@@ -206,7 +204,6 @@
       "slug": "task_1.3_plan-b:1.1",
       "title": "",
       "kind": "task",
-      "not_before": null,
       "outcome": null,
       "resolved_at": null,
       "blocking_task_ref": "plan-b:1.1",
@@ -217,10 +214,9 @@
       "plan_id": "00000000-0000-7000-8000-000000000001",
       "task_id": "00000000-0000-7000-8000-000000000005",
       "blocking_task_id": null,
-      "slug": "date_1.3_2026-12-04",
-      "title": "",
-      "kind": "date",
-      "not_before": "2026-12-04",
+      "slug": "external_1.3_1",
+      "title": "Not before 2026-12-04",
+      "kind": "external",
       "outcome": null,
       "resolved_at": null
     },
@@ -229,10 +225,9 @@
       "plan_id": "00000000-0000-7000-8000-000000000001",
       "task_id": "00000000-0000-7000-8000-000000000005",
       "blocking_task_id": null,
-      "slug": "external_1.3_1",
+      "slug": "external_1.3_2",
       "title": "prod deploy + 7 days",
       "kind": "external",
-      "not_before": null,
       "outcome": "soak passed",
       "resolved_at": "2026-11-30T18:00:00.123456Z"
     }

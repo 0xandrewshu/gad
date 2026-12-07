@@ -276,3 +276,21 @@ func TestClearFromListOutput(t *testing.T) {
 		t.Errorf("reopened %+v", b)
 	}
 }
+
+// TestResolveTaskWait: resolving a task's wait on a task by hand deletes the wait; the command still
+// prints it, resolved, and the task that waited is no longer blocked.
+func TestResolveTaskWait(t *testing.T) {
+	t.Parallel()
+	db := storedDB(t)
+	wait := blockerOf(t, mustRun(t, "blockers", "create", `{"task_id": "`+task2B1ID+`", "kind": "task", "blocking_task_id": "`+task12ID+`"}`, "--db", db))
+	if st := statusIn(t, db, task2B1ID); st != plan.StatusBlocked {
+		t.Fatalf("2B.1 is %s, want blocked", st)
+	}
+	out, stderr := runOK(t, "", "blockers", "update", wait.ID, `{"outcome": "done another way"}`, "--db", db)
+	if got := blockerOf(t, out); got.ID != wait.ID || got.ResolvedAt == nil || got.Open {
+		t.Errorf("resolved: %+v", got)
+	}
+	if st := statusIn(t, db, task2B1ID); st == plan.StatusBlocked {
+		t.Errorf("2B.1 is still blocked; stderr: %s", stderr)
+	}
+}

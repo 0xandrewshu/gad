@@ -231,7 +231,7 @@ func draft(d plan.Document) drafted {
 			switch kw := strings.ToLower(m[1]); kw {
 			case "not before":
 				if dayRe.MatchString(body) && strings.TrimRight(body[10:], " .") == "" {
-					bs = append(bs, draftBlocker{t.Slug, body[:10], "date", ""})
+					bs = append(bs, draftBlocker{t.Slug, "—", "external", "Not before " + body[:10]}) // no date kind (00014)
 					read[t.Slug] = append(read[t.Slug], c)
 				} else {
 					bs = append(bs, draftBlocker{t.Slug, "—", "external", "not before " + body})
@@ -260,8 +260,6 @@ func draft(d plan.Document) drafted {
 		states[i] = "open"
 		switch st := status[b.waits]; {
 		case b.kind == "task" && (st == plan.StatusCompleted || st == plan.StatusSkipped):
-			states[i] = "satisfied"
-		case b.kind == "date" && b.waits <= today():
 			states[i] = "satisfied"
 		}
 	}
@@ -328,7 +326,7 @@ func waitItems(task, body string, order []plan.Task, phaseSlug map[string]string
 			got = []draftBlocker{{task, "user", "user", rest}}
 			rest = ""
 		case dayRe.MatchString(rest):
-			got = []draftBlocker{{task, rest[:10], "date", ""}}
+			got = []draftBlocker{{task, "—", "external", "Not before " + rest[:10]}} // no date kind (00014)
 			rest = rest[10:]
 		default:
 			if len(out) == 0 {

@@ -296,3 +296,22 @@ func TestPlansCopy(t *testing.T) {
 		t.Error("a second copy with the same slug")
 	}
 }
+
+// TestDBRepo: --db repo is the checkout's own .config/gad/gad.db, and without a repo layer it's refused.
+func TestDBRepo(t *testing.T) {
+	c := newWorktreeTest(t)
+	c.run(c.shop, "plans", "create", `{"title":"Demo","slug":"demo"}`, "--db", "repo")
+	own := filepath.Join(c.shop, ".config", "gad", "gad.db")
+	if _, err := os.Stat(own); err != nil {
+		t.Fatalf("no database at %s: %v", own, err)
+	}
+	if code, out, _ := c.in(c.shop, c.db, "plans", "get", "demo"); code == ExitOK {
+		t.Errorf("the plan went to the shared database too: %s", out)
+	}
+
+	env, _, errOut := provEnv(map[string]string{"HOME": c.base}, c.base)
+	env.Config = &config.Resolved{DBPath: c.db}
+	if code := Run(env, []string{"plans", "list", "--db", "repo"}); code == ExitOK || !strings.Contains(errOut.String(), "--db repo: no .config/gad/config.toml") {
+		t.Errorf("exit %d: %s", code, errOut)
+	}
+}

@@ -6,7 +6,7 @@ SELECT * FROM comments WHERE plan_id = ? ORDER BY created_at, id;
 SELECT * FROM comments WHERE id = ?;
 
 -- name: InsertComment :exec
-INSERT INTO comments (id, plan_id, task_id, blocker_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at)
+INSERT INTO comments (id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetComment :exec
@@ -17,3 +17,7 @@ UPDATE comments SET kind = ?, body = ?, updated_at = ? WHERE id = ?;
 -- name: DeleteComment :exec
 -- Its replies go with it (ON DELETE CASCADE).
 DELETE FROM comments WHERE id = ?;
+
+-- name: ListCommentReplies :many
+-- The replies to a comment, oldest first: what deleting it deletes too, on a plan or a request alike.
+SELECT * FROM comments WHERE parent_id = ? ORDER BY created_at, id;

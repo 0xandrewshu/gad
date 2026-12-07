@@ -43,6 +43,18 @@ func devRoot(env Env) (string, error) {
 	return env.builtIn()
 }
 
+// hasNode reports whether Node is installed, which dev mode needs.
+func hasNode() bool {
+	_, err := exec.LookPath("node")
+	return err == nil
+}
+
+// servesDev reports whether `gad serve` runs in dev mode here, as runServe decides it.
+func servesDev(env Env) bool {
+	root, err := devRoot(env)
+	return err == nil && root != "" && hasNode()
+}
+
 // serveDev is `gad serve` in dev mode: root's ui/dev.js, which runs Vite's dev server for the page and
 // a `gad serve` behind it, rebuilt when go/ changes.
 func serveDev(env Env, fs *flag.FlagSet, root string) int {

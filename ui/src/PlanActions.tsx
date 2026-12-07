@@ -1,24 +1,58 @@
 import { useEffect, useRef, useState } from 'react'
 import { get, send } from './api'
 import type { Page } from './plan'
-import type { Plan } from './planOrder'
+import { closed, type Plan } from './planOrder'
 import { requestPath } from './requestsData'
 
 export type Action = 'close' | 'archive' | 'combine' | 'spin_off'
 
-/** The bar under the filters once plans are picked: what can be asked of them. */
-export function ActionBar({ picked, clear, open }: { picked: Plan[]; clear: () => void; open: (a: Action) => void }) {
+/** The bar under the filters once plans are picked: what can be asked of them. Update,
+ * Archive and Close open the request form, filled in for that action; Combine and
+ * Spin off keep their dialog, which names the new plan and picks the tasks. */
+export function ActionBar({
+  picked,
+  clear,
+  open,
+  form,
+}: {
+  picked: Plan[]
+  clear: () => void
+  open: (a: Action) => void
+  form: (action: string) => void
+}) {
   const [why, setWhy] = useState(false)
   if (!picked.length) return null
   const repos = new Set(picked.map((p) => p.repo)).size
+  const shut = picked.filter(closed).length
+  if (shut > 0)
+    return (
+      <div className="action-bar" role="toolbar" aria-label="Ask about the plans you picked">
+        <b>{picked.length} selected</b>
+        {shut === picked.length ? (
+          <button type="button" className="btn" onClick={() => form('Reopen')}>
+            Reopen
+          </button>
+        ) : (
+          <small role="status" className="soft">
+            {shut} of them {shut === 1 ? 'is' : 'are'} closed: pick only closed plans to reopen them, or only open ones for the rest.
+          </small>
+        )}
+        <button type="button" className="text" onClick={clear}>
+          Clear
+        </button>
+      </div>
+    )
   return (
     <div className="action-bar" role="toolbar" aria-label="Ask about the plans you picked">
       <b>{picked.length} selected</b>
-      <button type="button" className="btn" onClick={() => open('close')}>
-        Close
+      <button type="button" className="btn" onClick={() => form('Update')}>
+        Update
       </button>
-      <button type="button" className="btn" onClick={() => open('archive')}>
+      <button type="button" className="btn" onClick={() => form('Archive')}>
         Archive
+      </button>
+      <button type="button" className="btn" onClick={() => form('Close')}>
+        Close
       </button>
       {picked.length === 1 ? (
         <button type="button" className="btn" onClick={() => open('spin_off')}>

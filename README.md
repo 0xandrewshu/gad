@@ -111,7 +111,7 @@ button there has Claude Code rewrite the questions you found unclear, and look f
 ### See where everything stands
 
 ```sh
-gad serve                             # every plan, at http://127.0.0.1:4321
+gad serve                             # every plan, at http://127.0.0.1:8989
 gad daemon start                      # the same page, always on in the background
 gad tasks list --status in_progress   # what's being worked on in this repo
 gad plans list --stale                # this repo's plans nobody has touched in two weeks
@@ -139,10 +139,12 @@ To edit a plan by hand, write it to a file with `gad sync pull <plan> --dir <dir
 
 In `gad serve`:
 
-- **Plans page:** tick plans, then Close, Archive, Combine (plans of one repo) or Spin off tasks. An
-  agent checks each request first (unmerged work, an agent still on it, to-dos to keep), asks you about
-  anything only you can settle, and gad then makes the changes.
-- **Requests page:** those requests, by whose turn it is, with the agent's questions to answer.
+- **Plans page:** + New plan, or tick plans, then Update, Archive, Close, Combine (plans of one repo) or
+  Spin off tasks. An agent checks each request first (unmerged work, an agent still on it, to-dos to
+  keep), asks you about anything only you can settle, and gad then makes the changes, or keeps them as a
+  draft for you to apply.
+- **Requests page:** + New request asks for anything in words, such as explaining something. Each
+  request has its own page: the conversation with its agent, its questions to answer, and its notes.
 - **Activity page:** what every agent did, by session. Undo takes back one change or a whole session,
   and keeps later work; when later work is in the way, an agent can do the undo. `gad changes undo`
   does the same from a shell.
@@ -156,8 +158,11 @@ runs. `gad daemon start` keeps it running all the time you're logged in, without
 Claude Code. Other web sites can't: it refuses what they send. Don't put it behind a proxy or tunnel
 that others can reach.
 
-The agents `gad serve` starts can only read: the checkout's files, not its shell, edits, the web or
-your MCP servers. They propose changes to plans, and gad makes only those it allows (statuses, notes,
+The agents `gad serve` starts can only read: the checkout's files, those of the plans' repos, and the
+folders you open to them (`delegation.read_dirs`), but not `.env` files or what git ignores in a
+repo, nor a shell, edits, the web or your MCP servers. A request made with `gad requests create` or
+the API can also name folders, whose git repos its agent reads, so anyone who can reach `gad serve`
+can have an agent read the repos in any folder. They propose changes to plans, and gad makes only those it allows (statuses, notes,
 to-dos, links, blockers and moving tasks), never to code, and each request can be undone. Plans never
 leave this computer: gad commits and pushes nothing.
 

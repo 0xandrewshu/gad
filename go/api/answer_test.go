@@ -100,7 +100,7 @@ type header map[string]string
 
 func (f fixture) post(path, body string, hs ...header) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", path, strings.NewReader(body))
-	r.Host = "127.0.0.1:4321"
+	r.Host = "127.0.0.1:8989"
 	r.Header.Set("Content-Type", "application/json")
 	for _, h := range hs {
 		for k, v := range h {
@@ -321,6 +321,49 @@ func TestRefusals(t *testing.T) {
 				t.Error("the plan changed")
 			}
 		})
+	}
+}
+
+// TestConflictPage: a conflict's page is the plan as it is, with its agents' state, created_time and updated_at as a
+// read gives them.
+func TestConflictPage(t *testing.T) {
+	f := newAgentFixture(t)
+	f.agents.Checkout = func(context.Context, *store.Tx, plan.StoredPlan) string { return f.agents.Dir }
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		return tx.SetPlanOrigin(context.Background(), f.docID(), "github.com/acme/other", "main", "~/code/other")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var read Page
+	if err := json.Unmarshal(request(f.h, "GET", "/api/plans/demo", "localhost").Body.Bytes(), &read); err != nil {
+		t.Fatal(err)
+	}
+	w := f.post("/api/plans/demo/questions/1.1/answer", `{"option": "A", "updated_at": "2026-01-01T00:00:00Z"}`)
+	var got struct{ Page Page }
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusConflict {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if got.Page.Agent.Off != "" || read.Agent.Off != "" {
+		t.Errorf("off %q, a read's %q: want one that can start", got.Page.Agent.Off, read.Agent.Off)
+	}
+	if read.CreatedTime == nil || got.Page.CreatedTime == nil || *got.Page.CreatedTime != *read.CreatedTime || got.Page.UpdatedAt != read.UpdatedAt {
+		t.Errorf("created %v updated %s, a read's %v %s", got.Page.CreatedTime, got.Page.UpdatedAt, read.CreatedTime, read.UpdatedAt)
+	}
+}
+
+// TestSavePageUpdated: a save's page has the time of that change as updated_at.
+func TestSavePageUpdated(t *testing.T) {
+	f := newFixture(t)
+	var before, after Page
+	if err := json.Unmarshal(request(f.h, "GET", "/api/plans/demo", "localhost").Body.Bytes(), &before); err != nil {
+		t.Fatal(err)
+	}
+	w := f.answer("1.1", "A", "")
+	if err := json.Unmarshal(w.Body.Bytes(), &after); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if after.UpdatedAt <= before.UpdatedAt {
+		t.Errorf("updated_at %s, before %s", after.UpdatedAt, before.UpdatedAt)
 	}
 }
 

@@ -70,7 +70,6 @@
       "slug": "blocker-1",
       "title": "",
       "kind": "task",
-      "not_before": null,
       "outcome": null,
       "resolved_at": null
     },
@@ -82,7 +81,6 @@
       "slug": "blocker-2",
       "title": "Approve the schema",
       "kind": "waiting",
-      "not_before": null,
       "outcome": null,
       "resolved_at": null
     },
@@ -94,7 +92,6 @@
       "slug": "blocker-3",
       "title": "",
       "kind": "task",
-      "not_before": null,
       "outcome": null,
       "resolved_at": null,
       "blocking_task_ref": "plan-b:1.1"
@@ -106,8 +103,7 @@
       "blocking_task_id": null,
       "slug": "blocker-4",
       "title": "",
-      "kind": "date",
-      "not_before": "2026-12-04",
+      "kind": "external",
       "outcome": null,
       "resolved_at": null
     },
@@ -119,7 +115,6 @@
       "slug": "blocker-5",
       "title": "prod deploy + 7 days",
       "kind": "external",
-      "not_before": null,
       "outcome": "soak passed",
       "resolved_at": "2026-11-30T18:00:00.123456Z"
     }

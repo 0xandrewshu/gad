@@ -12,8 +12,8 @@ import (
 )
 
 const insertRequest = `-- name: InsertRequest :exec
-INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, check_only, new_title, actor, session, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertRequestParams struct {
@@ -24,8 +24,10 @@ type InsertRequestParams struct {
 	Kind      string
 	Status    string
 	Body      sql.NullString
+	Action    sql.NullString
 	CheckOnly int64
 	NewTitle  sql.NullString
+	Folders   sql.NullString
 	Actor     string
 	Session   sql.NullString
 	CreatedAt string
@@ -41,8 +43,10 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) er
 		arg.Kind,
 		arg.Status,
 		arg.Body,
+		arg.Action,
 		arg.CheckOnly,
 		arg.NewTitle,
+		arg.Folders,
 		arg.Actor,
 		arg.Session,
 		arg.CreatedAt,
@@ -127,6 +131,7 @@ type InsertRequestTaskParams struct {
 	UpdatedAt string
 }
 
+// A task that a spin-off moves, by ID, with its number when it was asked.
 func (q *Queries) InsertRequestTask(ctx context.Context, arg InsertRequestTaskParams) error {
 	_, err := q.db.ExecContext(ctx, insertRequestTask,
 		arg.ID,
@@ -206,7 +211,7 @@ func (q *Queries) ListRequestChangeIDs(ctx context.Context, requestID sql.NullSt
 }
 
 const listRequestComments = `-- name: ListRequestComments :many
-SELECT id, plan_id, task_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE request_id = ? ORDER BY created_at, id
+SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE request_id = ? ORDER BY created_at, id
 `
 
 func (q *Queries) ListRequestComments(ctx context.Context, requestID sql.NullString) ([]Comment, error) {
@@ -221,7 +226,6 @@ func (q *Queries) ListRequestComments(ctx context.Context, requestID sql.NullStr
 		if err := rows.Scan(
 			&i.ID,
 			&i.PlanID,
-			&i.TaskID,
 			&i.BlockerID,
 			&i.RequestID,
 			&i.ParentID,
@@ -289,11 +293,12 @@ func (q *Queries) ListRequestPlans(ctx context.Context) ([]RequestPlan, error) {
 }
 
 const listRequestTasks = `-- name: ListRequestTasks :many
-SELECT id, request_id, task_id, task_slug, created_at, updated_at FROM request_tasks ORDER BY request_id, id
+SELECT id, request_id, task_id, task_slug, created_at, updated_at FROM request_tasks WHERE request_id = ? ORDER BY created_at, id
 `
 
-func (q *Queries) ListRequestTasks(ctx context.Context) ([]RequestTask, error) {
-	rows, err := q.db.QueryContext(ctx, listRequestTasks)
+// A spin-off's tasks, in the order they were given. Uses the UNIQUE (request_id, task_id) index.
+func (q *Queries) ListRequestTasks(ctx context.Context, requestID string) ([]RequestTask, error) {
+	rows, err := q.db.QueryContext(ctx, listRequestTasks, requestID)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +328,7 @@ func (q *Queries) ListRequestTasks(ctx context.Context) ([]RequestTask, error) {
 }
 
 const listRequests = `-- name: ListRequests :many
-SELECT id, undo_of_id, slug, title, kind, status, body, check_only, new_title, proposal, error, actor, session, check_session, finished_at, created_at, updated_at FROM requests ORDER BY CAST(slug AS INTEGER)
+SELECT id, undo_of_id, slug, title, kind, status, body, check_only, new_title, proposal, error, actor, session, check_session, finished_at, created_at, updated_at, "action", folders FROM requests ORDER BY CAST(slug AS INTEGER)
 `
 
 // Every request, by number.
@@ -354,6 +359,8 @@ func (q *Queries) ListRequests(ctx context.Context) ([]Request, error) {
 			&i.FinishedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Action,
+			&i.Folders,
 		); err != nil {
 			return nil, err
 		}
@@ -536,6 +543,22 @@ func (q *Queries) SetRequestStatus(ctx context.Context, arg SetRequestStatusPara
 	return result.RowsAffected()
 }
 
+const setRequestTitle = `-- name: SetRequestTitle :exec
+UPDATE requests SET title = ?, updated_at = ? WHERE id = ?
+`
+
+type SetRequestTitleParams struct {
+	Title     string
+	UpdatedAt string
+	ID        string
+}
+
+// The title the first check gave a request that the user gave none.
+func (q *Queries) SetRequestTitle(ctx context.Context, arg SetRequestTitleParams) error {
+	_, err := q.db.ExecContext(ctx, setRequestTitle, arg.Title, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const touchRequest = `-- name: TouchRequest :exec
 UPDATE requests SET updated_at = ? WHERE id = ?
 `
@@ -548,5 +571,39 @@ type TouchRequestParams struct {
 // Marks a request changed, as an answer to its issue does, so that open pages load it again (DataVersion).
 func (q *Queries) TouchRequest(ctx context.Context, arg TouchRequestParams) error {
 	_, err := q.db.ExecContext(ctx, touchRequest, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const touchRequestOfArtifact = `-- name: TouchRequestOfArtifact :exec
+UPDATE requests SET updated_at = ?1
+WHERE id = (SELECT a.request_id FROM artifacts a WHERE a.id = ?2)
+`
+
+type TouchRequestOfArtifactParams struct {
+	UpdatedAt  string
+	ArtifactID string
+}
+
+// Moves updated_at of the request an artifact is on, so that open pages load its new text (DataVersion). A plan's
+// artifact has none, and changes nothing.
+func (q *Queries) TouchRequestOfArtifact(ctx context.Context, arg TouchRequestOfArtifactParams) error {
+	_, err := q.db.ExecContext(ctx, touchRequestOfArtifact, arg.UpdatedAt, arg.ArtifactID)
+	return err
+}
+
+const touchRequestOfComment = `-- name: TouchRequestOfComment :exec
+UPDATE requests SET updated_at = ?1
+WHERE id = (SELECT coalesce(c.request_id, b.request_id) FROM comments c LEFT JOIN blockers b ON b.id = c.blocker_id WHERE c.id = ?2)
+`
+
+type TouchRequestOfCommentParams struct {
+	UpdatedAt string
+	CommentID string
+}
+
+// Moves updated_at of the request a comment is on, itself or through its blocker, so a check that read the comment
+// before an edit isn't saved (SaveCheck). A plan's comment has none, and changes nothing.
+func (q *Queries) TouchRequestOfComment(ctx context.Context, arg TouchRequestOfCommentParams) error {
+	_, err := q.db.ExecContext(ctx, touchRequestOfComment, arg.UpdatedAt, arg.CommentID)
 	return err
 }

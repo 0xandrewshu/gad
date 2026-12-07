@@ -134,3 +134,32 @@ func pruneBackups(path string) {
 		os.Remove(filepath.Join(filepath.Dir(path), b.name)) //nolint:errcheck // see above
 	}
 }
+
+// CopyFile copies the database at from to a new file at to, with SQLite's online backup, so it's
+// consistent while others use from. It doesn't migrate either one: the copy is at from's version. A
+// missing from is an error, not a new database, and so is an existing to, even one made during the
+// copy: the copy is linked in place, which never replaces a file.
+func CopyFile(ctx context.Context, from, to string) (err error) {
+	if _, err := os.Stat(from); err != nil {
+		return err
+	}
+	if _, err := os.Stat(to); err == nil {
+		return fmt.Errorf("%s: %w", to, os.ErrExist)
+	}
+	db, err := sql.Open("sqlite", DSN(from))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	staged := to + ".copying"
+	for _, f := range []string{staged, staged + ".part"} { // left by a copy that was cut off
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err := copyDB(ctx, db, staged); err != nil {
+		return err
+	}
+	defer os.Remove(staged) //nolint:errcheck // linked to to, or failed: either way not needed
+	return os.Link(staged, to)
+}

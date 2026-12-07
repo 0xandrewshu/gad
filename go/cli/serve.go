@@ -1,16 +1,19 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 	"gad/internal/agent"
 	"gad/internal/config"
 	"gad/internal/gitrepo"
+	"gad/internal/logx"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -35,7 +39,7 @@ func runServe(env Env, args []string) int {
 	if env.Config != nil {
 		defaultPort, days = env.Config.ServePort, env.Config.StaleDays
 	}
-	port := fs.Int("port", defaultPort, "the port to listen on (default: serve.port from the config, else 4321)")
+	port := fs.Int("port", defaultPort, "the port to listen on (default: serve.port from the config, else 8989)")
 	dir := fs.String("dir", "", "the plans directory, whose files the page shows (default: plans/ in the git repo you're in)")
 	pos, code, done := parseFlags(fs, args)
 	if done {
@@ -53,7 +57,7 @@ func runServe(env Env, args []string) int {
 		return fail(env, "serve: %v", err)
 	}
 	if root != "" {
-		if _, err := exec.LookPath("node"); err == nil {
+		if hasNode() {
 			return serveDev(env, fs, root)
 		}
 		tagged(env, tagUI, "Local gad, but dev mode needs Node, which isn't installed: showing the page as last built")
@@ -136,7 +140,7 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	srv := &http.Server{
-		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), Log: env.Logger}),
+		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), About: env.about(dbPath), Log: env.Logger}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	updated := make(chan string, 1)
@@ -172,6 +176,21 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 		_ = srv.Close() // gave up waiting; exiting closes the connections anyway
 	}
 	return ExitOK, restart
+}
+
+// about is what the Server page shows about this gad serve, which serves the database at dbPath.
+func (env Env) about(dbPath string) api.About {
+	a := api.About{Exe: env.exe(), StartedAt: env.now().UTC().Format(time.RFC3339), Database: dbPath}
+	if abs, err := filepath.Abs(dbPath); err == nil {
+		a.Database = abs
+	}
+	if env.Config != nil {
+		a.SharedDB = env.Config.SharedDB
+		shown, _ := env.configShown(env.Config) //nolint:errcheck // its mode is then empty, which the page shows as unknown
+		a.Config = shown
+		a.LogFile = filepath.Join(env.logDir(env.Config), logx.FileName)
+	}
+	return a
 }
 
 // servedFiles is the checkout whose files the page shows: the one dir is in, or the one gad runs in.
@@ -228,6 +247,10 @@ func (env Env) agents(files api.Files) *api.Agents {
 		c.MergedPRs = func(ctx context.Context, _, branch string) ([]gitrepo.PR, error) { return env.MergedPRs(ctx, branch) }
 	}
 	postedBy(env, &by, &c.By)
+	c.Checkout = env.checkoutOf()
+	if env.Config != nil {
+		c.ReadDirs = env.Config.ReadDirs
+	}
 	if repo.Name != "" {
 		c.Dir = files.Root
 		c.Repos = []string{repo.Name, repo.Folder}
@@ -241,4 +264,50 @@ func (env Env) agents(files api.Files) *api.Agents {
 func (env Env) userChange() store.Change {
 	_, host, user, cwd, session := env.provenance(humanSession)
 	return store.Change{Actor: "user", Command: "serve", Host: host, User: user, Cwd: cwd, Session: session, Place: env.placeAt(".")}
+}
+
+// checkoutOf finds a checkout of a plan's repo on this machine, for an agent to read: the one the plan was first stored
+// from, else the one of that repo that gad was used in last. A folder that isn't a checkout of the repo anymore is passed
+// over.
+func (env Env) checkoutOf() func(ctx context.Context, tx *store.Tx, origin plan.StoredPlan) string {
+	return func(ctx context.Context, tx *store.Tx, origin plan.StoredPlan) string {
+		if origin.Repo == nil {
+			return ""
+		}
+		home := env.Getenv("HOME")
+		ok := func(dir string) string {
+			if rest, cut := strings.CutPrefix(dir, "~/"); cut && home != "" {
+				dir = filepath.Join(home, rest)
+			}
+			if r := env.repoAt(dir); (r.Name == *origin.Repo || r.Folder == *origin.Repo) && r.Worktree != "" {
+				return r.Worktree
+			}
+			return ""
+		}
+		if origin.Worktree != nil {
+			if dir := ok(*origin.Worktree); dir != "" {
+				return dir
+			}
+		}
+		ws, err := tx.Workspaces(ctx)
+		if err != nil {
+			return ""
+		}
+		host := ""
+		if env.Hostname != nil {
+			host, _ = env.Hostname()
+		}
+		slices.SortStableFunc(ws, func(a, b store.Workspace) int { return cmp.Compare(lastUsed(b), lastUsed(a)) })
+		// A plan stored before its repo had a remote is of the folder name (shop), and its workspaces since of the
+		// remote's (github.com/acme/shop): one whose name ends in the folder name is tried too, and ok decides.
+		legacy := !strings.Contains(*origin.Repo, "/")
+		for _, w := range ws {
+			if (w.Repo == *origin.Repo || legacy && path.Base(w.Repo) == *origin.Repo) && w.Host == host {
+				if dir := ok(w.Directory); dir != "" {
+					return dir
+				}
+			}
+		}
+		return ""
+	}
 }

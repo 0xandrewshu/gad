@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"gad/api"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -81,7 +82,7 @@ func runGetRequest(env Env, args []string) int {
 }
 
 // requestFields are the keys of create's input (schema/request.v1.json, $defs/create).
-var requestFields = []string{"kind", "plans", "tasks", "title", "body", "check_only", "new_title"}
+var requestFields = []string{"kind", "action", "plans", "tasks", "title", "body", "check_only", "new_title", "folders"}
 
 // runCreateRequest stores a request, queued for an agent to check.
 func runCreateRequest(env Env, args []string) int {
@@ -103,11 +104,18 @@ func runCreateRequest(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "requests create: %v", err)
 	}
-	return refsCommand(env, *dbPath, *dryRun, "plan", plans[0], "to see it: gad requests list --open",
+	first := "(none)"
+	if len(plans) > 0 {
+		first = plans[0]
+	}
+	return refsCommand(env, *dbPath, *dryRun, "plan", first, "to see it: gad requests list --open",
 		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
 			for _, ref := range plans {
 				doc, err := txPlanRef(ctx, tx, ref)
 				if err != nil {
+					return nil, err
+				}
+				if err := env.readable(ctx, tx, in.Kind, doc.Plan.ID); err != nil {
 					return nil, err
 				}
 				in.Plans = append(in.Plans, doc.Plan.ID)
@@ -139,12 +147,17 @@ func decodeRequest(data []byte) (in store.NewRequest, plans, tasks []string, err
 	if err := o.checkKeys(requestFields...); err != nil {
 		return in, nil, nil, err
 	}
-	var ok bool
-	if in.Kind, ok, err = o.str("kind"); err != nil || !ok {
-		return in, nil, nil, errors.Join(err, fmt.Errorf("kind is required: %s", strings.Join(store.RequestKinds, ", ")))
+	if in.Kind, _, err = o.str("kind"); err != nil {
+		return in, nil, nil, err
 	}
-	if plans, ok, err = o.list("plans"); err != nil || !ok || len(plans) == 0 {
-		return in, nil, nil, errors.Join(err, errors.New("plans is required: the plan, or the plans to combine, by slug or ID"))
+	if in.Action, _, err = o.nullable("action"); err != nil {
+		return in, nil, nil, err
+	}
+	if in.Kind == "" && in.Action != nil {
+		in.Kind = store.KindOfAction(*in.Action)
+	}
+	if plans, _, err = o.list("plans"); err != nil {
+		return in, nil, nil, err
 	}
 	if tasks, _, err = o.list("tasks"); err != nil {
 		return in, nil, nil, err
@@ -162,6 +175,17 @@ func decodeRequest(data []byte) (in store.NewRequest, plans, tasks []string, err
 		if err := json.Unmarshal(raw, &in.CheckOnly); err != nil {
 			return in, nil, nil, errors.New("check_only: want true or false")
 		}
+	}
+	folders, _, err := o.list("folders")
+	if err != nil {
+		return in, nil, nil, err
+	}
+	for _, f := range folders {
+		folder, err := api.Folder(f)
+		if err != nil {
+			return in, nil, nil, err
+		}
+		in.Folders = append(in.Folders, folder)
 	}
 	return in, plans, tasks, nil
 }
@@ -228,4 +252,28 @@ func readOnly(env Env, dbPath string, fn func(context.Context, *store.Tx) error)
 	defer st.Close() //nolint:errcheck // read-only
 	ctx := context.Background()
 	return st.View(ctx, func(tx *store.Tx) error { return fn(ctx, tx) })
+}
+
+// readable refuses an update or an archive of a plan of another repo that has no checkout on this machine: gad serve
+// here couldn't check it. A request in words goes ahead, and the agent says what it can't read.
+func (env Env) readable(ctx context.Context, tx *store.Tx, kind, planID string) error {
+	if kind != store.RequestUpdate && kind != store.RequestArchive {
+		return nil
+	}
+	origin, err := tx.PlanOrigin(ctx, planID)
+	if err != nil || origin.Repo == nil {
+		return err
+	}
+	if env.Getwd != nil {
+		// A plan first stored before its repo had a remote has the folder name.
+		if wd, err := env.Getwd(); err == nil {
+			if r := env.repoAt(wd); r.Name == *origin.Repo || r.Folder == *origin.Repo {
+				return nil
+			}
+		}
+	}
+	if env.checkoutOf()(ctx, tx, origin) == "" {
+		return fmt.Errorf("plan %s is of %s, which has no checkout on this machine: check it out, or ask where it is", origin.Slug, *origin.Repo)
+	}
+	return nil
 }

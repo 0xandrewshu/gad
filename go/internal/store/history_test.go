@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	"gad/internal/plan"
@@ -324,5 +325,41 @@ func TestArchivedMigration(t *testing.T) {
 	}
 	if got, same := read(); got != before || same != rest {
 		t.Errorf("up: statuses %q, want %q, the rest the same: %v", got, before, same == rest)
+	}
+}
+
+// TestPlanAtVersionOtherPlanTask: a blocker on another plan's task, at an old version, has that task's
+// name, its own slug and the task's status as they were then, not a mix of then and now.
+func TestPlanAtVersionOtherPlanTask(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	fakeClock(s)
+	b := save(t, s, planB()).Doc
+	d := save(t, s, refsFixture(t)).Doc
+	k := slices.IndexFunc(d.Blockers, func(x plan.Blocker) bool { return x.BlockingTaskID == planB11 })
+	if k < 0 {
+		t.Fatalf("no blocker on plan-b:1.1: %+v", d.Blockers)
+	}
+	was := d.Blockers[k]
+	var version string
+	if err := s.View(ctx, func(tx *Tx) (err error) { version, err = tx.PlanVersion(ctx, d.Plan.ID); return err }); err != nil {
+		t.Fatal(err)
+	}
+	b = clone(b)
+	task(b, "1.1").Slug, task(b, "1.1").Status = "1.5", plan.StatusCompleted
+	save(t, s, b)
+
+	var then plan.Document
+	if err := s.View(ctx, func(tx *Tx) (err error) { then, err = tx.PlanAtVersion(ctx, d.Plan.ID, version); return err }); err != nil {
+		t.Fatal(err)
+	}
+	k = slices.IndexFunc(then.Blockers, func(x plan.Blocker) bool { return x.ID == was.ID })
+	if k < 0 {
+		t.Fatalf("no blocker %s then: %+v", was.ID, then.Blockers)
+	}
+	got := then.Blockers[k]
+	if got.BlockingTaskRef == nil || *got.BlockingTaskRef != "plan-b:1.1" || got.Slug != was.Slug ||
+		got.BlockingTaskStatus == nil || *got.BlockingTaskStatus != plan.StatusInProgress {
+		t.Errorf("then: ref %v, slug %q (was %q), status %v", got.BlockingTaskRef, got.Slug, was.Slug, got.BlockingTaskStatus)
 	}
 }

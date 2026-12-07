@@ -65,14 +65,32 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 	if err != nil {
 		return err
 	}
-	repos := map[string]*string{}
-	for _, p := range listed {
-		repos[p.ID] = p.Repo
+	// Only an update or an archive whose plans the agent can read, each in a checkout on this machine: another gad
+	// serve, on another machine, checks the others. When two can, the first to start the check has it. A request in
+	// words goes ahead here too, as the page promises (Config.readable), and the agent says what it can't read: else it would stay queued.
+	unread := map[string]bool{} // request ID
+	err = st.View(ctx, func(tx *store.Tx) error {
+		dirs := map[string]string{} // plan ID
+		for _, p := range listed {
+			dirs[p.ID] = a.checkout(ctx, tx, p)
+		}
+		for _, r := range all {
+			if r.Kind != store.RequestUpdate && r.Kind != store.RequestArchive {
+				continue
+			}
+			unread[r.ID] = slices.ContainsFunc(r.Plans, func(p store.RequestPlan) bool { d, ok := dirs[p.PlanID]; return ok && d == "" })
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	for _, r := range all {
-		// The agent reads this checkout, so only a request about its repo's plans: another gad serve checks the others.
-		if slices.ContainsFunc(r.Plans, func(p store.RequestPlan) bool { repo, ok := repos[p.PlanID]; return ok && !store.InRepo(repo, a.Repos) }) {
+		if unread[r.ID] {
 			continue
+		}
+		if err := a.replyDue(ctx, st, r); err != nil {
+			return err
 		}
 		key := runKey{requestRuns, r.ID}
 		a.mu.Lock()
@@ -100,6 +118,7 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 func (a *Agents) check(ctx context.Context, st Store, id, session string) error {
 	var r store.Request
 	var prompt string
+	var dirs []string
 	versions := map[string]string{}
 	undone, undo, err := a.undoFirst(ctx, st, id)
 	if err != nil || undone {
@@ -109,7 +128,7 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 		if r, err = tx.StartCheck(ctx, id); err != nil {
 			return err
 		}
-		prompt, err = a.checkPrompt(ctx, tx, st, r, versions)
+		prompt, err = a.checkPrompt(ctx, tx, st, r, versions, &dirs)
 		prompt += undo
 		return err
 	})
@@ -119,7 +138,11 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 	if err != nil {
 		return err
 	}
-	reply, err := a.Runner.Run(ctx, agent.Request{Dir: a.Dir, Prompt: prompt, Schema: checkSchema})
+	if i := slices.Index(dirs, a.Dir); i != 0 { // this server's checkout first, also for a request about no plan
+		dirs = append([]string{a.Dir}, slices.Delete(dirs, max(i, 0), max(i+1, 0))...)
+	}
+	read, whole, more := a.opened(r.Folders)
+	reply, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: read, Folders: whole, Prompt: prompt + more, Schema: checkSchema})
 	if err != nil {
 		var failed *agent.Error
 		if ctx.Err() == nil && (!errors.As(err, &failed) || failed.Problem != agent.Stopped) {
@@ -248,6 +271,7 @@ func (a *Agents) failCheck(st Store, r store.Request, why string) {
 
 // checkReply is the agent's reply (checkSchema).
 type checkReply struct {
+	Title   string `json:"title"`
 	Summary string `json:"summary"`
 	Checks  []struct {
 		Title    string `json:"title"`
@@ -260,6 +284,14 @@ type checkReply struct {
 		} `json:"question"`
 	} `json:"checks"`
 	Changes []json.RawMessage `json:"changes"`
+	Notes   []struct {
+		Title string `json:"title"`
+		Text  string `json:"text"`
+	} `json:"notes"`
+	Links []struct {
+		Title string `json:"title"`
+		URL   string `json:"url"`
+	} `json:"links"`
 }
 
 // readCheck turns a reply into what's saved. An ask is an issue: with its options and the one recommended when the agent
@@ -270,7 +302,20 @@ func readCheck(reply agent.Reply) (store.Check, error) {
 	if err := dec.Decode(&r); err != nil {
 		return store.Check{}, fmt.Errorf("the agent's reply isn't what gad asked for: %w", err)
 	}
-	c := store.Check{Session: reply.Session, Checked: []store.CheckNote{}}
+	c := store.Check{Title: r.Title, Session: reply.Session, Checked: []store.CheckNote{}}
+	// One that gad can't keep is left out, rather than lose the check.
+	for _, n := range r.Notes {
+		text := n.Text
+		if strings.TrimSpace(n.Title) != "" && strings.TrimSpace(text) != "" && len(text) <= store.MaxArtifactText {
+			c.Artifacts = append(c.Artifacts, store.NewRequestArtifact{Kind: plan.ArtifactNote, Title: n.Title, Text: &text})
+		}
+	}
+	for _, l := range r.Links {
+		u := strings.TrimSpace(l.URL)
+		if strings.TrimSpace(l.Title) != "" && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
+			c.Artifacts = append(c.Artifacts, store.NewRequestArtifact{Kind: plan.ArtifactLink, Title: l.Title, Target: u})
+		}
+	}
 	if s := strings.TrimSpace(r.Summary); s != "" {
 		c.Checked = append(c.Checked, store.CheckNote{Verdict: "fine", Body: "**Summary**\n\n" + s})
 	}
@@ -315,45 +360,92 @@ func readCheck(reply agent.Reply) (store.Check, error) {
 
 // checkPrompt is what the agent is told: the request, how to check it, and the plans with what gad knows about them.
 // versions gets each plan's version as it's read.
-func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r store.Request, versions map[string]string) (string, error) {
+// dirs gets the checkouts of the plans' repos that the agent reads besides this server's.
+func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r store.Request, versions map[string]string, dirs *[]string) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The user asks gad, which keeps this repo's plans, for request %s: %s (kind %s).\n", r.Slug, r.Title, r.Kind)
+	if r.Action != nil { // in full: the title keeps only its first line
+		fmt.Fprintf(&b, "What they asked for:\n\n%s\n\n", *r.Action)
+	}
 	if r.Body != nil {
 		fmt.Fprintf(&b, "They wrote:\n\n%s\n\n", *r.Body)
+	}
+	if r.Kind == store.RequestSpinOff { // by their numbers now: the body's are from when it was asked
+		tasks, err := tx.SpinOffTasks(ctx, r)
+		if err != nil {
+			return "", err
+		}
+		var now []string
+		for _, t := range tasks {
+			switch {
+			case t.Slug == "":
+				now = append(now, t.AskedSlug+" (no longer in the plan: say so, and move nothing for it)")
+			case t.Slug != t.AskedSlug:
+				now = append(now, t.Slug+" (asked as "+t.AskedSlug+", renumbered since)")
+			default:
+				now = append(now, t.Slug)
+			}
+		}
+		if len(now) > 0 {
+			fmt.Fprintf(&b, "The tasks they picked, by their numbers now: %s\n\n", strings.Join(now, ", "))
+		}
 	}
 	if r.NewTitle != nil {
 		fmt.Fprintf(&b, "The new plan's title: %s\n", *r.NewTitle)
 	}
-	if len(r.Tasks) > 0 {
-		var ts []string
-		for _, t := range r.Tasks {
-			ts = append(ts, t.TaskSlug)
-		}
-		fmt.Fprintf(&b, "The tasks to move: %s\n", strings.Join(ts, ", "))
-	}
 	if r.CheckOnly {
-		b.WriteString("They asked only for the check: say what would change, and gad changes nothing.\n")
+		b.WriteString("They asked for drafts: propose the changes as usual, and gad keeps them for the user to apply or discard.\n")
 	}
 	b.WriteString(checkSteps[r.Kind])
 	b.WriteString(checkRules)
-	issues, err := tx.Issues(ctx, r.ID)
+	blockers, err := tx.RequestBlockers(ctx, r.ID)
 	if err != nil {
 		return "", err
 	}
-	if len(issues) > 0 {
-		b.WriteString("\nAn earlier check asked the user these questions, and they answered. Go by their answers, don't ask them again, " +
-			"and check again: the plans may have changed since. Ask only about what's new.\n")
-		for _, x := range issues {
-			answer := "(no answer)"
-			if x.Answer != nil {
-				answer = x.Answer.Body
+	if len(blockers) > 0 {
+		b.WriteString("\nAn earlier check asked the user these questions, and they answered, or sent them back to be clarified or " +
+			"changed. Go by their answers, don't ask them again, and check again: the plans may have changed since. Ask only about " +
+			"what's new, and ask again, clearer, what was sent back.\n")
+		for _, x := range blockers {
+			fmt.Fprintf(&b, "\n%s: **%s**\n", x.Slug, x.Title)
+			if x.Body != nil {
+				fmt.Fprintf(&b, "\n%s\n", *x.Body)
 			}
-			fmt.Fprintf(&b, "\n%s\n\nThe user's answer: %s\n", x.Body, answer)
+			if x.State == store.RequestBlockerAnswered && x.Outcome != nil {
+				fmt.Fprintf(&b, "\nThe user's answer: %s\n", *x.Outcome)
+			}
+			for _, c := range x.Thread {
+				switch c.Kind {
+				case plan.CommentSendBack:
+					fmt.Fprintf(&b, "\nThe user sent it back: %s\n", c.Body)
+				case plan.CommentPlain:
+					fmt.Fprintf(&b, "\nComment (%s): %s\n", c.Actor, c.Body)
+				}
+			}
+		}
+	}
+	// What the user said since, on the request itself: a check after a draft goes by it too.
+	said, err := tx.RequestComments(ctx, r.ID)
+	if err != nil {
+		return "", err
+	}
+	said = slices.DeleteFunc(said, func(c plan.Comment) bool { return c.Kind != plan.CommentPlain })
+	if len(said) > 0 {
+		b.WriteString("\nThe user and gad's agent talked about the request since it was made. Go by what the user asked for there:\n")
+		for _, c := range said {
+			who := "The user"
+			if c.Actor == "agent" {
+				who = "The agent"
+			}
+			fmt.Fprintf(&b, "\n%s, %s: %s\n", who, c.CreatedAt, c.Body)
 		}
 	}
 	listed, err := st.List(ctx)
 	if err != nil {
 		return "", err
+	}
+	if checkSteps[r.Kind] == wordsSteps {
+		openPlans(&b, listed)
 	}
 	for _, p := range r.Plans {
 		doc, err := tx.LoadByID(ctx, p.PlanID)
@@ -367,16 +459,53 @@ func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r stor
 		if versions[p.PlanID], err = tx.PlanVersion(ctx, p.PlanID); err != nil {
 			return "", err
 		}
+		dir, repo := "", ""
+		if i := slices.IndexFunc(listed, func(s plan.StoredPlan) bool { return s.ID == p.PlanID }); i >= 0 {
+			dir = a.checkout(ctx, tx, listed[i])
+			if listed[i].Repo != nil {
+				repo = *listed[i].Repo
+			}
+		}
+		if dir != "" && !slices.Contains(*dirs, dir) {
+			*dirs = append(*dirs, dir)
+		}
 		fmt.Fprintf(&b, "\n# Plan %s\n\n````markdown\n%s````\n\n## What gad knows about %s\n\n", doc.Plan.Slug, mdplan.Render(doc), doc.Plan.Slug)
-		if err := a.known(ctx, tx, &b, doc, listed); err != nil {
+		if dir != "" {
+			fmt.Fprintf(&b, "- Its code: the checkout in %s%s\n", dir, onBranch(dir))
+		} else if repo != "" {
+			fmt.Fprintf(&b, "- Its code: in %s, which has no checkout on this machine. Say so in your answer, and what you couldn't check.\n", repo)
+		}
+		if err := a.known(ctx, tx, &b, doc, listed, dir); err != nil {
 			return "", err
 		}
 	}
 	return b.String(), nil
 }
 
+// openPlans lists the plans that are still open, for a request in words that may be about any of them.
+func openPlans(b *strings.Builder, listed []plan.StoredPlan) {
+	b.WriteString("\n# The open plans gad keeps\n\nThe ones the request names are in full below; ask the user to name another to read it.\n\n")
+	n := 0
+	for _, p := range listed {
+		if p.Status == plan.PlanCompleted || p.Status == plan.PlanArchived {
+			continue
+		}
+		if n++; n > maxOpenPlans {
+			b.WriteString("- and more\n")
+			break
+		}
+		fmt.Fprintf(b, "- %s: %s (%s)\n", p.Slug, p.Title, p.Status)
+	}
+	if n == 0 {
+		b.WriteString("- none\n")
+	}
+}
+
+// maxOpenPlans keeps the list of open plans to a size.
+const maxOpenPlans = 100
+
 // known writes what gad knows about a plan that its text doesn't say.
-func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, doc plan.Document, listed []plan.StoredPlan) error {
+func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, doc plan.Document, listed []plan.StoredPlan, dir string) error {
 	ptrs, err := tx.PointingAt(ctx, doc.Plan.ID)
 	if err != nil {
 		return err
@@ -420,7 +549,7 @@ func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, do
 		if w != nil && w.Commit == nil && t.Status == plan.StatusCompleted {
 			noCommit = append(noCommit, t.Slug)
 		}
-		if w == nil || w.Commit == nil || len(reached) >= maxReached {
+		if w == nil || w.Commit == nil || len(reached) >= maxReached || dir == "" {
 			continue
 		}
 		branch := ""
@@ -429,9 +558,9 @@ func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, do
 		}
 		var prs func(context.Context, string) ([]gitrepo.PR, error)
 		if a.MergedPRs != nil {
-			prs = func(ctx context.Context, branch string) ([]gitrepo.PR, error) { return a.MergedPRs(ctx, a.Dir, branch) }
+			prs = func(ctx context.Context, branch string) ([]gitrepo.PR, error) { return a.MergedPRs(ctx, dir, branch) }
 		}
-		r := gitrepo.Reached(ctx, a.Dir, *w.Commit, branch, w.At, prs)
+		r := gitrepo.Reached(ctx, dir, *w.Commit, branch, w.At, prs)
 		s := fmt.Sprintf("%s (%s, finished %s at commit %.7s", t.Slug, t.Status, w.At, *w.Commit)
 		if branch != "" {
 			s += " on " + branch
@@ -445,8 +574,20 @@ func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, do
 	line("Where its tasks were finished, and whether that code reached main", reached)
 	line("Finished tasks with no commit, so nothing to look for on main: stored already finished (the work came before gad had "+
 		"them, as in an import or a copy), or finished with no code", noCommit)
-	line("Where code and docs mention it", mentions(ctx, a.Dir, doc.Plan.Slug))
+	if dir == "" {
+		line("Its code", []string{"no checkout of its repo is on this machine, so it can't be read"})
+		return nil
+	}
+	line("Where code and docs mention it", mentions(ctx, dir, doc.Plan.Slug))
 	return nil
+}
+
+// onBranch says which branch a checkout is on, as " (branch x)", or "" when it isn't on one.
+func onBranch(dir string) string {
+	if b := gitrepo.Find(dir).Branch; b != "" {
+		return " (branch " + b + ")"
+	}
+	return ""
 }
 
 // maxReached and maxMentions keep the prompt to a size: each Reached runs git several times.
@@ -487,10 +628,12 @@ var (
 var checkSteps = map[string]string{
 	store.RequestClose: "\n" + closeSteps + `
 Propose: the tasks' statuses, the to-dos, the section in the parent plan (or this one), and the plan's status completed.
+If its work was never done, ask the user whether to archive it instead: then propose the steps to archive a plan, with
+status archived.
 `,
 	store.RequestArchive: "\n" + archiveSteps + `
 Propose: the tasks' statuses, the section with the reason, the section in the parent plan (or this one), and the plan's
-status archived.
+status archived. If its work is all done, you may ask the user whether to close it as completed instead.
 `,
 	store.RequestCombine: `
 To combine plans into one, check:
@@ -520,7 +663,33 @@ Propose: one new_plan (its title is the user's, when they gave one) and a move_t
 only those the user picked; to move another, ask. gad links the two plans, carries each task's blockers, and repoints
 what waits on it. The plan they came from stays open.
 `,
+	store.RequestUpdate:  wordsSteps,
+	store.RequestNewPlan: wordsSteps,
+	store.RequestGeneral: wordsSteps,
+	store.RequestReopen: `
+To reopen a closed plan, check:
+- Why it was closed: its notes (a section on closing or archiving it), and the one about it in its parent plan.
+- What changed since in the code and in other plans: tasks done elsewhere, files that moved, plans that took its work.
+- Which of its skipped tasks the user may want back: ask, unless their words say.
+Propose: plan_status active, a task_status for each task to take up again, and a note "Reopened" that says why and what
+changed since it was closed.
+`,
 }
+
+// wordsSteps are what a request in words does, whatever its kind: the user said what they want, and gad's kind only
+// guesses at it.
+const wordsSteps = `
+Work out what they ask, from their words and the plans, and do it:
+- To explain something: answer in a note (notes, below), with the files, lines and commits it rests on. Change nothing.
+- To change plans: propose the changes (task_status, task, todo, note, link, blocker, move_task, plan_status).
+- To make a plan: one new_plan (its title is the user's, when they gave one), then a task for each of its tasks, with
+  plan set to the new plan's slug. Give it phases by the tasks' numbers (1.1, 1.2, 2.1).
+- To close or archive a plan: plan_status completed or archived, with the steps below.
+When you propose changes, write a note titled "What changes, plan by plan": for each plan, a heading with its slug and a
+` + "```diff" + ` block of its markdown lines that change, - for a line that goes and + for one that comes. The user reads it
+before gad makes them. When something is unclear, ask (a question for the user) rather than guess. Link (links, below) the
+web pages you read that matter.
+`
 
 const checkRules = `
 You can read this checkout and nothing else, and you change nothing: gad makes the changes you propose, after it checks them.
@@ -530,6 +699,9 @@ Compare what gad knows, below, with the code and the git history. For each thing
 - ask: only the user can settle it. Write a full question: why it matters, two options or more, each with a key (A, B…), and
   the key you recommend. Ask only when the answer changes what gad does.
 Each verdict has evidence: files and lines, commits, or what the plan says.
+Whatever the request's kind, you may propose any change gad knows, to the plans it's about, their parent plans and the
+plans it makes. The kind is what the user asked first: when what you find calls for something else, such as archiving a
+plan they asked to close whose work was never done, ask them, and propose what they choose.
 `
 
 // checkSchema is the reply's JSON schema. The kinds of change are the ones gad knows how to make.
@@ -538,6 +710,7 @@ const checkSchema = `{
   "additionalProperties": false,
   "required": ["summary", "checks", "changes"],
   "properties": {
+    "title": {"type": "string", "description": "What the request asks, in a few words, as its title: \"Explain why 2.1 waits on 1.3\"."},
     "summary": {"type": "string", "description": "What you found, in two sentences or fewer."},
     "checks": {
       "type": "array",
@@ -571,19 +744,29 @@ const checkSchema = `{
         "additionalProperties": false,
         "required": ["op"],
         "properties": {
-          "op": {"enum": ["undo", "plan_status", "task_status", "note", "todo", "new_plan", "move_task", "link", "blocker"]},
+          "op": {"enum": ["undo", "plan_status", "task_status", "note", "todo", "task", "new_plan", "move_task", "link", "blocker"]},
           "plan": {"type": "string", "description": "The plan's slug."},
           "task": {"type": "string", "description": "task_status, move_task, blocker: a task, as <plan>:<number>."},
-          "status": {"type": "string", "description": "plan_status: completed or archived. task_status: completed or skipped. undo: later keeps the later edits, old puts the old text back over them."},
-          "title": {"type": "string", "description": "note, todo, new_plan: its title."},
-          "body": {"type": "string", "description": "note, todo: its text, as markdown. todo: what to do, with the files and lines. new_plan: its objective."},
-          "slug": {"type": "string", "description": "new_plan: its slug, such as 2026-12-04-cli-follow-ups; use the same in to_plan. move_task: the task's number in the new plan, such as 1.1; leave it out to take the next number in the phase of its old number."},
+          "status": {"type": "string", "description": "plan_status: completed, archived, or active to reopen a closed plan. task_status: completed, skipped, or todo to take it up again (blocked while a blocker is open). undo: later keeps the later edits, old puts the old text back over them."},
+          "title": {"type": "string", "description": "note, todo, task, new_plan: its title."},
+          "body": {"type": "string", "description": "note, todo: its text, as markdown. todo: what to do, with the files and lines. task: its design, as markdown. new_plan: its objective."},
+          "slug": {"type": "string", "description": "new_plan: its slug, such as 2026-12-04-cli-follow-ups; use the same in plan and to_plan. move_task, task: the task's number, such as 1.1; leave it out to take the next number in the phase (move_task: of its old number; task: the plan's last)."},
           "to_plan": {"type": "string", "description": "move_task, link: the other plan's slug."},
           "kind": {"type": "string", "description": "link: origin or related."},
           "waits_on": {"type": "string", "description": "blocker: the task that task waits on, as <plan>:<number>."},
           "why": {"type": "string", "description": "Why gad should make it."}
         }
       }
+    },
+    "notes": {
+      "type": "array",
+      "description": "Notes for the user, kept on the request as Note 1, Note 2: an explanation they asked for, or What changes, plan by plan.",
+      "items": {"type": "object", "additionalProperties": false, "required": ["title", "text"], "properties": {"title": {"type": "string"}, "text": {"type": "string", "description": "As markdown."}}}
+    },
+    "links": {
+      "type": "array",
+      "description": "Web pages you read or point the user to, kept on the request as Link 1, Link 2.",
+      "items": {"type": "object", "additionalProperties": false, "required": ["title", "url"], "properties": {"title": {"type": "string"}, "url": {"type": "string"}}}
     }
   }
 }`

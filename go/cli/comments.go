@@ -17,7 +17,7 @@ import (
 
 // commentFields are the keys a comment item may have: a stored comment's fields.
 var commentFields = []string{
-	"id", "plan_id", "task_id", "blocker_id", "parent_id", "kind", "verdict", "body",
+	"id", "plan_id", "blocker_id", "parent_id", "kind", "verdict", "body",
 	"actor", "agent", "session", "host", "repo", "cwd", "started_at", "created_at", "updated_at",
 }
 
@@ -28,7 +28,6 @@ var postedFields = []string{"kind", "verdict", "actor", "agent", "session", "hos
 func runListComments(env Env, args []string) int {
 	fs := newFlagSet(env, "gad comments list")
 	dbPath := dbFlag(env, fs)
-	task := fs.String("task", "", "only comments on the task with this ID")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -47,12 +46,8 @@ func runListComments(env Env, args []string) int {
 		if _, err := txPlan(ctx, tx, pos[0]); err != nil {
 			return err
 		}
-		all, err := tx.Comments(ctx, pos[0])
-		for _, c := range all {
-			if *task == "" || string(c.TaskID) == *task {
-				out = append(out, c)
-			}
-		}
+		var err error
+		out, err = tx.Comments(ctx, pos[0])
 		return err
 	})
 	if err != nil {
@@ -167,13 +162,17 @@ func newComment(env Env, obj object) (plan.Comment, error) {
 			return c, fmt.Errorf("leave %s out: gad fills it in (it's taken only with the id of a deleted comment, to restore it)", f)
 		}
 	}
-	if c.PlanID, _, err = obj.str("plan_id"); err != nil {
+	pid, _, err := obj.nullable("plan_id") // null on a request's comment, as comments delete prints it
+	if err != nil {
 		return c, err
+	}
+	if pid != nil {
+		c.PlanID = plan.NullID(*pid)
 	}
 	if c.Body, _, err = obj.str("body"); err != nil {
 		return c, err
 	}
-	for f, to := range map[string]*plan.NullID{"task_id": &c.TaskID, "blocker_id": &c.BlockerID, "parent_id": &c.ParentID} {
+	for f, to := range map[string]*plan.NullID{"blocker_id": &c.BlockerID, "parent_id": &c.ParentID} {
 		v, _, err := obj.nullable(f)
 		if err != nil {
 			return c, err
@@ -247,7 +246,11 @@ func storedComment(ctx context.Context, tx *store.Tx, in bulkInput, i int, op st
 	if err := checkStale(obj, store.Stamps{CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}); err != nil {
 		return c, err
 	}
-	if err := obj.unchanged("plan_id", &c.PlanID); err != nil {
+	var stored *string // none on a request's comment
+	if c.PlanID != "" {
+		stored = new(string(c.PlanID))
+	}
+	if err := obj.unchanged("plan_id", stored); err != nil {
 		return c, err
 	}
 	if _, ok := obj["id"]; !ok {
@@ -301,7 +304,6 @@ func updateComment(ctx context.Context, tx *store.Tx, in bulkInput, i int) (plan
 		stored *string
 	}{
 		{"id", &c.ID},
-		{"task_id", id(c.TaskID)},
 		{"blocker_id", id(c.BlockerID)},
 		{"parent_id", id(c.ParentID)},
 		{"kind", &kind},

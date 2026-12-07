@@ -66,6 +66,14 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 	for _, tk := range doc.Tasks {
 		slugOf[sv.taskIDs[tk.ID]] = tk.Slug
 	}
+	// A task's wait on a task that the document resolves by hand is deleted (a wait has no state of its own), so the
+	// task may have no blocker left to show it waited: the document is the evidence.
+	ended := map[string]bool{} // stored task id
+	for _, b := range doc.Blockers {
+		if id := sv.taskIDs[string(b.TaskID)]; b.Kind == plan.BlockerTask && b.ResolvedAt != nil && id != "" {
+			ended[id] = true
+		}
+	}
 
 	// A completed or archived plan is a record nobody works on: what its tasks wait on can close after
 	// the plan does (a task in another plan finishes). So a 🚫 there that has blockers, all closed, isn't
@@ -86,11 +94,11 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 				// met since: a lost database is rebuilt from those files. One with no blockers at all
 				// always is.
 				_, set := sv.statusFrom[id]
-				had, err := q.ListBlockersByTask(ctx, nullID(id))
+				had, err := q.ListBlockersByTask(ctx, id)
 				if err != nil {
 					return err
 				}
-				if len(had) == 0 || (set && !closed) {
+				if len(had) == 0 && !ended[id] || (set && !closed) {
 					return &StatusError{i, id, tk.Slug, InvalidBlockedMsg + " (--force saves it anyway)"}
 				}
 			}
@@ -121,7 +129,7 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 
 	// Blocking: open blockers this save wrote.
 	for _, b := range open {
-		if !slices.Contains(sv.wrote, b.ID) {
+		if !slices.Contains(sv.wrote, b.ID) && !slices.Contains(sv.wrote, b.ID+"/"+b.TaskID.String) {
 			continue
 		}
 		tk, err := q.GetTaskByID(ctx, b.TaskID.String)
@@ -150,6 +158,21 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 	if err := t.unblock(ctx, forced, touchedPlans); err != nil {
 		return err
 	}
+	for id := range ended {
+		if forced(id) || len(openBy[id]) > 0 {
+			continue
+		}
+		tk, err := q.GetTaskByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if plan.Status(tk.Status) != plan.StatusBlocked {
+			continue
+		}
+		if err := t.unblockTask(ctx, tk, touchedPlans); err != nil {
+			return err
+		}
+	}
 	for id, from := range sv.statusFrom {
 		if !plan.Status(from).Done() {
 			if err := t.warnApprovals(ctx, id); err != nil {
@@ -175,18 +198,27 @@ func (t *Tx) unblock(ctx context.Context, forced func(string) bool, touched map[
 		if forced(tk.ID) {
 			continue
 		}
-		to := plan.StatusTodo
-		if logged, err := q.TaskHasLog(ctx, nullID(tk.ID)); err != nil {
-			return err
-		} else if logged {
-			to = plan.StatusInProgress
-		}
-		if err := q.SetTaskStatus(ctx, db.SetTaskStatusParams{Status: string(to), UpdatedAt: t.now, ID: tk.ID}); err != nil {
+		if err := t.unblockTask(ctx, tk, touched); err != nil {
 			return err
 		}
-		touched[tk.PlanID] = true
-		t.warnf("%s: %s → %s: its blockers have closed", t.name(ctx, tk), plan.StatusBlocked.Symbol(), to.Symbol())
 	}
+	return nil
+}
+
+// unblockTask moves a 🚫 task whose blockers have closed to ⌛ if it has a Work Log entry, else ⬜, and adds its plan
+// to touched.
+func (t *Tx) unblockTask(ctx context.Context, tk db.Task, touched map[string]bool) error {
+	to := plan.StatusTodo
+	if logged, err := t.q.TaskHasLog(ctx, nullID(tk.ID)); err != nil {
+		return err
+	} else if logged {
+		to = plan.StatusInProgress
+	}
+	if err := t.q.SetTaskStatus(ctx, db.SetTaskStatusParams{Status: string(to), UpdatedAt: t.now, ID: tk.ID}); err != nil {
+		return err
+	}
+	touched[tk.PlanID] = true
+	t.warnf("%s: %s → %s: its blockers have closed", t.name(ctx, tk), plan.StatusBlocked.Symbol(), to.Symbol())
 	return nil
 }
 
@@ -197,7 +229,7 @@ func (t *Tx) warnApprovals(ctx context.Context, id string) error {
 	if err != nil || !plan.Status(tk.Status).Done() {
 		return err
 	}
-	waits, err := t.q.ListWaitsOnTask(ctx, nullID(id))
+	waits, err := t.q.ListWaitsOnTask(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -207,7 +239,7 @@ func (t *Tx) warnApprovals(ctx context.Context, id string) error {
 			return err
 		}
 		for _, b := range doc.Blockers {
-			if b.ID == w.BlockerID.String {
+			if b.ID == w.WaitingBlockerID.String {
 				if p := mdplan.NothingToApprove(doc, b); p != "" {
 					t.warnf("%s: the question %s", plan.TaskRef(doc.Plan.Slug, b.Slug), p)
 				}
@@ -237,21 +269,19 @@ func (t *Tx) Unblock(ctx context.Context) (bool, error) {
 	return len(touched) > 0, t.touch(ctx, touched)
 }
 
-// describe says what an open blocker waits on: "blocker-1: waits on 2.1", "B2: user:
-// Approve the schema", "blocker-4: until 2026-12-04".
+// describe says what an open blocker waits on: "waits on 2.1", "B2: user: Approve the schema",
+// "external_1.2_1: vendor quota".
 func (t *Tx) describe(ctx context.Context, b db.OpenBlocker, slugOf map[string]string) (string, error) {
 	switch plan.BlockerKind(b.Kind) {
 	case plan.BlockerTask:
-		name, ok := slugOf[b.BlockingTaskID.String]
+		name, ok := slugOf[b.WatchedTaskID.String]
 		if !ok {
 			var err error
-			if name, err = taskRef(ctx, t.q, b.BlockingTaskID.String); err != nil {
+			if name, err = taskRef(ctx, t.q, b.WatchedTaskID.String); err != nil {
 				return "", err
 			}
 		}
-		return b.Slug + ": waits on " + name, nil
-	case plan.BlockerDate:
-		return b.Slug + ": until " + b.NotBefore.String, nil
+		return "waits on " + name, nil // its slug, task_<name>, says no more
 	case plan.BlockerQuestion, plan.BlockerAction:
 		return b.Slug + ": user: " + b.Title, nil
 	}

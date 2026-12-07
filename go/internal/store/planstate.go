@@ -44,7 +44,10 @@ func (t *Tx) PlanStates(ctx context.Context, now time.Time, window time.Duration
 		return nil, err
 	}
 	for _, y := range yours {
-		s := get(y.PlanID)
+		if !y.PlanID.Valid {
+			continue // a request's: the Inbox lists those on their own
+		}
+		s := get(y.PlanID.String)
 		s.Yours = append(s.Yours, Yours{y.Slug, y.Kind, y.Title})
 	}
 	saves, err := t.q.ListAgentSaves(ctx, now.Add(-window).UTC().Format(time.RFC3339Nano))

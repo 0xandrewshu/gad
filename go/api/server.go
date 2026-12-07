@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -43,6 +45,7 @@ type Config struct {
 	Agents    *Agents          // the agents the page can start; nil starts none
 	User      plan.Comment     // who the page's comments are from, and where: only the fields that say that
 	Version   string           // this gad's, so that an open page can tell when it's another one
+	About     About            // what the Server page shows: the binary, the database and the config in effect
 	Log       *slog.Logger     // gets a line for each request; nil logs none
 }
 
@@ -59,6 +62,8 @@ func New(c Config) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+versionPath, c.getVersion)
+	mux.HandleFunc("GET /api/server", c.getServer)
+	mux.HandleFunc(logsPattern, c.getLogs)
 	mux.HandleFunc("GET /api/activity", c.getActivity)
 	mux.HandleFunc("POST /api/undo", c.undo)
 	mux.HandleFunc("POST /api/undo/ask", c.askUndo)
@@ -67,8 +72,15 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("GET /api/requests/{number}", c.getRequest)
 	mux.HandleFunc("POST /api/requests/{number}/cancel", c.requestAction(cancelRequest))
 	mux.HandleFunc("POST /api/requests/{number}/retry", c.requestAction(retryRequest))
+	mux.HandleFunc("POST /api/requests/{number}/apply", c.requestAction(applyDrafts))
+	mux.HandleFunc("POST /api/requests/{number}/discard", c.requestAction(discardDrafts))
 	mux.HandleFunc("POST /api/requests/{number}/issues/{id}/answer", c.answerIssue)
+	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/answer", c.answerIssue)
+	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/send_back", c.sendBackRequestBlocker)
+	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/comments", c.commentRequestBlocker)
 	mux.HandleFunc("POST /api/requests/{number}/submit", c.submitRequest)
+	mux.HandleFunc("POST /api/requests/{number}/comments", c.postRequestComment)
+	mux.HandleFunc("GET /api/requests/{number}/artifacts/{slug}", c.getRequestArtifact)
 	mux.HandleFunc("GET /api/inbox", c.getInbox)
 	mux.HandleFunc("GET /api/plans", c.listPlans)
 	mux.HandleFunc("GET /api/plans/{slug}", c.getPlan)
@@ -78,6 +90,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/outcome", c.resolveBlocker)
 	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/request", c.requestAgent)
 	mux.HandleFunc(agentsPattern, c.getAgents)
+	mux.HandleFunc(requestAgentPattern, c.getRequestAgent)
 	mux.HandleFunc("POST /api/plans/{slug}/agent", c.startAgents)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent", c.stopAgents)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent/{number}", c.stopAgents)
@@ -125,6 +138,9 @@ const versionPath = "/api/version"
 // agentsPattern is the route a plan's page asks every few seconds while agents work on it.
 const agentsPattern = "GET /api/plans/{slug}/agent"
 
+// requestAgentPattern is the route a request's page asks every few seconds.
+const requestAgentPattern = "GET /api/requests/{number}/agent"
+
 // getVersion is GET /api/version: {"version": "…", "pid": …, "changes": "…"}. version is this gad's, and an open page
 // loads again when it's another; pid lets the gad daemon check that the server is its own. changes differs after any
 // change to the plans, and the page then loads its data again.
@@ -136,6 +152,25 @@ func (c Config) getVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"version": c.Version, "pid": os.Getpid(), "changes": v}
 	writeValue(w, http.StatusOK, out)
+}
+
+// About is what the Server page shows about this gad serve. The cli fills it in when the server starts.
+type About struct {
+	Exe       string `json:"exe"`        // the binary that's serving
+	StartedAt string `json:"started_at"` // when it started serving
+	LogFile   string `json:"log_file"`   // the log it writes to, which other gad commands in its checkout share; empty: none
+	Database  string `json:"database"`   // the database it serves, as an absolute path
+	SharedDB  string `json:"shared_db"`  // the shared database every checkout uses by default; Database may be another
+	Config    any    `json:"config"`     // what `gad config show --json` prints under "config"; null: none was loaded
+}
+
+// getServer is GET /api/server: {"version", "pid", "exe", "started_at", "database", "shared_db", "config"}.
+func (c Config) getServer(w http.ResponseWriter, _ *http.Request) {
+	writeValue(w, http.StatusOK, struct {
+		Version string `json:"version"`
+		PID     int    `json:"pid"`
+		About
+	}{c.Version, os.Getpid(), c.About})
 }
 
 // listPlans is GET /api/plans: the document `gad plans list` prints.
@@ -260,7 +295,12 @@ func (c Config) getPlan(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			next, err := nextPlan(r.Context(), tx, doc)
-			page = Page{p, c.Agents.page(doc, origin), started, next}
+			if err != nil {
+				return err
+			}
+			inserted, updated, err := tx.PlanTimes(r.Context(), doc.Plan.ID)
+			origin.UpdatedAt = updated // at the moment the page is
+			page = newPage(p, c.Agents.page(doc, origin, c.Agents.checkout(r.Context(), tx, origin)), started, next, doc, origin, inserted)
 			return err
 		})
 	}
@@ -282,6 +322,35 @@ type Page struct {
 	Agent   PageAgent     `json:"agent"`
 	Started []PageStarted `json:"started"`
 	Next    *PageNext     `json:"next"` // null for an active plan, and when nothing replaced it
+	// CreatedAt is the day the plan was made (YYYY-MM-DD), or null. CreatedTime is the moment: when gad inserted it,
+	// or for a plan stored before gad kept that, the time its ID holds (a UUIDv7), when that's on its Created day; else
+	// null, as for a plan stored from a markdown file later, which got its ID then. UpdatedAt is when it or any of its rows last changed (RFC 3339, UTC), as gad plans list says.
+	CreatedAt   *string `json:"created_at"`
+	CreatedTime *string `json:"created_time"`
+	UpdatedAt   string  `json:"updated_at"`
+}
+
+// newPage puts a plan's page together. inserted is when gad inserted the plan (Tx.PlanInsertedAt), or "".
+func newPage(p mdplan.Page, agent PageAgent, started []PageStarted, next *PageNext, doc plan.Document, origin plan.StoredPlan, inserted string) Page {
+	created := &inserted
+	if inserted == "" {
+		created = createdTime(doc.Plan, time.Local)
+	}
+	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt}
+}
+
+// createdTime is when a plan was made, from its ID, if that's on the day its Created line says (in loc).
+func createdTime(p plan.Plan, loc *time.Location) *string {
+	id, err := uuid.Parse(p.ID)
+	if err != nil || id.Version() != 7 || p.CreatedAt == nil {
+		return nil
+	}
+	at := time.Unix(id.Time().UnixTime()).In(loc)
+	if at.Format(time.DateOnly) != *p.CreatedAt {
+		return nil
+	}
+	s := at.UTC().Format(time.RFC3339)
+	return &s
 }
 
 // origin is a stored plan's header, which has the repo, branch and checkout it was first stored from. It's

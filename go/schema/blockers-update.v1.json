@@ -86,9 +86,6 @@
             "$ref": "plan.v1.json#/$defs/uuidv7"
           }
         },
-        "not_before": {
-          "$ref": "plan.v1.json#/$defs/blockerFields/properties/not_before"
-        },
         "outcome": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/outcome",
           "description": "How it was resolved. On update, an outcome for a blocker that isn't resolved resolves it now (resolved_at), and adds a Work Log entry for each task it held up, but for a question. One that starts with Clarify: or Request changes: sends a question back, and leaves it open."

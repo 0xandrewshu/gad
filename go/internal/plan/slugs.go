@@ -26,11 +26,10 @@ type slugNote struct {
 
 // slugBlocker is what a blocker's slug is made from.
 type slugBlocker struct {
-	id        string
-	kind      string
-	task      string // the blocked task's slug
-	waitsOn   string // kind task: the blocking task, "1.1" in this plan or "plan-b:1.1" in another
-	notBefore string // kind date: the day, or a time that starts with it
+	id      string
+	kind    string
+	task    string // the blocked task's slug
+	waitsOn string // kind task: the blocking task, "1.1" in this plan or "plan-b:1.1" in another
 }
 
 // slugLink is what a link's slug is made from.
@@ -74,8 +73,7 @@ func noteSlugs(notes []slugNote) map[string]string {
 }
 
 // blockerSlugs returns each blocker's slug by ID. blockers are oldest first. Kind task is
-// task_<task>_<waits-on>; kind date is date_<task>_<day>; kind external, and a task or
-// date blocker missing its target, are <kind>_<task>_<n>, counting per task and kind.
+// task_<task>_<waits-on>; kind external, and a task blocker missing its target, are <kind>_<task>_<n>, counting per task and kind.
 func blockerSlugs(blockers []slugBlocker) map[string]string {
 	out, set, n := map[string]string{}, slugSet{}, map[string]int{}
 	for _, b := range blockers {
@@ -83,8 +81,6 @@ func blockerSlugs(blockers []slugBlocker) map[string]string {
 		switch {
 		case b.kind == "task" && b.waitsOn != "":
 			base = fmt.Sprintf("task_%s_%s", b.task, b.waitsOn)
-		case b.kind == "date" && len(b.notBefore) >= 10:
-			base = fmt.Sprintf("date_%s_%s", b.task, b.notBefore[:10])
 		default:
 			k := b.kind + "_" + b.task
 			n[k]++
@@ -170,9 +166,6 @@ func (d *Document) DeriveSlugs() {
 			continue
 		}
 		x := slugBlocker{id: b.ID, kind: string(b.Kind), task: task[string(b.TaskID)]}
-		if b.NotBefore != nil {
-			x.notBefore = *b.NotBefore
-		}
 		if s, ok := task[string(b.BlockingTaskID)]; ok && b.BlockingTaskID != "" {
 			x.waitsOn = s
 		} else if b.BlockingTaskRef != nil {

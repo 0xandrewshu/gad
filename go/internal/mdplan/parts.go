@@ -585,8 +585,8 @@ func (p *parser) addWaits(t *plan.Task, d *plan.Document) {
 			b.Kind, b.BlockingTaskRef = plan.BlockerTask, &it
 		} else if xplanWaitRe.MatchString(it) {
 			w.BlockingRef = &it
-		} else if dayRe.MatchString(it) {
-			b.Kind, b.NotBefore = plan.BlockerDate, &it
+		} else if dayRe.MatchString(it) { // a day is something outside gad now (migration 00014)
+			b.Kind, b.Title = plan.BlockerExternal, "Not before "+it
 		} else if title, err := strconv.Unquote(it); err == nil && title != "" {
 			b.Kind, b.Title = plan.BlockerExternal, title
 		} else {
@@ -595,7 +595,7 @@ func (p *parser) addWaits(t *plan.Task, d *plan.Document) {
 		if b.Kind != "" {
 			if !slices.ContainsFunc(d.Blockers, func(x plan.Blocker) bool {
 				return x.TaskID == b.TaskID && x.Kind == b.Kind && x.BlockingTaskID == b.BlockingTaskID &&
-					deref(x.BlockingTaskRef) == deref(b.BlockingTaskRef) && deref(x.NotBefore) == deref(b.NotBefore) &&
+					deref(x.BlockingTaskRef) == deref(b.BlockingTaskRef) &&
 					(b.Kind != plan.BlockerExternal || x.Title == b.Title) // a note on another kind says why, not what
 			}) {
 				b.ID = p.gen()

@@ -33,7 +33,7 @@ Do it.
 | 1.2 | 1.1 | task | | satisfied |
 | 1.2 | plan-b:2.1 | task | | open |
 | 1.3 | user | user | approve the schema | open |
-| 1.3 | 2099-12-04 | date | | open |
+| 1.3 | — | external | Not before 2099-12-04 | open |
 | 1.3 | — | external | vendor quota | open |
 | 1.3 | 1.2 | task | | resolved 2026-11-29: done by hand |
 
@@ -70,8 +70,8 @@ func TestAppendicesParse(t *testing.T) {
 	if b[2].Kind != plan.BlockerAction || b[2].Title != "approve the schema" || b[2].TaskID != "" || len(d.Waits) != 1 || slugOf[string(d.Waits[0].TaskID)] != "1.3" || d.Waits[0].On() != b[2].ID {
 		t.Errorf("blocker 3 (user): %+v", b[2])
 	}
-	if b[3].Kind != plan.BlockerDate || deref(b[3].NotBefore) != "2099-12-04" {
-		t.Errorf("blocker 4 (date): %+v", b[3])
+	if b[3].Kind != plan.BlockerExternal || b[3].Title != "Not before 2099-12-04" {
+		t.Errorf("blocker 4 (a day): %+v", b[3])
 	}
 	if b[4].Kind != plan.BlockerExternal || b[4].Title != "vendor quota" {
 		t.Errorf("blocker 5 (external): %+v", b[4])
@@ -232,8 +232,8 @@ func TestStaleSummaryDropped(t *testing.T) {
 func TestListedBlockersTaken(t *testing.T) {
 	const row = "| 1.3 | Third | ⬜ TODO | Medium | 3 blockers |"
 	for _, tc := range []struct{ cell, want string }{
-		{"Waits on vendor quota, user: approve the schema, 2099-12-04", ""},
-		{"3 blockers; Waits on user: approve the schema, 2099-12-04, vendor quota; check it", "check it"},
+		{"Waits on vendor quota, user: approve the schema, Not before 2099-12-04", ""},
+		{"3 blockers; Waits on user: approve the schema, Not before 2099-12-04, vendor quota; check it", "check it"},
 	} {
 		src := strings.Replace(appendixPlan, row, "| 1.3 | Third | ⬜ TODO | Medium | "+tc.cell+" |", 1)
 		d, w := parse(t, src)
@@ -294,7 +294,7 @@ func TestAppendixRowErrors(t *testing.T) {
 		{"| 1.2 | 1.9 | task | | open |", `Waits on "1.9" is not a task`},
 		{"| 1.2 | someone | task | | open |", "a task blocker waits on a task number"},
 		{"| 1.2 | user | user | | open |", "a user blocker needs a Note"},
-		{"| 1.2 | 2026-02-30 | date | | open |", "a date blocker's Waits on is a day"},
+		{"| 1.2 | 2026-12-04 | date | | open |", `unknown Kind "date"`},
 		{"| 1.2 | x | external | v | open |", "an external blocker's Waits on is —"},
 		{"| 1.2 | 1.1 | soon | | open |", `unknown Kind "soon"`},
 		{"| 1.2 | 1.1 | task | | done |", `State "done"`},
@@ -480,5 +480,21 @@ func TestOldCrossPlanFormRefused(t *testing.T) {
 func TestClearedIsResolved(t *testing.T) {
 	if m := resolvedRe.FindStringSubmatch("cleared 2026-12-01: yes"); m == nil || m[1] != "2026-12-01" || m[2] != "yes" {
 		t.Errorf("%q", m)
+	}
+}
+
+// TestNewPlanWaitsOnADay: a new plan with no appendices whose task waits on a day drafts an external
+// blocker, Not before the day, since there's no date kind (migration 00014).
+func TestNewPlanWaitsOnADay(t *testing.T) {
+	for _, cell := range []string{"Waits on 2099-12-04", "Not before 2099-12-04"} {
+		md := "# P\n\n## Task List\n\n| # | Task | Status | Priority | Brief comments |\n|---|---|---|---|---|\n|| **Phase 1: One** ||||\n" +
+			"| 1.1 | A | 🚫 Blocked | High | " + cell + " |\n"
+		d, _, err := ParseNew([]byte(md), "p", plan.SeqIDs())
+		if err != nil {
+			t.Fatalf("%s: %v", cell, err)
+		}
+		if len(d.Blockers) != 1 || d.Blockers[0].Kind != plan.BlockerExternal || d.Blockers[0].Title != "Not before 2099-12-04" {
+			t.Errorf("%s: blockers %+v", cell, d.Blockers)
+		}
 	}
 }

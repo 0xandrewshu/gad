@@ -19,7 +19,7 @@
   },
   "$defs": {
     "item": {
-      "description": "One new blocker. Required: kind; then task_id with blocking_task_id (task), title (external) or not_before (date); or, for user_question and user_action, title with holds or plan_id. `gad blockers delete` output restores deleted blockers, IDs and all.",
+      "description": "One new blocker. Required: kind; then task_id with blocking_task_id (task) or title (external); or, for user_question and user_action, title with holds or plan_id, or with request_id for a request's. `gad blockers delete` output restores deleted blockers, IDs and all.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -30,6 +30,7 @@
           "$ref": "plan.v1.json#/$defs/uuidv7",
           "description": "Optional; made by gad if left out."
         },
+        "request_id": {"type": "string", "description": "A request's question or action: the request, by number (\"16\", \"r16\") or ID, in place of a plan. It takes kind, title and body only; every item names a request, or none does."},
         "plan_id": {
           "$ref": "plan.v1.json#/$defs/uuidv7",
           "description": "Optional; must be the plan of task_id. For a user_question or user_action, the plan it goes in: without it, that of the first task in holds."
@@ -85,9 +86,6 @@
           "items": {
             "$ref": "plan.v1.json#/$defs/uuidv7"
           }
-        },
-        "not_before": {
-          "$ref": "plan.v1.json#/$defs/blockerFields/properties/not_before"
         },
         "outcome": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/outcome",

@@ -36,13 +36,15 @@ SELECT CAST(
   COALESCE((SELECT MAX(rowid) FROM changes), 0) || '.' || COALESCE((SELECT MAX(seq) FROM change_pending), 0)
   || '.' || COALESCE((SELECT MAX(rowid) FROM runs), 0)
   || '.' || COALESCE((SELECT MAX(updated_at) FROM requests), '')
+  || '.' || COALESCE((SELECT MAX(rowid) FROM comments), 0)
 AS TEXT) AS version
 `
 
 // A text that differs after any write to the plans: the last change, and the last write outside gad that
 // no change has recorded yet. Changes are never deleted, so their rowids only go up. (The ids are UUIDv7s,
 // which two processes can make out of order within a millisecond.) The last part is the log of what agents start on,
-// which isn't in a change, and the last update of a request, whose status isn't either. Each is one step in a b-tree.
+// which isn't in a change, the last update of a request, whose status isn't either, and the last comment, since one on
+// a request isn't in a change either: a message or an agent's reply. Each is one step in a b-tree.
 func (q *Queries) DataVersion(ctx context.Context) (string, error) {
 	row := q.db.QueryRowContext(ctx, dataVersion)
 	var version string
@@ -831,10 +833,10 @@ func (q *Queries) ListTaskVersions(ctx context.Context, arg ListTaskVersionsPara
 }
 
 const restoreArtifact = `-- name: RestoreArtifact :exec
-INSERT INTO artifacts (id, plan_id, slug, title, kind, target, text, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.target'), json_extract(r.value, '$.text'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO artifacts (id, plan_id, request_id, slug, title, kind, target, text, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.target'), json_extract(r.value, '$.text'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, target = excluded.target, text = excluded.text, created_at = excluded.created_at, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, request_id = excluded.request_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, target = excluded.target, text = excluded.text, created_at = excluded.created_at, updated_at = excluded.updated_at
 `
 
 // Makes a artifacts row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -857,10 +859,10 @@ func (q *Queries) RestoreArtifactTask(ctx context.Context, row string) error {
 }
 
 const restoreBlocker = `-- name: RestoreBlocker :exec
-INSERT INTO blockers (id, plan_id, task_id, blocking_task_id, slug, title, kind, body, relevant_files, not_before, outcome, resolved_at, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.blocking_task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.not_before'), json_extract(r.value, '$.outcome'), json_extract(r.value, '$.resolved_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO blockers (id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.watched_task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.outcome'), json_extract(r.value, '$.resolved_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, blocking_task_id = excluded.blocking_task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, body = excluded.body, relevant_files = excluded.relevant_files, not_before = excluded.not_before, outcome = excluded.outcome, resolved_at = excluded.resolved_at, created_at = excluded.created_at, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, request_id = excluded.request_id, watched_task_id = excluded.watched_task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, body = excluded.body, relevant_files = excluded.relevant_files, outcome = excluded.outcome, resolved_at = excluded.resolved_at, created_at = excluded.created_at, updated_at = excluded.updated_at
 `
 
 // Makes a blockers row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -870,10 +872,10 @@ func (q *Queries) RestoreBlocker(ctx context.Context, row string) error {
 }
 
 const restoreBlockerWait = `-- name: RestoreBlockerWait :exec
-INSERT INTO blocker_waits (id, plan_id, task_id, blocker_id, blocking_task_id, blocking_blocker_id, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.blocker_id'), json_extract(r.value, '$.blocking_task_id'), json_extract(r.value, '$.blocking_blocker_id'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO blocker_waits (id, plan_id, task_id, waiting_blocker_id, blocker_id, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.waiting_blocker_id'), json_extract(r.value, '$.blocker_id'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, blocker_id = excluded.blocker_id, blocking_task_id = excluded.blocking_task_id, blocking_blocker_id = excluded.blocking_blocker_id, created_at = excluded.created_at, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, waiting_blocker_id = excluded.waiting_blocker_id, blocker_id = excluded.blocker_id, created_at = excluded.created_at, updated_at = excluded.updated_at
 `
 
 // Makes a blocker_waits row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -883,10 +885,10 @@ func (q *Queries) RestoreBlockerWait(ctx context.Context, row string) error {
 }
 
 const restoreComment = `-- name: RestoreComment :exec
-INSERT INTO comments (id, plan_id, task_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.blocker_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.parent_id'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.verdict'), json_extract(r.value, '$.body'), json_extract(r.value, '$.actor'), json_extract(r.value, '$.agent'), json_extract(r.value, '$.session'), json_extract(r.value, '$.host'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.cwd'), json_extract(r.value, '$.started_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO comments (id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.blocker_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.parent_id'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.verdict'), json_extract(r.value, '$.body'), json_extract(r.value, '$.actor'), json_extract(r.value, '$.agent'), json_extract(r.value, '$.session'), json_extract(r.value, '$.host'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.cwd'), json_extract(r.value, '$.started_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, blocker_id = excluded.blocker_id, request_id = excluded.request_id, parent_id = excluded.parent_id, kind = excluded.kind, verdict = excluded.verdict, body = excluded.body, actor = excluded.actor, agent = excluded.agent, session = excluded.session, host = excluded.host, repo = excluded.repo, cwd = excluded.cwd, started_at = excluded.started_at, created_at = excluded.created_at, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, blocker_id = excluded.blocker_id, request_id = excluded.request_id, parent_id = excluded.parent_id, kind = excluded.kind, verdict = excluded.verdict, body = excluded.body, actor = excluded.actor, agent = excluded.agent, session = excluded.session, host = excluded.host, repo = excluded.repo, cwd = excluded.cwd, started_at = excluded.started_at, created_at = excluded.created_at, updated_at = excluded.updated_at
 `
 
 // Makes a comments row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -935,10 +937,10 @@ func (q *Queries) RestorePhase(ctx context.Context, row string) error {
 }
 
 const restorePlan = `-- name: RestorePlan :exec
-INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, inserted_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.inserted_at'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, inserted_at = excluded.inserted_at, updated_at = excluded.updated_at
 `
 
 // Makes a plans row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -975,11 +977,13 @@ func (q *Queries) SetUndoneBy(ctx context.Context, arg SetUndoneByParams) error 
 }
 
 const stageAllArtifactTasks = `-- name: StageAllArtifactTasks :exec
+
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
 SELECT 'artifact_tasks', plan_id, id, 'create', json_object('id', artifact_tasks.id, 'plan_id', artifact_tasks.plan_id, 'artifact_id', artifact_tasks.artifact_id, 'task_id', artifact_tasks.task_id, 'created_at', artifact_tasks.created_at, 'updated_at', artifact_tasks.updated_at)
 FROM artifact_tasks ORDER BY id
 `
 
+// not a request's: they have no history
 // The baseline: every artifact_tasks row, as a pending create (the triggers' json_object, same columns).
 func (q *Queries) StageAllArtifactTasks(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, stageAllArtifactTasks)
@@ -988,8 +992,8 @@ func (q *Queries) StageAllArtifactTasks(ctx context.Context) error {
 
 const stageAllArtifacts = `-- name: StageAllArtifacts :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'artifacts', plan_id, id, 'create', json_object('id', artifacts.id, 'plan_id', artifacts.plan_id, 'slug', artifacts.slug, 'title', artifacts.title, 'kind', artifacts.kind, 'target', artifacts.target, 'text', artifacts.text, 'created_at', artifacts.created_at, 'updated_at', artifacts.updated_at)
-FROM artifacts ORDER BY id
+SELECT 'artifacts', plan_id, id, 'create', json_object('id', artifacts.id, 'plan_id', artifacts.plan_id, 'request_id', artifacts.request_id, 'slug', artifacts.slug, 'title', artifacts.title, 'kind', artifacts.kind, 'target', artifacts.target, 'text', artifacts.text, 'created_at', artifacts.created_at, 'updated_at', artifacts.updated_at)
+FROM artifacts WHERE plan_id IS NOT NULL ORDER BY id
 `
 
 // The baseline: every artifacts row, as a pending create (the triggers' json_object, same columns).
@@ -1000,7 +1004,7 @@ func (q *Queries) StageAllArtifacts(ctx context.Context) error {
 
 const stageAllBlockerWaits = `-- name: StageAllBlockerWaits :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'blocker_waits', plan_id, id, 'create', json_object('id', blocker_waits.id, 'plan_id', blocker_waits.plan_id, 'task_id', blocker_waits.task_id, 'blocker_id', blocker_waits.blocker_id, 'blocking_task_id', blocker_waits.blocking_task_id, 'blocking_blocker_id', blocker_waits.blocking_blocker_id, 'created_at', blocker_waits.created_at, 'updated_at', blocker_waits.updated_at)
+SELECT 'blocker_waits', plan_id, id, 'create', json_object('id', blocker_waits.id, 'plan_id', blocker_waits.plan_id, 'task_id', blocker_waits.task_id, 'waiting_blocker_id', blocker_waits.waiting_blocker_id, 'blocker_id', blocker_waits.blocker_id, 'created_at', blocker_waits.created_at, 'updated_at', blocker_waits.updated_at)
 FROM blocker_waits ORDER BY id
 `
 
@@ -1012,8 +1016,8 @@ func (q *Queries) StageAllBlockerWaits(ctx context.Context) error {
 
 const stageAllBlockers = `-- name: StageAllBlockers :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'blockers', plan_id, id, 'create', json_object('id', blockers.id, 'plan_id', blockers.plan_id, 'task_id', blockers.task_id, 'blocking_task_id', blockers.blocking_task_id, 'slug', blockers.slug, 'title', blockers.title, 'kind', blockers.kind, 'body', blockers.body, 'relevant_files', blockers.relevant_files, 'not_before', blockers.not_before, 'outcome', blockers.outcome, 'resolved_at', blockers.resolved_at, 'created_at', blockers.created_at, 'updated_at', blockers.updated_at)
-FROM blockers ORDER BY id
+SELECT 'blockers', plan_id, id, 'create', json_object('id', blockers.id, 'plan_id', blockers.plan_id, 'request_id', blockers.request_id, 'watched_task_id', blockers.watched_task_id, 'slug', blockers.slug, 'title', blockers.title, 'kind', blockers.kind, 'body', blockers.body, 'relevant_files', blockers.relevant_files, 'outcome', blockers.outcome, 'resolved_at', blockers.resolved_at, 'created_at', blockers.created_at, 'updated_at', blockers.updated_at)
+FROM blockers WHERE plan_id IS NOT NULL ORDER BY id
 `
 
 // The baseline: every blockers row, as a pending create (the triggers' json_object, same columns).
@@ -1023,11 +1027,13 @@ func (q *Queries) StageAllBlockers(ctx context.Context) error {
 }
 
 const stageAllComments = `-- name: StageAllComments :exec
+
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'comments', plan_id, id, 'create', json_object('id', comments.id, 'plan_id', comments.plan_id, 'task_id', comments.task_id, 'blocker_id', comments.blocker_id, 'request_id', comments.request_id, 'parent_id', comments.parent_id, 'kind', comments.kind, 'verdict', comments.verdict, 'body', comments.body, 'actor', comments.actor, 'agent', comments.agent, 'session', comments.session, 'host', comments.host, 'repo', comments.repo, 'cwd', comments.cwd, 'started_at', comments.started_at, 'created_at', comments.created_at, 'updated_at', comments.updated_at)
+SELECT 'comments', plan_id, id, 'create', json_object('id', comments.id, 'plan_id', comments.plan_id, 'blocker_id', comments.blocker_id, 'request_id', comments.request_id, 'parent_id', comments.parent_id, 'kind', comments.kind, 'verdict', comments.verdict, 'body', comments.body, 'actor', comments.actor, 'agent', comments.agent, 'session', comments.session, 'host', comments.host, 'repo', comments.repo, 'cwd', comments.cwd, 'started_at', comments.started_at, 'created_at', comments.created_at, 'updated_at', comments.updated_at)
 FROM comments WHERE plan_id IS NOT NULL ORDER BY id
 `
 
+// not a request's: they have no history
 // The baseline: every comments row on a plan, as a pending create (the triggers' json_object, same columns).
 func (q *Queries) StageAllComments(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, stageAllComments)
@@ -1074,7 +1080,7 @@ func (q *Queries) StageAllPhases(ctx context.Context) error {
 
 const stageAllPlans = `-- name: StageAllPlans :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'updated_at', plans.updated_at)
+SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'inserted_at', plans.inserted_at, 'updated_at', plans.updated_at)
 FROM plans ORDER BY id
 `
 

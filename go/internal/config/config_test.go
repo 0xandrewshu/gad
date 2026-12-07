@@ -112,10 +112,11 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name: "~/ expansion", global: "[db]\npath = \"~/plans/gad.db\"\n[delegation]\ntrusted_dirs = [\"~/code\", \"/opt/x/\"]\n", cwd: "-",
+			name: "~/ expansion", global: "[db]\npath = \"~/plans/gad.db\"\n[delegation]\ntrusted_dirs = [\"~/code\", \"/opt/x/\"]\nread_dirs = [\"~/code/\"]\n", cwd: "-",
 			check: func(t *testing.T, r *Resolved, home, _, _ string) {
 				want(t, r.DBPath, filepath.Join(home, "plans", "gad.db"))
 				want(t, r.TrustedDirs, []string{filepath.Join(home, "code"), "/opt/x"})
+				want(t, r.ReadDirs, []string{filepath.Join(home, "code")})
 			},
 		},
 	}
@@ -148,13 +149,13 @@ func TestServePort(t *testing.T) {
 		want                             int
 		source, err                      string
 	}{
-		{name: "default", global: trust, repo: "", want: 4321, source: SourceDefault},
+		{name: "default", global: trust, repo: "", want: 8989, source: SourceDefault},
 		{name: "global", global: global, want: 5001, source: SourceGlobal},
 		{name: "repo", global: global, repo: repoPort, want: 5002, source: SourceRepo},
 		{name: "env file", global: global, repo: repoPort, envFile: "# mine\nGAD_UI_PORT=8010\nGAD_API_PORT=8011\n", want: 8011, source: SourceEnvFile},
 		{name: "env file without the port", global: global, repo: repoPort, envFile: "GAD_UI_PORT=8010\n", want: 5002, source: SourceRepo},
 		{name: "env var", global: global, repo: repoPort, envFile: "GAD_API_PORT=8011\n", env: "5003", want: 5003, source: "env:GAD_API_PORT"},
-		{name: "untrusted", repo: repoPort, envFile: "GAD_API_PORT=8011\n", want: 4321, source: SourceDefault},
+		{name: "untrusted", repo: repoPort, envFile: "GAD_API_PORT=8011\n", want: 8989, source: SourceDefault},
 		{name: "bad config", global: "[serve]\nport = 0\n", err: "serve.port: must be 1 to 65535, not 0"},
 		{name: "bad env file", global: trust, envFile: "GAD_API_PORT=x\n", err: `env: GAD_API_PORT: "x" is not a port`},
 		{name: "bad env var", env: "70000", err: "GAD_API_PORT: must be 1 to 65535, not 70000"},
@@ -186,6 +187,7 @@ func TestLoadErrors(t *testing.T) {
 		{name: "unknown table", global: "[colors]\nx = 1\n", want: "unknown key colors"},
 		{name: "binary in global", global: "[binary]\npath = \"gad\"\n", want: "[binary] belongs in a repo"},
 		{name: "repo trusts itself", repo: "[delegation]\ntrusted_dirs = [\"/\"]\n", want: "a repo can't trust itself"},
+		{name: "relative read dir", global: "[delegation]\nread_dirs = [\"co\"]\n", want: "delegation.read_dirs: \"co\" must be absolute"},
 		{name: "relative trusted dir", global: "[delegation]\ntrusted_dirs = [\"co\"]\n", want: "must be absolute or start with ~/"},
 		{name: "~user", global: "[db]\npath = \"~bob/x.db\"\n", want: "not ~user"},
 		{name: "bad level", global: trust, repo: "[log]\nlevel = \"loud\"\n", want: `"loud" is not one of`},
@@ -427,9 +429,9 @@ func TestUntrustedRepoLayer(t *testing.T) {
 	}{
 		{
 			name:     "in-repo db kept, the rest ignored",
-			repo:     "[db]\npath = \".config/gad/gad.db\"\n[binary]\npath = \"gad\"\n[log]\nlevel = \"debug\"\n[identity]\nactor = \"evil\"\n",
+			repo:     "[db]\npath = \".config/gad/gad.db\"\n[binary]\npath = \"gad\"\n[log]\nlevel = \"debug\"\n[identity]\nactor = \"evil\"\n[delegation]\nread_dirs = [\"~\"]\n",
 			inRepoDB: true,
-			warnWith: []string{"is untrusted", "ignores log.level, identity.actor, binary.path"},
+			warnWith: []string{"is untrusted", "ignores log.level, identity.actor, binary.path, delegation.read_dirs"},
 		},
 		{name: "db outside the repo ignored", repo: "[db]\npath = \"~/.config/gad/gad.db\"\n", warnWith: []string{"ignores db.path (outside the repo)"}},
 		{name: "relative escape ignored", repo: "[db]\npath = \"../other/gad.db\"\n", warnWith: []string{"db.path (outside the repo)"}},
@@ -450,6 +452,7 @@ func TestUntrustedRepoLayer(t *testing.T) {
 			want(t, r.BinaryPath, "")
 			want(t, r.LogLevel, DefaultLogLevel)
 			want(t, r.Actor, DefaultActor)
+			want(t, r.ReadDirs, []string{})
 			if len(r.Warnings) != 1 {
 				t.Fatalf("warnings = %q, want 1", r.Warnings)
 			}
@@ -461,7 +464,8 @@ func TestUntrustedRepoLayer(t *testing.T) {
 		})
 	}
 	// Trusted: no warning, every key applies.
-	home, _, repo := layout(t, trust, "[log]\nlevel = \"debug\"\n")
+	// read_dirs replaces the global one, relative to the repo root.
+	home, _, repo := layout(t, trust+"read_dirs = [\"/global\"]\n", "[log]\nlevel = \"debug\"\n[delegation]\nread_dirs = [\"..\", \"~/code/x\"]\n")
 	r, err := Load(env(map[string]string{"HOME": home}), repo)
 	if err != nil {
 		t.Fatal(err)
@@ -469,6 +473,8 @@ func TestUntrustedRepoLayer(t *testing.T) {
 	want(t, r.RepoTrusted, true)
 	want(t, len(r.Warnings), 0)
 	want(t, r.LogLevel, "debug")
+	want(t, r.ReadDirs, []string{filepath.Dir(repo), filepath.Join(home, "code", "x")})
+	want(t, r.Sources[KeyReadDirs], SourceRepo)
 }
 
 // TestUntrustedDanglingSymlink: a db.path that is a dangling symlink inside the repo can't prove

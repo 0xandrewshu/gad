@@ -470,7 +470,7 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 			continue
 		}
 		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, Kind: bl.Kind, Yours: bl.Kind == plan.BlockerAction, Text: bl.Title, Href: b.blockerHref(bl)}
-		if bl.Kind == plan.BlockerTask || bl.Kind == plan.BlockerDate {
+		if bl.Kind == plan.BlockerTask {
 			w.Text = waitsOn(bl, b.doc)
 		}
 		if on, ok := taskByID(b.doc, string(bl.BlockingTaskID)); ok {

@@ -316,6 +316,7 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 	}
 	var page mdplan.Page
 	var doc plan.Document
+	var dir, inserted string
 	var next *PageNext
 	started := []PageStarted{}
 	err = c.Store.Update(ctx, func(tx *store.Tx) error {
@@ -330,6 +331,11 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if next, err = nextPlan(ctx, tx, doc); err != nil {
 			return err
 		}
+		// Before fn, which can refuse with a conflict: that response has the page as it is, with these.
+		dir = c.Agents.checkout(ctx, tx, origin)
+		if inserted, origin.UpdatedAt, err = tx.PlanTimes(ctx, doc.Plan.ID); err != nil {
+			return err
+		}
 		if err := refuseClosed(doc.Plan); err != nil {
 			return err
 		}
@@ -339,13 +345,16 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if _, page, err = c.loadPage(ctx, tx, slug, origin); err != nil {
 			return err
 		}
+		if _, origin.UpdatedAt, err = tx.PlanTimes(ctx, doc.Plan.ID); err != nil { // fn's change
+			return err
+		}
 		started, err = c.Agents.startedOn(ctx, tx, doc)
 		return err
 	})
 	if err == nil && saved != nil {
 		saved()
 	}
-	return Page{page, c.Agents.page(doc, origin), started, next}, err
+	return newPage(page, c.Agents.page(doc, origin, dir), started, next, doc, origin, inserted), err
 }
 
 func writeRefusal(w http.ResponseWriter, err error, page Page) {

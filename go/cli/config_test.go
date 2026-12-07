@@ -69,7 +69,7 @@ func TestConfigShow(t *testing.T) {
 		config.KeyBinaryPath:   {"", "unset"},
 		config.KeyLogMaxSizeMB: {float64(5), "default"},
 		config.KeyStaleDays:    {float64(14), "default"},
-		config.KeyServePort:    {float64(4321), "default"},
+		config.KeyServePort:    {float64(8989), "default"},
 		config.KeyUpdateAuto:   {true, "default"},
 		config.KeyUpdateHours:  {float64(24), "default"},
 	} {

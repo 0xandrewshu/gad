@@ -2,6 +2,7 @@ package plan
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"reflect"
@@ -282,5 +283,45 @@ func TestTitleLogEntriesOtherTaskLead(t *testing.T) {
 	d.TitleLogEntries()
 	if d.Notes[0].Title != "Task 1.1" || d.Notes[1].Title != "" {
 		t.Errorf("titles %q, %q; want \"Task 1.1\", \"\"", d.Notes[0].Title, d.Notes[1].Title)
+	}
+}
+
+// TestOldDates: a document written before migration 00014 still decodes: not_before is dropped, and a
+// date blocker becomes an external one.
+func TestOldDates(t *testing.T) {
+	in := []byte(`{"blockers": [{"kind": "external", "not_before": null}, {"kind": "date", "title": "", "not_before": "2099-12-04"}]}`)
+	var doc struct{ Blockers []map[string]any }
+	if err := json.Unmarshal(RenameOldFields(in), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc.Blockers[0]["not_before"]; ok || doc.Blockers[1]["kind"] != "external" || doc.Blockers[1]["title"] != "Not before 2099-12-04" {
+		t.Errorf("got %v", doc.Blockers)
+	}
+}
+
+// TestOldDatesAndDecisions: a document with both a decision task and a blocker with not_before converts
+// both: oldDecisions reads strictly, so it needs not_before gone first.
+func TestOldDatesAndDecisions(t *testing.T) {
+	in := []byte(`{"tasks": [{"id": "t1", "slug": "1.1", "kind": "decision", "title": "Which?", "status": "todo"}],
+		"blockers": [{"id": "b1", "kind": "external", "title": "Vendor", "not_before": null}]}`)
+	var doc struct {
+		Tasks    []map[string]any
+		Blockers []map[string]any
+	}
+	if err := json.Unmarshal(RenameOldFields(in), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Tasks) != 0 {
+		t.Errorf("tasks %v; want the decision converted", doc.Tasks)
+	}
+	kinds := []any{}
+	for _, b := range doc.Blockers {
+		if _, ok := b["not_before"]; ok {
+			t.Errorf("blocker %v keeps not_before", b)
+		}
+		kinds = append(kinds, b["kind"])
+	}
+	if len(doc.Blockers) != 2 {
+		t.Errorf("blockers %v; want the external one and the question", kinds)
 	}
 }

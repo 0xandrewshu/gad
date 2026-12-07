@@ -33,7 +33,7 @@ var backupNameRe = regexp.MustCompile(`^(?:day-([0-9]{8})|v([0-9]+)-([0-9]{8}T[0
 
 // BackupFile is a backup of a database, beside it.
 type BackupFile struct {
-	Name      string `json:"name"` // what names it in `gad backups restore`: its filename after "<database>.bak-"
+	Name      string `json:"name"` // what names it in `gad db backup-restore`: its filename after "<database>.bak-"
 	Kind      string `json:"kind"` // daily, or version: made before an upgrade or a restore
 	Path      string `json:"path"`
 	Size      int64  `json:"size"`       // in bytes

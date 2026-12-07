@@ -135,6 +135,9 @@ func (r *resolver) positional(fs *flag.FlagSet, pos []string) error {
 		if looksLikeInput(a) || !isRef(table, a) {
 			continue // an ID, input, or neither: the command checks it as it always has
 		}
+		if _, _, ok := requestArtifactRef(a); ok && table == "artifact" {
+			continue // a request's (r16:note-1), even when a plan is called r16: the command reads it
+		}
 		if table != "plan" && !strings.Contains(a, ":") {
 			return fmt.Errorf("%s: want an ID or <plan-slug>:%s (the plan isn't known here)", a, a)
 		}

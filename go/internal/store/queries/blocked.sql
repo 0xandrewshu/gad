@@ -2,11 +2,12 @@
 
 -- name: ListTasksToUnblock :many
 -- Tasks stored as blocked that have at least one blocker and none open: their last blocker has
--- closed (its task finished, its day came, or someone resolved it), in any plan. A blocked task
--- with no blockers at all isn't here: it was set by hand (--force) and stays.
+-- closed (its task finished, or someone resolved it), in any plan. A blocked task with no blockers
+-- at all isn't here: it was set by hand (--force) and stays. Resolving a task's wait on a task by
+-- hand deletes the wait, so the save that does it unblocks that task itself (syncStatuses).
 SELECT t.* FROM tasks t
 WHERE t.status = 'blocked'
-  AND (EXISTS (SELECT 1 FROM blockers b WHERE b.task_id = t.id) OR EXISTS (SELECT 1 FROM blocker_waits w WHERE w.task_id = t.id))
+  AND EXISTS (SELECT 1 FROM blocker_waits w WHERE w.task_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM open_blockers o WHERE o.task_id = t.id)
 ORDER BY t.plan_id, t.id;
 
@@ -20,7 +21,7 @@ ORDER BY t.id;
 
 -- name: CountOpenBlockersByPlan :many
 -- `gad plans list`'s open_blockers: how many each plan has; a plan with none has no row.
-SELECT plan_id, COUNT(DISTINCT id) AS n FROM open_blockers GROUP BY plan_id;
+SELECT CAST(plan_id AS TEXT) AS plan_id, COUNT(DISTINCT id) AS n FROM open_blockers WHERE plan_id IS NOT NULL GROUP BY plan_id;
 
 -- name: TaskHasLog :one
 -- Whether a task has a Work Log entry: unblocking returns it to in_progress if so, else todo

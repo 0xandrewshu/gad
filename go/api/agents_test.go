@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -196,6 +198,49 @@ func (f agentFixture) runOf(number string) *fakeRun {
 	return nil
 }
 
+// TestClarifyReadsFolders: a question's agent may read the folders of delegation.read_dirs too, as every agent may
+func TestClarifyReadsFolders(t *testing.T) {
+	f := newAgentFixture(t)
+	folder := t.TempDir()
+	f.agents.ReadDirs = []string{folder}
+	f.clarify("1.1")
+	f.send("1.1")
+	r := f.run(0)
+	if !slices.Equal(r.req.Folders, []string{folder}) || !strings.Contains(r.req.Prompt, "# More folders you can read") {
+		t.Errorf("Folders %v, prompt:\n%s", r.req.Folders, r.req.Prompt)
+	}
+	r.reply(map[string]any{"design": rewritten, "reply": "It's **the thing**."})
+	f.wait("")
+}
+
+// TestMaterialChecksTheRunsCheckout: the plan's file is looked for in the checkout the agent reads, which for a plan of
+// another repo isn't the server's.
+func TestMaterialChecksTheRunsCheckout(t *testing.T) {
+	doc, _, err := mdplan.Parse([]byte(demo), "demo", plan.NewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := &doc.Blockers[0]
+	other := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, "plans"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "plans", "demo.md"), []byte(demo), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := Config{Files: Files{Plans: "plans"}, Agents: &Agents{AgentConfig: AgentConfig{Dir: t.TempDir()}}}
+	var b strings.Builder
+	c.material(&b, doc, q, other)
+	if !strings.Contains(b.String(), "The plan is in `plans/demo.md`") {
+		t.Errorf("in the other checkout:\n%s", b.String())
+	}
+	b.Reset()
+	c.material(&b, doc, q, c.Agents.Dir)
+	if !strings.Contains(b.String(), "isn't in this checkout as a file") {
+		t.Errorf("in the server's:\n%s", b.String())
+	}
+}
+
 // TestClarify: the question is rewritten, stays the user's, and has the reply under what they wrote.
 func TestClarify(t *testing.T) {
 	f := newAgentFixture(t)
@@ -234,7 +279,7 @@ func TestClarify(t *testing.T) {
 		t.Errorf("the reply is from %+v", c)
 	}
 	if err := f.st.View(context.Background(), func(tx *store.Tx) error {
-		changes, _, err := tx.Changes(context.Background(), all[0].PlanID)
+		changes, _, err := tx.Changes(context.Background(), string(all[0].PlanID))
 		last, before := changes[len(changes)-1], changes[len(changes)-2]
 		if last.Actor != "agent" || last.Command != "serve" || last.Session == nil || *last.Session != "run-session" || before.Actor != "user" {
 			t.Errorf("the last changes: %+v, %+v", before, last)
@@ -266,7 +311,7 @@ func TestBadReply(t *testing.T) {
 			f.send("1.1")
 			f.run(0).reply(map[string]any{"design": tc.design, "reply": tc.reply})
 			f.wait("1.1 failed bad_reply")
-			if d := f.agents.page(f.doc(), plan.StoredPlan{}).Runs[0].Detail; !strings.Contains(d, tc.detail) {
+			if d := f.agents.page(f.doc(), plan.StoredPlan{}, f.agents.Dir).Runs[0].Detail; !strings.Contains(d, tc.detail) {
 				t.Errorf("detail %q", d)
 			}
 			if got := f.task("1.1").Question; got.SentBack != "clarify" || got.BackgroundHTML != "<p>Why.</p>" || got.Submit != "clarify" {

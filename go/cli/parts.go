@@ -287,10 +287,20 @@ func (b *batch) setWaits(doc *plan.Document, taskID, want, was string) (bool, er
 	for _, items := range [][]string{yours, base} {
 		for i := range items {
 			items[i] = strings.TrimPrefix(items[i], own)
+			if isWaitDay(items[i]) { // 2026-12-20 is the blocker the cell shows as "Not before 2026-12-20"
+				items[i] = strconv.Quote("Not before " + items[i])
+			}
 		}
 	}
 	t := doc.Tasks[slices.IndexFunc(doc.Tasks, func(t plan.Task) bool { return t.ID == taskID })]
 	rows := mdplan.TaskWaits(t, *doc)
+	var named []string // each once: a day and its blocker's title, given both, are one wait
+	for _, item := range yours {
+		if !slices.Contains(named, item) {
+			named = append(named, item)
+		}
+	}
+	yours = named
 	did := false
 	for _, r := range rows {
 		if name := strings.TrimPrefix(r.Item, own); slices.Contains(base, name) && !slices.Contains(yours, name) {
@@ -323,8 +333,8 @@ func (b *batch) addWait(doc *plan.Document, t plan.Task, item string) error {
 			return errors.New("the quotes are empty")
 		}
 		row.Kind, row.Title = plan.BlockerExternal, title
-	case len(item) == len("2006-01-02") && strings.Count(item, "-") == 2 && !elsewhere:
-		row.Kind, row.NotBefore = plan.BlockerDate, &item
+	case isWaitDay(item):
+		row.Kind, row.Title = plan.BlockerExternal, "Not before "+item // a day is something outside gad
 	default:
 		on := *doc
 		if elsewhere {
@@ -364,6 +374,12 @@ func (b *batch) addWait(doc *plan.Document, t plan.Task, item string) error {
 	}
 	doc.Blockers = append(doc.Blockers, row)
 	return nil
+}
+
+// isWaitDay says if a Waits on item is a day, which a task waits on as the blocker "Not before <day>".
+func isWaitDay(item string) bool {
+	_, _, elsewhere := plan.SplitTaskRef(item)
+	return len(item) == len("2006-01-02") && strings.Count(item, "-") == 2 && !elsewhere
 }
 
 // runNotePart is `notes update` with a section or a note as markdown on stdin, or with add, `notes create`: text for the

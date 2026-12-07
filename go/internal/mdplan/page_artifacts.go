@@ -149,5 +149,28 @@ func FileHTML(src []byte) (string, error) {
 	dropLinks(files)
 	var out bytes.Buffer
 	err := pageMD.Renderer().Render(&out, src, root)
-	return out.String(), err
+	return diffLines(out.String()), err
+}
+
+// diffBlockRe is a ```diff block as goldmark renders it.
+var diffBlockRe = regexp.MustCompile(`(?s)<pre><code class="language-diff">(.*?)</code></pre>`)
+
+// diffLines marks each line of a diff block that a line is added to or removed by, so the page colours them
+// : <span class="add"> for "+", <span class="del"> for "-". The text is escaped
+// already, and a line's own markup is the span around it.
+func diffLines(h string) string {
+	return diffBlockRe.ReplaceAllStringFunc(h, func(block string) string {
+		body := diffBlockRe.FindStringSubmatch(block)[1]
+		lines := strings.SplitAfter(body, "\n")
+		for i, l := range lines {
+			switch {
+			case strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---"):
+			case strings.HasPrefix(l, "+"):
+				lines[i] = `<span class="add">` + strings.TrimSuffix(l, "\n") + "</span>" + l[len(strings.TrimSuffix(l, "\n")):]
+			case strings.HasPrefix(l, "-"):
+				lines[i] = `<span class="del">` + strings.TrimSuffix(l, "\n") + "</span>" + l[len(strings.TrimSuffix(l, "\n")):]
+			}
+		}
+		return `<pre class="diff"><code class="language-diff">` + strings.Join(lines, "") + "</code></pre>"
+	})
 }

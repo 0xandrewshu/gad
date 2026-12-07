@@ -46,6 +46,8 @@ And these two, last:
 - When the value comes from the source document instead of the clock (a plan's `**Created**`
   date), keep the same column name and document the format in a column comment. It may be
   nullable when the source can omit it (`plans.created_at`).
+  When the row's own insert time is wanted too, keep it in `inserted_at` (RFC 3339, UTC), as `plans` does, since its
+  `created_at` is the plan's day.
 
 ### Log tables
 

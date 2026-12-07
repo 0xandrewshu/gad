@@ -11,7 +11,7 @@ import (
 func TestLogged(t *testing.T) {
 	t.Parallel()
 	var logBuf, stderr bytes.Buffer
-	env := Env{Stderr: &stderr, Logger: slog.New(slog.NewJSONHandler(&logBuf, nil))}
+	env := Env{Stderr: &stderr, Logger: slog.New(slog.NewJSONHandler(&logBuf, nil)), Warnings: []string{"config warning"}}
 	args := []string{"tasks", "create", `{"title": "secret plan text"}`, "--db=x.db", "--actor", "-private-user", "--dry-run"}
 	code := logged(env, args, func(e Env, a []string) int {
 		fs := newFlagSet(e, "t")
@@ -39,20 +39,36 @@ func TestLogged(t *testing.T) {
 		}
 		lines = append(lines, m)
 	}
-	want := [][2]string{{"INFO", "start"}, {"WARN", "a warning"}, {"ERROR", "tasks[0]: bad"}, {"INFO", "end"}}
+	want := [][2]string{{"INFO", "start"}, {"WARN", "config warning"}, {"WARN", "a warning"}, {"ERROR", "tasks[0]: bad"}, {"INFO", "end"}}
 	if len(lines) != len(want) {
 		t.Fatalf("got %d lines, want %d:\n%s", len(lines), len(want), logBuf.String())
 	}
 	for i, w := range want {
-		if lines[i]["level"] != w[0] || lines[i]["msg"] != w[1] {
+		if lines[i]["level"] != w[0] || lines[i]["msg"] != w[1] || lines[i]["source"] != "cli" {
 			t.Errorf("line %d = %v, want %v", i, lines[i], w)
 		}
 	}
-	if lines[0]["cmd"] != "tasks create" || lines[3]["exit"] != float64(1) {
-		t.Errorf("start %v, end %v", lines[0], lines[3])
+	if lines[0]["cmd"] != "tasks create" || lines[4]["exit"] != float64(1) {
+		t.Errorf("start %v, end %v", lines[0], lines[4])
 	}
-	if f, _ := json.Marshal(lines[3]["flags"]); string(f) != `["actor","db","dry-run"]` {
+	if f, _ := json.Marshal(lines[4]["flags"]); string(f) != `["actor","db","dry-run"]` {
 		t.Errorf("flags = %s", f)
+	}
+}
+
+// No config: not a gad built in a checkout, so not dev mode, whose lines are ui (TestServeDev).
+func TestLoggedServeIsTheAPI(t *testing.T) {
+	t.Parallel()
+	var logBuf bytes.Buffer
+	env := Env{Stderr: &bytes.Buffer{}, Getenv: func(string) string { return "" }, Logger: slog.New(slog.NewJSONHandler(&logBuf, nil))}
+	logged(env, []string{"serve"}, func(e Env, _ []string) int {
+		e.Logger.Info("Request received") // as the API logs, with the Logger it was handed
+		return 0
+	})
+	for l := range strings.SplitSeq(strings.TrimSpace(logBuf.String()), "\n") {
+		if !strings.Contains(l, `"source":"api"`) {
+			t.Errorf("line without source api: %s", l)
+		}
 	}
 }
 

@@ -10,14 +10,15 @@ import (
 
 type Artifact struct {
 	ID        string
-	PlanID    string
+	PlanID    sql.NullString
+	RequestID sql.NullString
 	Slug      string
 	Title     string
 	Kind      string
 	Target    string
+	Text      sql.NullString
 	CreatedAt string
 	UpdatedAt string
-	Text      sql.NullString
 }
 
 type ArtifactTask struct {
@@ -30,31 +31,29 @@ type ArtifactTask struct {
 }
 
 type Blocker struct {
-	ID             string
-	PlanID         string
-	TaskID         sql.NullString
-	BlockingTaskID sql.NullString
-	Slug           string
-	Title          string
-	Kind           string
-	Body           sql.NullString
-	RelevantFiles  sql.NullString
-	NotBefore      sql.NullString
-	Outcome        sql.NullString
-	ResolvedAt     sql.NullString
-	CreatedAt      string
-	UpdatedAt      string
+	ID            string
+	PlanID        sql.NullString
+	RequestID     sql.NullString
+	WatchedTaskID sql.NullString
+	Slug          string
+	Title         string
+	Kind          string
+	Body          sql.NullString
+	RelevantFiles sql.NullString
+	Outcome       sql.NullString
+	ResolvedAt    sql.NullString
+	CreatedAt     string
+	UpdatedAt     string
 }
 
 type BlockerWait struct {
-	ID                string
-	PlanID            string
-	TaskID            sql.NullString
-	BlockerID         sql.NullString
-	BlockingTaskID    sql.NullString
-	BlockingBlockerID sql.NullString
-	CreatedAt         string
-	UpdatedAt         string
+	ID               string
+	PlanID           string
+	TaskID           sql.NullString
+	WaitingBlockerID sql.NullString
+	BlockerID        string
+	CreatedAt        string
+	UpdatedAt        string
 }
 
 type Change struct {
@@ -96,7 +95,6 @@ type ChangePending struct {
 type Comment struct {
 	ID        string
 	PlanID    sql.NullString
-	TaskID    sql.NullString
 	BlockerID sql.NullString
 	RequestID sql.NullString
 	ParentID  sql.NullString
@@ -143,20 +141,20 @@ type Note struct {
 }
 
 type OpenBlocker struct {
-	ID             string
-	PlanID         string
-	TaskID         sql.NullString
-	BlockingTaskID sql.NullString
-	Slug           string
-	Title          string
-	Kind           string
-	Body           sql.NullString
-	RelevantFiles  sql.NullString
-	NotBefore      sql.NullString
-	Outcome        sql.NullString
-	ResolvedAt     sql.NullString
-	CreatedAt      string
-	UpdatedAt      string
+	ID            string
+	PlanID        sql.NullString
+	RequestID     sql.NullString
+	TaskID        sql.NullString
+	WatchedTaskID sql.NullString
+	Slug          string
+	Title         string
+	Kind          string
+	Body          sql.NullString
+	RelevantFiles sql.NullString
+	Outcome       sql.NullString
+	ResolvedAt    sql.NullString
+	CreatedAt     string
+	UpdatedAt     string
 }
 
 type Phase struct {
@@ -169,16 +167,17 @@ type Phase struct {
 }
 
 type Plan struct {
-	ID        string
-	Slug      string
-	Title     string
-	Objective sql.NullString
-	CreatedAt sql.NullString
-	UpdatedAt string
-	Status    string
-	Repo      sql.NullString
-	Branch    sql.NullString
-	Worktree  sql.NullString
+	ID         string
+	Slug       string
+	Title      string
+	Objective  sql.NullString
+	CreatedAt  sql.NullString
+	UpdatedAt  string
+	Status     string
+	Repo       sql.NullString
+	Branch     sql.NullString
+	Worktree   sql.NullString
+	InsertedAt sql.NullString
 }
 
 type PragmaQuickCheck struct {
@@ -203,6 +202,8 @@ type Request struct {
 	FinishedAt   sql.NullString
 	CreatedAt    string
 	UpdatedAt    string
+	Action       sql.NullString
+	Folders      sql.NullString
 }
 
 type RequestPlan struct {

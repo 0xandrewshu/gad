@@ -148,7 +148,7 @@ func TestBadReview(t *testing.T) {
 			f.send("1.1")
 			f.run(0).reply(tc.out)
 			f.wait("1.1 failed bad_reply")
-			if d := f.agents.page(f.doc(), plan.StoredPlan{}).Runs[0].Detail; !strings.Contains(d, tc.detail) {
+			if d := f.agents.page(f.doc(), plan.StoredPlan{}, f.agents.Dir).Runs[0].Detail; !strings.Contains(d, tc.detail) {
 				t.Errorf("detail %q", d)
 			}
 			if _, short := f.comments(); short != "answer: B: Really drop it?" || len(f.doc().Blockers) != n || f.task("1.1").Question.Submit != "review" {

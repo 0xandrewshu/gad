@@ -3,6 +3,7 @@ import { BlockersSection } from './BlockersSection'
 import { Columns, type Open } from './Columns'
 import { Html } from './Html'
 import { Contents, Outline } from './Sidebars'
+import { headBottom } from './stickyHead'
 import { Summary } from './Summary'
 import { TaskList } from './TaskList'
 import type { Page, Section } from './plan'
@@ -72,9 +73,10 @@ function useReading(page: Page) {
     const last = (els: HTMLElement[]) => {
       let best = ''
       let bestTop = -Infinity
+      const line = headBottom() + 32
       for (const e of els) {
         const top = e.getBoundingClientRect().top
-        if (top <= 32 && top >= bestTop) [best, bestTop] = [e.id, top]
+        if (top <= line && top >= bestTop) [best, bestTop] = [e.id, top]
       }
       return best
     }
