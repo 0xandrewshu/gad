@@ -18,13 +18,20 @@ export type Page = {
   created_at: string | null // YYYY-MM-DD
   created_time: string | null // the moment, when gad knows it: from the plan's ID, if that's on created_at's day
   updated_at: string // when it or any of its rows last changed
+  workspaces: PlanWorkspace[] // where agents worked on it, the latest first
 }
+
+/** A machine that runs gad, by its name now (plan.Machine in go/internal/plan). */
+export type Machine = { id: string; name: string }
+
+/** A workspace that worked on a plan, and the machine it's on (ListedWorkspace in go/api/server.go). */
+export type PlanWorkspace = { slug: string; host: string; machine: Machine | null; directory: string; branch: string | null; last_at: string }
 
 /** The plan that a completed or archived one goes on in. same has what both ask of the user, by its key here. */
 export type Next = { title: string; href: string; same: Record<string, { href: string; open: boolean }> }
 
 /** A question that an agent in another session started on and hasn't finished. where is its checkout and branch, or ''. */
-export type Started = { task: string; where: string; started_at: string }
+export type Started = { task: string; where: string; machine: Machine | null; started_at: string }
 
 /** The agents that the page can start (go/api/agents.go). off is why it can't, and where is the other repo. */
 export type PageAgent = { off: '' | 'not_installed' | 'no_checkout' | 'other_repo'; where: string; max: number; runs: Run[] }
@@ -71,6 +78,7 @@ export type WorkedIn = {
   directory: string
   branch: string | null
   commit: string | null
+  machine?: Machine // left out when not known
 }
 
 /** An open blocker. task is the number of the task or question it waits on, when that's in this plan. */

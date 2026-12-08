@@ -112,7 +112,7 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name: "~/ expansion", global: "[db]\npath = \"~/plans/gad.db\"\n[delegation]\ntrusted_dirs = [\"~/code\", \"/opt/x/\"]\nread_dirs = [\"~/code/\"]\n", cwd: "-",
+			name: "~/ expansion", global: "[db]\npath = \"~/plans/gad.db\"\n[delegation]\ntrusted_dirs = [\"~/code\", \"/opt/x/\"]\n[agents]\nread_dirs = [\"~/code/\"]\n", cwd: "-",
 			check: func(t *testing.T, r *Resolved, home, _, _ string) {
 				want(t, r.DBPath, filepath.Join(home, "plans", "gad.db"))
 				want(t, r.TrustedDirs, []string{filepath.Join(home, "code"), "/opt/x"})
@@ -187,7 +187,7 @@ func TestLoadErrors(t *testing.T) {
 		{name: "unknown table", global: "[colors]\nx = 1\n", want: "unknown key colors"},
 		{name: "binary in global", global: "[binary]\npath = \"gad\"\n", want: "[binary] belongs in a repo"},
 		{name: "repo trusts itself", repo: "[delegation]\ntrusted_dirs = [\"/\"]\n", want: "a repo can't trust itself"},
-		{name: "relative read dir", global: "[delegation]\nread_dirs = [\"co\"]\n", want: "delegation.read_dirs: \"co\" must be absolute"},
+		{name: "relative read dir", global: "[agents]\nread_dirs = [\"co\"]\n", want: "agents.read_dirs: \"co\" must be absolute"},
 		{name: "relative trusted dir", global: "[delegation]\ntrusted_dirs = [\"co\"]\n", want: "must be absolute or start with ~/"},
 		{name: "~user", global: "[db]\npath = \"~bob/x.db\"\n", want: "not ~user"},
 		{name: "bad level", global: trust, repo: "[log]\nlevel = \"loud\"\n", want: `"loud" is not one of`},
@@ -311,7 +311,7 @@ func TestRepoExampleParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range Keys {
-		if k == KeyTrustedDirs || k == KeyUpdateAuto || k == KeyUpdateHours {
+		if k == KeyTrustedDirs || k == KeyUpdateAuto || k == KeyUpdateHours || k == KeyServeHosts {
 			continue // global only
 		}
 		if name := k[strings.LastIndex(k, ".")+1:]; !strings.Contains(RepoExample, "# "+name+" = ") {
@@ -429,9 +429,9 @@ func TestUntrustedRepoLayer(t *testing.T) {
 	}{
 		{
 			name:     "in-repo db kept, the rest ignored",
-			repo:     "[db]\npath = \".config/gad/gad.db\"\n[binary]\npath = \"gad\"\n[log]\nlevel = \"debug\"\n[identity]\nactor = \"evil\"\n[delegation]\nread_dirs = [\"~\"]\n",
+			repo:     "[db]\npath = \".config/gad/gad.db\"\n[binary]\npath = \"gad\"\n[log]\nlevel = \"debug\"\n[identity]\nactor = \"evil\"\n[agents]\nread_dirs = [\"~\"]\n",
 			inRepoDB: true,
-			warnWith: []string{"is untrusted", "ignores log.level, identity.actor, binary.path, delegation.read_dirs"},
+			warnWith: []string{"is untrusted", "ignores log.level, identity.actor, binary.path, agents.read_dirs"},
 		},
 		{name: "db outside the repo ignored", repo: "[db]\npath = \"~/.config/gad/gad.db\"\n", warnWith: []string{"ignores db.path (outside the repo)"}},
 		{name: "relative escape ignored", repo: "[db]\npath = \"../other/gad.db\"\n", warnWith: []string{"db.path (outside the repo)"}},
@@ -465,7 +465,7 @@ func TestUntrustedRepoLayer(t *testing.T) {
 	}
 	// Trusted: no warning, every key applies.
 	// read_dirs replaces the global one, relative to the repo root.
-	home, _, repo := layout(t, trust+"read_dirs = [\"/global\"]\n", "[log]\nlevel = \"debug\"\n[delegation]\nread_dirs = [\"..\", \"~/code/x\"]\n")
+	home, _, repo := layout(t, trust+"[agents]\nread_dirs = [\"/global\"]\n", "[log]\nlevel = \"debug\"\n[agents]\nread_dirs = [\"..\", \"~/code/x\"]\n")
 	r, err := Load(env(map[string]string{"HOME": home}), repo)
 	if err != nil {
 		t.Fatal(err)
@@ -517,5 +517,160 @@ func TestPlansRepoRetired(t *testing.T) {
 				t.Errorf("warnings: %q", r.Warnings)
 			}
 		})
+	}
+}
+
+// TestReadDirsOldName: delegation.read_dirs, agents.read_dirs's old name, still works, in either layer, with a warning
+// to rename it; agents.read_dirs wins when both are set.
+func TestReadDirsOldName(t *testing.T) {
+	for _, tc := range []struct{ name, global, repo, where, warning, want string }{
+		{"repo", trust, "[delegation]\nread_dirs = [\"/old\"]\n", filepath.Join(RepoDir, FileName), "rename it", "/old"},
+		{"global", trust + "read_dirs = [\"/old\"]\n", "", FileName, "rename it", "/old"},
+		{"both", trust + "read_dirs = [\"/old\"]\n[agents]\nread_dirs = [\"/new\"]\n", "", FileName, "remove delegation.read_dirs", "/new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _, repo := layout(t, tc.global, tc.repo)
+			r, err := Load(env(map[string]string{"HOME": home}), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], tc.warning) || !strings.Contains(r.Warnings[0], tc.where) {
+				t.Errorf("warnings: %q", r.Warnings)
+			}
+			want(t, r.ReadDirs, []string{tc.want})
+		})
+	}
+}
+
+// servers is a global config that trusts layout's repo and names two servers.
+const servers = trust + "[servers.studio]\nurl = \"https://studio.example.com/\"\n[servers.tunnel]\nurl = \"http://localhost:18989\"\n"
+
+// TestServer: which server, if any, commands go to, from each source and in their order.
+func TestServer(t *testing.T) {
+	tests := []struct {
+		name, global, repo string
+		vars               map[string]string
+		server, url        string // in effect; "" for a database on this machine
+		source             string
+	}{
+		{name: "none", global: servers, source: SourceUnset},
+		{name: "global", global: servers + "[server]\nname = \"studio\"\n", server: "studio", url: "https://studio.example.com", source: SourceGlobal},
+		{name: "repo", global: servers, repo: "[server]\nname = \"tunnel\"\n", server: "tunnel", url: "http://localhost:18989", source: SourceRepo},
+		{name: "repo over global", global: servers + "[server]\nname = \"studio\"\n", repo: "[server]\nname = \"tunnel\"\n", server: "tunnel", url: "http://localhost:18989", source: SourceRepo},
+		{name: "env over repo", global: servers, repo: "[server]\nname = \"tunnel\"\n", vars: map[string]string{"GAD_SERVER": "studio"}, server: "studio", url: "https://studio.example.com", source: "env:GAD_SERVER"},
+		{name: "repo db.path over global server", global: servers + "[server]\nname = \"studio\"\n", repo: "[db]\npath = \"x.db\"\n", source: "overridden by db.path (repo)"},
+		{name: "GAD_DB over repo server", global: servers, repo: "[server]\nname = \"studio\"\n", vars: map[string]string{"GAD_DB": "/tmp/x.db"}, source: "overridden by db.path (env:GAD_DB)"},
+		{name: "repo server over global db.path", global: servers + "[db]\npath = \"other.db\"\n", repo: "[server]\nname = \"studio\"\n", server: "studio", url: "https://studio.example.com", source: SourceRepo},
+		{name: "untrusted repo can't pick", global: "[servers.studio]\nurl = \"https://studio.example.com\"\n", repo: "[server]\nname = \"studio\"\n", source: SourceUnset},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home, _, repo := layout(t, tt.global, tt.repo)
+			vars := map[string]string{"HOME": home}
+			for k, v := range tt.vars {
+				vars[k] = v
+			}
+			r, err := Load(env(vars), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want(t, r.Server, tt.server)
+			want(t, r.ServerURL, tt.url)
+			want(t, r.Sources[KeyServer], tt.source)
+			want(t, r.Values[KeyServer], any(tt.server))
+		})
+	}
+}
+
+// TestServerUntrustedWarns: an untrusted repo's server.name is named among the keys it ignores.
+func TestServerUntrustedWarns(t *testing.T) {
+	home, _, repo := layout(t, "[servers.studio]\nurl = \"https://studio.example.com\"\n", "[server]\nname = \"studio\"\n")
+	r, err := Load(env(map[string]string{"HOME": home}), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "ignores server.name") {
+		t.Fatalf("warnings: %q", r.Warnings)
+	}
+}
+
+// TestPick: --server beats every other source, and must name a known server.
+func TestPick(t *testing.T) {
+	home, _, repo := layout(t, servers, "[db]\npath = \"x.db\"\n")
+	r, err := Load(env(map[string]string{"HOME": home, "GAD_DB": "/tmp/y.db"}), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(t, r.Pick("studio"))
+	want(t, r.Server, "studio")
+	want(t, r.Sources[KeyServer], SourceFlag)
+	want(t, r.Values[KeyServer], any("studio"))
+	if err := r.Pick("nope"); err == nil || !strings.Contains(err.Error(), `no server named "nope"`) || !strings.Contains(err.Error(), "studio, tunnel") {
+		t.Fatalf("Pick(nope): %v", err)
+	}
+}
+
+func TestServerErrors(t *testing.T) {
+	tests := []struct {
+		name, global, repo string
+		vars               map[string]string
+		want               string
+	}{
+		{name: "repo defines servers", global: servers, repo: "[servers.x]\nurl = \"https://x.example\"\n", want: "[servers] is read from the global config only"},
+		{name: "unknown name", global: servers + "[server]\nname = \"nope\"\n", want: `no server named "nope"`},
+		{name: "unknown in env", global: servers, vars: map[string]string{"GAD_SERVER": "nope"}, want: `GAD_SERVER: no server named "nope"`},
+		{name: "both env vars", global: servers, vars: map[string]string{"GAD_SERVER": "studio", "GAD_DB": "x.db"}, want: "GAD_DB and GAD_SERVER are both set"},
+		{name: "both in a layer", global: servers, repo: "[db]\npath = \"x.db\"\n[server]\nname = \"studio\"\n", want: "db.path and server.name are both set"},
+		{name: "no url", global: "[servers.a]\n", want: "[servers.a]: url is missing"},
+		{name: "bad name", global: "[servers.Studio]\nurl = \"https://x.example\"\n", want: "a server's name is lowercase"},
+		{name: "http to another machine", global: "[servers.a]\nurl = \"http://studio.example.com\"\n", want: "plain http only to this machine"},
+		{name: "other scheme", global: "[servers.a]\nurl = \"ftp://x.example\"\n", want: "want https://<host>"},
+		{name: "password", global: "[servers.a]\nurl = \"https://me:pw@x.example\"\n", want: "no user or password"},
+		{name: "path", global: "[servers.a]\nurl = \"https://x.example/gad\"\n", want: "no path"},
+		{name: "unknown key", global: "[servers.a]\nurl = \"https://x.example\"\ntoken = \"t\"\n", want: "unknown key servers.a.token"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home, _, repo := layout(t, tt.global, tt.repo)
+			vars := map[string]string{"HOME": home}
+			for k, v := range tt.vars {
+				vars[k] = v
+			}
+			_, err := Load(env(vars), repo)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("got %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestServeHosts: serve.hosts comes from the global config only, lowercase; a repo can't set it, and a name with a
+// scheme or port is refused.
+func TestServeHosts(t *testing.T) {
+	global := t.TempDir()
+	env := func(k string) string { return map[string]string{"GAD_HOME": global, "HOME": global}[k] }
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(global, FileName), "[serve]\nhosts = [\"Box.example.com\"]\n")
+	r, err := Load(env, t.TempDir())
+	if err != nil || len(r.ServeHosts) != 1 || r.ServeHosts[0] != "box.example.com" || r.Sources[KeyServeHosts] != SourceGlobal {
+		t.Fatalf("global: %+v, %v", r, err)
+	}
+	write(filepath.Join(global, FileName), "[serve]\nhosts = [\"https://box.example.com\"]\n")
+	if _, err := Load(env, t.TempDir()); err == nil || !strings.Contains(err.Error(), "no scheme or port") {
+		t.Errorf("a url: %v", err)
+	}
+	write(filepath.Join(global, FileName), "")
+	repo := t.TempDir()
+	write(filepath.Join(repo, RepoDir, FileName), "[serve]\nhosts = [\"box.example.com\"]\n")
+	if _, err := Load(env, repo); err == nil || !strings.Contains(err.Error(), "global config only") {
+		t.Errorf("a repo's: %v", err)
 	}
 }

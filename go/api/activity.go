@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gad/internal/activity"
+	"gad/internal/plan"
 	"gad/internal/store"
 )
 
@@ -44,6 +45,8 @@ type ActivityEntry struct {
 	Repo      string `json:"repo,omitempty"`
 	Branch    string `json:"branch,omitempty"`
 	Commit    string `json:"commit,omitempty"`
+	// Machine is the machine its last change was made on, by its name now; left out when not known.
+	Machine *plan.Machine `json:"machine,omitempty"`
 }
 
 // ActivityPlan is the plan an entry is about.
@@ -61,7 +64,7 @@ type ActivityChange struct {
 	At      string `json:"at"`
 }
 
-// getActivity is GET /api/activity?plan=&repo=&who=user|agent&kind=&after=.
+// getActivity is GET /api/activity?plan=&repo=&who=user|agent&kind=&machine=<id>&after=.
 func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 	f := store.ActivityFilter{Plan: r.FormValue("plan"), Repo: r.FormValue("repo")}
 	switch who := r.FormValue("who"); who {
@@ -78,8 +81,13 @@ func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "kind: want plan, answer, task or file")
 		return
 	}
+	machine := r.FormValue("machine")
 	page := Activity{Entries: []ActivityEntry{}}
 	err := c.Store.View(r.Context(), func(tx *store.Tx) error {
+		machines, err := machineNames(r.Context(), tx)
+		if err != nil {
+			return err
+		}
 		a, err := tx.Activity(r.Context())
 		if err != nil {
 			return err
@@ -118,11 +126,19 @@ func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 			if kind != "" && d.Kind != kind {
 				continue
 			}
+			if m := g.Changes[0].MachineID; machine != "" && (m == nil || *m != machine) {
+				continue
+			}
 			if len(page.Entries) == activityPage {
 				page.Next = page.Entries[activityPage-1].ID
 				break
 			}
 			e, err := entry(r.Context(), a, g, d, places)
+			if m := g.Changes[0].MachineID; m != nil {
+				if n, ok := machines[*m]; ok {
+					e.Machine = &n
+				}
+			}
 			if id := g.Changes[0].RequestID; id != nil {
 				e.Request = numbers[*id]
 			}

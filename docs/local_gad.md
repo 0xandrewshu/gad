@@ -71,7 +71,7 @@ level = "debug"
   `.config/gad/` itself.
 - **Every key is optional.** A key it leaves out comes from the global config, then from the
   built-in default. It leaves out `db.path`, so this repo uses the shared database (see "The database").
-- **It can't set `[delegation]`.** A repo can't trust itself, so gad rejects that table here.
+- **It can't set `delegation.trusted_dirs`.** A repo can't trust itself, so gad rejects that key here.
 - **gad finds it by walking up from the working directory**, stopping before `$HOME`, so it
   applies in every subdirectory of the repo. It's ignored when you work outside the repo, even
   if you run this repo's `bin/gad` by its full path.
@@ -128,6 +128,22 @@ trusted_dirs = ["~/code/apps"]
   record of the changes made in them.
 - **Upgrades** back it up first, to `gad.db.bak-v<version>-<time>` beside it, and the first write of each day
   to `gad.db.bak-day-<date>` (`docs/cli.md`, "Backups").
+
+### With a gad server on another machine
+
+- **A checkout uses the server its global config picks** (`[server] name`, with `[servers.<name>] url`), or one set
+  with `GAD_SERVER`, after the machine has joined it (`docs/cli.md`, "One server for several machines"). Commands
+  then go to the server's database, not `~/.config/gad/gad.db`, and `gad config show` says so under
+  `server.name` and `runtime.server_url`.
+- **This repo's `.config/gad/config.toml` doesn't pick a server,** so every checkout of it follows the global choice.
+  A checkout that sets `db.path` (a branch with an unreleased migration, above) uses its own database instead: of
+  `db.path` and `server.name`, the one set closer to the command wins, and one layer may not set both.
+- **`bin/gad` talks to a server only if both speak a protocol in common.** A branch that changes an `/api/v1` call in a
+  way an older gad would get wrong raises `api.Protocol` and adds it to `api.Protocols` (`go/api/machines.go`);
+  against a server that doesn't answer it, gad says which side to update.
+- **To try it on one machine,** run a throwaway server on this worktree's ports with its own database
+  (`bin/gad serve --port <a port from bin/wt ports> --db /tmp/srv.db`) and point another `GAD_HOME` at it; `go/remote_e2e_test.go`
+  does the same with two machines.
 
 ### The logs: `.config/gad/logs/gad.log`
 
@@ -236,6 +252,10 @@ until it does.
 
   They never read `~/.config/gad`, never hand over to `bin/gad`, and never touch the shared database
   or a checkout's `.config/gad/gad.db`.
+- **`make test-docker`** runs a gad server and two machines as Linux containers, each with its own hostname,
+  home and checkout, behind a TLS proxy (`utils/make/docker-machines.sh`). It needs
+  Docker, so neither `make ci` nor CI runs it: run it after a change to how machines talk to a server. `KEEP=1`
+  leaves them running, with the server's page on this worktree's ninth port.
 - **CI** builds gad into `$RUNNER_TEMP` and runs it in the repo, where `bin/gad` isn't built. Each
   run prints one `isn't built` warning, which is expected.
 

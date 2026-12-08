@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gad/internal/mdplan"
+	"gad/internal/ops"
 	"gad/internal/plan"
 )
 
@@ -698,7 +699,7 @@ func TestSyncOlderFile(t *testing.T) {
 		md, db, f, _ := start(t)
 		_ = os.Remove(f.Base)
 		writeFile(t, md, syncMD)
-		if got := runErr(t, "", "sync", "push", md, "--db", db); !strings.Contains(got, "already exists ("+f.PlanID+")") || !strings.Contains(got, "gad sync pull "+f.PlanID+" --db "+db+" --dir "+filepath.Dir(md)+" --discard") {
+		if got := runErr(t, "", "sync", "push", md, "--db", db); !strings.Contains(got, "already exists ("+f.PlanID+")") || !strings.Contains(got, "gad sync pull "+f.PlanID+" --db "+ops.ShellArg(db)+" --dir "+ops.ShellArg(filepath.Dir(md))+" --discard") {
 			t.Errorf("push: %s", got)
 		}
 	})

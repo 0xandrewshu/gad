@@ -142,7 +142,7 @@ func allPlanFiles(env Env, dbPath string, d planDir) int {
 	}
 	slugs := append(slices.Clone(d.plans), stored...)
 	out := AllPlanFiles{Dir: d.relDir, Plans: []PlanFiles{}, Orphans: []Orphan{}}
-	linked, err := d.linked(env, st)
+	linked, err := d.linked(env, storedTargets(st))
 	if err != nil {
 		return fail(env, "%v", err)
 	}
@@ -180,7 +180,7 @@ func allPlanFiles(env Env, dbPath string, d planDir) int {
 // linked is the files that are artifacts, by the slug of the plan they're of: as folder/name, relative
 // to the plans directory. It reads the stored plans of this repo, unless st is nil, and the plan files
 // in the directory, which may be from a branch this database hasn't seen.
-func (d planDir) linked(env Env, st *store.Store) (map[string]map[string]bool, error) {
+func (d planDir) linked(env Env, stored func(repos []string) (map[string][]string, error)) (map[string]map[string]bool, error) {
 	out := map[string]map[string]bool{}
 	add := func(slug string, targets []string) {
 		if out[slug] == nil {
@@ -190,16 +190,12 @@ func (d planDir) linked(env Env, st *store.Store) (map[string]map[string]bool, e
 			out[slug][path.Clean(t)] = true
 		}
 	}
-	if st != nil {
-		var repos []string
-		if r := env.repoAt(d.abs); r.Name != "" {
-			repos = []string{r.Name, r.Folder}
-		}
-		stored, err := st.ArtifactTargets(context.Background(), repos)
+	if stored != nil {
+		targets, err := stored(d.repos(env))
 		if err != nil {
 			return nil, err
 		}
-		for slug, targets := range stored {
+		for slug, targets := range targets {
 			add(slug, targets)
 		}
 	}
@@ -211,6 +207,14 @@ func (d planDir) linked(env Env, st *store.Store) (map[string]map[string]bool, e
 		add(slug, targets)
 	}
 	return out, nil
+}
+
+// repos is what the repo of the directory may be called, for store.InRepo: none outside a repo.
+func (d planDir) repos(env Env) []string {
+	if r := env.repoAt(d.abs); r.Name != "" {
+		return []string{r.Name, r.Folder}
+	}
+	return nil
 }
 
 // targetsIn lists the artifacts in the plan file of slug; none when it isn't there.
@@ -269,11 +273,11 @@ func hasNoPlanMark(p string) (bool, error) {
 // warnUnlinked warns after a push of the plans pushed, in dir, of the files there that no plan links, and
 // of the Claude Artifacts that those plans only mention. It only reports: a problem finding them never
 // fails the push.
-func warnUnlinked(env Env, st *store.Store, dir string, pushed []Files) {
+func warnUnlinked(env Env, stored func([]string) (map[string][]string, error), dir string, pushed []Files) {
 	d, err := readPlanDir(dir)
 	var linked map[string]map[string]bool
 	if err == nil {
-		linked, err = d.linked(env, st)
+		linked, err = d.linked(env, stored)
 	}
 	var files []dirEntry
 	if err == nil {
@@ -589,4 +593,14 @@ func artifactLinks(src, dir, from string, folders []string) []artifactLink {
 		}
 	}
 	return out
+}
+
+// storedTargets gives the targets of st's artifacts, for planDir.linked; nil when there's no database.
+func storedTargets(st *store.Store) func([]string) (map[string][]string, error) {
+	if st == nil {
+		return nil
+	}
+	return func(repos []string) (map[string][]string, error) {
+		return st.ArtifactTargets(context.Background(), repos)
+	}
 }

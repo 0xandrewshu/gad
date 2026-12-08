@@ -163,14 +163,24 @@ when they write one.
 - **Not needed anymore.** gad refuses to delete one that something waits on. Resolve it with `Dropped: <why>`,
   and only when the plan has changed so that nobody needs the answer.
 - **Sent back.** An outcome that starts with `Clarify:` or `Request changes:` isn't an answer. The user wants
-  the question rewritten, or the thing under review changed, first. The question stays open (`open: Clarify: …`),
+  something explained, or the thing under review changed, first. The question stays open (`open: Clarify: …`),
   what it holds up stays 🚫, and `gad tasks next` gives it to you in `question`. Run `gad runs start <plan>:B1`
-  first, and leave the question alone if that's refused ("Starting and finishing"). Then do what the outcome asks: for
-  `Clarify:`, rewrite the body so that it answers what they asked, for someone who hasn't seen the code. For
-  `Request changes:`, make the changes. Then say in the Work Log what changed, and empty the outcome, which puts
-  the question back to the user. Don't resolve it. One that still waits on something can be sent back too. The user
-  can also have `gad serve` rewrite a `Clarify:` one, so read it again just before you save, and leave it alone if
-  its outcome is empty by then.
+  first, and leave the question alone if that's refused ("Starting and finishing"). Then do what the outcome asks:
+  - **`Clarify:`** Answer in the question's thread, where `gad tasks next` says: under the comment they sent it
+    back with, `gad comments create '{"parent_id": "<its id>", "body": "…"}'`, or, when it was sent back with no
+    comment (`gad blockers update`, a push), on the question itself, `{"blocker_id": "<its id>", "body": "…"}`. Write
+    it for someone who hasn't seen the code. Read the thread first, and don't repeat an earlier reply. Leave the
+    body as it is, unless the question itself
+    substantively changes: it says something wrong, an option is missing or means something else, the
+    recommendation or a cost changes, or every reader needs the answer in order to choose. Then change only that
+    part, keep the rest word for word, and say in the reply what changed. Wording you'd have put another way is no
+    reason to change it, and neither is a question of theirs that the reply answers.
+  - **`Request changes:`** Make the changes.
+
+  Then empty the outcome, which puts the question back to the user, whether or not the body changed (a reply alone
+  does too); if it changed, also say in the Work Log what changed. Don't resolve it. One that still waits on
+  something can be sent back too. The user can also have `gad serve` rewrite a `Clarify:` one, so read it again
+  just before you save, and leave it alone if its outcome is empty by then.
 - **From a review.** An agent that `gad serve` started may file a question about something that an answer
   left open. Treat it like any other.
 

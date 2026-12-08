@@ -36,7 +36,7 @@ type AgentConfig struct {
 	Runner Runner
 	Dir    string   // the checkout the agents read; "" for none
 	Repos  []string // what its repo is called; none when it isn't known
-	// ReadDirs are the folders every agent may read as well (delegation.read_dirs), as the git repos
+	// ReadDirs are the folders every agent may read as well (agents.read_dirs), as the git repos
 	// in them (agent.Repos). A request can name more.
 	ReadDirs []string
 	Change   store.Change // how what they change is recorded, but for the session
@@ -315,9 +315,10 @@ func (a *Agents) page(doc plan.Document, origin plan.StoredPlan, dir string) Pag
 
 // PageStarted is a question that an agent started on and hasn't finished, other than one this server runs.
 type PageStarted struct {
-	Task      string `json:"task"`  // the question's number
-	Where     string `json:"where"` // the checkout and branch it runs in; "" when not known
-	StartedAt string `json:"started_at"`
+	Task      string        `json:"task"`    // the question's number
+	Where     string        `json:"where"`   // the checkout and branch it runs in; "" when not known
+	Machine   *plan.Machine `json:"machine"` // the machine it runs on; null when not known
+	StartedAt string        `json:"started_at"`
 }
 
 // startedOn finds the questions of a plan that other agents have: sessions in a terminal, and those of another gad serve.
@@ -329,7 +330,7 @@ func (a *Agents) startedOn(ctx context.Context, tx *store.Tx, doc plan.Document)
 	}
 	for _, b := range doc.Blockers {
 		if u, ok := runs[b.ID]; ok && !a.has(u) {
-			out = append(out, PageStarted{Task: b.Slug, Where: strings.TrimPrefix(u.Where(), " in "), StartedAt: u.StartedAt})
+			out = append(out, PageStarted{Task: b.Slug, Where: strings.TrimPrefix(u.Where(), " in "), Machine: u.Machine, StartedAt: u.StartedAt})
 		}
 	}
 	return out, nil

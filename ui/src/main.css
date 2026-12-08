@@ -6,11 +6,14 @@
   --soft: light-dark(#5b636d, #9aa3ad);
   --line: light-dark(#dde0e4, #32373d);
   --code: light-dark(#f0f1f3, #24282d);
+  --stripe: light-dark(#f7f8f9, #1b1e22); /* every other row of a table */
+  --hover: light-dark(rgb(11 92 173 / 0.08), rgb(125 183 242 / 0.1)); /* laid over a row under the mouse */
   --link: light-dark(#0b5cad, #7db7f2);
   --pick: light-dark(#e3edf8, #22364b);
   --you: light-dark(#8a5a00, #f0bd62);
   --you-bg: light-dark(#fdf3dd, #2f2716);
   --done: light-dark(#1d6b3a, #7fcf9b);
+  --submit: light-dark(#ffb000, #ffbf2e); /* behind dark text, in both themes */
   font: 15px/1.55 system-ui, sans-serif;
   color: var(--ink);
   background: var(--bg);
@@ -21,6 +24,10 @@
 }
 body {
   margin: 0;
+}
+/* Base UI's popups go in <body>: this keeps the page's own z-indexes below them. */
+#root {
+  isolation: isolate;
 }
 a {
   color: var(--link);
@@ -59,8 +66,6 @@ button {
 
 .page {
   width: 100%;
-  max-width: 68rem;
-  margin: 0 auto;
   padding: 1.5rem 2rem 6rem;
   overflow-wrap: break-word;
 }
@@ -185,6 +190,21 @@ table {
   width: 100%;
   font-size: 0.93rem;
 }
+/* DataTable's sort headers. */
+.data th button {
+  padding: 0;
+  white-space: nowrap;
+}
+.data th button:hover,
+.data th[aria-sort] {
+  color: var(--ink);
+}
+.data th[aria-sort] button::after {
+  content: ' ↑' / '';
+}
+.data th[aria-sort='descending'] button::after {
+  content: ' ↓' / '';
+}
 th,
 td {
   padding: 0.4rem 0.75rem 0.4rem 0;
@@ -195,6 +215,29 @@ td {
 thead th {
   color: var(--soft);
   font-weight: 500;
+}
+/* A stripe has room at both ends. */
+tr > :first-child {
+  padding-left: 0.5rem;
+}
+/* DataTable marks its own striped rows; a plan's markdown tables and the server's label lists count here.
+   Both come before a picked or linked row's colour, which wins. */
+tr.alt > *,
+table:not(.data) tbody tr:nth-child(even) > * {
+  background: var(--stripe);
+}
+/* The row under the mouse, with its second line: laid over a stripe or a picked row's colour. Not a header
+   or a group's heading. */
+tbody tr:not(:has(> .phase)):hover > *,
+tbody tr.main:has(+ tr.under:hover) > *,
+tbody tr.main:hover + tr.under > * {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+/* rowClick.ts: rows that open something. */
+table.data tbody tr:has(> .primary :is(a, button)),
+table.data tbody tr:has(> .primary a) + tr.under,
+table:not(.data) tbody tr:has(> :first-child a) {
+  cursor: pointer;
 }
 /* gad's pages, above the list of plans. */
 .top {
@@ -255,6 +298,7 @@ h2 small {
   padding: 0.1em 0.5em;
   border-radius: 4px;
   font-size: 0.88em;
+  white-space: nowrap;
   background: var(--code);
 }
 .tag-state.you {
@@ -268,6 +312,15 @@ h2 small {
 }
 .tag-state.ok {
   color: var(--done);
+}
+/* A machine: the one the server runs on, and one whose token was stopped (Machines page). */
+.tag-state.server {
+  background: var(--pick);
+  color: var(--link);
+}
+.tag-state.revoked {
+  color: var(--soft);
+  text-decoration: line-through;
 }
 .sub {
   display: block;
@@ -284,27 +337,62 @@ h2 small {
   min-width: 42rem;
 }
 /* The first column has the check boxes that pick plans for a request. */
-.plans th:nth-child(1) {
+.plans th.c-pick {
   width: 2.2rem;
 }
 .plans tr.on td {
   background: var(--pick);
 }
-.plans th:nth-child(2) {
+.plans th.c-title {
   width: auto;
 }
-.plans th:nth-child(3) {
-  width: 21%;
+.plans th.c-repo {
+  width: 14%;
 }
-.plans th:nth-child(4),
-.plans th:nth-child(6),
-.plans th:nth-child(7) {
-  width: 7.5rem;
+/* Wide enough for two or three tags on a line. */
+.plans th.c-state {
+  width: 26%;
 }
-.plans th:nth-child(5) {
-  width: 5.5rem;
+.plans th.c-progress,
+.plans th.c-blockers {
+  width: 6.5rem;
 }
-.plans td:nth-child(3) {
+.plans th.c-updated {
+  width: 7rem;
+}
+.plans th.c-actions {
+  width: 5rem;
+}
+.plans .c-actions {
+  text-align: center;
+}
+.plans td.c-actions {
+  padding-top: 0.25rem;
+  padding-bottom: 0;
+}
+/* A button that is only an icon (components/CopyIcon.tsx). */
+.icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  color: var(--soft);
+  border-radius: 6px;
+}
+.icon:hover {
+  color: var(--ink);
+  background: var(--code);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.plans td.c-repo {
   overflow-wrap: anywhere;
 }
 @media (max-width: 960px) {
@@ -315,41 +403,28 @@ h2 small {
     display: block;
     margin-top: 0.2rem;
   }
-  .plans th:nth-child(5),
-  .plans td:nth-child(5),
-  .plans th:nth-child(7),
-  .plans td:nth-child(7) {
+  .plans .c-blockers,
+  .plans .c-state {
     display: none;
   }
-  .plans th:nth-child(4) {
+  .plans th.c-progress {
     width: 5.5rem;
+  }
+  .plans th.c-repo {
+    width: 8.5rem;
   }
 }
 @media (max-width: 560px) {
   .top {
     padding: 0 1rem;
   }
-  .plans th:nth-child(6),
-  .plans td:nth-child(6) {
+  .plans .c-updated,
+  .plans .c-repo {
     display: none;
   }
-  .plans th:nth-child(3) {
-    width: 7rem;
+  .plans th.c-actions {
+    width: 4.5rem;
   }
-}
-.plans th button {
-  padding: 0;
-  white-space: nowrap;
-}
-.plans th button:hover,
-.plans th[aria-sort] {
-  color: var(--ink);
-}
-.plans th[aria-sort] button::after {
-  content: ' ↑' / '';
-}
-.plans th[aria-sort='descending'] button::after {
-  content: ' ↓' / '';
 }
 /* Task List rows: # | Task | Status | Priority | What it needs */
 .phase {
@@ -357,18 +432,18 @@ h2 small {
   color: var(--ink);
   font-weight: 700;
 }
-tr[id^='task_'] td:is(:nth-child(1), :nth-child(3)),
+.task-list td:is(.c-number, .c-status),
 .nowrap {
   white-space: nowrap;
 }
-tr[id^='task_'] td:nth-child(2) {
+.task-list td.c-task {
   min-width: 18rem;
 }
-tr[id^='task_'] td:nth-child(5) {
+.task-list td.c-needs {
   min-width: 12rem;
   color: var(--soft);
 }
-tr:target td {
+tbody tr:target > td {
   background: var(--pick);
 }
 /* A plan's files and web pages: short links under a task's Brief comments, and the Artifacts table. */
@@ -465,14 +540,6 @@ tr:target td {
   color: var(--soft);
   font-variant-numeric: tabular-nums;
 }
-.tag {
-  padding: 0.1em 0.5em;
-  border-radius: 4px;
-  background: var(--you-bg);
-  color: var(--you);
-  font-weight: 600;
-}
-
 /* A plan's name and tabs, above its columns */
 
 .plan-head {
@@ -556,14 +623,15 @@ tr:target td {
 /* A plan between its two sidebars. A hidden sidebar leaves a thin button, its rail. */
 
 .plan {
+  --side-width: clamp(22rem, 23vw, 30rem);
   display: grid;
   grid-template-columns: var(--left, 2.5rem) minmax(0, 1fr) var(--right, 2.5rem);
 }
 .plan.with-left {
-  --left: 17rem;
+  --left: var(--side-width);
 }
 .plan.with-right {
-  --right: 22rem;
+  --right: var(--side-width);
 }
 .plan > .page {
   container-type: inline-size;
@@ -796,16 +864,17 @@ tr:target td {
   justify-content: space-between;
   gap: 0.2rem 1.5rem;
 }
-:is(.pick, .turn) .st {
+:is(.pick, .turn, .requests-list) .st {
   font-weight: 600;
 }
-:is(.pick, .turn) .st-you {
+:is(.pick, .turn, .requests-list) .st-you {
   color: var(--you);
 }
-:is(.pick, .turn) .st-agent {
+:is(.pick, .turn, .requests-list) .st-review,
+:is(.pick, .turn, .requests-list) .st-agent {
   color: var(--link);
 }
-:is(.pick, .turn) .st-answered {
+:is(.pick, .turn, .requests-list) .st-answered {
   color: var(--done);
 }
 .clock {
@@ -1020,6 +1089,15 @@ textarea {
   color: var(--bg);
   font-weight: 600;
 }
+.btn.submit:enabled {
+  background: var(--submit);
+  border-color: var(--submit);
+  color: #1d2126;
+  font-weight: 600;
+}
+.btn.submit:enabled:hover {
+  filter: brightness(1.08);
+}
 .btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -1124,10 +1202,10 @@ a.btn:hover {
 }
 
 @container (max-width: 46rem) {
-  tr[id^='task_'] td:nth-child(2) {
+  .task-list td.c-task {
     min-width: 11rem;
   }
-  tr[id^='task_'] td:nth-child(5) {
+  .task-list td.c-needs {
     min-width: 9rem;
   }
   .cards {
@@ -1251,7 +1329,7 @@ a.btn:hover {
   color: var(--soft);
   text-decoration: line-through;
 }
-.tag-state.kind {
+.tag-state.quiet {
   background: none;
   color: var(--soft);
 }
@@ -1294,8 +1372,24 @@ ins {
 .btn.older {
   margin-top: 1.5rem;
 }
-dialog.undo,
-dialog.ask {
+/* components/Dialog.tsx: centred over the page, which the backdrop dims. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: #0007;
+}
+.dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  margin: auto;
+  height: fit-content;
+  max-width: calc(100% - 2em - 6px); /* as a <dialog> has by default */
+  overflow-wrap: break-word;
+}
+.dialog.undo,
+.dialog.ask {
   width: min(44rem, calc(100vw - 2rem));
   max-height: 88vh;
   overflow: auto;
@@ -1305,34 +1399,30 @@ dialog.ask {
   color: var(--ink);
   padding: 1.25rem 1.5rem;
 }
-dialog.undo::backdrop,
-dialog.ask::backdrop {
-  background: #0007;
-}
-dialog.undo h2 {
+.dialog.undo h2 {
   margin-top: 0;
   font-size: 1.2rem;
   overflow-wrap: anywhere;
 }
-dialog.undo h3 {
+.dialog.undo h3 {
   font-size: 1rem;
   margin: 1.2rem 0 0.3rem;
 }
-dialog.undo ul,
-dialog.ask ul {
+.dialog.undo ul,
+.dialog.ask ul {
   margin: 0.4rem 0;
   padding-left: 1.2rem;
 }
-dialog.undo .cmd,
-dialog.ask .cmd {
+.dialog.undo .cmd,
+.dialog.ask .cmd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--code);
   padding: 0.5rem 0.7rem;
   border-radius: 6px;
 }
-dialog.undo .actions,
-dialog.ask .actions {
+.dialog.undo .actions,
+.dialog.ask .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem;
@@ -1381,7 +1471,7 @@ dialog.ask .actions {
   color: var(--you);
   font-weight: 600;
 }
-dialog.ask .wide {
+.dialog.ask .wide {
   width: 100%;
   padding: 0.4rem 0.6rem;
   font: inherit;
@@ -1390,51 +1480,41 @@ dialog.ask .wide {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-dialog.ask .opt {
+.dialog.ask .opt {
   display: block;
   margin: 0.35rem 0;
 }
-dialog.ask .opt small {
+.dialog.ask .opt small {
   display: block;
   margin-left: 1.6rem;
   color: var(--soft);
 }
-dialog.ask .tasks {
+.dialog.ask .tasks {
   max-height: 16rem;
   overflow: auto;
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-dialog.ask .tasks label {
+.dialog.ask .tasks label {
   display: block;
   margin: 0.15rem 0;
 }
-dialog.ask .tasks .t {
+.dialog.ask .tasks .t {
   margin-left: 1.6rem;
 }
 
-/* The Requests page (Requests.tsx): the Blockers tab's layout, with gad's bar above. */
-.requests.plan .side,
-.requests.plan .rail {
-  height: calc(100vh - 3rem);
-}
-.top .tag {
+/* The counts sit in the line of their link, so no inline-block. */
+.top .tag-state {
+  display: inline;
+  margin: 0 0 0 0.2rem;
   font-size: 0.8em;
-  margin-left: 0.2rem;
 }
-:is(.pick, .turn) .st-submit {
+:is(.pick, .turn, .requests-list) .st-submit {
   color: var(--ink);
 }
-:is(.pick, .turn) .st-closed {
+:is(.pick, .turn, .requests-list) .st-closed {
   color: var(--soft);
-}
-.requests .issue + .issue {
-  margin-top: 2.5rem;
-  border-top: 1px solid var(--line);
-}
-.requests .issue h3 {
-  margin-top: 2rem;
 }
 .checks {
   list-style: none;
@@ -1488,20 +1568,19 @@ dialog.ask .tasks .t {
   min-width: 44rem;
 }
 .inbox .c-number {
-  width: 3rem;
+  width: 3.5rem;
 }
+/* Wide enough for most plans' titles on one line. */
 .inbox .c-plan {
-  width: 12rem;
+  width: 24%;
 }
 .inbox .c-kind,
 .inbox .c-priority {
-  width: 5.5rem;
+  width: 7rem;
 }
-.inbox .c-holds {
-  width: 9rem;
-}
+.inbox .c-holds,
 .inbox .c-status {
-  width: 8.5rem;
+  width: 9rem;
 }
 /* Wide enough for this year's dates on one line ("Dec 15, 11:27 PM"); one with a year wraps, so no cell is
    wider than its column and the table never scrolls sideways. */
@@ -1512,44 +1591,57 @@ dialog.ask .tasks .t {
   padding-bottom: 0;
   border-bottom: 0;
 }
-.inbox .title {
+.inbox td.c-title {
   font-weight: 600;
 }
-.inbox .title a {
+.inbox td.c-title a {
   color: var(--ink);
 }
-.inbox tr.desc td {
+.inbox tr.under td {
   padding-top: 0.1rem;
   padding-bottom: 0.6rem;
   color: var(--soft);
   font-size: 0.9em;
 }
-.inbox th button {
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  white-space: nowrap;
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-.inbox th button:hover,
-.inbox th[aria-sort] {
-  color: var(--ink);
-}
-.inbox th[aria-sort] button::after {
-  content: ' ↑' / '';
-}
-.inbox th[aria-sort='descending'] button::after {
-  content: ' ↓' / '';
-}
 @media (max-width: 760px) {
   .inbox {
     min-width: 0;
   }
-  .inbox .c-at,
-  .inbox tr.main td:last-child {
+  .inbox .c-at {
     display: none;
+  }
+}
+
+/* The Requests page's table (Requests.tsx). */
+.requests-list {
+  table-layout: fixed;
+  min-width: 44rem;
+}
+.requests-list th.c-number {
+  width: 3.5rem;
+}
+.requests-list th.c-plans {
+  width: 28%;
+}
+.requests-list th.c-status {
+  width: 22%;
+}
+.requests-list th.c-asked {
+  width: 9rem;
+}
+.requests-list td.c-plans {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .requests-list {
+    min-width: 0;
+  }
+  .requests-list .c-plans,
+  .requests-list .c-asked {
+    display: none;
+  }
+  .requests-list th.c-status {
+    width: 40%;
   }
 }
 
@@ -1608,38 +1700,35 @@ dialog.ask .tasks .t {
   position: relative;
   flex: 1 1 14rem;
 }
-.plan-picker .suggest {
-  position: absolute;
-  z-index: 5;
-  left: 0;
-  right: 0;
-  margin: 0.25rem 0 0;
+.suggest-at {
+  z-index: 25; /* over the drawer */
+  width: var(--anchor-width);
+}
+.suggest {
+  max-height: var(--available-height);
+  overflow-y: auto;
   padding: 0.25rem;
-  list-style: none;
+  overflow-wrap: break-word;
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 6px;
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.25);
 }
-.plan-picker .suggest li {
+.suggest [role='option'] {
+  margin: 0.2rem 0;
   display: grid;
   padding: 0.35rem 0.5rem;
   border-radius: 4px;
   cursor: pointer;
 }
-.plan-picker .suggest li .soft {
+.suggest [role='option'] .soft {
   font-size: 0.85em;
 }
-.plan-picker .suggest li[aria-selected='true'] {
+.suggest [role='option'][data-highlighted] {
   background: var(--side);
 }
 .plan-picker .suggest-none {
   margin: 0.25rem 0 0;
-}
-.pick.new {
-  grid-template-columns: 1fr;
-  color: var(--link);
-  font-weight: 600;
 }
 
 /* The Plans page's request form, in a drawer on the right (Plans.tsx). */
@@ -1652,6 +1741,7 @@ dialog.ask .tasks .t {
   font-weight: 600;
 }
 .drawer {
+  overflow-wrap: break-word;
   position: fixed;
   top: 3rem;
   right: 0;
@@ -1707,25 +1797,26 @@ dialog.ask .tasks .t {
   cursor: pointer;
   color: var(--soft);
 }
-table.artifacts {
+table.machines,
+table.workspaces {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.93em;
 }
-table.artifacts :is(th, td) {
+:is(table.machines, table.workspaces) :is(th, td) {
   padding: 0.4rem 0.7rem 0.4rem 0;
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--line);
 }
-table.artifacts thead th {
+:is(table.machines, table.workspaces) thead th {
   color: var(--soft);
   font-weight: 500;
 }
-table.artifacts .nowrap {
+:is(table.machines, table.workspaces) .nowrap {
   white-space: nowrap;
 }
-table.artifacts .note-row td {
+table.artifacts tr.under td {
   padding: 0.2rem 0 1rem 1rem;
 }
 
@@ -1817,8 +1908,12 @@ pre.diff .del {
   color: var(--soft);
 }
 /* The Server page: label and value rows. */
+.fields th.c-from {
+  width: 14rem;
+}
+.fields th.c-key,
 .fields th[scope='row'] {
-  width: 12rem;
+  width: 13rem; /* the longest key, so both tables' values line up */
   font-weight: 500;
 }
 .fields td code {
@@ -1829,18 +1924,21 @@ pre.diff .del {
 }
 
 /* The Server page's log: one row a line, its details wrapping under a long value. */
-.log td:last-child {
+.log td.c-details {
   font: 0.82rem ui-monospace, Menlo, monospace;
   overflow-wrap: anywhere;
 }
-.log td:nth-child(4) {
-  width: 30%;
+.log td.c-message {
+  min-width: 10rem;
 }
-.log tr.error td:nth-child(3) {
+.log th.c-details {
+  width: 70%;
+}
+.log tr.error td.c-level {
   color: var(--bad);
   font-weight: 600;
 }
-.log tr.warn td:nth-child(3) {
+.log tr.warn td.c-level {
   color: var(--you);
   font-weight: 600;
 }

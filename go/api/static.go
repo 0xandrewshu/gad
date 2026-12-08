@@ -47,7 +47,7 @@ func uiHandler(ui fs.FS) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(ui))
-	for _, page := range []string{"/activity", "/inbox", "/server", "/requests", "/requests/{number}", "/requests/{number}/blockers"} {
+	for _, page := range []string{"/activity", "/inbox", "/machines", "/server", "/requests", "/requests/{number}", "/requests/{number}/blockers"} {
 		mux.HandleFunc(page, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, ui, "index.html")
 		})

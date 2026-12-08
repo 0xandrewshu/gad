@@ -213,7 +213,9 @@ func TestQuestionSentBack(t *testing.T) {
 		if got := getQuestion(t, f.Slug, db); got.Outcome == nil || *got.Outcome != mark || !got.Open {
 			t.Errorf("after a pull and a push: %+v", got)
 		}
-		if q, stderr := state(); q != "1.3" || !strings.Contains(stderr, "1.3: the user sent this question back") {
+		if q, stderr := state(); q != "1.3" || !strings.Contains(stderr, "1.3: the user sent this question back") ||
+			!strings.Contains(stderr, `with no comment to reply under: gad comments create '{"blocker_id": "`) {
+			// Sent back with blockers update, which makes no send_back comment: the reply goes on the question.
 			t.Errorf("sent back: %s, %s", q, stderr)
 		}
 		// A started task still comes first.

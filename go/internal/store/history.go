@@ -30,6 +30,9 @@ type Change struct {
 	Cwd     string // the working directory, home written as ~
 	Session string // --session, $GAD_SESSION or $CLAUDE_CODE_SESSION_ID
 
+	// Machine is the computer it's made on (machines.go); nil for none.
+	Machine *Machine
+
 	// Place finds the checkout it's made in. An Update asks for it each time, since the branch and commit
 	// can change while `gad serve` runs. Nil for none.
 	Place func() Place
@@ -128,7 +131,11 @@ func (t *Tx) recordChange(ctx context.Context, c Change, newID plan.IDGen) error
 	if c.Place == nil {
 		place = Place{} // the store's own, or written outside gad
 	}
-	workspace, err := t.workspaceID(ctx, place, newID)
+	machine, err := t.machine(ctx, c.Machine)
+	if err != nil {
+		return err
+	}
+	workspace, err := t.workspaceID(ctx, place, c.Machine, newID)
 	if err != nil {
 		return err
 	}
@@ -141,6 +148,7 @@ func (t *Tx) recordChange(ctx context.Context, c Change, newID plan.IDGen) error
 		Agent: nullStr(nonEmpty(c.Agent)), Host: nullStr(nonEmpty(c.Host)), User: nullStr(nonEmpty(c.User)),
 		Cwd: nullStr(nonEmpty(c.Cwd)), Session: nullStr(nonEmpty(c.Session)), CreatedAt: t.now,
 		WorkspaceID: workspace, CommitHash: nullStr(nonEmpty(place.Commit)), RequestID: nullID(t.request),
+		MachineID: machine.id,
 	}); err != nil {
 		return err
 	}
@@ -189,19 +197,25 @@ type ChangeRow struct {
 	WorkspaceID  *string `json:"workspace_id,omitempty"`
 	WorkspaceRef *string `json:"workspace_ref,omitempty"` // the workspace's slug
 	CommitHash   *string `json:"commit_hash,omitempty"`
+	// The machine it was made on, left out when NULL: the store's own, and those before machines with no host.
+	MachineID  *string `json:"machine_id,omitempty"`
+	MachineRef *string `json:"machine_ref,omitempty"` // the machine's slug now
 	// The change that undid this one, left out when none did. If that one is undone too, this one is in effect again.
 	UndoneBy *string `json:"undone_by,omitempty"`
 	// The request it was made for, left out when none: an undo, or what gad changed for a request.
 	RequestID *string `json:"request_id,omitempty"`
 }
 
-// changeRow converts a changes row. slugs has the workspaces' slugs, by ID.
-func changeRow(c db.Change, slugs map[string]string) ChangeRow {
+// changeRow converts a changes row. slugs has the workspaces' slugs, by ID, and machineSlugs the machines'.
+func changeRow(c db.Change, slugs, machineSlugs map[string]string) ChangeRow {
 	r := ChangeRow{
 		ID: c.ID, Actor: c.Actor, Command: c.Command,
 		Agent: strPtr(c.Agent), Host: strPtr(c.Host), User: strPtr(c.User), Cwd: strPtr(c.Cwd), Session: strPtr(c.Session),
 		CreatedAt: c.CreatedAt, WorkspaceID: strPtr(c.WorkspaceID), CommitHash: strPtr(c.CommitHash),
-		UndoneBy: strPtr(c.UndoneBy), RequestID: strPtr(c.RequestID),
+		UndoneBy: strPtr(c.UndoneBy), RequestID: strPtr(c.RequestID), MachineID: strPtr(c.MachineID),
+	}
+	if s, ok := machineSlugs[c.MachineID.String]; ok {
+		r.MachineRef = &s
 	}
 	if s, ok := slugs[c.WorkspaceID.String]; ok {
 		r.WorkspaceRef = &s
@@ -215,13 +229,21 @@ func (t *Tx) changeRows(ctx context.Context, cs []db.Change) ([]ChangeRow, error
 	if err != nil {
 		return nil, err
 	}
+	machines, err := t.q.ListMachines(ctx)
+	if err != nil {
+		return nil, err
+	}
 	slugs := make(map[string]string, len(all))
 	for _, w := range all {
 		slugs[w.ID] = w.Slug
 	}
+	machineSlugs := make(map[string]string, len(machines))
+	for _, m := range machines {
+		machineSlugs[m.ID] = m.Slug
+	}
 	out := make([]ChangeRow, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, changeRow(c, slugs))
+		out = append(out, changeRow(c, slugs, machineSlugs))
 	}
 	return out, nil
 }

@@ -6,9 +6,10 @@ what holds them. The next task is the first ⌛, else the first ⬜ by priority 
 then low), in Task List order, passing over ⏸️, 🚫, tasks with an open blocker, and what another
 session started and hasn't finished. It only looks: begin the task with gad tasks start <task>.
 "question" is set, and "task" null, when the user sent a question back and no task is ⌛. Its
-outcome starts with "Clarify:" or "Request changes:" and says why. Rewrite its body, or make the
-changes, then ask it again:
-  gad blockers update <plan>:<number> '{"body": "…", "outcome": null, "updated_at": "<as read>"}'
+outcome starts with "Clarify:" or "Request changes:" and says why. Reply under the comment it was
+sent back with, change the body only if the question has to change (or make the changes asked
+for), then ask it again:
+  gad blockers update <plan>:<number> '{"outcome": null, "updated_at": "<as read>"}'
 With no <plan>, one pick per active plan of the git repo you're in:
 {"plans": [{"plan_id", "slug", "task", "question", "skipped"}]}, leaving out plans
 with nothing to report.

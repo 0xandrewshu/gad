@@ -239,7 +239,7 @@ func TestTasksMoveBulk(t *testing.T) {
 		},
 		{
 			nil, `{"tasks": [{"id": "pa:1.2", "phase_id": "pb:1"}, {"id": "` + a12 + `", "phase_id": "pb:2B"}]}`, ExitError,
-			"tasks[1] (" + a12 + "): this task is moved by an earlier item too",
+			"tasks[1] (" + a12 + "): id given twice (also tasks[0])",
 		},
 		{nil, `{"tasks": [{"phase_id": "pb:1"}]}`, ExitError, "tasks[0] (null): id is required"},
 		{[]string{"pa:1.2"}, `{"tasks": []}`, ExitUsage, "takes no <task-id>"},

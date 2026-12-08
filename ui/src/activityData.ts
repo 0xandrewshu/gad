@@ -28,6 +28,7 @@ export type Entry = {
   repo?: string
   branch?: string
   commit?: string
+  machine?: { id: string; name: string } // the machine of its last change, by its name now
 }
 
 export type ActivityPage = { entries: Entry[]; next?: string }
@@ -46,7 +47,7 @@ export type Undone = {
 export const KINDS: Record<Kind, string> = { plan: 'Plan', task: 'Task', answer: 'Answer', file: 'File' }
 
 /** The page's filters and layout, as kept in the address. */
-export type View = { who: '' | 'user' | 'agent'; kind: '' | Kind; plan: string; as: 'sessions' | 'timeline' | 'commands' }
+export type View = { who: '' | 'user' | 'agent'; kind: '' | Kind; plan: string; machine: string; as: 'sessions' | 'timeline' | 'commands' }
 
 export function readView(search: string): View {
   const q = new URLSearchParams(search)
@@ -55,6 +56,7 @@ export function readView(search: string): View {
     who: pick(q.get('who'), ['', 'user', 'agent'] as const),
     kind: pick(q.get('kind'), ['', 'plan', 'task', 'answer', 'file'] as const),
     plan: q.get('plan') ?? '',
+    machine: q.get('machine') ?? '',
     as: pick(q.get('as'), ['sessions', 'timeline', 'commands'] as const),
   }
 }
@@ -65,6 +67,7 @@ export function writeView(v: View): string {
   if (v.who) q.set('who', v.who)
   if (v.kind) q.set('kind', v.kind)
   if (v.plan) q.set('plan', v.plan)
+  if (v.machine) q.set('machine', v.machine)
   if (v.as !== 'sessions') q.set('as', v.as)
   const s = q.toString()
   return s ? `?${s}` : ''
@@ -76,6 +79,7 @@ export function activityPath(v: View, after = ''): string {
   if (v.who) q.set('who', v.who)
   if (v.kind) q.set('kind', v.kind)
   if (v.plan) q.set('plan', v.plan)
+  if (v.machine) q.set('machine', v.machine)
   if (after) q.set('after', after)
   const s = q.toString()
   return `/api/activity${s ? `?${s}` : ''}`

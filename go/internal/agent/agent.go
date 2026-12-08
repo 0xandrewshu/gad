@@ -27,7 +27,7 @@ type Request struct {
 	// given: those of the folders the user opened to agents (Repos).
 	ReadDirs []string
 	// Folders are folders it can read whole, but their git repos' .git and git-ignored files and every .env: those
-	// of delegation.read_dirs. Their AGENTS.md isn't given to it either.
+	// of agents.read_dirs. Their AGENTS.md isn't given to it either.
 	Folders []string
 	Prompt  string
 	Schema  string // the JSON schema of the reply

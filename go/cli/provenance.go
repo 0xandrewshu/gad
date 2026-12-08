@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gad/internal/config"
 	"gad/internal/store"
 )
 
@@ -23,10 +24,10 @@ const humanSession = "human"
 var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // writes reports whether noun verb, run with args, may write to the database: create, update and
-// delete on every noun, `sync push`, `tasks next`, `tasks move`, `changes undo`, `requests cancel`, `plans replace`, `plans copy`, `artifacts import`, and `start` and `finish`, unless --dry-run is given.
+// delete on every noun, `sync push`, `tasks next`, `tasks move`, `changes undo`, `requests cancel`, `plans replace`, `plans copy`, `artifacts import`, `machines invite`, `machines revoke`, and `start` and `finish`, unless --dry-run is given.
 func writes(noun, verb string, args []string) bool {
 	crud := slices.Contains([]string{"create", "update", "delete"}, verb)
-	if !crud && !slices.Contains([]string{"sync push", "tasks next", "tasks move", "changes undo", "runs start", "tasks start", "tasks finish", "requests cancel", "plans replace", "plans copy", "artifacts import"}, noun+" "+verb) {
+	if !crud && !slices.Contains([]string{"sync push", "tasks next", "tasks move", "changes undo", "runs start", "tasks start", "tasks finish", "requests cancel", "plans replace", "plans copy", "artifacts import", "machines invite", "machines revoke"}, noun+" "+verb) {
 		return false
 	}
 	v, dry := flagValue(args, "dry-run")
@@ -186,4 +187,55 @@ func tildeHome(dir, home string) string {
 		return "~/" + rest
 	}
 	return dir
+}
+
+// machine is the computer env runs on, for the change to name: the ID in the
+// global layer's machine.toml, or, before the file exists, one the first change gives it. Nil without a config (tests
+// that record nothing about the machine they run on) or a hostname.
+func (env Env) machine() (*store.Machine, error) {
+	if env.self != nil {
+		return env.self, nil
+	}
+	if env.Config == nil || env.Config.GlobalDir == "" || env.Hostname == nil {
+		return nil, nil
+	}
+	host, err := env.Hostname()
+	if err != nil || host == "" {
+		return nil, nil //nolint:nilerr // without a hostname the change records no machine, as it records no host
+	}
+	dir := env.Config.GlobalDir
+	m, err := config.ReadMachine(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &store.Machine{ID: m.ID, Host: host, Save: func(id, title string) error {
+		return config.WriteMachine(dir, config.Machine{ID: id, Name: title})
+	}, Load: func() (string, error) {
+		m, err := config.ReadMachine(dir)
+		return m.ID, err
+	}}, nil
+}
+
+// onThisMachine returns a test of whether a workspace is on the machine env runs on: by its machine ID, or, before
+// this machine has one (no machine.toml yet) or for a workspace with none, by the hostname.
+func (env Env) onThisMachine() func(store.Workspace) bool {
+	var id, host string
+	m, err := env.machine()
+	if err == nil {
+		// gad serve's first write, or another gad meanwhile, may have just given it one.
+		id, err = m.Current()
+	}
+	if err != nil {
+		// machine.toml is there but can't be read: the hostname may be another machine's too, so match nothing.
+		return func(store.Workspace) bool { return false }
+	}
+	if env.Hostname != nil {
+		host, _ = env.Hostname() //nolint:errcheck // "" then: no workspace matches it
+	}
+	return func(w store.Workspace) bool {
+		if id != "" && w.MachineID != nil {
+			return *w.MachineID == id
+		}
+		return host != "" && host == w.Host
+	}
 }

@@ -23,6 +23,8 @@ var noHistory = map[string]string{
 	"requests":         "requests have no history: their comments say what happened (migration 00012)",
 	"request_plans":    "as requests",
 	"request_tasks":    "as requests",
+	"machines":         "not part of a plan, and never deleted: the history points at them (migration 00017)",
+	"machine_invites":  "a log itself, and not part of a plan",
 	"goose_db_version": "goose's list of migrations",
 }
 

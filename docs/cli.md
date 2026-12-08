@@ -57,6 +57,10 @@ SQLite.
 | `gad db copy-global` / `set-config` / `clear-repo`   | A checkout's own database, for a migration that isn't released ([below](#config-database-and-logs)) |
 | `gad workspaces list`                                | Lists where gad was run: each branch in a directory, when it was last used, and its tasks in progress |
 | `gad workspaces get <workspace>…`                    | Prints one or more of them, by ID or slug                       |
+| `gad machines list`                                  | Lists the computers gad wrote from, with their workspaces and tasks in progress ([below](#machines)) |
+| `gad machines get <machine>…` / `update <machine>`   | Prints one or more, by ID or slug; `update` renames one (`{"title": …}`), `--dry-run` |
+| `gad machines invite` / `join <server> <code>`       | On a server, a one-time code; on another machine, joins that server with it ([below](#one-server)) |
+| `gad machines revoke <machine>`                      | On a server, stops a machine's token at once; its history stays, and a new join undoes it; `--dry-run` |
 | `gad runs start <task or question>`                  | Says that you start on it, unless another agent has and isn't finished ([below](#several-agents-on-one-plan)); `--take-over`, `--dry-run` |
 | `gad runs list [<plan-id>]`                          | Lists what agents started on, newest first (`--unfinished`)     |
 | `gad requests create <json>`                         | Asks about plans, in words or to close, archive, combine or spin off ([below](#requests)); `--dry-run` |
@@ -590,11 +594,21 @@ the machine unless the database is copied.
 
 In a git repo, a change also has its **workspace** and the commit checked out. A workspace is one branch, checked out in one
 directory of one machine, such as `mac_code-shop-search_feat-search`. gad adds it at the first change made there, and never deletes it. A
-renamed branch, a moved folder or a new hostname gives a new one. During a rebase it's the branch being
+renamed branch or a moved folder gives a new one; a new hostname doesn't, since the machine stays the same (below). During a rebase it's the branch being
 rebased, and on a detached HEAD there's no branch. What you save on the page has the checkout that `gad serve`
 runs in, as it is at that moment. `gad workspaces list` shows the repo's workspaces, last used first (`--all-repos` for every repo's), with the
 tasks that were started there and are still in progress, and whether the folder and branch are still there.
 They stay in the database, and never go into a plan's markdown.
+
+<a id="machines"></a>
+Each change, workspace, run and comment also names its **machine**. The first write from a computer makes
+`~/.config/gad/machine.toml`, with the machine's ID and its name from the hostname, and adds the machine to the
+database (taking the one an upgrade made for its hostname, if there is one). From then on the ID says which machine
+it is, so a hostname that changes with the network doesn't make a new one. Don't copy `machine.toml` to another
+computer: the two would be one machine. `gad machines list` shows them, `gad machines update <machine>
+'{"title": "Laptop"}'` renames one, and `gad changes list --machine <machine>` shows what was changed on one.
+
+Several machines can share one database through a gad server: see [One server for several machines](#one-server) below.
 
 ```sh
 gad tasks update <task-id> '{"status": "completed"}' --actor alice
@@ -603,6 +617,7 @@ gad changes list --session "$CLAUDE_CODE_SESSION_ID"   # what this session chang
 gad changes list <plan-id> --host laptop --user me     # also --agent
 gad changes list <plan-id> --branch feat/search        # also --commit a1b2c3d
 gad changes list --workspace <workspace>               # what was changed there, in every plan
+gad changes list --machine <machine>                   # what was changed on that computer, in every plan
 gad workspaces list
 gad plans get <plan-id> --as-of <change-id>       # the plan right after that change
 ```
@@ -720,7 +735,7 @@ keeps the slugs its plans had, outlives them, and has no history of its own: `ga
 
 **What an agent reads.** Its Claude Code has Read, Grep and Glob, and no shell, so it can't run `ls`. It reads the checkout
 `gad serve` runs in, the checkouts of the request's plans' repos (and takes in their `AGENTS.md`), and the folders that
-`delegation.read_dirs` (such as `["~/code"]`: in the global config, or a trusted repo's, which replaces it; relative to the
+`agents.read_dirs` (such as `["~/code"]`: in the global config, or a trusted repo's, which replaces it; relative to the
 repo root there) and the request's `folders` name. A `read_dirs` folder is read whole, so the agent can list it, but in
 every git repo inside it, at any depth (not through links), `.git` and what git ignores stay closed: gad
 asks git about each repo before every run, and refuses a folder with more than 500. A folder inside a checkout (below
@@ -783,9 +798,9 @@ an agent asks without options is still an issue, for the user to answer in words
 picked, its bar offers Close, Archive, Combine (plans of one repo) and Spin off tasks (one plan, with a phase's box picking
 its tasks). The dialog makes one request for each plan to close or archive, and one to combine or spin off, and can ask
 only for a check. A request is titled by its action and target: "Close: Plan files and URLs", "Combine: 2 plans". The
-Requests page (`/requests`) looks like the Blockers tab: the requests by whose turn it is, the issues with their options,
-what the agent checked, what gad did, and Cancel, Undo and "Submit to agent", which sends the answered ones and tries the
-failed ones again. The bar's count is what waits on the user. The API: `POST /api/requests`, and `POST
+Requests page (`/requests`) lists the requests in tables by whose turn it is, with "+ New request" opening the form in a
+drawer. A request's own page has the issues with their options, what the agent checked, what gad did, and Cancel, Undo and
+"Submit to agent", which sends the answered ones and tries the failed ones again. The bar's count is what waits on the user. The API: `POST /api/requests`, and `POST
 /api/requests/<number>/cancel` and `/retry`. `GET /api/plans` gives each plan its open `request`.
 
 **Undo by an agent.** When later work is in the way of an undo, the Undo dialog on the Activity and Requests pages offers
@@ -832,6 +847,74 @@ The undo is a change too, with the command `changes undo`, so it can be undone w
 list`, an undone change has `undone_by`, the change that undid it. If that one is undone as well, the first is in
 effect again. The very first change of an old database, `baseline`, can't be undone. An agent undoes its own session's
 changes when it needs to, and others' only when you ask.
+
+<a id="one-server"></a>
+### One server for several machines
+
+One machine, the server, keeps the database and runs `gad serve`. Every other machine joins it once and from then on
+sends its commands there, so agents on a laptop and on a desktop work on the same plans. Each change still names the
+machine, workspace and session it came from.
+
+1. **Make the server reachable.** `gad serve` listens on 127.0.0.1 only. Either put a TLS reverse proxy in front of it (Caddy, nginx or any other that terminates https), and list the name it
+   passes on in the server's global config, so gad answers to it:
+
+   ```toml
+   [serve]
+   hosts = ["box.example.com"]
+   ```
+
+   or, with no proxy, open an SSH tunnel from each other machine (`ssh -N -L 8989:localhost:8989 box`) and use
+   `http://localhost:8989`, which needs no `serve.hosts`.
+2. **Invite.** On the server, `gad machines invite` prints a one-time code (it expires after an hour, or `--expires`
+   from 1m to 168h). Pass it over by hand. Anyone with the code can join until it's used.
+3. **Join.** On the other machine, name the server in its global config, `~/.config/gad/config.toml`, and pick it:
+
+   ```toml
+   [server]
+   name = "box"
+
+   [servers.box]
+   url = "https://box.example.com"   # or "http://localhost:8989" through the tunnel
+   ```
+
+   then run `gad machines join box <code>`. It sends the machine's ID and name, from `~/.config/gad/machine.toml`, and
+   keeps the token the server answers with in `~/.config/gad/servers.toml` (mode 0600); the server keeps only its
+   hash. To use the server only for some commands, leave out `[server] name` and set `GAD_SERVER=box` for them, or
+   pick it in a trusted repo's `.config/gad/config.toml`.
+4. **Name it.** The server calls a machine by its hostname. On the server, `gad machines update <machine>
+   '{"title": "studio"}'` renames it everywhere, history included.
+
+**What runs where.** Through a server, gad sends the command and what it read to the server, which runs it on its
+database and answers with what the command prints, so its output, errors and exit codes are the same. What the
+command reads or writes on this machine stays here: `sync push` reads the plan files here and `sync pull` writes them
+here, `artifacts --dir` reads its folder here, and the session, checkout, branch and commit are this machine's. These
+go through a server: `plans` (but `copy`, `delete` and `files`), `phases`, `tasks`, `notes`, `blockers`, `links`,
+`comments`, `artifacts`, `runs`, `workspaces`, `changes list` and `changes undo`, and `sync push` and `pull`.
+`requests` and `plans copy`, `delete` and `files` refuse, as do the `machines` commands, which run on the server's machine; `--db` with a
+database here runs any command on that database instead. `config`, `db`, `serve`, `daemon` and `update` are
+about this machine, and never go to the server.
+
+Each call carries the machine's token, and the server takes the machine from it, never from what the client says;
+`GET /api/v1/machines/me` names it. Before its first call, gad checks that the server answers its protocol (`GET
+/api/version` lists them), and if not, says which side to update. Update the server first: it keeps answering the
+protocol before its own while the clients catch up. A body over 32 MB is refused before it's sent, and nothing is
+saved. A call that times out (2 minutes) fails and names the server, but the server may have saved a write before it
+answered: check the plan, or `gad changes list`, before trying it again. gad doesn't follow redirects to or from a
+server. Both sides log each call with the same `request_id`.
+
+**Revoking.** `gad machines revoke <machine>` on the server stops a machine's token at once (a lost laptop): its
+calls are refused, naming it. The machine and its history stay, and it can come back by joining again with a new
+code. A machine that lost its token joins again the same way, keeping its ID, name and history; the old token stops
+working.
+
+**The page.** The server's page lists every machine under Machines (`/machines`), and names the machine first
+wherever work is shown: on the plans list, with a filter, on a plan's summary and task list, and on Activity, with a
+filter. It doesn't do everything yet:
+
+- It needs no token: anyone who can reach it through a listed name can act as you on it. Keep it on a private network.
+- An agent it starts runs on the server's machine, with that machine's checkouts and Claude login, whichever machine
+  the browser is on.
+- Requests are made and run on the server's machine only.
 
 ## Bulk edits
 
@@ -886,7 +969,7 @@ any key it leaves out comes from the global layer.
 | Global | `~/.config/gad/` (`$GAD_HOME`, else `$XDG_CONFIG_HOME/gad`)              | `config.toml`, `gad.db`, `logs/`         |
 | Repo   | `<repo>/.config/gad/`, the nearest one above the working directory (below `~`)  | `config.toml` (committed), and optionally `gad.db` and `logs/` (gitignored) |
 
-Precedence, highest first: a flag (`--db`, `--actor`), an env var (`GAD_DB`, `GAD_ACTOR`,
+Precedence, highest first: a flag (`--db`, `--actor`), an env var (`GAD_DB`, `GAD_SERVER`, `GAD_ACTOR`,
 `GAD_LOG_LEVEL`, `GAD_API_PORT`), the repo layer, the global layer, the built-in default. A relative
 path resolves against its own layer's root: the global dir, or the repo root.
 
@@ -896,11 +979,12 @@ gad config init --repo   # writes <git root>/.config/gad/config.toml, and prints
 gad config show          # settings (each value and its source), and runtime (paths, and which gad this is)
 ```
 
-The keys: `db.path`, `log.level`, `log.max_size_mb`, `log.max_backups`, `identity.actor`,
+The keys: `db.path`, `server.name` (with `[servers.<name>] url`, global only: "The database", below), `log.level`, `log.max_size_mb`, `log.max_backups`, `identity.actor`,
 `plans.stale_after_days` (when `gad plans list` calls a plan stale; default 14), `serve.port` (what
 `gad serve` listens on; default 8989; a trusted repo's gitignored `.config/gad/env` can also set it,
-as `GAD_API_PORT=<port>`, for one checkout alone), `delegation.trusted_dirs` (global only), `delegation.read_dirs` (the folders every request's agent reads, "What an agent
-reads" above; a trusted repo's replaces the global one) and
+as `GAD_API_PORT=<port>`, for one checkout alone), `serve.hosts` (global only: the names `gad serve` answers to
+besides localhost, such as the one a TLS proxy in front of it passes on), `delegation.trusted_dirs` (global only), `agents.read_dirs` (the folders every request's agent reads, "What an agent
+reads" above; a trusted repo's replaces the global one; its old name, `delegation.read_dirs`, still works, with a warning) and
 `binary.path` (repo only), and `update.auto` and `update.check_hours` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
 `go/internal/config/config.example.toml`, which a test keeps in step) and
 `go/internal/config/repo.example.toml`. An unknown key, or a malformed file, stops every command
@@ -914,6 +998,13 @@ that isn't released runs the checkout's own binary with `serve --db repo`, or se
 `gad db` manages that database: `copy-global` fills it with a copy of the shared one (`--force`
 replaces one that's there), `clear-repo` deletes it, and `set-config repo|global` adds or takes out
 `db.path` in the checkout's config.
+
+A gad server on another machine is named in the global config, `[servers.<name>] url` (https, or
+`http://localhost:<port>` through an SSH tunnel), and picked with `[server] name` there or in a trusted repo's
+config, or `GAD_SERVER`. Of `db.path` and `server.name`, the one set closer to the command wins (`GAD_DB` over a
+repo's over the global one), and a layer may not set both. While one is in effect, commands go to it, and one it
+doesn't serve yet fails instead of falling back to this machine's database, unless `--db` names one ("One server for
+several machines", below). `gad config show` prints `server.name`, its source and `runtime.server_url`.
 
 ```sh
 GAD_DB=/tmp/plans.db gad plans get <plan-id>   # plan not found, until you create it there
@@ -1011,7 +1102,7 @@ command checks the whole config strictly. This repo sets `binary.path` to its ow
 
 **Untrusted repos.** A repo that isn't under `delegation.trusted_dirs` still has its
 `.config/gad/config.toml` read, but only a `db.path` that points inside the repo applies. gad
-ignores the rest (`binary.path`, `log.*`, `identity.actor`, and a `db.path` outside the repo) and
+ignores the rest (`binary.path`, `server.name`, `log.*`, `identity.actor`, and a `db.path` outside the repo) and
 prints a warning on every command, naming what it ignored. So a repo you clone can't point gad at
 another database or change what it records. `gad config show` reports `runtime.repo_trusted`.
 
@@ -1158,15 +1249,17 @@ address opens one. It's the only part of the page that changes the plan:
   question to an agent, to rework.
 - **A question that waits on another task** shows its options, and only "please clarify" can be picked. It keeps
   waiting, and is reworked meanwhile.
-- **The button under the list is optional.** It says what it does, such as "Rewrite B1 and check 2 answers", and starts
+- **Submit to agent**, under the list, is optional. It's brightly coloured while there's something to send, and starts
   agents, one for each question and two at a time ([what it runs](#agents-in-gad-serve)):
-  - A question sent back with `Clarify:` is rewritten, with a reply to what you wrote. It's yours to answer again. Without
-    the button, the next agent on the plan rewrites it.
+  - A question sent back with `Clarify:` gets a reply under what you wrote. The question itself changes only when it
+    has to, such as an option that was missing or wrong, and the reply says what changed. It's yours to answer again.
+    Without the button, the next agent on the plan replies.
   - An answer is checked: does it conflict with the code, the plan or an earlier answer, or leave something open? The
     tasks it freed don't wait for that. Answers saved some other way than on the page aren't checked, and neither are those
     whose tasks are all done.
-- **The list is by whose turn it is:** 🚨 waiting for you, ⏩ with an agent, and ✅ answered, with the actions you did and
-  what an agent dropped because nobody needs it anymore.
+- **The list is by whose turn it is:** 🚨 waiting for you, ⏩ with an agent, ⌛ waiting for review (answered, and no agent
+  has checked it), and ✅ answered: checked, or with nothing left to check, with the actions you did and what an agent
+  dropped because nobody needs it anymore.
 - **Previous and Next**, under the comments, go through the blockers in the order of the list. Answering a
   question stays on it, so that you can add a comment.
 - **What was written on a question** is under its Comments box, oldest first, with each reply under what it's
@@ -1202,7 +1295,7 @@ changes sent by other web sites.
 ```sh
 gad daemon start     # now and at each login; prints the page's address
 gad daemon restart   # stop it and start it again, on the port it had
-gad daemon status    # whether it runs, its address, version and log
+gad daemon status    # up, down or error; its address, version, when it started, and its log
 gad daemon stop      # stop it, and don't start it at login any more
 ```
 
@@ -1220,6 +1313,9 @@ crash. It answers on 127.0.0.1 only.
   itself: your other gad commands do that.
 - **Its log** is `~/.config/gad/logs/gad.log`. What it prints before that's open is in `daemon.err` beside it on a Mac,
   and in `journalctl --user -u gad` on Linux.
+- **Its status** is `up` when its page answers, `down` when it isn't installed (after `gad daemon stop`), and `error`
+  when it's installed but its page doesn't answer: it's starting, it keeps crashing (see its log), or another
+  `gad serve` has its port. `Started` is when the `gad serve` that answers started; it's empty unless the status is up.
 - **On Linux it stops when you log out,** unless you run `loginctl enable-linger`.
 - **In WSL** it needs systemd, which `/etc/wsl.conf` turns on (`[boot]`, `systemd=true`). it's the same unit as on any
   other Linux.

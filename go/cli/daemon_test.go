@@ -85,8 +85,18 @@ func serveVersion(t *testing.T, pid int, port string) *http.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { //nolint:gosec // a test's own server
-		_, _ = w.Write([]byte(`{"version":"v0.4.0","pid":` + strconv.Itoa(pid) + `}`))
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { //nolint:gosec // a test's own server
+		// As gad serve answers: only /api/server says when it started.
+		more := ""
+		switch r.URL.Path {
+		case "/api/version":
+		case "/api/server":
+			more = `,"started_at":"2026-12-07T09:30:00Z"`
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"version":"v0.4.0","pid":` + strconv.Itoa(pid) + more + `}`))
 	})}
 	go srv.Serve(ln) //nolint:errcheck // ends with Close
 	return srv
@@ -140,7 +150,7 @@ func TestDaemon(t *testing.T) {
 	f := newDaemonFixture(t)
 	t.Chdir(t.TempDir())
 	f.env["GAD_DB"], f.env["GAD_API_PORT"] = "/elsewhere/gad.db", "1" // of this shell, not the daemon's
-	off := daemonStatus{DB: filepath.Join(f.global, "gad.db"), Log: filepath.Join(f.global, "logs", "gad.log"), Service: f.plist}
+	off := daemonStatus{Status: daemonDown, DB: filepath.Join(f.global, "gad.db"), Log: filepath.Join(f.global, "logs", "gad.log"), Service: f.plist}
 	if code, d, _, stderr := f.run("status"); code != ExitOK || d != off {
 		t.Errorf("status before: exit %d, %+v, %s", code, d, stderr)
 	}
@@ -149,7 +159,7 @@ func TestDaemon(t *testing.T) {
 	}
 
 	on := off
-	on.Installed, on.Running, on.Version, on.PID = true, true, "v0.4.0", 42
+	on.Status, on.Installed, on.Running, on.Version, on.StartedAt, on.PID = daemonUp, true, true, "v0.4.0", "2026-12-07T09:30:00Z", 42
 	port := freePort(t)
 	on.URL = "http://127.0.0.1:" + port
 	code, d, _, stderr := f.run("start", "--port", port)
@@ -216,7 +226,7 @@ func TestDaemonOtherServer(t *testing.T) {
 	}
 	_ = f.srv.Close()
 	f.srv = serveVersion(t, 7, port)
-	if code, d, _, stderr := f.run("status"); code != ExitOK || d.Running || d.Version != "" || !d.Installed {
+	if code, d, _, stderr := f.run("status"); code != ExitOK || d.Running || d.Version != "" || d.StartedAt != "" || !d.Installed || d.Status != daemonError {
 		t.Errorf("exit %d, %+v, %s", code, d, stderr)
 	}
 	// restart refuses, and leaves the daemon's service as it was.

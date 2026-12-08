@@ -96,11 +96,15 @@ func (t *Tx) AddComment(ctx context.Context, c plan.Comment) (plan.Comment, erro
 		c.Actor = "unknown"
 	}
 	c.CreatedAt, c.UpdatedAt = t.now, t.now
+	machine, err := t.machine(ctx, t.by.Machine)
+	if err != nil {
+		return plan.Comment{}, err
+	}
 	err = t.q.InsertComment(ctx, db.InsertCommentParams{
 		ID: c.ID, PlanID: nullID(string(c.PlanID)), BlockerID: nullID(string(c.BlockerID)),
 		ParentID: nullID(string(c.ParentID)), Kind: string(c.Kind), Verdict: nullStr(c.Verdict), Body: c.Body,
 		Actor: c.Actor, Agent: nullStr(c.Agent), Session: nullStr(c.Session), Host: nullStr(c.Host), Repo: nullStr(c.Repo),
-		Cwd: nullStr(c.Cwd), StartedAt: nullStr(c.StartedAt), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+		Cwd: nullStr(c.Cwd), MachineID: machine.id, StartedAt: nullStr(c.StartedAt), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	})
 	if err != nil {
 		return plan.Comment{}, err

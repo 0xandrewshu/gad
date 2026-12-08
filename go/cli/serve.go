@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"gad/internal/ops"
+
 	"gad/api"
 	"gad/internal/agent"
 	"gad/internal/config"
@@ -127,6 +129,11 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 		return fail(env, "serve: %v", err), ""
 	}
 	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
+	if m, err := env.machine(); err != nil {
+		fmt.Fprintf(env.Stderr, "gad: warning: %v; the page's changes won't name this machine\n", err) //nolint:errcheck // stderr: nowhere left to report a failed write
+	} else {
+		env.self = m // one for the page and its agents, so they don't both make machine.toml
+	}
 	by := env.userChange()
 	st.SetChange(by)
 	var user plan.Comment
@@ -139,9 +146,19 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	var hosts []string
+	if env.Config != nil {
+		hosts = env.Config.ServeHosts
+	}
 	srv := &http.Server{
-		Handler:           api.New(api.Config{Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), About: env.about(dbPath), Log: env.Logger}),
+		Handler: api.New(api.Config{
+			Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), About: env.about(dbPath), Log: env.Logger,
+			Hosts: hosts, Machine: env.self.Known,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
+		// A whole request, body included, as a client's call may take (callTimeout): a client that sends a body slowly,
+		// or never finishes it, can't hold a connection and its memory open for long.
+		ReadTimeout: 2 * time.Minute,
 	}
 	updated := make(chan string, 1)
 	if _, exe, err := env.installed(); err == nil && env.started != nil {
@@ -263,7 +280,10 @@ func (env Env) agents(files api.Files) *api.Agents {
 // server, so its name and session aren't used.
 func (env Env) userChange() store.Change {
 	_, host, user, cwd, session := env.provenance(humanSession)
-	return store.Change{Actor: "user", Command: "serve", Host: host, User: user, Cwd: cwd, Session: session, Place: env.placeAt(".")}
+	return store.Change{
+		Actor: "user", Command: "serve", Host: host, User: user, Cwd: cwd, Session: session, Place: env.placeAt("."),
+		Machine: env.self,
+	}
 }
 
 // checkoutOf finds a checkout of a plan's repo on this machine, for an agent to read: the one the plan was first stored
@@ -293,16 +313,13 @@ func (env Env) checkoutOf() func(ctx context.Context, tx *store.Tx, origin plan.
 		if err != nil {
 			return ""
 		}
-		host := ""
-		if env.Hostname != nil {
-			host, _ = env.Hostname()
-		}
-		slices.SortStableFunc(ws, func(a, b store.Workspace) int { return cmp.Compare(lastUsed(b), lastUsed(a)) })
+		here := env.onThisMachine()
+		slices.SortStableFunc(ws, func(a, b store.Workspace) int { return cmp.Compare(ops.LastUsed(b), ops.LastUsed(a)) })
 		// A plan stored before its repo had a remote is of the folder name (shop), and its workspaces since of the
 		// remote's (github.com/acme/shop): one whose name ends in the folder name is tried too, and ok decides.
 		legacy := !strings.Contains(*origin.Repo, "/")
 		for _, w := range ws {
-			if (w.Repo == *origin.Repo || legacy && path.Base(w.Repo) == *origin.Repo) && w.Host == host {
+			if (w.Repo == *origin.Repo || legacy && path.Base(w.Repo) == *origin.Repo) && here(w) {
 				if dir := ok(w.Directory); dir != "" {
 					return dir
 				}

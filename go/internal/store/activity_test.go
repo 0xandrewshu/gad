@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,5 +78,42 @@ func TestActivityGroups(t *testing.T) {
 		if got := counts(tc.f); !slices.Equal(got, tc.want) {
 			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
 		}
+	}
+}
+
+// Two machines' edits in one session, as GAD_SESSION=human gives them, are separate entries, so a filter by machine
+// shows each machine's own.
+func TestActivityGroupsByMachine(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	s.clock = func() time.Time { return now }
+	d := save(t, s, basic(t)).Doc
+	for i, m := range []*Machine{{ID: "01a24ead-0000-7000-8000-00000000000a", Host: "a"}, {ID: "01a24ead-0000-7000-8000-00000000000b", Host: "b"}, {ID: "01a24ead-0000-7000-8000-00000000000a", Host: "a"}} {
+		now = now.Add(10 * time.Second)
+		s.SetChange(Change{Actor: "user", Command: "tasks update", Session: "human", Machine: m})
+		d = clone(d)
+		text := fmt.Sprint(i)
+		d.Tasks[1].Comments = &text
+		d = save(t, s, d).Doc
+	}
+	var got []string
+	if err := s.View(ctx, func(tx *Tx) error {
+		a, err := tx.Activity(ctx)
+		if err != nil {
+			return err
+		}
+		gs, err := a.Groups(ctx, ActivityFilter{})
+		for _, g := range gs {
+			if g.Changes[0].Command == "tasks update" {
+				got = append(got, fmt.Sprintf("%s×%d", *g.Changes[0].MachineID, len(g.Changes)))
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "01a24ead-0000-7000-8000-00000000000a×2 01a24ead-0000-7000-8000-00000000000b×1"; strings.Join(got, " ") != want {
+		t.Errorf("groups %v; want %s", got, want)
 	}
 }

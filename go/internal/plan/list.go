@@ -92,12 +92,19 @@ type StoredTask struct {
 // A task finished before gad kept workspaces has no branch, and one finished before it kept commits none either; nor
 // has one stored already finished, by an import or a copy.
 type WorkedIn struct {
-	At        string  `json:"at"`        // when
-	Session   string  `json:"session"`   // who; "" when not known
-	Host      string  `json:"host"`      // the machine; "" when not known
-	Directory string  `json:"directory"` // the checkout, home written as ~; "" when not known
-	Branch    *string `json:"branch"`    // null on a detached HEAD, outside a git repo, or when not known
-	Commit    *string `json:"commit"`    // the commit that has the work; null when not known or with --no-code
+	At        string   `json:"at"`                // when
+	Session   string   `json:"session"`           // who; "" when not known
+	Host      string   `json:"host"`              // the machine; "" when not known
+	Directory string   `json:"directory"`         // the checkout, home written as ~; "" when not known
+	Branch    *string  `json:"branch"`            // null on a detached HEAD, outside a git repo, or when not known
+	Commit    *string  `json:"commit"`            // the commit that has the work; null when not known or with --no-code
+	Machine   *Machine `json:"machine,omitempty"` // the machine it was done on; left out when not known
+}
+
+// Machine names a machine that runs gad: its ID, and its name now.
+type Machine struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // TaskList is the document `gad tasks list` prints: tasks in plan order, or in the order a bulk

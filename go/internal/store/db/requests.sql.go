@@ -211,7 +211,7 @@ func (q *Queries) ListRequestChangeIDs(ctx context.Context, requestID sql.NullSt
 }
 
 const listRequestComments = `-- name: ListRequestComments :many
-SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE request_id = ? ORDER BY created_at, id
+SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at, machine_id FROM comments WHERE request_id = ? ORDER BY created_at, id
 `
 
 func (q *Queries) ListRequestComments(ctx context.Context, requestID sql.NullString) ([]Comment, error) {
@@ -241,6 +241,7 @@ func (q *Queries) ListRequestComments(ctx context.Context, requestID sql.NullStr
 			&i.StartedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MachineID,
 		); err != nil {
 			return nil, err
 		}

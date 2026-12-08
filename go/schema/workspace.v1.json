@@ -15,18 +15,19 @@
       "description": "One branch, checked out in one directory of one machine. gad adds it at the first change made there, and never deletes it. All of it is read-only.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "slug", "host", "repo", "directory", "branch", "last_used_at", "last_commit", "in_progress", "exists", "created_at", "updated_at"],
+      "required": ["id", "slug", "host", "machine_id", "repo", "directory", "branch", "last_used_at", "last_commit", "in_progress", "exists", "created_at", "updated_at"],
       "properties": {
         "id": {"title": "the workspace's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
-        "slug": {"title": "its name: host, directory and branch", "description": "Host, directory and branch, with only a-z, 0-9, _ and -, joined by _. \"detached\" for no branch. Ends in -2, -3… when another workspace has the same one.", "type": "string", "minLength": 1},
-        "host": {"title": "the machine's hostname", "type": "string"},
+        "slug": {"title": "its name: machine, directory and branch", "description": "The machine's slug (the hostname, for one made before machines), directory and branch, with only a-z, 0-9, _ and -, joined by _. \"detached\" for no branch. Ends in -2, -3… when another workspace has the same one.", "type": "string", "minLength": 1},
+        "host": {"title": "the hostname it was first used with", "description": "As os.Hostname gave it when the first change was made there. A machine's hostname can change with the network; machine_id is what says which machine it's on.", "type": "string"},
+        "machine_id": {"title": "the machine it's on", "description": "The ID of the machine, as in its ~/.config/gad/machine.toml. Null only for a workspace no gad with machines has written to.", "oneOf": [{"$ref": "plan.v1.json#/$defs/uuidv7"}, {"type": "null"}]},
         "repo": {"title": "the repo, as in a plan's repo", "type": "string", "minLength": 1},
         "directory": {"title": "the checkout's root (home as ~)", "type": "string", "minLength": 1},
         "branch": {"title": "the branch; null on a detached HEAD", "description": "The branch checked out, during a rebase the one being rebased; null on a detached HEAD.", "type": ["string", "null"]},
         "last_used_at": {"title": "when a change was last made there", "type": ["string", "null"], "format": "date-time"},
         "last_commit": {"title": "the commit checked out then", "type": ["string", "null"]},
         "in_progress": {"title": "tasks started there, still in progress", "description": "The tasks of active plans that were last moved to in_progress there and still are, as \"<plan>:<task>\".", "type": "array", "items": {"type": "string"}},
-        "exists": {"title": "if it's still there; null: another host", "description": "Whether the directory is still a checkout of the repo and the branch still exists, checked when asked. Null for another machine's.", "type": ["boolean", "null"]},
+        "exists": {"title": "if it's still there; null: another machine", "description": "Whether the directory is still a checkout of the repo and the branch still exists, checked when asked. Null for another machine's.", "type": ["boolean", "null"]},
         "created_at": {"title": "when a change was first made there", "type": "string", "format": "date-time"},
         "updated_at": {"title": "when the row last changed", "type": "string", "format": "date-time"}
       }

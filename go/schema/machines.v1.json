@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/machines.v1.json",
+  "title": "gad machines list, version 1",
+  "description": "Output of `gad machines list`: every machine, by slug; and of `gad machines get` with several, in argument order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["machines"],
+  "properties": {
+    "machines": {"type": "array", "items": {"$ref": "machine.v1.json#/$defs/machine"}}
+  }
+}

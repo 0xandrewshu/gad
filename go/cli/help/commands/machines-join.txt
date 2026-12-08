@@ -1,0 +1,13 @@
+usage: gad machines join <server> <code>
+
+Join this machine to a gad server with a code from gad machines invite there. <server> is its
+url (https://<host>, or http://localhost:<port> through an SSH tunnel), or its name in the
+[servers] of ~/.config/gad/config.toml. gad sends this machine's ID and name, from
+~/.config/gad/machine.toml (made now if it's missing), and keeps the token the server answers
+with in ~/.config/gad/servers.toml (mode 0600). The server keeps only the token's hash.
+
+Prints {"server", "machine"}: the machine as the server knows it. A machine that joins again,
+after losing its token, keeps its ID, name and history there; its old token stops working.
+
+example:
+  gad machines join https://box.example.com k3mz-q7xa-2bpd-v9ne

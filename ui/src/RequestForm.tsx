@@ -1,4 +1,6 @@
+import { Combobox } from '@base-ui/react/combobox'
 import { useEffect, useRef, useState } from 'react'
+import { Button } from './components/Button'
 import { send } from './api'
 import type { Plan } from './planOrder'
 import { autoLabel, eachPlan, fitsAction, onePerPlan, planMatches, requestPath, type Request } from './requestsData'
@@ -147,12 +149,12 @@ export function RequestForm({
         </p>
       )}
       <div className="actions">
-        <button type="submit" className="btn go" disabled={!!busy || empty}>
+        <Button type="submit" variant="go" disabled={!!busy || empty}>
           {busy === 'send' ? 'Sending…' : autoLabel(action)}
-        </button>
-        <button type="button" className="btn" disabled={!!busy || empty} onClick={() => void go(true)}>
+        </Button>
+        <Button disabled={!!busy || empty} onClick={() => void go(true)}>
           {busy === 'draft' ? 'Sending…' : 'Draft'}
-        </button>
+        </Button>
       </div>
       <p className="soft">
         Either way the request gets its own page, with the conversation, any questions for you, and what it made. Draft stops before changing any plan.
@@ -161,72 +163,57 @@ export function RequestForm({
   )
 }
 
-/** "+ Add a plan": a box that suggests plans as you type (a combobox). Arrows move, Enter or a click adds, Escape closes. */
+/** "+ Add a plan": a box that suggests plans as you type (a combobox). Arrows move, Enter or a click adds, Escape closes.
+ * It stays open after an add, for the next one. */
 function PlanPicker({ id, plans, pick, disabled }: { id: string; plans: Plan[]; pick: (slug: string) => void; disabled?: boolean }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
-  const [at, setAt] = useState(0)
   const shown = planMatches(plans, q)
-  const list = `${id}-list`
-  function choose(p: Plan) {
-    pick(p.slug)
-    setQ('')
-    setAt(0)
-  }
   return (
     <div className="plan-picker">
-      <input
-        id={id}
-        className="wide"
-        role="combobox"
-        aria-expanded={open && shown.length > 0}
-        aria-controls={list}
-        aria-autocomplete="list"
-        aria-activedescendant={open && shown[at] ? `${list}-${at}` : undefined}
-        autoComplete="off"
-        placeholder="+ Add a plan: type to find one"
-        readOnly={disabled}
-        value={q}
-        onChange={(e) => {
-          setQ(e.target.value)
-          setOpen(true)
-          setAt(0)
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault()
-            setOpen(true)
-            if (shown.length) setAt((at + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length)
-          } else if (e.key === 'Enter') {
-            e.preventDefault() // not the form's submit
-            if (open && shown[at]) choose(shown[at])
-          } else if (e.key === 'Escape' && open) {
-            e.preventDefault()
-            e.stopPropagation() // not the drawer's
-            setOpen(false)
+      <Combobox.Root
+        items={plans}
+        filteredItems={shown}
+        itemToStringLabel={(p: Plan) => p.title}
+        // Picking adds to the chips beside it, so the box itself never holds a value.
+        value={null}
+        onValueChange={(p: Plan | null) => {
+          if (p) {
+            pick(p.slug)
+            setQ('')
           }
         }}
-      />
-      {open && shown.length > 0 && (
-        <ul id={list} role="listbox" className="suggest">
-          {shown.map((p, i) => (
-            <li
-              key={p.slug}
-              id={`${list}-${i}`}
-              role="option"
-              aria-selected={i === at}
-              onMouseDown={(e) => e.preventDefault() /* keep the focus */}
-              onMouseEnter={() => setAt(i)}
-              onClick={() => choose(p)}
-            >
-              {p.title}
-              <span className="soft">{p.slug}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+        inputValue={q}
+        onInputValueChange={(v, { reason }) => reason !== 'item-press' && setQ(v)}
+        open={open && shown.length > 0}
+        onOpenChange={(o, { reason }) => reason !== 'item-press' && setOpen(o)}
+        autoHighlight
+        readOnly={disabled}
+      >
+        <Combobox.Input
+          id={id}
+          className="wide"
+          placeholder="+ Add a plan: type to find one"
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={(e) => e.key === 'Enter' && e.preventDefault() /* not the form's submit */}
+        />
+        <Combobox.Portal>
+          {/* Always under the box, so it never covers the fields above: it scrolls when there's no room. */}
+          <Combobox.Positioner className="suggest-at" sideOffset={4} collisionAvoidance={{ side: 'none' }}>
+            <Combobox.Popup className="suggest">
+              <Combobox.List>
+                {(p: Plan) => (
+                  <Combobox.Item key={p.slug} value={p}>
+                    {p.title}
+                    <span className="soft">{p.slug}</span>
+                  </Combobox.Item>
+                )}
+              </Combobox.List>
+            </Combobox.Popup>
+          </Combobox.Positioner>
+        </Combobox.Portal>
+      </Combobox.Root>
       {open && q.trim() && !shown.length && <p className="soft suggest-none">No plan matches.</p>}
     </div>
   )

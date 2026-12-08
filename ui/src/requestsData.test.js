@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours } from './requestsData.ts'
+import { agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, reviewGroups } from './requestsData.ts'
 
 const r = (slug, status, more = {}) => ({
   slug,
@@ -181,4 +181,21 @@ test('answerCall: an option keyed clarify is an answer; only the built-in one se
   assert.deepEqual(answerCall('new', ''), ['answer', { option: 'new', comment: '' }])
   assert.deepEqual(answerCall(CLARIFY, ''), ['send_back', { comment: 'Please clarify.' }])
   assert.deepEqual(answerCall(NEW, 'mine'), ['answer', { option: '', comment: 'mine' }])
+})
+
+test("a request's answer is in review until a check has run since it was saved", () => {
+  const b = { id: 'b1', state: 'answered', thread: [{ kind: 'answer', created_at: '2026-12-07T10:00:00Z', updated_at: '2026-12-07T10:00:00Z' }] }
+  const data = (status, ...checks) => ({
+    request: { status, blockers: [b] },
+    comments: checks.map((created_at) => ({ kind: 'check', created_at })),
+    groups: [{ key: 'answered', title: 'Answered', blockers: [{ id: 'b1' }] }],
+  })
+  const at = (d) => [blockerStatus(d, b).mark, blockerStatus(d, b).text, reviewGroups(d)[0].title]
+  assert.deepEqual(at(data('waiting', '2026-12-07T09:00:00Z')), ['⌛', 'Answered, not checked yet', 'Waiting for review'])
+  assert.deepEqual(at(data('checking')), ['⌛', 'Answered, being checked', 'Waiting for review'])
+  assert.deepEqual(at(data('waiting', '2026-12-07T11:00:00Z')), ['✅', 'Answered, checked', 'Answered'])
+  assert.deepEqual(at(data('cancelled')), ['✅', 'Answered', 'Answered'])
+  // Changed after the check: that check didn't see it.
+  b.thread[0].updated_at = '2026-12-07T12:00:00Z'
+  assert.deepEqual(at(data('waiting', '2026-12-07T11:00:00Z')), ['⌛', 'Answered, not checked yet', 'Waiting for review'])
 })

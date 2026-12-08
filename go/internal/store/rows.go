@@ -341,3 +341,11 @@ func (t *Tx) PlanOrigin(ctx context.Context, planID string) (plan.StoredPlan, er
 	}
 	return plan.StoredPlan{Plan: plan.Plan{ID: p.ID, Slug: p.Slug, Title: p.Title}, Repo: strPtr(p.Repo), Branch: strPtr(p.Branch), Worktree: strPtr(p.Worktree)}, nil
 }
+
+// Warnings returns what the transaction has warned about so far, for a caller that reports them itself (a server
+// sends them back with its answer).
+func (t *Tx) Warnings() []string { return slices.Clone(t.warns) }
+
+// SetForce makes this transaction's saves keep task statuses that disagree with the blockers, as Store.SetForce does for
+// every transaction (--force, for one call to a server).
+func (t *Tx) SetForce(force bool) { t.force = force }

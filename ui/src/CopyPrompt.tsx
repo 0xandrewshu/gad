@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Button } from './components/Button'
 
 /** Buttons, with one after them that copies a prompt for an agent. It shows what it copied. */
 export function CopyPrompt({ prompt, children }: { prompt: string; children: ReactNode }) {
@@ -18,9 +19,9 @@ export function CopyPrompt({ prompt, children }: { prompt: string; children: Rea
     <>
       <div className="actions">
         {children}
-        <button type="button" className="btn" onClick={copy}>
+        <Button onClick={copy}>
           Copy prompt
-        </button>
+        </Button>
       </div>
       <div className="copied">
         <p className="soft" role="status">

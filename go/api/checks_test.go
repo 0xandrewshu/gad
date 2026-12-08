@@ -367,7 +367,7 @@ func TestRequestsInWordsChecked(t *testing.T) {
 	}
 }
 
-// TestReadDirs: the folders of delegation.read_dirs are read whole, and a request's own folders as the repos in them;
+// TestReadDirs: the folders of agents.read_dirs are read whole, and a request's own folders as the repos in them;
 // the prompt lists both.
 func TestReadDirs(t *testing.T) {
 	f := newAgentFixture(t)

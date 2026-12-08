@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"gad/api"
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -33,7 +34,7 @@ func runListRequests(env Env, args []string) int {
 	out := []store.Request{}
 	err := readOnly(env, *dbPath, func(ctx context.Context, tx *store.Tx) error {
 		if len(pos) == 1 {
-			if _, err := txPlan(ctx, tx, pos[0]); err != nil {
+			if _, err := ops.LoadPlan(ctx, tx, pos[0]); err != nil {
 				return err
 			}
 		}
@@ -140,35 +141,35 @@ func runCreateRequest(env Env, args []string) int {
 
 // decodeRequest reads create's input: the request, and the plans and tasks as given, to resolve.
 func decodeRequest(data []byte) (in store.NewRequest, plans, tasks []string, err error) {
-	o, err := decodeObject(data)
+	o, err := ops.DecodeObject(data)
 	if err != nil {
 		return in, nil, nil, err
 	}
-	if err := o.checkKeys(requestFields...); err != nil {
+	if err := o.CheckKeys(requestFields...); err != nil {
 		return in, nil, nil, err
 	}
-	if in.Kind, _, err = o.str("kind"); err != nil {
+	if in.Kind, _, err = o.Str("kind"); err != nil {
 		return in, nil, nil, err
 	}
-	if in.Action, _, err = o.nullable("action"); err != nil {
+	if in.Action, _, err = o.Nullable("action"); err != nil {
 		return in, nil, nil, err
 	}
 	if in.Kind == "" && in.Action != nil {
 		in.Kind = store.KindOfAction(*in.Action)
 	}
-	if plans, _, err = o.list("plans"); err != nil {
+	if plans, _, err = o.List("plans"); err != nil {
 		return in, nil, nil, err
 	}
-	if tasks, _, err = o.list("tasks"); err != nil {
+	if tasks, _, err = o.List("tasks"); err != nil {
 		return in, nil, nil, err
 	}
-	if in.Title, _, err = o.str("title"); err != nil {
+	if in.Title, _, err = o.Str("title"); err != nil {
 		return in, nil, nil, err
 	}
-	if in.Body, _, err = o.nullable("body"); err != nil {
+	if in.Body, _, err = o.Nullable("body"); err != nil {
 		return in, nil, nil, err
 	}
-	if in.NewTitle, _, err = o.nullable("new_title"); err != nil {
+	if in.NewTitle, _, err = o.Nullable("new_title"); err != nil {
 		return in, nil, nil, err
 	}
 	if raw, ok := o["check_only"]; ok {
@@ -176,7 +177,7 @@ func decodeRequest(data []byte) (in store.NewRequest, plans, tasks []string, err
 			return in, nil, nil, errors.New("check_only: want true or false")
 		}
 	}
-	folders, _, err := o.list("folders")
+	folders, _, err := o.List("folders")
 	if err != nil {
 		return in, nil, nil, err
 	}
@@ -202,7 +203,7 @@ func txPlanRef(ctx context.Context, tx *store.Tx, ref string) (plan.Document, er
 		}
 		ref = id
 	}
-	return txPlan(ctx, tx, ref)
+	return ops.LoadPlan(ctx, tx, ref)
 }
 
 // requestTask finds a task of the plan to spin off, by its ID, its number, or <plan>:<number>.

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -245,3 +246,83 @@ func TestCheckoutOf(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// TestCheckoutOfByMachine: with two machines that share a hostname, an agent reads only this machine's checkout, even
+// when the other's was used last. workspaces get says the same.
+func TestCheckoutOfByMachine(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "gad.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // test cleanup
+	const mine, theirs = "01a24ead-0000-7000-8000-00000000000a", "01a24ead-0000-7000-8000-00000000000b"
+	for i, m := range []string{mine, theirs} {
+		if _, err := st.DB().Exec(`INSERT INTO machines (id, slug, title, host, created_at, updated_at)
+			VALUES (?, ?, 'box', 'box', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`, m, fmt.Sprint("box-", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, w := range [][3]string{
+		{mine, "~/mine", "2026-12-01T00:00:00Z"},
+		{theirs, "~/theirs", "2026-12-02T00:00:00Z"},
+	} {
+		if _, err := st.DB().Exec(`INSERT INTO workspaces (id, slug, host, machine_id, repo, directory, created_at, updated_at)
+			VALUES (?, ?, 'box', ?, 'github.com/acme/api', ?, ?, ?)`, plan.NewID(), fmt.Sprint("w", i), w[0], w[1], w[2], w[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := Env{
+		Getenv:   func(k string) string { return map[string]string{"HOME": home}[k] },
+		Hostname: func() (string, error) { return "box", nil },
+		Repo: func(d string) gitrepo.Repo {
+			return gitrepo.Repo{Name: "github.com/acme/api", Folder: "api", Worktree: d}
+		},
+		self: &store.Machine{ID: mine, Host: "box"},
+	}
+	repo := "github.com/acme/api"
+	var got string
+	var all []store.Workspace
+	if err := st.View(context.Background(), func(tx *store.Tx) (err error) {
+		got = env.checkoutOf()(context.Background(), tx, plan.StoredPlan{Repo: &repo})
+		all, err = tx.Workspaces(context.Background())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, "mine"); got != want {
+		t.Errorf("checkout %q, want %q", got, want)
+	}
+	here := env.onThisMachine()
+	for _, w := range all {
+		if here(w) != (w.Directory == "~/mine") {
+			t.Errorf("%s: on this machine %v", w.Directory, here(w))
+		}
+	}
+}
+
+// TestOnThisMachineReloads: gad serve, started before machine.toml existed, matches by the ID another gad wrote to it
+// since, not by the hostname another machine may share; and matches nothing when the file can't be read.
+func TestOnThisMachineReloads(t *testing.T) {
+	t.Parallel()
+	const mine, theirs = "01a24ead-0000-7000-8000-00000000000a", "01a24ead-0000-7000-8000-00000000000b"
+	onID := func(id string) store.Workspace { return store.Workspace{Host: "box", MachineID: &id} }
+	file := ""
+	var readErr error
+	env := Env{
+		Hostname: func() (string, error) { return "box", nil },
+		self:     &store.Machine{Host: "box", Load: func() (string, error) { return file, readErr }},
+	}
+	if here := env.onThisMachine(); !here(onID(theirs)) {
+		t.Error("before machine.toml: a workspace on this hostname isn't matched")
+	}
+	file = mine
+	if here := env.onThisMachine(); here(onID(theirs)) || !here(onID(mine)) {
+		t.Error("once machine.toml has an ID: matched by hostname, not by it")
+	}
+	env.self = &store.Machine{Host: "box", Load: func() (string, error) { return "", errors.New("permission denied") }}
+	if here := env.onThisMachine(); here(onID(theirs)) || here(store.Workspace{Host: "box"}) {
+		t.Error("machine.toml unreadable: a workspace was matched by hostname")
+	}
+}

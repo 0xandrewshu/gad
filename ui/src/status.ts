@@ -5,11 +5,11 @@ import { isOpen, isWaiting, stateOf, type Blocker, type Blockers, type Yours } f
 import { isClosed, type Comment, type Page, type Question, type Run, type Started } from './plan.ts'
 import { clock } from './time.ts'
 
-/** Whose turn it is. An answer counts as soon as it's saved, so nobody's turn is left then. In a plan that's
- * completed or archived, what's still open is closed. */
-export type Turn = 'you' | 'agent' | 'answered' | 'later' | 'outside' | 'closed'
+/** Whose turn it is. An answer counts as soon as it's saved, but it's in review until an agent has checked it. In a
+ * plan that's completed or archived, what's still open is closed. */
+export type Turn = 'you' | 'agent' | 'review' | 'answered' | 'later' | 'outside' | 'closed'
 
-export const MARK = { you: '🚨', agent: '⏩', answered: '✅', closed: '🔒' }
+export const MARK = { you: '🚨', agent: '⏩', review: '⌛', answered: '✅', closed: '🔒' }
 
 /** text is empty for one that says what it waits for instead. since is when an agent started, for a clock after the text. */
 export type Status = { turn: Turn; text: string; since?: string }
@@ -22,12 +22,14 @@ export const isLive = (r?: Run) => r?.state === 'running' || r?.state === 'waiti
 /** What the user wrote last on a question, if it's still what counts or an agent replied to it. */
 export const lastSaid = (q: Question): Comment | undefined => q.replies.findLast((c) => c.kind === 'answer' || c.kind === 'send_back')
 
-/** The agent's reply to that. */
-export const replyTo = (c?: Comment): Comment | undefined => c?.replies.findLast((r) => r.kind === 'rewrite' || r.kind === 'review')
+/** The agent's reply to that: a rewrite or a review, or to a question sent back, the plain reply it saves when it
+ * only explains and leaves the question as it was. */
+export const replyTo = (c?: Comment): Comment | undefined =>
+  c?.replies.findLast((r) => r.kind === 'rewrite' || r.kind === 'review' || (c.kind === 'send_back' && r.kind === 'comment' && r.actor !== 'user'))
 
 export function statusOf(page: Page, b: Blocker): Status {
   const s = activeStatus(page, b)
-  return isClosed(page) && s.turn !== 'answered' ? { turn: 'closed', text: 'Not open for answers' } : s
+  return isClosed(page) && s.turn !== 'answered' && s.turn !== 'review' ? { turn: 'closed', text: 'Not open for answers' } : s
 }
 
 function activeStatus(page: Page, b: Blocker): Status {
@@ -47,20 +49,21 @@ function activeStatus(page: Page, b: Blocker): Status {
   const said = lastSaid(q)
   if (q.sent_back) {
     const at = (text: string, since?: string): Status => ({ turn: 'agent', text, since })
-    if (run?.state === 'running') return at('Being rewritten', run.started_at)
-    if (run?.state === 'waiting') return at('Sent back, rewrite queued')
+    if (run?.state === 'running') return at('Being answered', run.started_at)
+    if (run?.state === 'waiting') return at('Sent back, reply queued')
     if (other) return at('Sent back, an agent has it')
     if (!q.submit || page.agent.off) return at('Sent back, for the next agent')
-    return at(ended ? 'Sent back, not rewritten' : 'Sent back')
+    return at(ended ? 'Sent back, not answered' : 'Sent back')
   }
   if (state === 'completed') {
-    const at = (more: string, since?: string): Status => ({ turn: 'answered', text: 'Answered' + (more && `, ${more}`), since })
+    const unchecked = q.submit === 'review' && !isClosed(page)
+    const at = (more: string, since?: string): Status => ({ turn: unchecked || isLive(run) || other ? 'review' : 'answered', text: 'Answered' + (more && `, ${more}`), since })
     if (run?.state === 'running') return at('being checked', run.started_at)
     if (run?.state === 'waiting') return at('check queued')
     if (other) return at('being checked')
     const check = replyTo(said)
     if (check?.kind === 'review') return at(check.questions.length > 0 ? `raised ${check.questions.join(' and ')}` : check.verdict === 'concern' ? 'concern' : 'checked')
-    return at(ended && q.submit ? 'not checked' : '')
+    return at(!unchecked ? '' : ended ? 'not checked' : 'not checked yet')
   }
   const more = run?.state === 'changed' ? 'changed' : replyTo(said)?.kind === 'rewrite' ? 'rewritten' : !said && q.replies.some((c) => c.kind === 'raised') ? 'new' : ''
   return { turn: 'you', text: 'Waiting for you' + (more && `, ${more}`) }
@@ -81,6 +84,7 @@ export function groupsOf(page: Page, { you, later, outside }: Blockers): Group[]
   const groups: [string, Turn][] = [
     ['Waiting on you', 'you'],
     ['With an agent', 'agent'],
+    ['Waiting for review', 'review'],
     ['Answered', 'answered'],
     ['Later', 'later'],
     ['Outside this plan', 'outside'],
@@ -89,30 +93,29 @@ export function groupsOf(page: Page, { you, later, outside }: Blockers): Group[]
   return groups.map(([title, turn]) => ({ title, items: all.filter((b) => statusOf(page, b).turn === turn) })).filter((g) => g.items.length > 0)
 }
 
-/** The questions that the button sends to agents: those to rewrite, and the answers that nobody has checked. */
+/** The questions that the button sends to agents: those sent back, to reply to, and the answers that nobody has checked. */
 export const toSubmit = (page: Page, { you }: Blockers): Extract<Yours, { kind: 'question' }>[] =>
   page.agent.off ? [] : you.filter((b) => b.kind === 'question').filter((b) => b.task.question!.submit !== '' && !isLive(runOf(page, b.key)) && !startedOn(page, b.key))
 
 const and = (a: string[]) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`)
 
-/** What the button is called, and what it does: "Rewrite B1 and check 2 answers". */
+/** The button that sends answers to an agent, on a plan and on a request: "Submit 2 answers to agent". */
+export const submitLabel = (n: number) => (n === 0 ? 'Submit to agent' : `Submit ${n} ${n === 1 ? 'answer' : 'answers'} to agent`)
+
+/** What the button is called, and what it does: optional, since the next agent on the plan replies to a question sent back. */
 export function sends(page: Page, blockers: Blockers): { label: string; text: string } {
   const all = toSubmit(page, blockers)
   const of = (what: Question['submit']) => all.filter((b) => b.task.question!.submit === what).map((b) => b.key)
   const [rewrite, check] = [of('clarify'), of('review')]
-  if (all.length === 0) return { label: 'Check answers', text: `There’s nothing ${page.agent.runs.some(isLive) ? 'more ' : ''}to check or rewrite. Your answers count without it.` }
-  const parts = [
-    rewrite.length > 0 && `rewrite ${rewrite.length > 2 ? `${rewrite.length} questions` : and(rewrite)}`,
-    check.length > 0 && `check ${check.length === 1 && rewrite.length > 0 ? check[0] : `${check.length} ${check.length > 1 ? 'answers' : 'answer'}`}`,
-  ].filter((p) => p !== false)
-  const label = and(parts)
+  const label = submitLabel(all.length)
+  if (all.length === 0) return { label, text: `There’s nothing ${page.agent.runs.some(isLive) ? 'more ' : ''}to check or reply to. Your answers count without it.` }
   const text = [
     'Optional.',
-    rewrite.length > 0 && `Without this, the next agent on this plan rewrites ${and(rewrite)}.`,
+    rewrite.length > 0 && `Without this, the next agent on this plan replies to ${rewrite.length > 2 ? `${rewrite.length} questions` : and(rewrite)}.`,
     check.length > 0 && `Your ${check.length > 1 ? 'answers' : 'answer'} to ${and(check)} already ${check.length > 1 ? 'count' : 'counts'}. An agent looks for conflicts with the code and the plan.`,
     'Uses your Claude plan’s limits.',
   ]
-  return { label: label[0].toUpperCase() + label.slice(1), text: text.filter((t) => t !== false).join(' ') }
+  return { label, text: text.filter((t) => t !== false).join(' ') }
 }
 
 /** Why a run has no reply, for the user. */

@@ -8,17 +8,18 @@ import (
 	"testing"
 
 	"gad/internal/config"
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/schema"
 )
 
 // started and finished run the commands, and check what they print against their schemas.
-func (u undoDB) started(session, ref string, flags ...string) startedTask {
-	return outputOf[startedTask](u.t, "tasks-start.v1.json", u.run(session, append([]string{"tasks", "start", ref}, flags...)...))
+func (u undoDB) started(session, ref string, flags ...string) ops.StartedTask {
+	return outputOf[ops.StartedTask](u.t, "tasks-start.v1.json", u.run(session, append([]string{"tasks", "start", ref}, flags...)...))
 }
 
-func (u undoDB) finished(session, ref string, flags ...string) finishedTask {
-	return outputOf[finishedTask](u.t, "tasks-finish.v1.json", u.run(session, append([]string{"tasks", "finish", ref}, flags...)...))
+func (u undoDB) finished(session, ref string, flags ...string) ops.FinishedTask {
+	return outputOf[ops.FinishedTask](u.t, "tasks-finish.v1.json", u.run(session, append([]string{"tasks", "finish", ref}, flags...)...))
 }
 
 func outputOf[T any](t *testing.T, file, out string) T {

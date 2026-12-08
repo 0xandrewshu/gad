@@ -75,9 +75,13 @@ type Env struct {
 	// change is who's running which command, recorded on whatever the command writes. Run sets
 	// it; --actor (registered with --db) fills in the actor.
 	change *store.Change
-	saved  *saved    // what the command saved, for afterSave; nil for gad serve, which copies after each save
-	force  *bool     // --force, on commands that register it with forceFlag
-	refs   *resolver // turns slug references into IDs (resolve.go); dbFlag points it at --db
+	// self is the machine env runs on, once resolved (Env.machine): shared by every change it makes, so the first
+	// write's ID reaches the rest. Nil until then.
+	self  *store.Machine
+	saved *saved    // what the command saved, for afterSave; nil for gad serve, which copies after each save
+	force *bool     // --force, on commands that register it with forceFlag
+	dbSet *bool     // --db was given: its database, even the one configured, and never a server's
+	refs  *resolver // turns slug references into IDs (resolve.go); dbFlag points it at --db
 	// flagSets collects every FlagSet the command makes, so logged can name the flags it parsed.
 	flagSets *[]*flag.FlagSet
 	cmd      string // the command running ("tasks get"), or its noun alone: usageError's see line
@@ -135,6 +139,14 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"get":    runGetBlocker,
 		"list":   runListBlockers,
 		"update": runUpdateBlocker,
+	},
+	"machines": {
+		"get":    runGetMachine,
+		"invite": runInviteMachine,
+		"join":   runJoinMachine,
+		"list":   runListMachines,
+		"revoke": runRevokeMachine,
+		"update": runUpdateMachine,
 	},
 	"changes": {
 		"list": runListChanges,
@@ -287,8 +299,14 @@ func dispatch(env Env, args []string) int {
 	env.change.Agent, env.change.Host, env.change.User, env.change.Cwd, env.change.Session = env.provenance(id)
 	if writes(noun, verb, args[2:]) {
 		env.change.Place = sync.OnceValue(env.placeAt(".")) // one command, one checkout: ask git once
+		m, err := env.machine()
+		if err != nil {
+			return fail(env, "%s: %v", env.cmd, err)
+		}
+		env.self, env.change.Machine = m, m
 	}
 	env.force = new(bool)
+	env.dbSet = new(bool)
 	env.refs = &resolver{}
 	env.refs.env = env
 	env.saved = &saved{}
@@ -416,6 +434,9 @@ func (v *dbValue) Set(s string) error {
 		s = p
 	}
 	*v.path = s
+	if v.env.dbSet != nil {
+		*v.env.dbSet = true
+	}
 	return nil
 }
 
@@ -434,6 +455,21 @@ func forceFlag(env Env, fs *flag.FlagSet) {
 	if env.force != nil {
 		fs.BoolVar(env.force, "force", false, "save task statuses that disagree with their blockers (🚫 with none open, ⬜ or ⌛ while some are)")
 	}
+}
+
+// dbGiven reports whether --db was given: then a command uses that database, even when it's the configured one.
+func (env Env) dbGiven() bool { return env.dbSet != nil && *env.dbSet }
+
+// noServer refuses the database of this machine while a server is in effect (server.name, GAD_SERVER), unless --db
+// named it: commands never fall back to a local database when a server is set. A command the server
+// serves calls it before it gets here; this is for the rest.
+func noServer(env Env, path string) error {
+	c := env.Config
+	if c == nil || c.Server == "" || path != c.DBPath || env.dbGiven() {
+		return nil
+	}
+	return fmt.Errorf("%s isn't available through a server yet (gad config show names the server, %s); run it on the server's machine, "+
+		"or give it a database on this machine with --db or GAD_DB", env.cmd, c.Server)
 }
 
 // mayUpgrade refuses to let a gad built in a checkout upgrade the shared database: the migration may
@@ -503,6 +539,9 @@ func sameFile(a, b string) bool {
 // openStore opens (creating if needed) the database at path, recording env's actor and command
 // on what it writes, and printing each status the blocked sync moves as a warning.
 func openStore(env Env, path string) (*store.Store, error) {
+	if err := noServer(env, path); err != nil {
+		return nil, err
+	}
 	if err := mayCreate(env, path); err != nil {
 		return nil, err
 	}
@@ -557,6 +596,9 @@ var errNoDB = errors.New("no database")
 // openExisting opens the database at path, but never creates one: commands that only read or
 // change stored plans have nothing to do without it.
 func openExisting(env Env, path string) (*store.Store, error) {
+	if err := noServer(env, path); err != nil {
+		return nil, err
+	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil, errNoDB
 	} else if err != nil {
@@ -594,15 +636,6 @@ func loadPlan(env Env, dbPath, id string) (*store.Store, plan.Document, int) {
 		return nil, plan.Document{}, fail(env, "%v", err)
 	}
 	return st, doc, ExitOK
-}
-
-// txPlan loads, in tx, the plan with the given ID.
-func txPlan(ctx context.Context, tx *store.Tx, id string) (plan.Document, error) {
-	doc, err := tx.LoadByID(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return plan.Document{}, fmt.Errorf("plan not found: %s", id)
-	}
-	return doc, err
 }
 
 // output encodes to a buffer first, so a failed encode prints nothing, then copies to stdout.

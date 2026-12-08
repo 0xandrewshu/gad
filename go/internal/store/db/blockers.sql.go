@@ -586,7 +586,7 @@ func (q *Queries) ListOpenBlockersOfTasks(ctx context.Context, planID string) ([
 }
 
 const listRequestBlockerComments = `-- name: ListRequestBlockerComments :many
-SELECT c.id, c.plan_id, c.blocker_id, c.request_id, c.parent_id, c.kind, c.verdict, c.body, c.actor, c.agent, c.session, c.host, c.repo, c.cwd, c.started_at, c.created_at, c.updated_at FROM comments c JOIN blockers b ON b.id = c.blocker_id WHERE b.request_id = ? ORDER BY c.created_at, c.id
+SELECT c.id, c.plan_id, c.blocker_id, c.request_id, c.parent_id, c.kind, c.verdict, c.body, c.actor, c.agent, c.session, c.host, c.repo, c.cwd, c.started_at, c.created_at, c.updated_at, c.machine_id FROM comments c JOIN blockers b ON b.id = c.blocker_id WHERE b.request_id = ? ORDER BY c.created_at, c.id
 `
 
 // What was said on a request's blockers, oldest first.
@@ -617,6 +617,7 @@ func (q *Queries) ListRequestBlockerComments(ctx context.Context, requestID sql.
 			&i.StartedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MachineID,
 		); err != nil {
 			return nil, err
 		}

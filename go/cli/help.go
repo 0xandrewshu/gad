@@ -27,29 +27,30 @@ type helpGroup struct {
 }
 
 var helpGroups = []helpGroup{
-	{"whole plans", []string{"plans", "requests", "sync", "changes", "workspaces", "runs"}},
+	{"whole plans", []string{"plans", "requests", "sync", "changes", "workspaces", "machines", "runs"}},
 	{"parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "artifacts", "comments"}},
 	{"gad itself", []string{"config", "db", "daemon"}},
 }
 
 // nounDescriptions is each noun's line in the top-level help.
 var nounDescriptions = map[string]string{
-	"plans":      "A whole plan, as one document.",
-	"sync":       "Plans between files and the database.",
+	"plans":      "A plan, as one document.",
+	"sync":       "Plans between files and the DB.",
 	"phases":     "Groups of tasks.",
-	"tasks":      "Work items and to-dos.",
-	"notes":      "Sections, such as the Work Log.",
+	"tasks":      "Work items, to-dos.",
+	"notes":      "Sections, e.g. the Work Log.",
 	"blockers":   "What a task waits on.",
 	"links":      "Where a plan came from and went.",
-	"artifacts":  "Files and web pages.",
+	"artifacts":  "Files, web pages.",
 	"comments":   "Talk on a blocker.",
 	"changes":    "Every write, and who.",
 	"workspaces": "Checkouts gad ran in.",
-	"runs":       "What agents started on.",
-	"requests":   "Close, archive, merge or split plans.",
+	"machines":   "Computers gad ran on.",
+	"runs":       "What agents began.",
+	"requests":   "Close, archive, merge, split.",
 	"config":     "Settings.",
-	"db":         "Backups and checkout DBs.",
-	"daemon":     "Keeps gad serve running.",
+	"db":         "Backups, checkout DBs.",
+	"daemon":     "Runs gad serve.",
 }
 
 // helpTopics are the shared rules, in the order the top-level help lists them.
@@ -110,9 +111,9 @@ func topHelp() string {
 	b.WriteString(`usage: gad <noun> <verb> [flags] [args]
 
 most used:
-  gad sync push plans/x.md   Save a plan's edited file
+  gad sync push plans/x.md   Save an edited plan
   gad tasks next <plan>      The next task
-  gad tasks start <task>     Begin it, see the steps
+  gad tasks start <task>     Begin it
   gad tasks finish <task> --log "…"
 `)
 	for _, g := range helpGroups {
@@ -123,14 +124,14 @@ most used:
 		}
 	}
 	b.WriteString(`
-commands with no verb:
-  serve      The plans in a web page.
+other commands:
+  serve      Plans in a web page.
   schema     Fields and types.
   version    Which gad this is.
-  update     Install the latest gad.
+  update     Install the latest.
 
 more help:
-  gad <noun> --help, gad <noun> <verb> --help
+  gad <noun> [<verb>] --help
 `)
 	fmt.Fprintf(&b, "  gad help <topic>: %s\n", strings.Join(helpTopics, ", "))
 	return b.String()

@@ -117,8 +117,9 @@ func TestSyncPushAllOrNone(t *testing.T) {
 
 	// A copy of a plan's file is refused, not merged into the same plan.
 	writeFile(t, filepath.Join(dir, "copy.md"), readFile(t, a))
-	if got := runErr(t, "", "sync", "push", "--all", dir, "--db", db); !strings.Contains(got, "is the same plan as "+a) {
-		t.Errorf("a copied file: %s", got)
+	// Exit 2, as through a server: it's the input, which no retry fixes.
+	if code, _, got := runWith("", "sync", "push", "--all", dir, "--db", db); code != ExitUsage || !strings.Contains(got, "is the same plan as "+a) {
+		t.Errorf("a copied file: exit %d: %s", code, got)
 	}
 }
 

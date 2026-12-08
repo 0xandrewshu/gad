@@ -118,6 +118,9 @@ func (a *Activity) Groups(ctx context.Context, f ActivityFilter) ([]ActivityGrou
 			if r.Session != nil {
 				key += "\x00" + *r.Session
 			}
+			if r.MachineID != nil { // GAD_SESSION=human on two machines is two people's edits, or two desks'
+				key += "\x00" + *r.MachineID
+			}
 			g := open[key]
 			join := g != nil && r.Session != nil && r.Command != CommandUndo && g.Changes[0].Command != CommandUndo
 			if join {

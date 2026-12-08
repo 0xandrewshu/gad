@@ -1,12 +1,15 @@
-usage: gad changes list <plan> [--session id] [--workspace w] [--branch b] [--commit c]
-                               [--agent a] [--host h] [--user u]
+usage: gad changes list <plan> [--session id] [--workspace w] [--machine m] [--branch b]
+                               [--commit c] [--agent a] [--host h] [--user u]
        gad changes list --session id
        gad changes list --workspace w
+       gad changes list --machine m
 
 List every change to a plan, oldest first: one per command that wrote, with where it ran
-(agent, host, user, cwd, session, workspace, commit) and the rows it changed.
+(agent, host, user, cwd, session, workspace, machine, commit) and the rows it changed.
   --session   only this session's changes; with no <plan>, its changes in every plan
   --workspace only changes made in this workspace (gad workspaces list); with no <plan>, its
+              changes in every plan
+  --machine   only changes made on this machine (gad machines list); with no <plan>, its
               changes in every plan
   --branch    only changes made on this branch, in any directory
   --commit    only changes made with this commit checked out (its first 4 characters or more)

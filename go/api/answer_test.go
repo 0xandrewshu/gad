@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"gad/internal/mdplan"
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -782,5 +783,33 @@ func TestAnswerOtherwise(t *testing.T) {
 	f.answer("1.1", "B", "")
 	if _, got := f.comments(); got != "answer: A: Keep `it` | all\nanswer: B: Really drop it?" {
 		t.Errorf("after the next answer: %s", got)
+	}
+}
+
+// TestSentBackReplyPlace: after the page sends a question back, tasks next tells the agent to reply under the comment
+// that holds why, by its ID (it named only "the newest send_back").
+func TestSentBackReplyPlace(t *testing.T) {
+	f := newFixture(t)
+	if w := f.answer("1.1", "clarify", ""); w.Code != http.StatusOK {
+		t.Fatalf("clarify: %d %s", w.Code, w.Body)
+	}
+	all, _ := f.comments()
+	var warns []string
+	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
+		doc, err := tx.Load(context.Background(), "demo")
+		if err != nil {
+			return err
+		}
+		if _, err := ops.Pick(context.Background(), tx, doc); err != nil {
+			return err
+		}
+		warns = tx.Warnings()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := `"parent_id": "` + all[len(all)-1].ID + `"`
+	if !strings.Contains(strings.Join(warns, "\n"), want) {
+		t.Errorf("warnings %q; want %s", warns, want)
 	}
 }

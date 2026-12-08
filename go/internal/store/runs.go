@@ -39,7 +39,8 @@ type Unfinished struct {
 	Agent             string // "" when not known
 	Directory, Branch string // where it runs; "" when not known
 	StartedAt         string
-	LastWrite         string // when its session last wrote to the plan; "" when it hasn't
+	LastWrite         string        // when its session last wrote to the plan; "" when it hasn't
+	Machine           *plan.Machine // the machine it runs on; nil when not known
 }
 
 // Where says where it runs: " in ~/code/shop on feat/search". It's "" when that isn't known.
@@ -112,6 +113,11 @@ func (t *Tx) UnfinishedRuns(ctx context.Context, planID string) (map[string]Unfi
 			ID: r.ID, Entity: r.Entity, RowID: r.RowID, Session: r.Session, Agent: r.Agent.String,
 			Directory: r.Directory, Branch: r.Branch, StartedAt: r.CreatedAt, LastWrite: r.LastWrite,
 		}
+		if r.MachineID != "" {
+			u := out[r.RowID]
+			u.Machine = &plan.Machine{ID: r.MachineID, Name: r.MachineTitle}
+			out[r.RowID] = u
+		}
 	}
 	return out, nil
 }
@@ -167,12 +173,16 @@ func (t *Tx) EndRun(ctx context.Context, entity, rowID, planID string) error {
 }
 
 func (t *Tx) logRun(ctx context.Context, action, entity, rowID, planID string) error {
-	workspace, err := t.workspaceID(ctx, t.place, plan.NewID)
+	machine, err := t.machine(ctx, t.by.Machine)
+	if err != nil {
+		return err
+	}
+	workspace, err := t.workspaceID(ctx, t.place, t.by.Machine, plan.NewID)
 	if err != nil {
 		return err
 	}
 	return t.q.InsertRun(ctx, db.InsertRunParams{
-		ID: plan.NewID(), PlanID: nullID(planID), WorkspaceID: workspace, Entity: entity, RowID: rowID,
+		ID: plan.NewID(), PlanID: nullID(planID), WorkspaceID: workspace, MachineID: machine.id, Entity: entity, RowID: rowID,
 		Action: action, Session: t.by.Session, Agent: nullStr(nonEmpty(t.by.Agent)), CreatedAt: t.now,
 	})
 }

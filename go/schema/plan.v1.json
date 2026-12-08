@@ -463,7 +463,17 @@
         "host": {"description": "The machine's hostname; empty when not known.", "type": "string"},
         "directory": {"description": "The checkout, home written as ~; empty when not known.", "type": "string"},
         "branch": {"description": "The branch checked out; null on a detached HEAD, outside a git repo, or when not known.", "type": ["string", "null"]},
-        "commit": {"description": "The commit that has the work, in full; null when not known or finished with --no-code.", "type": ["string", "null"]}
+        "commit": {"description": "The commit that has the work, in full; null when not known or finished with --no-code.", "type": ["string", "null"]},
+        "machine": {
+          "description": "The machine it was done on, as gad machines list names it; left out when not known (before machines, or a change of the store's own).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name"],
+          "properties": {
+            "id": {"description": "The machine's ID.", "type": "string"},
+            "name": {"description": "Its name now.", "type": "string"}
+          }
+        }
       }
     }
       },

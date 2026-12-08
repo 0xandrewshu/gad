@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,15 +55,17 @@ const (
 	KeyActor        = "identity.actor"
 	KeyBinaryPath   = "binary.path"
 	KeyTrustedDirs  = "delegation.trusted_dirs"
-	KeyReadDirs     = "delegation.read_dirs"
+	KeyReadDirs     = "agents.read_dirs"
 	KeyStaleDays    = "plans.stale_after_days"
 	KeyServePort    = "serve.port"
+	KeyServeHosts   = "serve.hosts"
+	KeyServer       = "server.name"
 	KeyUpdateAuto   = "update.auto"
 	KeyUpdateHours  = "update.check_hours"
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyUpdateAuto, KeyUpdateHours}
+var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyServeHosts, KeyUpdateAuto, KeyUpdateHours}
 
 // Sources of a value.
 const (
@@ -70,6 +74,7 @@ const (
 	SourceRepo    = "repo"
 	SourceEnvFile = "repo:.config/gad/env"
 	SourceUnset   = "unset" // a key with no default that no layer set (binary.path)
+	SourceFlag    = "flag"  // server.name from --server (Pick)
 )
 
 // Defaults.
@@ -105,16 +110,29 @@ type file struct {
 	} `toml:"identity"`
 	Delegation struct {
 		TrustedDirs *[]string `toml:"trusted_dirs"`
-		ReadDirs    *[]string `toml:"read_dirs"`
+		ReadDirs    *[]string `toml:"read_dirs"` // retired: agents.read_dirs's old name, read with a warning
 	} `toml:"delegation"`
+	Agents struct {
+		ReadDirs *[]string `toml:"read_dirs"`
+	} `toml:"agents"`
 	Plans struct {
 		StaleAfterDays *int    `toml:"stale_after_days"`
 		Repo           *string `toml:"repo"` // retired: read only to warn that it does nothing now
 	} `toml:"plans"`
 	Serve struct {
-		Port *int `toml:"port"`
+		Port  *int     `toml:"port"`
+		Hosts []string `toml:"hosts"` // only the global config may have it
 	} `toml:"serve"`
-	Update updateTable `toml:"update"`
+	Server struct {
+		Name *string `toml:"name"`
+	} `toml:"server"`
+	Servers map[string]serverTable `toml:"servers"` // only the global config may have it
+	Update  updateTable            `toml:"update"`
+}
+
+// serverTable is one [servers.<name>]: a gad server on another machine.
+type serverTable struct {
+	URL *string `toml:"url"`
 }
 
 // updateTable is [update], which only the global config may have.
@@ -143,15 +161,24 @@ type Resolved struct {
 	BinaryPath  string   // the repo layer's [binary] path; empty when unset
 	TrustedDirs []string // from the global layer only; ~ expanded
 	// ReadDirs are the folders every agent gad serve starts may read, besides the checkouts it reads
-	// anyway (delegation.read_dirs): the repo layer's when it's trusted, else the global one; ~ expanded.
+	// anyway (agents.read_dirs): the repo layer's when it's trusted, else the global one; ~ expanded.
 	ReadDirs []string
 	// StaleDays is plans.stale_after_days: `gad plans list` marks a plan stale when its
 	// updated_at is at least this many days old.
 	StaleDays int
 	// ServePort is serve.port, the port `gad serve` listens on without --port.
 	ServePort int
+	// ServeHosts is serve.hosts: the names `gad serve` answers to besides localhost, such as the one a TLS proxy in front
+	// of it passes on, lowercase. From the global config only.
+	ServeHosts []string
 	// Update is [update]: whether and how often gad looks for a new release by itself.
 	Update Update
+	// Server is server.name: the server in [servers] that commands go to instead of a database on this machine. Empty
+	// for none, or when a db.path or GAD_DB closer to the command overrides it. ServerURL is its url.
+	Server    string
+	ServerURL string
+	// Servers is every [servers.<name>] url of the global config, by name.
+	Servers map[string]string
 
 	// Sources names where each key's value came from: a Source* constant or "env:<NAME>".
 	Sources map[string]string
@@ -287,9 +314,10 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 		Sources: map[string]string{
 			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyReadDirs: SourceDefault, KeyStaleDays: SourceDefault,
-			KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault,
+			KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault, KeyServer: SourceUnset,
+			KeyServeHosts: SourceDefault,
 		},
-		TrustedDirs: []string{}, ReadDirs: []string{}, Update: defaultUpdate,
+		TrustedDirs: []string{}, ReadDirs: []string{}, Update: defaultUpdate, Servers: map[string]string{}, ServeHosts: []string{},
 	}, nil
 }
 
@@ -314,6 +342,15 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	if g != nil {
 		if g.Binary.Path != nil {
 			return nil, fmt.Errorf("%s: [binary] belongs in a repo's %s/%s, not the global config", filepath.Join(global, FileName), RepoDir, FileName)
+		}
+		if err := r.readServers(g.Servers); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
+		}
+		if g.Serve.Hosts != nil {
+			if r.ServeHosts, err = serveHosts(g.Serve.Hosts); err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", filepath.Join(global, FileName), KeyServeHosts, err)
+			}
+			r.Sources[KeyServeHosts] = SourceGlobal
 		}
 		if err := r.apply(g, global, SourceGlobal, home); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
@@ -341,6 +378,13 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		}
 		if f.Update != (updateTable{}) {
 			return nil, fmt.Errorf("%s: [update] is read from the global config only: a repo doesn't decide which gad is installed", path)
+		}
+		if f.Serve.Hosts != nil {
+			return nil, fmt.Errorf("%s: %s is read from the global config only: a repo can't open gad serve to other names", path, KeyServeHosts)
+		}
+		if f.Servers != nil {
+			return nil, fmt.Errorf("%s: [servers] is read from the global config only: a repo can pick a server with [server] name, "+
+				"but not say where one is", path)
 		}
 		r.RepoTrusted = r.Trusted(root)
 		if !r.RepoTrusted {
@@ -374,6 +418,15 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	if v := getenv("GAD_DB"); v != "" {
 		r.DBPath, r.Sources[KeyDBPath] = v, "env:GAD_DB"
 	}
+	if v := getenv("GAD_SERVER"); v != "" {
+		if getenv("GAD_DB") != "" {
+			return nil, errors.New("GAD_DB and GAD_SERVER are both set: unset one. GAD_DB is a database on this machine, GAD_SERVER a server")
+		}
+		if err := r.pick(v, "env:GAD_SERVER"); err != nil {
+			return nil, fmt.Errorf("GAD_SERVER: %w", err)
+		}
+	}
+	r.closest()
 	if v := getenv("GAD_ACTOR"); v != "" {
 		r.Actor, r.Sources[KeyActor] = v, "env:GAD_ACTOR"
 	}
@@ -393,9 +446,133 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	r.Values = map[string]any{
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyReadDirs: r.ReadDirs, KeyStaleDays: r.StaleDays,
-		KeyServePort: r.ServePort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
+		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
+		KeyServer: r.Server,
 	}
 	return r, nil
+}
+
+// hostName is what serve.hosts may list: a DNS name, such as box.example.com, with no scheme or port.
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
+// serveHosts checks serve.hosts and returns the names in lowercase.
+func serveHosts(hosts []string) ([]string, error) {
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		l := strings.ToLower(strings.TrimSuffix(h, "."))
+		if !hostName.MatchString(l) || len(l) > 253 {
+			return nil, fmt.Errorf("%q: want a host name such as box.example.com, with no scheme or port", h)
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// serverName is what a [servers.<name>] may be called.
+var serverName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+// readServers checks the global config's [servers] and keeps each url, without a trailing slash.
+func (r *Resolved) readServers(servers map[string]serverTable) error {
+	for name, s := range servers {
+		if !serverName.MatchString(name) {
+			return fmt.Errorf("[servers.%s]: a server's name is lowercase letters, digits, - and _", name)
+		}
+		if s.URL == nil {
+			return fmt.Errorf("[servers.%s]: url is missing", name)
+		}
+		u, err := serverURL(*s.URL)
+		if err != nil {
+			return fmt.Errorf("[servers.%s] url: %w", name, err)
+		}
+		r.Servers[name] = u
+	}
+	return nil
+}
+
+// serverURL checks a server's url and returns it without a trailing slash. Its token goes with every command, so
+// plain http is only for this machine (an SSH tunnel): another machine is reached over https, through a TLS proxy.
+func serverURL(s string) (string, error) {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", fmt.Errorf("%q: %w", s, err)
+	}
+	switch {
+	case u.Scheme != "https" && u.Scheme != "http":
+		return "", fmt.Errorf("%q: want https://<host>, or http://localhost:<port> through an SSH tunnel", s)
+	case u.Host == "" || u.Hostname() == "":
+		return "", fmt.Errorf("%q: no host", s)
+	case u.User != nil:
+		return "", fmt.Errorf("%q: no user or password in the url: gad joins with a token of its own", s)
+	case u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
+		return "", fmt.Errorf("%q: just the scheme, host and port, with no path", s)
+	case u.Scheme == "http" && !loopback(u.Hostname()):
+		return "", fmt.Errorf("%q: plain http only to this machine (localhost, through an SSH tunnel); use https", s)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+func loopback(host string) bool {
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+// pick makes name the server in effect, from source.
+func (r *Resolved) pick(name, source string) error {
+	u, ok := r.Servers[name]
+	if !ok {
+		return fmt.Errorf("no server named %q: add [servers.%s] url to %s%s", name, name, filepath.Join(r.GlobalDir, FileName), known(r.Servers))
+	}
+	r.Server, r.ServerURL, r.Sources[KeyServer] = name, u, source
+	return nil
+}
+
+func known(servers map[string]string) string {
+	if len(servers) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(servers))
+	for n := range servers {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return " (it has " + strings.Join(names, ", ") + ")"
+}
+
+// Pick is --server: commands go to the server called name, whatever the config and env vars say. An explicit --db
+// is the caller's to refuse beside it.
+func (r *Resolved) Pick(name string) error {
+	if err := r.pick(name, SourceFlag); err != nil {
+		return err
+	}
+	if r.Values != nil {
+		r.Values[KeyServer] = r.Server
+	}
+	return nil
+}
+
+// closest decides between a database on this machine and a server: the closer of db.path and server.name wins, an
+// env var over the repo layer over the global one. A layer that sets both is refused when it's read (apply), and so
+// are both env vars, so they never tie. The default database loses to any server.name.
+func (r *Resolved) closest() {
+	if r.Server == "" || rank(r.Sources[KeyDBPath]) <= rank(r.Sources[KeyServer]) {
+		return
+	}
+	r.Sources[KeyServer] = fmt.Sprintf("overridden by %s (%s)", KeyDBPath, r.Sources[KeyDBPath])
+	r.Server, r.ServerURL = "", ""
+}
+
+// rank orders a value's sources, nearest the command highest.
+func rank(source string) int {
+	switch {
+	case source == SourceFlag:
+		return 4
+	case strings.HasPrefix(source, "env:"):
+		return 3
+	case source == SourceRepo || source == SourceEnvFile:
+		return 2
+	case source == SourceGlobal:
+		return 1
+	}
+	return 0
 }
 
 // BuiltIn returns the checkout that the gad at exe was built in: the one whose repo layer is above it.
@@ -425,9 +602,10 @@ func untrustedLayer(f *file, root, home string) (*file, []string, error) {
 		}
 	}
 	for key, set := range map[string]bool{
+		KeyServer:   f.Server.Name != nil, // an untrusted repo could send this machine's commands, and its token, anywhere
 		KeyLogLevel: f.Log.Level != nil, KeyLogMaxSizeMB: f.Log.MaxSizeMB != nil, KeyLogBackups: f.Log.Backups != nil,
 		KeyActor: f.Identity.Actor != nil, KeyBinaryPath: f.Binary.Path != nil, KeyStaleDays: f.Plans.StaleAfterDays != nil,
-		KeyServePort: f.Serve.Port != nil, KeyReadDirs: f.Delegation.ReadDirs != nil,
+		KeyServePort: f.Serve.Port != nil, KeyReadDirs: f.readDirs() != nil,
 	} {
 		if set {
 			ignored = append(ignored, key)
@@ -483,6 +661,14 @@ func readFile(path string) (*file, error) {
 
 // apply overlays the keys f sets, resolving relative paths against root.
 func (r *Resolved) apply(f *file, root, source, home string) error {
+	if f.DB.Path != nil && f.Server.Name != nil {
+		return fmt.Errorf("%s and %s are both set: keep one. %s is a database on this machine, %s a server", KeyDBPath, KeyServer, KeyDBPath, KeyServer)
+	}
+	if f.Server.Name != nil {
+		if err := r.pick(*f.Server.Name, source); err != nil {
+			return fmt.Errorf("%s: %w", KeyServer, err)
+		}
+	}
 	if f.DB.Path != nil {
 		p, err := resolvePath(*f.DB.Path, root, home)
 		if err != nil {
@@ -524,11 +710,11 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 		}
 		r.StaleDays, r.Sources[KeyStaleDays] = *f.Plans.StaleAfterDays, source
 	}
+	where := filepath.Join(root, FileName) // the global layer's root is its directory
+	if source == SourceRepo {
+		where = filepath.Join(root, RepoDir, FileName)
+	}
 	if f.Plans.Repo != nil {
-		where := filepath.Join(root, FileName) // the global layer's root is its directory
-		if source == SourceRepo {
-			where = filepath.Join(root, RepoDir, FileName)
-		}
 		r.Warnings = append(r.Warnings, fmt.Sprintf("plans.repo does nothing now: gad keeps plans and their files in its database "+
 			"(gad artifacts import <dir> brings in a plans repo's files). Remove it from %s", where))
 	}
@@ -555,11 +741,19 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 		r.TrustedDirs, r.Sources[KeyTrustedDirs] = dirs, source
 	}
 	if f.Delegation.ReadDirs != nil {
+		if f.Agents.ReadDirs != nil {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("delegation.read_dirs is now %s, which %s also sets, so gad uses that one: "+
+				"remove delegation.read_dirs", KeyReadDirs, where))
+		} else {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("delegation.read_dirs is now %s: rename it in %s", KeyReadDirs, where))
+		}
+	}
+	if list := f.readDirs(); list != nil {
 		// A repo's replaces the global one, and may be relative to the repo root ("../other"); a global one is absolute.
-		dirs, err := dirsOf(KeyReadDirs, *f.Delegation.ReadDirs, home)
+		dirs, err := dirsOf(KeyReadDirs, *list, home)
 		if source == SourceRepo {
 			dirs, err = nil, nil
-			for _, d := range *f.Delegation.ReadDirs {
+			for _, d := range *list {
 				p, err := resolvePath(d, root, home)
 				if err != nil {
 					return fmt.Errorf("%s: %w", KeyReadDirs, err)
@@ -681,4 +875,12 @@ func realPath(p string) string {
 		return r
 	}
 	return filepath.Clean(p)
+}
+
+// readDirs is agents.read_dirs, else its old name, delegation.read_dirs; nil when neither is set.
+func (f *file) readDirs() *[]string {
+	if f.Agents.ReadDirs != nil {
+		return f.Agents.ReadDirs
+	}
+	return f.Delegation.ReadDirs
 }

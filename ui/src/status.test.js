@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blockersOf } from './needs.ts'
-import { countOnYou, groupsOf, sends, statusOf, statusText, toSubmit } from './status.ts'
+import { countOnYou, groupsOf, replyTo, sends, statusOf, statusText, toSubmit } from './status.ts'
 
 const task = (slug, more = {}) => ({ slug, title: slug, title_html: '', kind: 'task', status: 'todo', waits_on: [], question: null, ...more })
 // A question is written short: what's different from an open one.
@@ -31,7 +31,7 @@ test('whose turn it is', () => {
   // Another agent rewrote it after this run failed.
   assert.equal(one({ replies: [said('send_back')] }, [run('1.1', 'failed')]), 'Waiting for you')
 
-  assert.equal(one(answered), 'Answered')
+  assert.equal(one(answered), 'Answered, not checked yet')
   assert.equal(one({ ...answered, submit: '' }), 'Answered') // in a chat, or too late for a check
   assert.equal(one(answered, [running]), 'Answered, being checked 0:14')
   assert.equal(one(answered, [run('1.1', 'waiting')]), 'Answered, check queued')
@@ -43,9 +43,9 @@ test('whose turn it is', () => {
   assert.equal(one({ status: 'skipped' }), 'Dropped: not needed anymore')
 
   assert.equal(one(back), 'Sent back')
-  assert.equal(one(back, [running]), 'Being rewritten 0:14')
-  assert.equal(one(back, [run('1.1', 'waiting')]), 'Sent back, rewrite queued')
-  assert.equal(one(back, [run('1.1', 'stopped')]), 'Sent back, not rewritten')
+  assert.equal(one(back, [running]), 'Being answered 0:14')
+  assert.equal(one(back, [run('1.1', 'waiting')]), 'Sent back, reply queued')
+  assert.equal(one(back, [run('1.1', 'stopped')]), 'Sent back, not answered')
   assert.equal(one({ sent_back: 'changes' }), 'Sent back, for the next agent') // one that can write
 })
 
@@ -63,7 +63,7 @@ test('a question that another session has', () => {
   assert.equal(status(taken(back), '1.1'), 'Sent back, an agent has it')
   assert.equal(status(taken(answered), '1.1'), 'Answered, being checked')
   assert.equal(status(taken(back, [run('1.1', 'failed', { problem: 'taken' })]), '1.1'), 'Sent back, an agent has it')
-  assert.equal(status(taken(back, [run('1.1', 'waiting')]), '1.1'), 'Sent back, rewrite queued') // the user started another
+  assert.equal(status(taken(back, [run('1.1', 'waiting')]), '1.1'), 'Sent back, reply queued') // the user started another
   assert.deepEqual(toSubmit(taken(back), blockersOf(taken(back))), [])
 })
 
@@ -90,7 +90,7 @@ test('a question that waits, and was sent back', () => {
 
 test('where no agent can be started', () => {
   assert.equal(status(page([q('1.1', back)], [], 'not_installed'), '1.1'), 'Sent back, for the next agent')
-  assert.equal(status(page([q('1.1', answered)], [], 'other_repo'), '1.1'), 'Answered')
+  assert.equal(status(page([q('1.1', answered)], [], 'other_repo'), '1.1'), 'Answered, not checked yet')
 })
 
 test('the list and the batch', () => {
@@ -104,7 +104,7 @@ test('the list and the batch', () => {
   )
   const b = blockersOf(p)
   assert.deepEqual(groupsOf(p, b).map((g) => `${g.title}: ${g.items.map((x) => x.key).join(' ')}`), [
-    'Waiting on you: 1.3 z', 'With an agent: 1.4 1.5', 'Answered: 1.1 1.2 1.6', 'Later: 1.7', 'Outside this plan: y',
+    'Waiting on you: 1.3 z', 'With an agent: 1.4 1.5', 'Waiting for review: 1.2 1.6', 'Answered: 1.1', 'Later: 1.7', 'Outside this plan: y',
   ])
   assert.equal(countOnYou(p, b), 2)
   assert.deepEqual(toSubmit(p, b).map((x) => x.key), ['1.2', '1.4', '1.6'])
@@ -117,13 +117,20 @@ test('the button says what it does', () => {
   }
   const [a, b, c] = ['1.1', '1.2', '1.3']
   assert.deepEqual(button(q(a, answered), q(b, back), q(c, answered)), {
-    label: 'Rewrite 1.2 and check 2 answers',
-    text: 'Optional. Without this, the next agent on this plan rewrites 1.2. Your answers to 1.1 and 1.3 already count. An agent looks for conflicts with the code and the plan. Uses your Claude plan’s limits.',
+    label: 'Submit 3 answers to agent',
+    text: 'Optional. Without this, the next agent on this plan replies to 1.2. Your answers to 1.1 and 1.3 already count. An agent looks for conflicts with the code and the plan. Uses your Claude plan’s limits.',
   })
-  assert.equal(button(q(a, answered)).label, 'Check 1 answer')
+  assert.equal(button(q(a, answered)).label, 'Submit 1 answer to agent')
   assert.match(button(q(a, answered)).text, /Your answer to 1\.1 already counts\./)
-  assert.equal(button(q(a, answered), q(b, answered)).label, 'Check 2 answers')
-  assert.equal(button(q(a, back), q(b, answered)).label, 'Rewrite 1.1 and check 1.2')
-  assert.equal(button(q(a, back), q(b, back), q(c, back)).label, 'Rewrite 3 questions')
-  assert.deepEqual(button(q(a)), { label: 'Check answers', text: 'There’s nothing to check or rewrite. Your answers count without it.' })
+  assert.equal(button(q(a, answered), q(b, answered)).label, 'Submit 2 answers to agent')
+  assert.match(button(q(a, back), q(b, back), q(c, back)).text, /replies to 3 questions\./)
+  assert.deepEqual(button(q(a)), { label: 'Submit to agent', text: 'There’s nothing to check or reply to. Your answers count without it.' })
+})
+
+test("an agent's plain reply to a question sent back is its reply; the user's own isn't", () => {
+  const sent = (...replies) => ({ kind: 'send_back', replies })
+  const plain = (actor) => ({ kind: 'comment', actor, questions: [], replies: [] })
+  assert.equal(replyTo(sent(plain('agent')))?.actor, 'agent')
+  assert.equal(replyTo(sent(plain('user'))), undefined)
+  assert.equal(replyTo({ kind: 'answer', replies: [plain('agent')] }), undefined) // a review checks an answer
 })

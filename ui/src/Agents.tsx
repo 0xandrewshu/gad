@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Button } from './components/Button'
 import { stop, submit } from './api'
 import type { Blockers } from './needs'
 import type { Live } from './live'
 import type { Run, Started, Task } from './plan'
+import { SubmitButton } from './SubmitButton'
 import { isLive, problemText, sends, statusOf, statusText, toSubmit } from './status'
 import { clock, when } from './time'
 
@@ -34,7 +36,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
   const { off, where, max, runs } = page.agent
   const blockers = blockersOf(page)
   const news = useNews(page, blockers)
-  const { label, text } = sends(page, blockers)
+  const { text } = sends(page, blockers)
 
   async function send() {
     setSending(true)
@@ -99,9 +101,9 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
             )}
           </div>
           {working + waiting > 0 && (
-            <button type="button" className="text" onClick={halt}>
+            <Button variant="text" onClick={halt}>
               Stop {working + waiting > 1 ? 'all' : 'it'}
-            </button>
+            </Button>
           )}
         </div>
         {whole && !runs.some(isLive) && (
@@ -114,9 +116,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
             {error}
           </p>
         )}
-        <button type="button" className="btn" disabled={sending || toSubmit(page, blockers).length === 0} onClick={send}>
-          {label}
-        </button>
+        <SubmitButton count={toSubmit(page, blockers).length} disabled={sending || toSubmit(page, blockers).length === 0} onClick={send} />
         <small>{text}</small>
       </>
     )
@@ -179,9 +179,9 @@ export function StartedBox({ live, started: s, task }: { live: Live; started: St
       </p>
       {!off && task.question!.submit && (
         <div className="actions">
-          <button type="button" className="btn" disabled={sending} onClick={start}>
+          <Button disabled={sending} onClick={start}>
             Start another agent
-          </button>
+          </Button>
         </div>
       )}
       {error && <p role="alert">{error}</p>}
@@ -205,9 +205,9 @@ export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; 
   )
   const stopButton = (label: string) => (
     <div className="actions">
-      <button type="button" className="btn" onClick={halt}>
+      <Button onClick={halt}>
         {label}
-      </button>
+      </Button>
     </div>
   )
   const kept = `${back ? 'It’s still sent back, with your comment.' : 'Your answer still counts.'} The button under the list of blockers asks again.`

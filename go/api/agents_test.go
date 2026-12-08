@@ -198,7 +198,7 @@ func (f agentFixture) runOf(number string) *fakeRun {
 	return nil
 }
 
-// TestClarifyReadsFolders: a question's agent may read the folders of delegation.read_dirs too, as every agent may
+// TestClarifyReadsFolders: a question's agent may read the folders of agents.read_dirs too, as every agent may
 func TestClarifyReadsFolders(t *testing.T) {
 	f := newAgentFixture(t)
 	folder := t.TempDir()
@@ -294,11 +294,46 @@ func TestClarify(t *testing.T) {
 	}
 }
 
+// TestClarifyReplyOnly: an agent that leaves design empty answers in the thread, and the question stays as it was.
+// Sent back again, the next agent sees that reply.
+func TestClarifyReplyOnly(t *testing.T) {
+	f := newAgentFixture(t)
+	f.clarify("1.1")
+	f.send("1.1")
+	r := f.run(0)
+	for _, want := range []string{"leave it empty", "posted under their comment"} {
+		if !strings.Contains(r.req.Prompt, want) {
+			t.Errorf("the prompt has no %q", want)
+		}
+	}
+	if strings.Contains(r.req.Prompt, "<thread>") {
+		t.Error("a first send-back has no thread before it")
+	}
+	r.reply(map[string]any{"design": "", "reply": "It's **the thing**."})
+	f.wait("")
+
+	got := f.task("1.1")
+	if got.Question.SentBack != "" || got.Question.Submit != "" || got.Question.BackgroundHTML != "<p>Why.</p>" {
+		t.Errorf("%+v", got.Question)
+	}
+	if _, short := f.comments(); short != "send_back: Clarify: What's it?\n> comment: It's **the thing**." {
+		t.Fatalf("comments:\n%s", short)
+	}
+
+	if w := f.answer("1.1", "clarify", "And why?"); w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	f.send("1.1")
+	again := f.run(1)
+	if !strings.Contains(again.req.Prompt, "<thread>") || !strings.Contains(again.req.Prompt, "It's **the thing**.") || !strings.Contains(again.req.Prompt, "And why?") {
+		t.Errorf("the second prompt has no thread with the first reply:\n%s", again.req.Prompt)
+	}
+}
+
 // TestBadReply: a rewrite that the page couldn't show isn't saved.
 func TestBadReply(t *testing.T) {
 	for _, tc := range []struct{ name, design, reply, detail string }{
 		{"no reply", rewritten, " ", "it has no reply"},
-		{"empty", "", "x", "the question is empty"},
 		{"a heading", "Why.\n\n## Options\n\n" + rewritten, "x", "line 3 is a heading"},
 		{"a bold label", "Why.\n**Options**: none\n" + rewritten, "x", "line 2 starts with a bold label"},
 		{"no background", strings.TrimPrefix(rewritten, "More background.\n\n"), "x", "has no background"},

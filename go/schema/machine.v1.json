@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/machine.v1.json",
+  "title": "gad machine, version 1",
+  "description": "Output of `gad machines get`, `gad machines update` and `gad machines revoke`: one machine.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["machine"],
+  "properties": {
+    "machine": {"$ref": "#/$defs/machine"}
+  },
+  "$defs": {
+    "machine": {
+      "title": "a computer gad runs on",
+      "description": "A computer that gad wrote from, known by the ID in its ~/.config/gad/machine.toml. gad adds it at its first write, and never deletes it. Only its slug and title change, with `gad machines update`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "slug", "title", "host", "this_machine", "joined_at", "last_seen_at", "revoked_at", "workspaces", "in_progress", "created_at", "updated_at"],
+      "properties": {
+        "id": {"title": "the machine's ID, as in its machine.toml", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "slug": {"title": "its name in commands", "description": "a-z, 0-9 and -: the hostname, lowercase, without .local, at first. Workspace slugs start with it. Changes with `gad machines update`.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "title": {"title": "its name for people", "description": "The hostname without .local, at first. Changes with `gad machines update`; the slug follows it unless one is given.", "type": "string", "minLength": 1},
+        "host": {"title": "the hostname it was first seen with", "description": "As os.Hostname gave it. Read-only: a hostname changes with the network, and the machine stays the same.", "type": "string", "minLength": 1},
+        "this_machine": {"title": "whether it's the one the command ran on", "type": "boolean"},
+        "joined_at": {"title": "when it last joined this server; null: never", "type": ["string", "null"], "format": "date-time"},
+        "last_seen_at": {"title": "when it last wrote here", "type": ["string", "null"], "format": "date-time"},
+        "revoked_at": {"title": "when its token was stopped; null: it may run commands", "type": ["string", "null"], "format": "date-time"},
+        "workspaces": {"title": "the slugs of its workspaces", "description": "Every workspace on it (workspace.v1.json), by slug.", "type": "array", "items": {"type": "string"}},
+        "in_progress": {"title": "tasks started on it, still in progress", "description": "The tasks of active plans that were last moved to in_progress in one of its workspaces and still are, as \"<plan>:<task>\".", "type": "array", "items": {"type": "string"}},
+        "created_at": {"title": "when gad first saw it", "type": "string", "format": "date-time"},
+        "updated_at": {"title": "when its slug or title last changed", "type": "string", "format": "date-time"}
+      }
+    }
+  }
+}

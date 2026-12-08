@@ -132,7 +132,7 @@ func TestBrokenPipeAfterSave(t *testing.T) {
 	if !strings.Contains(errb.String(), "gad: saved, but couldn't write the output:") {
 		t.Errorf("stderr %q", errb.String())
 	}
-	if n := bytes.Count(runGad(t, bin, nil, "tasks", "list", "--db", db, "00000000-0000-7000-8000-000000000001"), []byte(`"id"`)); n != 604 {
+	if n := bytes.Count(runGad(t, bin, nil, "tasks", "list", "--db", db, "00000000-0000-7000-8000-000000000001"), []byte(`"plan_id"`)); n != 604 { // one a task: a worked_in machine has an "id" too
 		t.Errorf("tasks stored: %d, want 604", n)
 	}
 }

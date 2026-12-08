@@ -620,24 +620,29 @@ func storedTask(t db.Task) plan.Task {
 // created_at first, plans without a created_at last, ties by slug. Stale is left for the caller,
 // which knows the threshold and the time. The reads see one snapshot, so the counts match the
 // updated_at.
-func (s *Store) List(ctx context.Context) ([]plan.StoredPlan, error) {
-	var rows []db.Plan
-	var counts []db.CountTasksByPlanRow
-	var open []db.CountOpenBlockersByPlanRow
-	var copies []db.ListCopiesRow
-	err := s.View(ctx, func(tx *Tx) (err error) {
-		if copies, err = tx.q.ListCopies(ctx); err != nil {
-			return err
-		}
-		if rows, err = tx.q.ListPlans(ctx); err != nil {
-			return err
-		}
-		if counts, err = tx.q.CountTasksByPlan(ctx); err != nil {
-			return err
-		}
-		open, err = tx.q.CountOpenBlockersByPlan(ctx)
+func (s *Store) List(ctx context.Context) (out []plan.StoredPlan, err error) {
+	err = s.View(ctx, func(tx *Tx) (err error) {
+		out, err = tx.List(ctx)
 		return err
 	})
+	return out, err
+}
+
+// List is Store.List in this transaction.
+func (t *Tx) List(ctx context.Context) ([]plan.StoredPlan, error) {
+	copies, err := t.q.ListCopies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListPlans(ctx)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := t.q.CountTasksByPlan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	open, err := t.q.CountOpenBlockersByPlan(ctx)
 	if err != nil {
 		return nil, err
 	}

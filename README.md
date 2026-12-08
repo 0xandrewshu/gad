@@ -36,6 +36,8 @@ Agents build faster than one person can review. Your judgement becomes the bottl
 They all work on one SQLite database, `~/.config/gad/gad.db` unless a repo sets its own. It holds every
 plan with its files, comments and history, so back up `~/.config/gad/` with your home folder
 ([Backups](docs/cli.md#backups)).
+To share it between computers, one runs `gad serve` and the others join it ([One server for several
+machines](docs/cli.md#one-server)).
 
 gad is opinionated about how agents work: its skills commit plan changes and carry on to the next task without
 asking, and stop only for what can't be undone (a push, a merge, a deploy, production access, real spend). A project's
@@ -151,15 +153,18 @@ In `gad serve`:
 
 ## Security
 
-`gad serve` is for one person on one computer. It has no login: it listens only on 127.0.0.1, but
-anyone with an account on that computer can read your plans, answer their questions, close, archive,
-combine or split them, undo changes, and have Claude Code read the checkout you run it in, while it
-runs. `gad daemon start` keeps it running all the time you're logged in, without the part that starts
-Claude Code. Other web sites can't: it refuses what they send. Don't put it behind a proxy or tunnel
-that others can reach.
+`gad serve` is for one person. It has no login: it listens only on 127.0.0.1, but anyone with an
+account on that computer can read your plans, answer their questions, close, archive, combine or split
+them, undo changes, and have Claude Code read the checkout you run it in, while it runs. `gad daemon
+start` keeps it running all the time you're logged in, without the part that starts Claude Code. Other
+web sites can't: it refuses what they send. To share it with your other machines, put it behind a
+TLS reverse proxy on a private network, or an SSH tunnel ([One server for several
+machines](docs/cli.md#one-server)): the page still has no login, so anyone who can reach it there can
+do all of the above. Never expose it to the internet. Commands from other machines need a machine's
+token.
 
 The agents `gad serve` starts can only read: the checkout's files, those of the plans' repos, and the
-folders you open to them (`delegation.read_dirs`), but not `.env` files or what git ignores in a
+folders you open to them (`agents.read_dirs`), but not `.env` files or what git ignores in a
 repo, nor a shell, edits, the web or your MCP servers. A request made with `gad requests create` or
 the API can also name folders, whose git repos its agent reads, so anyone who can reach `gad serve`
 can have an agent read the repos in any folder. They propose changes to plans, and gad makes only those it allows (statuses, notes,

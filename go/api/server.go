@@ -32,7 +32,8 @@ type Store interface {
 	LoadUpdated(ctx context.Context, slug string) (plan.Document, map[string]plan.Stamp, error)
 	View(ctx context.Context, fn func(*store.Tx) error) error
 	Update(ctx context.Context, fn func(*store.Tx) error) error
-	DryRun(ctx context.Context, fn func(*store.Tx) error) error // as Update, then rolled back
+	UpdateAs(ctx context.Context, c store.Change, fn func(*store.Tx) error) error // as Update, recorded as c from the start
+	DryRun(ctx context.Context, fn func(*store.Tx) error) error                   // as Update, then rolled back
 }
 
 // Config is what a server needs.
@@ -47,6 +48,12 @@ type Config struct {
 	Version   string           // this gad's, so that an open page can tell when it's another one
 	About     About            // what the Server page shows: the binary, the database and the config in effect
 	Log       *slog.Logger     // gets a line for each request; nil logs none
+	// Hosts are the names the server answers to besides localhost and 127.0.0.1 (serve.hosts), lowercase: the name a
+	// TLS proxy in front of it passes on as Host.
+	Hosts []string
+	// Machine is the ID of the machine the server runs on, "" when not known: the page marks it as this server. A func,
+	// since a server started before machine.toml existed learns it later.
+	Machine func() string
 }
 
 // New returns the handler for the API and the web page.
@@ -64,7 +71,15 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("GET "+versionPath, c.getVersion)
 	mux.HandleFunc("GET /api/server", c.getServer)
 	mux.HandleFunc(logsPattern, c.getLogs)
+	mux.HandleFunc("POST "+JoinPath, c.joinMachine)
+	mux.HandleFunc("GET "+mePath, c.getMe)
+	mux.HandleFunc("GET /api/v1/plans/{plan}", c.v1GetPlan)
+	c.v1TaskRoutes(mux)
+	c.v1RefRoutes(mux)
+	c.v1PlanRoutes(mux)
+	c.v1SyncRoutes(mux)
 	mux.HandleFunc("GET /api/activity", c.getActivity)
+	mux.HandleFunc("GET /api/machines", c.getMachines)
 	mux.HandleFunc("POST /api/undo", c.undo)
 	mux.HandleFunc("POST /api/undo/ask", c.askUndo)
 	mux.HandleFunc("GET /api/requests", c.listRequests)
@@ -98,7 +113,7 @@ func New(c Config) http.Handler {
 		writeError(w, http.StatusNotFound, "no such API route")
 	})
 	mux.Handle("/", uiHandler(c.UI))
-	h := localOnly(sameSite(mux))
+	h := localOnly(c.Hosts, sameSite(c.machineToken(mux)))
 	if c.Log != nil {
 		h = logRequests(c.Log, h) // outermost, so refused requests are logged too; it leaves out the page's checks (versionPath)
 	}
@@ -116,20 +131,31 @@ func sameSite(next http.Handler) http.Handler {
 	return p.Handler(next)
 }
 
-// localOnly refuses a request whose Host isn't this machine. Listening on 127.0.0.1 isn't enough:
-// a website can point its own domain name there (DNS rebinding) and read plans from the browser.
-func localOnly(next http.Handler) http.Handler {
+// localOnly refuses a request whose Host isn't this machine, or one of hosts (serve.hosts). Listening on
+// 127.0.0.1 isn't enough: a website can point its own domain name there (DNS rebinding) and read plans from the
+// browser. A listed name is one the user gave a proxy in front of gad, such as a TLS reverse proxy, which passes it on.
+func localOnly(hosts []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		if host != "127.0.0.1" && !strings.EqualFold(host, "localhost") {
-			writeError(w, http.StatusForbidden, "gad serve only answers on localhost and 127.0.0.1")
+		host := requestHost(r)
+		if host != "127.0.0.1" && host != "localhost" && !slices.Contains(hosts, host) {
+			msg := "gad serve only answers on localhost and 127.0.0.1"
+			if len(hosts) > 0 {
+				msg += ", and " + strings.Join(hosts, ", ")
+			}
+			writeError(w, http.StatusForbidden, msg+" (serve.hosts in the global config)")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// requestHost is the request's Host, lowercase, without a port or a trailing dot.
+func requestHost(r *http.Request) string {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
 // versionPath is what an open page asks for every 2 seconds, and the gad daemon to know that gad serve is up.
@@ -150,8 +176,7 @@ func (c Config) getVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out := map[string]any{"version": c.Version, "pid": os.Getpid(), "changes": v}
-	writeValue(w, http.StatusOK, out)
+	writeValue(w, http.StatusOK, VersionInfo{Version: c.Version, PID: os.Getpid(), Changes: v, Protocol: Protocol, Protocols: Protocols})
 }
 
 // About is what the Server page shows about this gad serve. The cli fills it in when the server starts.
@@ -213,11 +238,12 @@ type ListedReq struct {
 
 // ListedWorkspace is a workspace that worked on a plan.
 type ListedWorkspace struct {
-	Slug      string  `json:"slug"`
-	Host      string  `json:"host"`
-	Directory string  `json:"directory"`
-	Branch    *string `json:"branch"`
-	LastAt    string  `json:"last_at"` // when it last worked on the plan
+	Slug      string        `json:"slug"`
+	Host      string        `json:"host"`
+	Machine   *plan.Machine `json:"machine"` // the machine it's on, by its name now; null when not known
+	Directory string        `json:"directory"`
+	Branch    *string       `json:"branch"`
+	LastAt    string        `json:"last_at"` // when it last worked on the plan
 }
 
 // ListedYours is an open question or action for the user.
@@ -230,13 +256,14 @@ type ListedYours struct {
 // listed adds what the Plans page shows to each plan.
 func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPlan, error) {
 	var states map[string]*store.PlanState
-	var workspaces []store.Workspace
+	var workspaces map[string]store.Workspace
+	var machines map[string]plan.Machine
 	open := map[string]*ListedReq{}
 	err := c.Store.View(ctx, func(tx *store.Tx) (err error) {
 		if states, err = tx.PlanStates(ctx, c.Now(), agentWindow); err != nil {
 			return err
 		}
-		if workspaces, err = tx.Workspaces(ctx); err != nil {
+		if workspaces, machines, err = workspacesByID(ctx, tx); err != nil {
 			return err
 		}
 		reqs, err := tx.Requests(ctx)
@@ -252,19 +279,11 @@ func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPl
 	if err != nil {
 		return nil, err
 	}
-	byID := map[string]store.Workspace{}
-	for _, w := range workspaces {
-		byID[w.ID] = w
-	}
 	out := make([]ListedPlan, 0, len(plans))
 	for _, p := range plans {
 		l := ListedPlan{StoredPlan: p, Workspaces: []ListedWorkspace{}, Yours: []ListedYours{}, Request: open[p.ID]}
 		if s := states[p.ID]; s != nil {
-			for _, pw := range s.Workspaces {
-				if w, ok := byID[pw.ID]; ok {
-					l.Workspaces = append(l.Workspaces, ListedWorkspace{w.Slug, w.Host, w.Directory, w.Branch, pw.LastAt})
-				}
-			}
+			l.Workspaces = listedWorkspaces(s.Workspaces, workspaces, machines)
 			for _, y := range s.Yours {
 				l.Yours = append(l.Yours, ListedYours{y.Slug, plan.BlockerKind(y.Kind), y.Title})
 			}
@@ -299,8 +318,12 @@ func (c Config) getPlan(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			inserted, updated, err := tx.PlanTimes(r.Context(), doc.Plan.ID)
+			if err != nil {
+				return err
+			}
 			origin.UpdatedAt = updated // at the moment the page is
 			page = newPage(p, c.Agents.page(doc, origin, c.Agents.checkout(r.Context(), tx, origin)), started, next, doc, origin, inserted)
+			page.Workspaces, err = planWorkspaces(r.Context(), tx, c.Now(), doc.Plan.ID)
 			return err
 		})
 	}
@@ -328,6 +351,8 @@ type Page struct {
 	CreatedAt   *string `json:"created_at"`
 	CreatedTime *string `json:"created_time"`
 	UpdatedAt   string  `json:"updated_at"`
+	// Workspaces are where agents started or finished its tasks, the latest first, each with its machine.
+	Workspaces []ListedWorkspace `json:"workspaces"`
 }
 
 // newPage puts a plan's page together. inserted is when gad inserted the plan (Tx.PlanInsertedAt), or "".
@@ -336,7 +361,7 @@ func newPage(p mdplan.Page, agent PageAgent, started []PageStarted, next *PageNe
 	if inserted == "" {
 		created = createdTime(doc.Plan, time.Local)
 	}
-	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt}
+	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt, []ListedWorkspace{}}
 }
 
 // createdTime is when a plan was made, from its ID, if that's on the day its Created line says (in loc).

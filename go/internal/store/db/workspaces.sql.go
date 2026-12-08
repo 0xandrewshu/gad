@@ -12,23 +12,27 @@ import (
 
 const findWorkspace = `-- name: FindWorkspace :one
 SELECT id FROM workspaces
-WHERE repo = ?1 AND directory = ?2 AND host = ?3 AND COALESCE(branch, '') = CAST(?4 AS TEXT)
+WHERE repo = ?1 AND directory = ?2 AND COALESCE(branch, '') = CAST(?3 AS TEXT)
+  AND (machine_id = ?4 OR (?4 IS NULL AND machine_id IS NULL AND host = ?5))
 `
 
 type FindWorkspaceParams struct {
 	Repo      string
 	Directory string
-	Host      string
 	Branch    string
+	MachineID sql.NullString
+	Host      string
 }
 
-// The workspace of a place; branch is ” on a detached HEAD. Uses the workspaces_place index.
+// The workspace of a place on a machine; branch is ” on a detached HEAD. Without a machine (the store's tests), the one
+// of the hostname that has none. The workspaces_place index finds the repo and directory.
 func (q *Queries) FindWorkspace(ctx context.Context, arg FindWorkspaceParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, findWorkspace,
 		arg.Repo,
 		arg.Directory,
-		arg.Host,
 		arg.Branch,
+		arg.MachineID,
+		arg.Host,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -36,14 +40,15 @@ func (q *Queries) FindWorkspace(ctx context.Context, arg FindWorkspaceParams) (s
 }
 
 const insertWorkspace = `-- name: InsertWorkspace :exec
-INSERT INTO workspaces (id, slug, host, repo, directory, branch, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO workspaces (id, slug, host, machine_id, repo, directory, branch, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkspaceParams struct {
 	ID        string
 	Slug      string
 	Host      string
+	MachineID sql.NullString
 	Repo      string
 	Directory string
 	Branch    sql.NullString
@@ -56,6 +61,7 @@ func (q *Queries) InsertWorkspace(ctx context.Context, arg InsertWorkspaceParams
 		arg.ID,
 		arg.Slug,
 		arg.Host,
+		arg.MachineID,
 		arg.Repo,
 		arg.Directory,
 		arg.Branch,
@@ -110,24 +116,28 @@ func (q *Queries) ListInProgress(ctx context.Context) ([]ListInProgressRow, erro
 const listPlanTaskStatuses = `-- name: ListPlanTaskStatuses :many
 SELECT i.row_id, CAST(COALESCE(json_extract(i.row, '$.status'), '') AS TEXT) AS status,
   c.created_at, COALESCE(c.session, '') AS session, COALESCE(c.host, '') AS host, COALESCE(c.commit_hash, '') AS commit_hash,
-  COALESCE(w.directory, c.cwd, '') AS directory, w.branch
+  COALESCE(w.directory, c.cwd, '') AS directory, w.branch,
+  COALESCE(m.id, '') AS machine_id, COALESCE(m.title, '') AS machine_title
 FROM change_items i JOIN changes c ON c.id = i.change_id LEFT JOIN workspaces w ON w.id = c.workspace_id
+  LEFT JOIN machines m ON m.id = c.machine_id
 WHERE i.plan_id = ? AND i.entity = 'tasks' AND c.undone_by IS NULL
 ORDER BY i.change_id, i.id
 `
 
 type ListPlanTaskStatusesRow struct {
-	RowID      string
-	Status     string
-	CreatedAt  string
-	Session    string
-	Host       string
-	CommitHash string
-	Directory  string
-	Branch     sql.NullString
+	RowID        string
+	Status       string
+	CreatedAt    string
+	Session      string
+	Host         string
+	CommitHash   string
+	Directory    string
+	Branch       sql.NullString
+	MachineID    string
+	MachineTitle string
 }
 
-// Every task's status after each change to it in one plan, oldest first, with where and by whom the change was made.
+// Every task's status after each change to it in one plan, oldest first, with where (machine too) and by whom the change was made.
 // The workspace is NULL for a change made outside a git repo or before workspaces.
 func (q *Queries) ListPlanTaskStatuses(ctx context.Context, planID string) ([]ListPlanTaskStatusesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPlanTaskStatuses, planID)
@@ -147,6 +157,8 @@ func (q *Queries) ListPlanTaskStatuses(ctx context.Context, planID string) ([]Li
 			&i.CommitHash,
 			&i.Directory,
 			&i.Branch,
+			&i.MachineID,
+			&i.MachineTitle,
 		); err != nil {
 			return nil, err
 		}
@@ -210,7 +222,7 @@ func (q *Queries) ListTaskStatuses(ctx context.Context, arg ListTaskStatusesPara
 }
 
 const listWorkspaces = `-- name: ListWorkspaces :many
-SELECT w.id, w.slug, w.host, w.repo, w.directory, w.branch, w.created_at, w.updated_at,
+SELECT w.id, w.slug, w.host, w.repo, w.directory, w.branch, w.created_at, w.updated_at, w.machine_id,
   CAST(COALESCE((SELECT c.created_at FROM changes c WHERE c.workspace_id = w.id ORDER BY c.id DESC LIMIT 1), '') AS TEXT) AS last_used_at,
   CAST(COALESCE((SELECT c.commit_hash FROM changes c WHERE c.workspace_id = w.id ORDER BY c.id DESC LIMIT 1), '') AS TEXT) AS last_commit
 FROM workspaces w ORDER BY w.slug
@@ -225,6 +237,7 @@ type ListWorkspacesRow struct {
 	Branch     sql.NullString
 	CreatedAt  string
 	UpdatedAt  string
+	MachineID  sql.NullString
 	LastUsedAt string
 	LastCommit string
 }
@@ -248,6 +261,7 @@ func (q *Queries) ListWorkspaces(ctx context.Context) ([]ListWorkspacesRow, erro
 			&i.Branch,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MachineID,
 			&i.LastUsedAt,
 			&i.LastCommit,
 		); err != nil {

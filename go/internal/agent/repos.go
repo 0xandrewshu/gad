@@ -97,7 +97,7 @@ func folderClosed(ctx context.Context, folder string) ([]string, error) {
 				continue
 			}
 			if repos++; repos > maxFolderRepos {
-				return fmt.Errorf("%s holds more than %d git repos: name the ones to read in delegation.read_dirs", folder, maxFolderRepos)
+				return fmt.Errorf("%s holds more than %d git repos: name the ones to read in agents.read_dirs (formerly delegation.read_dirs)", folder, maxFolderRepos)
 			}
 			names, err := ignored(ctx, filepath.Join(folder, name))
 			if err != nil {
@@ -182,7 +182,7 @@ func enclosingClosed(ctx context.Context, folders []string, home string) ([][]st
 					}
 				}
 				if all || strings.HasSuffix(n, "/") && strings.HasPrefix(prefix, n) { // n is the folder, or one around it
-					return nil, fmt.Errorf("git ignores %s in the repo %s: take it out of delegation.read_dirs", folders[i], repo)
+					return nil, fmt.Errorf("git ignores %s in the repo %s: take it out of agents.read_dirs (formerly delegation.read_dirs)", folders[i], repo)
 				}
 				if rest, ok := strings.CutPrefix(n, prefix); ok {
 					closed[i] = append(closed[i], rest)

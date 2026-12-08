@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"gad/internal/ops"
+
 	"gad/internal/plan"
 )
 
@@ -471,17 +473,17 @@ func TestReplaceText(t *testing.T) {
 func TestSearchAndSections(t *testing.T) {
 	t.Parallel()
 	db, _, _ := partsDB(t)
-	search := func(args ...string) Found {
+	search := func(args ...string) ops.Found {
 		t.Helper()
 		out := mustRun(t, append([]string{"plans", "search", "--db", db}, args...)...)
 		checkSchema(t, "search.v1.json", out)
-		var f Found
+		var f ops.Found
 		if err := json.Unmarshal([]byte(out), &f); err != nil {
 			t.Fatal(err)
 		}
 		return f
 	}
-	where := func(f Found) string {
+	where := func(f ops.Found) string {
 		var out []string
 		for _, m := range f.Matches {
 			out = append(out, m.Entity+" "+strings.TrimPrefix(m.Ref, newPlan+":")+" "+m.Field)
@@ -509,7 +511,7 @@ func TestSearchAndSections(t *testing.T) {
 
 	// A long line is cut around the text, also when lower case has another length.
 	long := strings.Repeat("İ", 300) + " here " + strings.Repeat("y", 300)
-	if l, ok := around(long, []rune("here")); !ok || !strings.Contains(l, "here") || len([]rune(l)) > 202 {
+	if l, ok := ops.Around(long, []rune("here")); !ok || !strings.Contains(l, "here") || len([]rune(l)) > 202 {
 		t.Errorf("around: %v, %q", ok, l)
 	}
 

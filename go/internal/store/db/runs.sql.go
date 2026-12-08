@@ -11,14 +11,15 @@ import (
 )
 
 const insertRun = `-- name: InsertRun :exec
-INSERT INTO runs (id, plan_id, workspace_id, entity, row_id, action, session, agent, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO runs (id, plan_id, workspace_id, machine_id, entity, row_id, action, session, agent, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertRunParams struct {
 	ID          string
 	PlanID      sql.NullString
 	WorkspaceID sql.NullString
+	MachineID   sql.NullString
 	Entity      string
 	RowID       string
 	Action      string
@@ -32,6 +33,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 		arg.ID,
 		arg.PlanID,
 		arg.WorkspaceID,
+		arg.MachineID,
 		arg.Entity,
 		arg.RowID,
 		arg.Action,
@@ -65,7 +67,7 @@ func (q *Queries) LastRun(ctx context.Context, arg LastRunParams) (LastRunRow, e
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT r.id, r.plan_id, r.workspace_id, r.entity, r.row_id, r."action", r.session, r.agent, r.created_at, CAST(COALESCE(w.slug, '') AS TEXT) AS workspace,
+SELECT r.id, r.plan_id, r.workspace_id, r.entity, r.row_id, r."action", r.session, r.agent, r.created_at, r.machine_id, CAST(COALESCE(w.slug, '') AS TEXT) AS workspace,
   CAST(COALESCE(p.slug, '') AS TEXT) AS plan_slug, p.repo AS plan_repo, CAST(COALESCE(t.slug, b.slug, '') AS TEXT) AS row_slug,
   CAST(EXISTS (SELECT 1 FROM unfinished_runs u WHERE u.id = r.id) AS INTEGER) AS unfinished
 FROM runs r
@@ -86,6 +88,7 @@ type ListRunsRow struct {
 	Session     string
 	Agent       sql.NullString
 	CreatedAt   string
+	MachineID   sql.NullString
 	Workspace   string
 	PlanSlug    string
 	PlanRepo    sql.NullString
@@ -113,6 +116,7 @@ func (q *Queries) ListRuns(ctx context.Context) ([]ListRunsRow, error) {
 			&i.Session,
 			&i.Agent,
 			&i.CreatedAt,
+			&i.MachineID,
 			&i.Workspace,
 			&i.PlanSlug,
 			&i.PlanRepo,
@@ -135,28 +139,32 @@ func (q *Queries) ListRuns(ctx context.Context) ([]ListRunsRow, error) {
 const listUnfinishedRuns = `-- name: ListUnfinishedRuns :many
 SELECT u.id, u.workspace_id, u.entity, u.row_id, u.session, u.agent, u.created_at,
   CAST(COALESCE(w.slug, '') AS TEXT) AS workspace, CAST(COALESCE(w.directory, '') AS TEXT) AS directory, CAST(COALESCE(w.branch, '') AS TEXT) AS branch,
+  CAST(COALESCE(m.id, '') AS TEXT) AS machine_id, CAST(COALESCE(m.title, '') AS TEXT) AS machine_title,
   CAST(COALESCE((SELECT c.created_at FROM changes c WHERE c.session = u.session
     AND EXISTS (SELECT 1 FROM change_items i WHERE i.plan_id = u.plan_id AND i.change_id = c.id) ORDER BY c.id DESC LIMIT 1), '') AS TEXT) AS last_write
 FROM unfinished_runs u LEFT JOIN workspaces w ON w.id = u.workspace_id
+  JOIN runs r ON r.id = u.id LEFT JOIN machines m ON m.id = r.machine_id
 WHERE u.plan_id = ? ORDER BY u.id
 `
 
 type ListUnfinishedRunsRow struct {
-	ID          string
-	WorkspaceID sql.NullString
-	Entity      string
-	RowID       string
-	Session     string
-	Agent       sql.NullString
-	CreatedAt   string
-	Workspace   string
-	Directory   string
-	Branch      string
-	LastWrite   string
+	ID           string
+	WorkspaceID  sql.NullString
+	Entity       string
+	RowID        string
+	Session      string
+	Agent        sql.NullString
+	CreatedAt    string
+	Workspace    string
+	Directory    string
+	Branch       string
+	MachineID    string
+	MachineTitle string
+	LastWrite    string
 }
 
-// The last start on each task and question of a plan that isn't finished, with where it was and when its session last
-// wrote to the plan (” when it hasn't).
+// The last start on each task and question of a plan that isn't finished, with where it was (the machine from its runs
+// row) and when its session last wrote to the plan (” when it hasn't).
 func (q *Queries) ListUnfinishedRuns(ctx context.Context, planID sql.NullString) ([]ListUnfinishedRunsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listUnfinishedRuns, planID)
 	if err != nil {
@@ -177,6 +185,8 @@ func (q *Queries) ListUnfinishedRuns(ctx context.Context, planID sql.NullString)
 			&i.Workspace,
 			&i.Directory,
 			&i.Branch,
+			&i.MachineID,
+			&i.MachineTitle,
 			&i.LastWrite,
 		); err != nil {
 			return nil, err

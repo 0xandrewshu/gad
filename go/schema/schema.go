@@ -179,6 +179,22 @@ var WorkspaceV1 []byte
 //go:embed workspaces.v1.json
 var WorkspacesV1 []byte
 
+// MachineV1 and MachinesV1 are the outputs of `gad machines get` (and `update`) and `gad machines list`.
+//
+//go:embed machine.v1.json
+var MachineV1 []byte
+
+//go:embed machines.v1.json
+var MachinesV1 []byte
+
+// MachineInviteV1 and MachineJoinV1 are the outputs of `gad machines invite` and `gad machines join`.
+//
+//go:embed machine-invite.v1.json
+var MachineInviteV1 []byte
+
+//go:embed machine-join.v1.json
+var MachineJoinV1 []byte
+
 // RunV1 and RunsV1 are the outputs of `gad runs start` and `gad runs list`.
 //
 //go:embed run.v1.json
@@ -288,6 +304,8 @@ func Compile(name string) (*jsonschema.Schema, error) {
 		"artifact.v1.json": ArtifactV1, "artifacts.v1.json": ArtifactsV1, "artifacts-create.v1.json": ArtifactsCreateV1,
 		"artifacts-update.v1.json": ArtifactsUpdateV1, "artifacts-delete.v1.json": ArtifactsDeleteV1,
 		"workspace.v1.json": WorkspaceV1, "workspaces.v1.json": WorkspacesV1,
+		"machine.v1.json": MachineV1, "machines.v1.json": MachinesV1,
+		"machine-invite.v1.json": MachineInviteV1, "machine-join.v1.json": MachineJoinV1,
 		"run.v1.json": RunV1, "runs.v1.json": RunsV1, "request.v1.json": RequestV1, "requests.v1.json": RequestsV1, "request-artifact.v1.json": RequestArtifactV1,
 		"backups.v1.json": BackupsV1, "restore.v1.json": RestoreV1,
 		"comment.v1.json": CommentV1, "comments.v1.json": CommentsV1, "comments-create.v1.json": CommentsCreateV1,

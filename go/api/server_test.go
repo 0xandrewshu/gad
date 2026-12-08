@@ -122,6 +122,10 @@ func (brokenStore) Update(context.Context, func(*store.Tx) error) error {
 	return errors.New("disk on fire")
 }
 
+func (b brokenStore) UpdateAs(ctx context.Context, _ store.Change, fn func(*store.Tx) error) error {
+	return b.Update(ctx, fn)
+}
+
 func (brokenStore) DryRun(context.Context, func(*store.Tx) error) error {
 	return errors.New("disk on fire")
 }

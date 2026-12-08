@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 
-	"gad/internal/mdplan"
+	"gad/internal/ops"
 	"gad/internal/store"
 )
 
@@ -13,22 +13,21 @@ import (
 type saved struct {
 	db    string   // the database saved to; "" when nothing was
 	plans []string // the plans the saves touched
+	after []string // through a server, the warnings it gave for after the output
 }
 
-// afterSave is what's left to do once a command's output is printed.
+// afterSave is what's left to do once a command's output is printed: warn of a plan its saves made too big to read
+// whole. Through a server, the server says so (api.WarningAfterHeader).
 func (env Env) afterSave() {
-	if env.saved == nil || env.saved.db == "" {
+	if env.saved == nil {
 		return
 	}
-	env.warnBig()
-}
-
-// maxPlan is the size of a plan's markdown that an agent can still read whole. A git hook kept plans under it while they
-// were committed here.
-const maxPlan = 100 << 10
-
-// warnBig warns of a plan that the command's saves made bigger than maxPlan: it should go on in a new plan.
-func (env Env) warnBig() {
+	for _, msg := range env.saved.after {
+		warnf(env, "%s", msg)
+	}
+	if env.saved.db == "" {
+		return
+	}
 	st, err := openExisting(env, env.saved.db)
 	if err != nil {
 		return
@@ -36,18 +35,8 @@ func (env Env) warnBig() {
 	defer st.Close() //nolint:errcheck // only read from: nothing to lose
 	ctx := context.Background()
 	_ = st.View(ctx, func(tx *store.Tx) error {
-		for _, id := range env.saved.plans {
-			doc, err := tx.LoadByID(ctx, id)
-			if err != nil {
-				continue // deleted
-			}
-			version, err := tx.PlanVersion(ctx, id)
-			if err != nil {
-				continue
-			}
-			if n := len(mdplan.RenderAt(doc, version)); n > maxPlan {
-				warnf(env, "plan %s is %d KB, over the %d KB that an agent can read whole. Go on in a new plan: /plan-spinoff replace", doc.Plan.Slug, n>>10, maxPlan>>10)
-			}
+		for _, msg := range ops.BigPlans(ctx, tx, env.saved.plans) {
+			warnf(env, "%s", msg)
 		}
 		return nil
 	})

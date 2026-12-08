@@ -1,0 +1,50 @@
+-- name: MachineExists :one
+SELECT EXISTS (SELECT 1 FROM machines WHERE id = ?) AS found;
+
+-- name: FindMachineByHost :one
+-- The machine first seen with a hostname, for a machine without a machine.toml: the backfill of 00017 made one per
+-- hostname. The oldest, if two share it.
+SELECT id, title FROM machines WHERE host = ? ORDER BY id LIMIT 1;
+
+-- name: GetMachineSlug :one
+SELECT slug FROM machines WHERE id = ?;
+
+-- name: MachineSlugTaken :one
+SELECT EXISTS (SELECT 1 FROM machines WHERE slug = ?) AS taken;
+
+-- name: InsertMachine :exec
+INSERT INTO machines (id, slug, title, host, last_seen_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+-- name: SeeMachine :exec
+-- Not a change to what the machine is, so updated_at stays.
+UPDATE machines SET last_seen_at = ? WHERE id = ?;
+
+-- name: ListMachines :many
+-- Every machine, by slug (`gad machines list`). The token's hash is the server's alone: never read here.
+SELECT id, slug, title, host, joined_at, last_seen_at, revoked_at, created_at, updated_at FROM machines ORDER BY slug;
+
+-- name: SetMachineName :exec
+UPDATE machines SET slug = ?, title = ?, updated_at = ? WHERE id = ?;
+
+-- name: InsertInvite :exec
+INSERT INTO machine_invites (id, code_hash, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?);
+
+-- name: FindInvite :one
+-- An invite by its code's hash, through the UNIQUE index on code_hash.
+SELECT id, expires_at, used_at FROM machine_invites WHERE code_hash = ?;
+
+-- name: UseInvite :exec
+UPDATE machine_invites SET machine_id = ?, used_at = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetMachineToken :exec
+-- A join: the new token's hash, when, and a revoke undone (the invite is the user saying yes again).
+UPDATE machines SET token_hash = ?, joined_at = ?, revoked_at = NULL, updated_at = ? WHERE id = ?;
+
+-- name: FindMachineByToken :one
+-- The machine a token was given to, by its hash. No index: a server has a handful of machines.
+SELECT id FROM machines WHERE token_hash = ?;
+
+-- name: RevokeMachine :exec
+-- Its token stops working; token_hash stays, so a call with it is refused with the machine's name.
+UPDATE machines SET revoked_at = ?, updated_at = ? WHERE id = ? AND revoked_at IS NULL;

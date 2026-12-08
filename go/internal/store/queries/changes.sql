@@ -25,8 +25,8 @@ SELECT id FROM changes ORDER BY rowid LIMIT 1;
 SELECT plan_id, CAST(MAX(rowid) AS INTEGER) AS last_change FROM change_items GROUP BY plan_id;
 
 -- name: InsertChange :exec
-INSERT INTO changes (id, actor, command, agent, host, user, cwd, session, created_at, workspace_id, commit_hash, request_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO changes (id, actor, command, agent, host, user, cwd, session, created_at, workspace_id, commit_hash, request_id, machine_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertChangeItem :exec
 INSERT INTO change_items (id, change_id, plan_id, entity, row_id, op, row, created_at)
@@ -63,6 +63,18 @@ SELECT * FROM changes WHERE workspace_id = ? ORDER BY id;
 SELECT change_items.* FROM change_items
 JOIN changes ON changes.id = change_items.change_id
 WHERE changes.workspace_id = ?
+ORDER BY change_items.change_id, change_items.id;
+
+-- name: ListChangesByMachine :many
+-- The changes made on one machine, in any plan, oldest first (`gad changes list --machine`); uses the changes_machine_id
+-- index.
+SELECT * FROM changes WHERE machine_id = ? ORDER BY id;
+
+-- name: ListChangeItemsByMachine :many
+-- The items of one machine's changes, in change order, then write order.
+SELECT change_items.* FROM change_items
+JOIN changes ON changes.id = change_items.change_id
+WHERE changes.machine_id = ?
 ORDER BY change_items.change_id, change_items.id;
 
 -- name: ListChangeItemsByPlan :many
@@ -113,7 +125,7 @@ FROM blockers WHERE plan_id IS NOT NULL ORDER BY id; -- not a request's: they ha
 -- name: StageAllComments :exec
 -- The baseline: every comments row on a plan, as a pending create (the triggers' json_object, same columns).
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'comments', plan_id, id, 'create', json_object('id', comments.id, 'plan_id', comments.plan_id, 'blocker_id', comments.blocker_id, 'request_id', comments.request_id, 'parent_id', comments.parent_id, 'kind', comments.kind, 'verdict', comments.verdict, 'body', comments.body, 'actor', comments.actor, 'agent', comments.agent, 'session', comments.session, 'host', comments.host, 'repo', comments.repo, 'cwd', comments.cwd, 'started_at', comments.started_at, 'created_at', comments.created_at, 'updated_at', comments.updated_at)
+SELECT 'comments', plan_id, id, 'create', json_object('id', comments.id, 'plan_id', comments.plan_id, 'blocker_id', comments.blocker_id, 'request_id', comments.request_id, 'parent_id', comments.parent_id, 'kind', comments.kind, 'verdict', comments.verdict, 'body', comments.body, 'actor', comments.actor, 'agent', comments.agent, 'session', comments.session, 'host', comments.host, 'repo', comments.repo, 'cwd', comments.cwd, 'machine_id', comments.machine_id, 'started_at', comments.started_at, 'created_at', comments.created_at, 'updated_at', comments.updated_at)
 FROM comments WHERE plan_id IS NOT NULL ORDER BY id; -- not a request's: they have no history
 
 -- name: StageAllLinks :exec
@@ -218,10 +230,10 @@ ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, artifact_id = exclude
 
 -- name: RestoreComment :exec
 -- Makes a comments row what an item's row says: adds it, or replaces every column of the one with its id.
-INSERT INTO comments (id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.blocker_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.parent_id'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.verdict'), json_extract(r.value, '$.body'), json_extract(r.value, '$.actor'), json_extract(r.value, '$.agent'), json_extract(r.value, '$.session'), json_extract(r.value, '$.host'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.cwd'), json_extract(r.value, '$.started_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO comments (id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, machine_id, started_at, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.blocker_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.parent_id'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.verdict'), json_extract(r.value, '$.body'), json_extract(r.value, '$.actor'), json_extract(r.value, '$.agent'), json_extract(r.value, '$.session'), json_extract(r.value, '$.host'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.cwd'), json_extract(r.value, '$.machine_id'), json_extract(r.value, '$.started_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(sqlc.arg(row) AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, blocker_id = excluded.blocker_id, request_id = excluded.request_id, parent_id = excluded.parent_id, kind = excluded.kind, verdict = excluded.verdict, body = excluded.body, actor = excluded.actor, agent = excluded.agent, session = excluded.session, host = excluded.host, repo = excluded.repo, cwd = excluded.cwd, started_at = excluded.started_at, created_at = excluded.created_at, updated_at = excluded.updated_at;
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, blocker_id = excluded.blocker_id, request_id = excluded.request_id, parent_id = excluded.parent_id, kind = excluded.kind, verdict = excluded.verdict, body = excluded.body, actor = excluded.actor, agent = excluded.agent, session = excluded.session, host = excluded.host, repo = excluded.repo, cwd = excluded.cwd, machine_id = excluded.machine_id, started_at = excluded.started_at, created_at = excluded.created_at, updated_at = excluded.updated_at;
 
 -- name: ListChangesNewest :many
 -- Every change, newest first, for the activity list.

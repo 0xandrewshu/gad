@@ -1,8 +1,9 @@
 import { CopyPrompt } from './CopyPrompt'
 import { Bits, Html } from './Html'
 import { blockersOf, headline, startPrompt, stateOf, workOf } from './needs'
+import { machineHref, onMachine } from './machinesData'
 import { isClosed, isDone, taskHref, type Page } from './plan'
-import { isoMinute } from './time'
+import { isoMinute, when } from './time'
 
 /** Where the plan stands: its status, its counts, what would get it going, and what's in progress. */
 export function Summary({ page }: { page: Page }) {
@@ -12,7 +13,16 @@ export function Summary({ page }: { page: Page }) {
       <GoesOn page={page} /> To take it up again, pick it on the Plans page and choose Reopen.
     </p>
   )
-  if (tasks.length + page.questions.length === 0) return closedLine || null
+  if (tasks.length + page.questions.length === 0) {
+    // Its tasks may be gone, but where they were worked on is still worth showing.
+    if (page.workspaces.length === 0) return closedLine || null
+    return (
+      <>
+        {closedLine}
+        <Workspaces page={page} />
+      </>
+    )
+  }
   const blockers = blockersOf(page).open
   const ready = tasks.filter((t) => stateOf(t) === 'ready').length
   const section = (title: string) => page.sections.find((s) => s.title === title)?.anchor
@@ -39,16 +49,58 @@ export function Summary({ page }: { page: Page }) {
             {doing.map((t) => (
               <li key={t.slug}>
                 <a href={taskHref(t)}>{t.slug}</a> <Html as="span" html={t.title_html} />
+                {t.worked_in && (
+                  <small className="soft">
+                    {' '}
+                    {[onMachine(t.worked_in.machine, t.worked_in.branch), `since ${when(t.worked_in.at)}`].filter(Boolean).join(', ')}
+                  </small>
+                )}
               </li>
             ))}
           </ul>
         </>
       )}
+      {page.workspaces.length > 0 && <Workspaces page={page} />}
       {page.status === 'active' && tasks.some((t) => !isDone(t)) && (
         <CopyPrompt prompt={startPrompt(page)}>
           <span className="soft">To start an agent on this plan, paste this into a new session:</span>
         </CopyPrompt>
       )}
+    </>
+  )
+}
+
+/** Where agents worked on the plan, the latest first: each workspace's machine, folder and branch. */
+function Workspaces({ page }: { page: Page }) {
+  return (
+    <>
+      <h3>Workspaces</h3>
+      <div className="scroll">
+        <table className="workspaces">
+          <thead>
+            <tr>
+              <th scope="col">Machine</th>
+              <th scope="col">Folder</th>
+              <th scope="col">Branch</th>
+              <th scope="col">Last used</th>
+            </tr>
+          </thead>
+          <tbody>
+            {page.workspaces.map((w) => (
+              <tr key={w.slug}>
+                <td>{w.machine ? <a href={machineHref(w.machine)}>{w.machine.name}</a> : <span title="Used before gad kept machines">{w.host}</span>}</td>
+                <td>
+                  <code>{w.directory}</code>
+                </td>
+                <td>{w.branch ? <code>{w.branch}</code> : <span className="soft">detached</span>}</td>
+                <td className="nowrap" title={w.last_at}>
+                  {when(w.last_at)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   )
 }

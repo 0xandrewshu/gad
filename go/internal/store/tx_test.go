@@ -376,3 +376,22 @@ func TestUpdatedAtSubSecond(t *testing.T) {
 		seen[u] = true
 	}
 }
+
+// TestViewReportsWarnings: what a read warns about reaches the warn hook once it ends, as an
+// Update's does, and nothing when it fails.
+func TestViewReportsWarnings(t *testing.T) {
+	s, _ := openTemp(t)
+	var warns []string
+	s.SetWarn(func(m string) { warns = append(warns, m) })
+	ctx := context.Background()
+	if err := s.View(ctx, func(tx *Tx) error { tx.Warn("odd: %d", 1); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	fail := errors.New("fail")
+	if err := s.View(ctx, func(tx *Tx) error { tx.Warn("odd: %d", 2); return fail }); !errors.Is(err, fail) {
+		t.Fatalf("got %v; want the view's own error", err)
+	}
+	if !reflect.DeepEqual(warns, []string{"odd: 1"}) {
+		t.Errorf("warnings: got %q; want only the one from the view that ended well", warns)
+	}
+}

@@ -78,8 +78,8 @@ func TestEnclosingClosed(t *testing.T) {
 
 	// git ignores the folder, or one around it
 	if _, err := enclosingClosed(context.Background(), []string{filepath.Join(repo, "build", "inner")}, ""); err == nil ||
-		!strings.Contains(err.Error(), "delegation.read_dirs") || !strings.Contains(err.Error(), filepath.Join(repo, "build", "inner")) {
-		t.Errorf("an ignored folder: got %v, want an error naming it and delegation.read_dirs", err)
+		!strings.Contains(err.Error(), "agents.read_dirs") || !strings.Contains(err.Error(), filepath.Join(repo, "build", "inner")) {
+		t.Errorf("an ignored folder: got %v, want an error naming it and agents.read_dirs", err)
 	}
 
 	// home is the repo, or below it: the repo doesn't count

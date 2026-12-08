@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/machine-join.v1.json",
+  "title": "gad machines join, version 1",
+  "description": "Output of `gad machines join`: the server joined, and this machine as it knows it. The token isn't printed: it's in ~/.config/gad/servers.toml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["server", "machine"],
+  "properties": {
+    "server": {"title": "the server's url", "type": "string", "format": "uri"},
+    "machine": {
+      "title": "this machine, as the server knows it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "slug", "title", "host", "joined_at", "last_seen_at", "revoked_at", "created_at", "updated_at"],
+      "properties": {
+        "id": {"title": "the machine's ID, as in its machine.toml", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "slug": {"title": "its name in commands on that server", "type": "string", "minLength": 1},
+        "title": {"title": "its name for people", "type": "string", "minLength": 1},
+        "host": {"title": "the hostname the server first saw it with", "type": "string", "minLength": 1},
+        "joined_at": {"title": "when it joined: now", "type": "string", "format": "date-time"},
+        "last_seen_at": {"title": "when it last wrote there", "type": ["string", "null"], "format": "date-time"},
+        "revoked_at": {"title": "null: a join undoes a revoke", "type": "null"},
+        "created_at": {"title": "when the server first saw it", "type": "string", "format": "date-time"},
+        "updated_at": {"title": "when its row last changed", "type": "string", "format": "date-time"}
+      }
+    }
+  }
+}

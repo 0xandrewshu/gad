@@ -4,6 +4,8 @@ import (
 	"context"
 	"flag"
 
+	"gad/internal/ops"
+
 	"gad/internal/gitrepo"
 	"gad/internal/store"
 )
@@ -28,6 +30,15 @@ func setOrigin(ctx context.Context, tx *store.Tx, env Env, planID, dir string) e
 		return nil
 	}
 	return tx.SetPlanOrigin(ctx, planID, r.Name, r.Branch, tildeHome(r.Worktree, env.Getenv("HOME")))
+}
+
+// origin is where a plan created in dir is from, for ops.CreateNewPlan; none outside a repo.
+func (env Env) origin(dir string) ops.Origin {
+	r := env.repoAt(dir)
+	if r.Name == "" {
+		return ops.Origin{}
+	}
+	return ops.Origin{Repo: r.Name, Branch: r.Branch, Directory: tildeHome(r.Worktree, env.Getenv("HOME"))}
 }
 
 // allReposFlag registers --all-repos, for a command that can cover every plan.

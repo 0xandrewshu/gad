@@ -6,8 +6,8 @@ SELECT * FROM comments WHERE plan_id = ? ORDER BY created_at, id;
 SELECT * FROM comments WHERE id = ?;
 
 -- name: InsertComment :exec
-INSERT INTO comments (id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO comments (id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, machine_id, started_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetComment :exec
 -- What it's on, what it replies to and who posted it never change. Its kind does only when the user

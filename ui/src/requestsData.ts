@@ -140,7 +140,7 @@ export type Message = {
 export type GroupedBlocker = { id: string; plan?: string; slug: string; title: string; kind: string; state: string }
 
 export type BlockerGroup = {
-  key: 'you' | 'agent' | 'answered' | 'outside'
+  key: 'you' | 'agent' | 'review' | 'answered' | 'outside'
   title: string
   blockers: GroupedBlocker[]
 }
@@ -382,4 +382,30 @@ export function planMatches<P extends { slug: string; title: string }>(plans: P[
     .filter((p) => words.every((w) => `${p.title} ${p.slug}`.toLowerCase().includes(w)))
     .sort((a, b) => Number(!a.title.toLowerCase().startsWith(first)) - Number(!b.title.toLowerCase().startsWith(first)))
     .slice(0, max)
+}
+
+/** How one of a request's blockers stands: an answer is in review until a check has run since it was saved. A request
+ * that's done or cancelled has no check to come. */
+export function blockerStatus(data: RequestPage, b: RequestBlocker): { turn: 'you' | 'review' | 'answered'; mark: string; text: string } {
+  if (b.state === 'open') return { turn: 'you', mark: '🚨', text: 'Unanswered' }
+  const said = b.thread.findLast((c) => c.kind === 'answer' || c.kind === 'send_back')
+  const text = b.state === 'sent_back' ? 'Answered: sent back' : 'Answered'
+  const { status } = data.request
+  const checked = said && data.comments.some((c) => c.kind === 'check' && Date.parse(c.created_at) > Date.parse(said.updated_at))
+  if (checked) return { turn: 'answered', mark: '✅', text: `${text}, checked` }
+  if (status === 'done' || status === 'cancelled') return { turn: 'answered', mark: '✅', text }
+  return { turn: 'review', mark: '⌛', text: `${text}, ${status === 'queued' || status === 'checking' ? 'being checked' : 'not checked yet'}` }
+}
+
+/** The page's groups of blockers, with the answers no check has seen apart from those one has. */
+export function reviewGroups(data: RequestPage): BlockerGroup[] {
+  return data.groups.flatMap((g): BlockerGroup[] => {
+    if (g.key !== 'answered') return [g]
+    const waits = (x: GroupedBlocker) => data.request.blockers?.some((b) => b.id === x.id && blockerStatus(data, b).turn === 'review')
+    const split: BlockerGroup[] = [
+      { key: 'review', title: 'Waiting for review', blockers: g.blockers.filter(waits) },
+      { ...g, blockers: g.blockers.filter((x) => !waits(x)) },
+    ]
+    return split.filter((x) => x.blockers.length > 0)
+  })
 }

@@ -1,3 +1,4 @@
+import type { Machine } from './plan'
 // The fields the list of plans uses of GET /api/plans (ListedPlan in go/api/server.go).
 export type Plan = {
   id: string
@@ -18,7 +19,7 @@ export type Plan = {
 }
 
 /** Where agents worked on a plan, the latest first. */
-export type Workspace = { slug: string; host: string; directory: string; branch: string | null; last_at: string }
+export type Workspace = { slug: string; host: string; machine: Machine | null; directory: string; branch: string | null; last_at: string }
 
 /** What each column sorts by. */
 const by = {
@@ -57,7 +58,7 @@ export function sortPlans(plans: Plan[], { column, down }: Sort): Plan[] {
 
 export type State = '' | 'you' | 'finished' | 'working'
 export type Group = 'status' | 'repo' | 'workspace'
-export type Filters = { q: string; repo: string; workspace: string; state: State; group: Group }
+export type Filters = { q: string; repo: string; workspace: string; machine: string; state: State; group: Group }
 
 const STATES: State[] = ['', 'you', 'finished', 'working']
 const GROUPS: Group[] = ['status', 'repo', 'workspace']
@@ -74,7 +75,14 @@ export const finished = (p: Plan) => !closed(p) && p.counts.total > 0 && p.count
 export function readFilters(search: string): Filters {
   const q = new URLSearchParams(search)
   const pick = <T extends string>(key: string, from: T[]) => from.find((v) => v === (q.get(key) ?? '')) ?? from[0]
-  return { q: q.get('q') ?? '', repo: q.get('repo') ?? '', workspace: q.get('workspace') ?? '', state: pick('state', STATES), group: pick('group', GROUPS) }
+  return {
+    q: q.get('q') ?? '',
+    repo: q.get('repo') ?? '',
+    workspace: q.get('workspace') ?? '',
+    machine: q.get('machine') ?? '',
+    state: pick('state', STATES),
+    group: pick('group', GROUPS),
+  }
 }
 
 /** The address of a sort and filters, without what's left at its default. */
@@ -92,6 +100,7 @@ export function filterPlans(plans: Plan[], f: Filters): Plan[] {
       (!q || p.title.toLowerCase().includes(q) || p.slug.toLowerCase().includes(q)) &&
       (!f.repo || p.repo === f.repo) &&
       (!f.workspace || p.workspaces.some((w) => w.slug === f.workspace)) &&
+      (!f.machine || p.workspaces.some((w) => w.machine?.id === f.machine)) &&
       (f.state === '' || (f.state === 'you' ? onYou(p) : f.state === 'finished' ? finished(p) : p.agent_working && !closed(p))),
   )
 }
@@ -101,6 +110,13 @@ export function workspacesOf(plans: Plan[]): Workspace[] {
   const all = new Map<string, Workspace>()
   for (const p of plans) for (const w of p.workspaces) if (!all.has(w.slug)) all.set(w.slug, w)
   return [...all.values()].sort((a, b) => a.slug.localeCompare(b.slug))
+}
+
+/** Every machine that one of the plans was worked on, once, by name. */
+export function machinesOf(plans: Plan[]): Machine[] {
+  const all = new Map<string, Machine>()
+  for (const p of plans) for (const w of p.workspaces) if (w.machine && !all.has(w.machine.id)) all.set(w.machine.id, w.machine)
+  return [...all.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
 /** A workspace's name: its branch, and the folder of its checkout. */

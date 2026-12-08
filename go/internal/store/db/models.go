@@ -70,6 +70,7 @@ type Change struct {
 	CommitHash  sql.NullString
 	UndoneBy    sql.NullString
 	RequestID   sql.NullString
+	MachineID   sql.NullString
 }
 
 type ChangeItem struct {
@@ -110,6 +111,7 @@ type Comment struct {
 	StartedAt sql.NullString
 	CreatedAt string
 	UpdatedAt string
+	MachineID sql.NullString
 }
 
 type Link struct {
@@ -125,6 +127,29 @@ type Link struct {
 	ToRef      sql.NullString
 	CreatedAt  string
 	UpdatedAt  string
+}
+
+type Machine struct {
+	ID         string
+	Slug       string
+	Title      string
+	Host       string
+	TokenHash  sql.NullString
+	JoinedAt   sql.NullString
+	LastSeenAt sql.NullString
+	RevokedAt  sql.NullString
+	CreatedAt  string
+	UpdatedAt  string
+}
+
+type MachineInvite struct {
+	ID        string
+	MachineID sql.NullString
+	CodeHash  string
+	ExpiresAt string
+	UsedAt    sql.NullString
+	CreatedAt string
+	UpdatedAt string
 }
 
 type Note struct {
@@ -236,6 +261,7 @@ type Run struct {
 	Session     string
 	Agent       sql.NullString
 	CreatedAt   string
+	MachineID   sql.NullString
 }
 
 type Task struct {
@@ -277,4 +303,5 @@ type Workspace struct {
 	Branch    sql.NullString
 	CreatedAt string
 	UpdatedAt string
+	MachineID sql.NullString
 }

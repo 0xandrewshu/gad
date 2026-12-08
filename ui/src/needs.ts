@@ -259,8 +259,8 @@ ${steps}
 Say so if something isn't written down, or if it no longer matches the code. Don't change any files, start the work or record an answer: I'll decide after we've talked.`
 }
 
-/** What "Copy prompt" in the Summary copies: it starts an agent on the plan. */
-export const startPrompt = ({ slug }: Page) => `Work on the plan \`${slug}\`, in plans/${slug}.md.
+/** What "Copy prompt" in the Summary, and the copy icon on the Plans page, copy: it starts an agent on the plan. */
+export const startPrompt = ({ slug }: { slug: string }) => `Work on the plan \`${slug}\`, in plans/${slug}.md.
 
 1. Read the plan first, above all its Task Update Workflow, and follow that as you go.
 2. Run \`gad tasks next ${slug}\` for the task to do, and carry on with it if it has already been started. If another agent seems to be at work on it, ask me first.

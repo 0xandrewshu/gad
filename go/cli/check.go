@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os/exec"
 	"time"
 
 	"gad/internal/gitrepo"
+	"gad/internal/ops"
 	"gad/internal/plan"
-	"gad/internal/store"
 )
 
 // `gad tasks check`: whether a finished task's code reached main. It only reports: a task that's
@@ -43,33 +45,18 @@ func runCheckTask(env Env, args []string) int {
 	if code := notQuestion(env, pos[0]); code != ExitOK {
 		return code
 	}
-	st, err := openExisting(env, *dbPath)
-	if errors.Is(err, errNoDB) {
-		return fail(env, "task not found: %s (no database at %s)", pos[0], *dbPath)
+	var work ops.TaskWork
+	var ok bool
+	if env.remoteFor(*dbPath) {
+		work, code, ok = fetchServer[ops.TaskWork](env, call{method: http.MethodGet, path: "/api/v1/tasks/" + url.PathEscape(pos[0]) + "/worked_in"})
+	} else {
+		work, code, ok = viewOp(env, *dbPath, "task", pos[0], ops.TaskWorkedIn, ops.TaskWorkInput{ID: pos[0]})
 	}
-	if err != nil {
-		return fail(env, "%v", err)
+	if !ok {
+		return code
 	}
-	defer st.Close() //nolint:errcheck // read-only
+	out := checkedTask{Task: work.Ref, WorkedIn: work.WorkedIn}
 	ctx := context.Background()
-	var out checkedTask
-	err = st.View(ctx, func(tx *store.Tx) error {
-		doc, i, err := txTask(ctx, tx, pos[0])
-		if err != nil {
-			return err
-		}
-		t := doc.Tasks[i]
-		out.Task = doc.Plan.Slug + ":" + t.Slug
-		if t.Status != plan.StatusCompleted {
-			return fmt.Errorf("%s is %s, not completed: only a finished task's code can reach main", out.Task, t.Status)
-		}
-		stamps, err := tx.TaskStamps(ctx, doc.Plan.ID)
-		out.WorkedIn = stamps[t.ID].WorkedIn
-		return err
-	})
-	if err != nil {
-		return fail(env, "%v", err)
-	}
 	r := env.repoAt(".")
 	if r.Worktree == "" {
 		return fail(env, "tasks check: this isn't a git repo. Run it in a checkout of the task's repo")

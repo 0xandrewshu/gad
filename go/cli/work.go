@@ -1,52 +1,21 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
+	"net/http"
+	"net/url"
 	"strings"
-	"time"
 
 	"gad/internal/gitrepo"
-	"gad/internal/mdplan"
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
 
 // `tasks start` and `tasks finish`: the rules for working on a task, said by gad when they're
 // needed, so that an agent that never opens a plan's file follows them too.
-
-// startedTask is what `tasks start` prints (schema/tasks-start.v1.json): all there is on the task, and what to do now.
-type startedTask struct {
-	Task      plan.StoredTask       `json:"task"`
-	Notes     []plan.StoredNote     `json:"notes"`     // its Task Breakdown text, when that's not in its fields, and what was logged on it
-	Artifacts []plan.StoredArtifact `json:"artifacts"` // the files and pages that matter to it
-	// WaitedOn are the tasks it waits on, in any plan, without their Task Breakdown fields: their worked_in says where
-	// the code it builds on is.
-	WaitedOn []waitedOn `json:"waited_on"`
-	Steps    []string   `json:"steps"`
-}
-
-// waitedOn is a task that another waits on, named as "<plan>:<task>".
-type waitedOn struct {
-	Ref string `json:"ref"`
-	plan.StoredTask
-}
-
-// finishedTask is what `tasks finish` prints (schema/tasks-finish.v1.json).
-type finishedTask struct {
-	Task plan.StoredTask `json:"task"`
-	Log  plan.StoredNote `json:"log"`
-	Next nextUp          `json:"next"`
-}
-
-// nextUp is what `tasks next` picks, without what it passed over.
-type nextUp struct {
-	Task     *plan.StoredTask    `json:"task"` // without its Task Breakdown fields: start prints those
-	Question *plan.StoredBlocker `json:"question"`
-}
 
 // runStartTask puts a task in progress, as `runs start` does, and prints what to do.
 func runStartTask(env Env, args []string) int {
@@ -64,19 +33,14 @@ func runStartTask(env Env, args []string) int {
 	if code := notQuestion(env, pos[0]); code != ExitOK {
 		return code
 	}
-	return refsCommand(env, *dbPath, *dryRun, "task", pos[0], "to see it: gad tasks get "+pos[0],
-		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
-			id, err := startTask(ctx, tx, pos[0], *takeOver)
-			if err != nil {
-				return nil, err
-			}
-			doc, i, err := txTask(ctx, tx, id)
-			if err != nil {
-				return nil, err
-			}
-			out, err := taskBrief(ctx, tx, doc, doc.Tasks[i])
-			return encodeIndented(out), err
+	if env.remoteFor(*dbPath) {
+		return env.callServer(call{
+			method: http.MethodPost, path: "/api/v1/tasks/" + url.PathEscape(pos[0]) + "/start",
+			query: takeOverQuery(*takeOver), dryRun: *dryRun, hint: "to see it: gad tasks get " + pos[0],
 		})
+	}
+	return writeOp(env, *dbPath, *dryRun, "task", pos[0], "to see it: gad tasks get "+pos[0],
+		ops.StartTask, ops.TaskStartInput{ID: pos[0], TakeOver: *takeOver}, indented)
 }
 
 // notQuestion refuses a question or an action (p:B1), which isn't started and finished as a task.
@@ -85,62 +49,6 @@ func notQuestion(env Env, ref string) int {
 		return fail(env, "%s isn't a task. For a question that the user sent back: gad runs start %s", ref, ref)
 	}
 	return ExitOK
-}
-
-func taskBrief(ctx context.Context, tx *store.Tx, doc plan.Document, t plan.Task) (startedTask, error) {
-	stamps, err := tx.TaskStamps(ctx, doc.Plan.ID)
-	if err != nil {
-		return startedTask{}, err
-	}
-	noteStamps, err := tx.NoteStamps(ctx, doc.Plan.ID)
-	if err != nil {
-		return startedTask{}, err
-	}
-	artifacts, err := storedArtifacts(ctx, tx, doc)
-	if err != nil {
-		return startedTask{}, err
-	}
-	ref := doc.Plan.Slug + ":" + t.Slug
-	out := startedTask{
-		Task: stored(t, stamps), Notes: []plan.StoredNote{},
-		Artifacts: slices.DeleteFunc(artifacts, func(a plan.StoredArtifact) bool { return !slices.Contains(a.TaskIDs, t.ID) }),
-		Steps: []string{
-			"Do what the design says. When the work turns out otherwise, correct the task's text: gad tasks get " + ref + " --markdown, then send it to gad tasks update.",
-			"When only the user can decide or do something, file it (gad blockers create --help), and go on with what doesn't need it.",
-			"Check the work as the verification says. Without one, choose a check that would fail if the work were wrong.",
-			"Commit your changes.",
-			"gad tasks finish " + ref + ` --log "what changed, how you checked it, and what the next agent has to know"`,
-		},
-	}
-	for _, n := range doc.Notes {
-		if string(n.TaskID) == t.ID && n.Body != "" {
-			out.Notes = append(out.Notes, storedNote(n, noteStamps))
-		}
-	}
-	out.WaitedOn, err = waitedOnBy(ctx, tx, doc, t.ID, stamps)
-	return out, err
-}
-
-// waitedOnBy returns the tasks that a task waits on, in the order of its blockers.
-func waitedOnBy(ctx context.Context, tx *store.Tx, doc plan.Document, taskID string, stamps map[string]store.Stamps) ([]waitedOn, error) {
-	out := []waitedOn{}
-	for _, b := range doc.Blockers {
-		if string(b.TaskID) != taskID || b.Kind != plan.BlockerTask || b.BlockingTaskID == "" {
-			continue
-		}
-		on, i, err := txTask(ctx, tx, string(b.BlockingTaskID))
-		if err != nil {
-			continue // a task in a plan that's gone
-		}
-		st := stamps
-		if on.Plan.ID != doc.Plan.ID {
-			if st, err = tx.TaskStamps(ctx, on.Plan.ID); err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, waitedOn{Ref: on.Plan.Slug + ":" + on.Tasks[i].Slug, StoredTask: stored(withoutFields(on.Tasks[i]), st)})
-	}
-	return out, nil
 }
 
 // runFinishTask completes a task with its Work Log entry, and prints the next one.
@@ -179,12 +87,18 @@ func runFinishTask(env Env, args []string) int {
 	if err := env.setWorkCommit(*commit, flagSet(fs, "commit"), *noCode); err != nil {
 		return fail(env, "%v", err)
 	}
+	if env.remoteFor(*dbPath) {
+		return env.callServer(call{
+			method: http.MethodPost, path: "/api/v1/tasks/" + url.PathEscape(pos[0]) + "/finish",
+			query: takeOverQuery(*takeOver), body: []byte(text), dryRun: *dryRun, hint: "to see it: gad tasks get " + pos[0], stderrLast: true,
+		})
+	}
 	var after string
-	code = refsCommand(env, *dbPath, *dryRun, "task", pos[0], "to see it: gad tasks get "+pos[0],
-		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
-			out, say, err := finishTask(ctx, tx, env, pos[0], text, *takeOver)
-			after = say
-			return encodeIndented(out), err
+	code = writeOp(env, *dbPath, *dryRun, "task", pos[0], "to see it: gad tasks get "+pos[0],
+		ops.FinishTask, ops.TaskFinishInput{ID: pos[0], Log: text, TakeOver: *takeOver},
+		func(w io.Writer, out ops.TaskFinishOutput) error {
+			after = out.Say
+			return encodeIndented(out.Finished)(w)
 		})
 	if code == ExitOK {
 		fmt.Fprintln(env.Stderr, after) //nolint:errcheck // stderr: nowhere left to report a failed write
@@ -228,96 +142,10 @@ func someOf(items []string, n int) string {
 	return fmt.Sprintf("%s and %d more", strings.Join(items[:n], ", "), len(items)-n)
 }
 
-// finishTask returns what's printed, and what to say about the next task.
-func finishTask(ctx context.Context, tx *store.Tx, env Env, id, log string, takeOver bool) (out finishedTask, say string, err error) {
-	doc, i, err := txTask(ctx, tx, id)
-	if err != nil {
-		return out, "", err
+// takeOverQuery is --take-over in a call's query.
+func takeOverQuery(takeOver bool) url.Values {
+	if takeOver {
+		return url.Values{"take_over": {"1"}}
 	}
-	t := &doc.Tasks[i]
-	id = t.ID // the stored ID from here on, whatever the caller named it by
-	name := doc.Plan.Slug + ":" + t.Slug
-	switch {
-	case !t.Kind.InTaskList():
-		return out, "", fmt.Errorf(`%s is a to-do. To mark it done: gad tasks update %s '{"status": "completed"}'`, name, name)
-	case t.Status == plan.StatusCompleted:
-		return out, "", fmt.Errorf("%s is completed already. To add to its Work Log: gad notes create --help", name)
-	case t.Status == plan.StatusSkipped || t.Status == plan.StatusPaused:
-		return out, "", fmt.Errorf(`%s is %s. If the work is done after all, put it back first: gad tasks update %s '{"status": "todo"}'`, name, t.Status, name)
-	case t.Status == plan.StatusBlocked:
-		return out, "", fmt.Errorf("%s is blocked, so it can't be finished. See gad blockers list %s --open", name, doc.Plan.Slug)
-	}
-	// Also for one that was never started: the log then says who did it.
-	if err := startRun(ctx, tx, store.RunTask, t.ID, doc.Plan, t.Slug, takeOver); err != nil {
-		return out, "", err
-	}
-	t.Status = plan.StatusCompleted
-	if _, err := tx.SaveByID(ctx, doc); err != nil {
-		return out, "", err
-	}
-	if doc, err = txPlan(ctx, tx, doc.Plan.ID); err != nil {
-		return out, "", err
-	}
-	number := doc.Tasks[slices.IndexFunc(doc.Tasks, func(t plan.Task) bool { return t.ID == id })].Slug
-	src, line := mdplan.RenderAdding(doc, "Work Log", "### Task "+number+"\n\n"+logEntry(log, env.today()), env.newID)
-	m, err := mergeSpliced(ctx, tx, env, src, line, doc, doc)
-	if err != nil {
-		return out, "", fmt.Errorf("--log: %w", err)
-	}
-	noteStamps, err := tx.NoteStamps(ctx, doc.Plan.ID)
-	if err != nil {
-		return out, "", err
-	}
-	added := slices.DeleteFunc(changedNotes(doc, m.saved, noteStamps), func(n plan.StoredNote) bool { return n.Kind == plan.NoteSection })
-	if len(added) != 1 || string(added[0].TaskID) != id {
-		return out, "", errors.New("--log: the text has headings, which start other entries. Use bullets")
-	}
-	out.Log = added[0]
-
-	if _, err := tx.Unblock(ctx); err != nil {
-		return out, "", err
-	}
-	if doc, i, err = txTask(ctx, tx, id); err != nil {
-		return out, "", err
-	}
-	stamps, err := tx.TaskStamps(ctx, doc.Plan.ID)
-	if err != nil {
-		return out, "", err
-	}
-	out.Task = stored(withoutFields(doc.Tasks[i]), stamps)
-	n, err := nextTask(ctx, tx, doc)
-	if err != nil {
-		return out, "", err
-	}
-	out.Next.Question = n.Question
-	switch {
-	case n.Task != nil:
-		n.Task.Task = withoutFields(n.Task.Task)
-		out.Next.Task = n.Task
-		say = fmt.Sprintf("next: gad tasks start %s:%s (%s)", doc.Plan.Slug, n.Task.Slug, n.Task.Title)
-	case n.Question != nil: // nextTask says what to do
-		say = fmt.Sprintf("next: the question %s:%s, which the user sent back", doc.Plan.Slug, n.Question.Slug)
-	case len(n.Skipped) > 0:
-		say = fmt.Sprintf("%s has nothing ready to work on. What's left, and what holds it: gad tasks next %s", doc.Plan.Slug, doc.Plan.Slug)
-	default:
-		say = fmt.Sprintf("%s has no tasks left to do. Tell the user, who decides if the plan is completed", doc.Plan.Slug)
-	}
-	return out, say, nil
-}
-
-// today is the day as a Work Log entry has it.
-func (env Env) today() string {
-	now := time.Now
-	if env.Now != nil {
-		now = env.Now
-	}
-	return now().Format("2006-01-02")
-}
-
-// logEntry is the text of a Work Log entry: bullets as they're given, and other text as one with the date.
-func logEntry(text, day string) string {
-	if strings.HasPrefix(text, "- ") || strings.HasPrefix(text, "* ") {
-		return text
-	}
-	return "- " + day + ": " + strings.ReplaceAll(strings.ReplaceAll(text, "\n", "\n  "), "\n  \n", "\n\n")
+	return nil
 }

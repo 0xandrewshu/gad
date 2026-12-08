@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Button } from './components/Button'
 import { Agents, Clock, RunBox, StartedBox } from './Agents'
 import { Refused, save } from './api'
 import { Holds, numberOf, titleOf } from './BlockersSection'
@@ -131,9 +132,9 @@ const Steps = ({ all, at }: { all: Blocker[]; at: number }) =>
   )
 
 const Step = ({ to, children }: { to?: Blocker; children: ReactNode }) => (
-  <button type="button" className="btn" disabled={!to} onClick={() => to && location.assign(blockerHref(to.key))}>
+  <Button disabled={!to} onClick={() => to && location.assign(blockerHref(to.key))}>
     {children}
-  </button>
+  </Button>
 )
 
 const Group = ({ title, items, at, page }: { title: string; items: Blocker[]; at: string; page: Page }) => (
@@ -178,9 +179,9 @@ function TurnNow({ page, b }: { page: Page; b: Blocker }) {
       {what && (
         <>
           {' · '}
-          <button type="button" className="text" onClick={jump}>
+          <Button variant="text" onClick={jump}>
             {what}
-          </button>
+          </Button>
         </>
       )}
     </span>
@@ -423,9 +424,7 @@ function PickForm({ page, b, draft, change, saver, stored, answer, needsNote, hi
       <h3 id={comments}>Comments</h3>
       <textarea aria-labelledby={comments} value={note} placeholder={hint(pick)} onChange={(e) => change({ note: e.target.value })} onBlur={() => trySend(pick)} />
       <Actions page={page} b={b} note={note}>
-        <button
-          type="button"
-          className="btn"
+        <Button
           disabled={!stored && !saving && draft.pick === undefined && note === ''}
           onClick={() => {
             if (stored || saving) return send({ option: RESET, note: '' })
@@ -434,14 +433,14 @@ function PickForm({ page, b, draft, change, saver, stored, answer, needsNote, hi
           }}
         >
           Reset answer
-        </button>
+        </Button>
       </Actions>
       {failed && (
         <Failed error={failed.text}>
           {failed.again && (
-            <button type="button" className="text" onClick={() => send(failed.again!)}>
+            <Button variant="text" onClick={() => send(failed.again!)}>
               Try again
-            </button>
+            </Button>
           )}
         </Failed>
       )}
@@ -658,9 +657,9 @@ function Settle({ live, b, draft, change }: FormProps<Extract<Yours, { kind: 'as
         {error && <Failed error={error} />}
         {!started && (
           <div className="actions">
-            <button type="button" className="btn" disabled={saving} onClick={() => send({ reset: true })}>
+            <Button disabled={saving} onClick={() => send({ reset: true })}>
               Take it back
-            </button>
+            </Button>
           </div>
         )}
       </>
@@ -677,9 +676,9 @@ function Settle({ live, b, draft, change }: FormProps<Extract<Yours, { kind: 'as
       <textarea aria-labelledby={comments} value={note} placeholder="Say how it went (required)" onChange={(e) => change({ note: e.target.value })} />
       {error && <Failed error={error} />}
       <Actions page={page} b={b} note={note}>
-        <button type="submit" className="btn go" disabled={!note.trim() || saving}>
+        <Button type="submit" variant="go" disabled={!note.trim() || saving}>
           {saving ? 'Saving…' : 'It’s done'}
-        </button>
+        </Button>
       </Actions>
     </form>
   )
@@ -855,9 +854,9 @@ const Locked = ({ q, saved, thread, edit }: { q: Question; saved: ReactNode; thr
     {saved}
     {thread}
     <p>
-      <button type="button" className="text" onClick={edit}>
+      <Button variant="text" onClick={edit}>
         Change the answer
-      </button>
+      </Button>
     </p>
     {q.options.length > 0 && (
       <>
@@ -884,7 +883,7 @@ const Actions = ({ page, b, note, children }: { page: Page; b: Blocker; note: st
 function About({ page, b }: { page: Page; b: Blocker }) {
   const q = b.kind === 'question' ? b.task.question! : undefined
   const shut = isClosed(page)
-  const answered = shut || (b.kind !== 'outside' && statusOf(page, b).turn === 'answered')
+  const answered = shut || (b.kind !== 'outside' && ['review', 'answered'].includes(statusOf(page, b).turn))
   const more = tasksAfter(page, b.holds).length
   return (
     <div className="about">

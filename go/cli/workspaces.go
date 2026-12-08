@@ -1,14 +1,14 @@
 package cli
 
 import (
-	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"slices"
+	"net/http"
+	"net/url"
 	"strings"
+
+	"gad/internal/ops"
 
 	"gad/internal/gitrepo"
 	"gad/internal/store"
@@ -34,24 +34,22 @@ func runListWorkspaces(env Env, args []string) int {
 	if len(pos) != 0 {
 		return usageError(env, "workspaces list: takes no arguments")
 	}
-	all, err := allWorkspaces(env, *dbPath)
-	if err != nil && !errors.Is(err, errNoDB) { // no database yet means no workspaces
+	in := ops.WorkspacesInput{Repos: env.repoNames(*allRepos)}
+	if env.remoteFor(*dbPath) {
+		return env.remoteWorkspaces("/api/v1/workspaces", url.Values{"repo": in.Repos}, true)
+	}
+	if st, err := openExisting(env, *dbPath); errors.Is(err, errNoDB) { // no database yet means no workspaces
+		return env.printWorkspaces(nil, true)
+	} else if err != nil {
 		return fail(env, "%v", err)
+	} else {
+		st.Close() //nolint:errcheck // only read from: nothing to lose
 	}
-	repos := env.repoNames(*allRepos)
-	all = slices.DeleteFunc(all, func(w store.Workspace) bool { return !store.InRepo(&w.Repo, repos) })
-	slices.SortStableFunc(all, func(a, b store.Workspace) int {
-		return cmp.Compare(lastUsed(b), lastUsed(a))
-	})
+	all, code, ok := viewOp(env, *dbPath, "workspace", "", ops.Workspaces, in)
+	if !ok {
+		return code
+	}
 	return env.printWorkspaces(all, true)
-}
-
-// lastUsed is when a change was last made in the workspace, else when it was added.
-func lastUsed(w store.Workspace) string {
-	if w.LastUsedAt == nil {
-		return w.CreatedAt
-	}
-	return *w.LastUsedAt
 }
 
 // runGetWorkspace prints one workspace, or several as a list, in argument order.
@@ -65,57 +63,45 @@ func runGetWorkspace(env Env, args []string) int {
 	if len(pos) < 1 {
 		return usageError(env, "workspaces get: want one or more <workspace>, an ID or slug of gad workspaces list")
 	}
-	all, err := allWorkspaces(env, *dbPath)
-	if errors.Is(err, errNoDB) {
+	if env.remoteFor(*dbPath) {
+		return env.remoteWorkspaces("/api/v1/workspaces/"+joinRefs(pos), nil, len(pos) > 1)
+	}
+	if st, err := openExisting(env, *dbPath); errors.Is(err, errNoDB) {
 		return fail(env, "workspace not found: %s (no database at %s)", pos[0], *dbPath)
-	}
-	if err != nil {
+	} else if err != nil {
 		return fail(env, "%v", err)
+	} else {
+		st.Close() //nolint:errcheck // only read from: nothing to lose
 	}
-	var out []store.Workspace
-	for _, ref := range pos {
-		w, err := findWorkspace(all, ref)
-		if err != nil {
-			return fail(env, "%v", err)
-		}
-		if slices.ContainsFunc(out, func(o store.Workspace) bool { return o.ID == w.ID }) {
-			return fail(env, "workspace %s is given more than once", ref)
-		}
-		out = append(out, w)
+	out, code, ok := viewOp(env, *dbPath, "workspace", "", ops.Workspaces, ops.WorkspacesInput{Refs: pos})
+	if !ok {
+		return code
 	}
 	return env.printWorkspaces(out, len(pos) > 1)
 }
 
-// allWorkspaces reads every workspace from the database at path. It's errNoDB when there's none.
-func allWorkspaces(env Env, path string) (all []store.Workspace, err error) {
-	st, err := openExisting(env, path)
-	if err != nil {
-		return nil, err
+// remoteWorkspaces prints the workspaces a server returns, with exists for those of this machine, which only it can
+// look at.
+func (env Env) remoteWorkspaces(path string, q url.Values, list bool) int {
+	got, code, ok := fetchServer[struct {
+		Workspaces []store.Workspace `json:"workspaces"`
+		Workspace  *store.Workspace  `json:"workspace"`
+	}](env, call{method: http.MethodGet, path: path, query: q})
+	if !ok {
+		return code
 	}
-	defer st.Close() //nolint:errcheck // read-only
-	ctx := context.Background()
-	err = st.View(ctx, func(tx *store.Tx) error {
-		all, err = tx.Workspaces(ctx)
-		return err
-	})
-	return all, err
-}
-
-// findWorkspace finds a workspace by its ID or slug.
-func findWorkspace(all []store.Workspace, ref string) (store.Workspace, error) {
-	for _, w := range all {
-		if w.ID == ref || w.Slug == ref {
-			return w, nil
-		}
+	if got.Workspace != nil {
+		got.Workspaces = []store.Workspace{*got.Workspace}
 	}
-	return store.Workspace{}, fmt.Errorf("workspace not found: %s (gad workspaces list --all-repos shows them)", ref)
+	return env.printWorkspaces(got.Workspaces, list)
 }
 
 // printWorkspaces prints {"workspaces": […]}, or {"workspace": {…}} for a single one.
 func (env Env) printWorkspaces(ws []store.Workspace, list bool) int {
 	out := make([]workspaceOut, 0, len(ws))
+	here := env.onThisMachine()
 	for _, w := range ws {
-		out = append(out, workspaceOut{Workspace: w, Exists: env.workspaceExists(w)})
+		out = append(out, workspaceOut{Workspace: w, Exists: env.workspaceExists(w, here(w))})
 	}
 	var doc any = map[string]any{"workspaces": out}
 	if !list {
@@ -130,12 +116,9 @@ func (env Env) printWorkspaces(ws []store.Workspace, list bool) int {
 }
 
 // workspaceExists looks if the directory is still a checkout of the repo, and has the branch. It's nil for
-// another machine's workspace, which can't be looked at from here.
-func (env Env) workspaceExists(w store.Workspace) *bool {
-	if env.Hostname == nil {
-		return nil
-	}
-	if host, err := env.Hostname(); err != nil || host != w.Host {
+// another machine's workspace (here is false), which can't be looked at from here.
+func (env Env) workspaceExists(w store.Workspace, here bool) *bool {
+	if !here {
 		return nil
 	}
 	dir := w.Directory

@@ -39,7 +39,8 @@ func (c Change) place() Place {
 type Workspace struct {
 	ID         string  `json:"id"`
 	Slug       string  `json:"slug"`
-	Host       string  `json:"host"`
+	Host       string  `json:"host"`       // the hostname it was first used with
+	MachineID  *string `json:"machine_id"` // the machine it's on; nil only in a database no gad with machines has written
 	Repo       string  `json:"repo"`
 	Directory  string  `json:"directory"`
 	Branch     *string `json:"branch"`
@@ -64,7 +65,7 @@ func (t *Tx) Workspaces(ctx context.Context) ([]Workspace, error) {
 	out := make([]Workspace, 0, len(rows))
 	for _, r := range rows {
 		w := Workspace{
-			ID: r.ID, Slug: r.Slug, Host: r.Host, Repo: r.Repo, Directory: r.Directory, Branch: strPtr(r.Branch),
+			ID: r.ID, Slug: r.Slug, Host: r.Host, MachineID: strPtr(r.MachineID), Repo: r.Repo, Directory: r.Directory, Branch: strPtr(r.Branch),
 			LastUsedAt: nonEmpty(r.LastUsedAt), LastCommit: nonEmpty(r.LastCommit), InProgress: []string{},
 			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
@@ -122,17 +123,28 @@ func (t *Tx) WorkspaceChanges(ctx context.Context, id string) ([]ChangeRow, []Ch
 	return changes, changeItems(is), nil
 }
 
-// workspaceID finds the workspace of a place, and adds it at the first change made there. It's NULL outside
-// a git repo. The transaction has the write lock, so two first writes at once can't both add it.
-func (t *Tx) workspaceID(ctx context.Context, p Place, newID plan.IDGen) (sql.NullString, error) {
+// workspaceID finds the workspace of a place on machine m, and adds it at the first change made there. It's NULL outside
+// a git repo. The transaction has the write lock, so two first writes at once can't both add it. A new hostname on one
+// machine is the same workspace; one hostname on two machines is two.
+func (t *Tx) workspaceID(ctx context.Context, p Place, m *Machine, newID plan.IDGen) (sql.NullString, error) {
 	if p.Repo == "" {
 		return sql.NullString{}, nil
 	}
-	id, err := t.q.FindWorkspace(ctx, db.FindWorkspaceParams{Repo: p.Repo, Directory: p.Directory, Host: p.Host, Branch: p.Branch})
+	machine, err := t.machine(ctx, m)
+	if err != nil {
+		return sql.NullString{}, err
+	}
+	id, err := t.q.FindWorkspace(ctx, db.FindWorkspaceParams{
+		Repo: p.Repo, Directory: p.Directory, Branch: p.Branch, MachineID: machine.id, Host: p.Host,
+	})
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return sql.NullString{String: id, Valid: err == nil}, err
 	}
-	slug := workspaceSlug(p.Host, p.Directory, p.Branch)
+	name := machine.slug // a workspace made before machines keeps its hostname's slug
+	if name == "" {
+		name = p.Host
+	}
+	slug := workspaceSlug(name, p.Directory, p.Branch)
 	for base, n := slug, 2; ; n++ {
 		taken, err := t.q.WorkspaceSlugTaken(ctx, slug)
 		if err != nil {
@@ -145,7 +157,7 @@ func (t *Tx) workspaceID(ctx context.Context, p Place, newID plan.IDGen) (sql.Nu
 	}
 	id = newID()
 	return sql.NullString{String: id, Valid: true}, t.q.InsertWorkspace(ctx, db.InsertWorkspaceParams{
-		ID: id, Slug: slug, Host: p.Host, Repo: p.Repo, Directory: p.Directory, Branch: nullStr(nonEmpty(p.Branch)),
+		ID: id, Slug: slug, Host: p.Host, MachineID: machine.id, Repo: p.Repo, Directory: p.Directory, Branch: nullStr(nonEmpty(p.Branch)),
 		CreatedAt: t.now, UpdatedAt: t.now,
 	})
 }
@@ -190,6 +202,9 @@ func (t *Tx) workedIn(ctx context.Context, planID string) (map[string]*plan.Work
 			continue
 		}
 		w := &plan.WorkedIn{At: r.CreatedAt, Session: r.Session, Host: r.Host, Directory: r.Directory}
+		if r.MachineID != "" {
+			w.Machine = &plan.Machine{ID: r.MachineID, Name: r.MachineTitle}
+		}
 		if seen {
 			w.Branch, w.Commit = strPtr(r.Branch), nonEmpty(r.CommitHash)
 		}

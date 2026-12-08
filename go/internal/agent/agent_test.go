@@ -490,7 +490,7 @@ func TestFoldersInCheckout(t *testing.T) {
 
 	_, err := (Claude{}).Run(context.Background(), Request{Dir: dir, Folders: []string{filepath.Join(repo, "build", "docs")}, Schema: "{}"})
 	var e *Error
-	if !errors.As(err, &e) || e.Problem != Failed || !strings.Contains(e.Detail, "delegation.read_dirs") {
+	if !errors.As(err, &e) || e.Problem != Failed || !strings.Contains(e.Detail, "agents.read_dirs") {
 		t.Errorf("an ignored folder: got %v, want it refused", err)
 	}
 }

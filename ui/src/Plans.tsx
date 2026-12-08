@@ -1,10 +1,16 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useRef, useState } from 'react'
+import { Button } from './components/Button'
+import { CopyIcon } from './components/CopyIcon'
+import { DataTable, type Column as TableColumn } from './components/DataTable'
+import { RequestDrawer } from './components/RequestDrawer'
+import { Tag, type Tone } from './components/Tag'
 import { ActionBar, madePath, RequestDialog, type Action } from './PlanActions'
 import { useGet } from './api'
 import {
   closed,
   filterPlans,
   finished,
+  machinesOf,
   nextSort,
   onYou,
   pickable,
@@ -20,19 +26,12 @@ import {
   type Plan,
   type Sort,
 } from './planOrder'
+import { startPrompt } from './needs'
+import { machineNames, onMachine } from './machinesData'
 import { RequestForm } from './RequestForm'
 import { requestPath } from './requestsData'
 import { Stale } from './Stale'
 import { TopBar } from './TopBar'
-
-const COLUMNS: [Column | '', string][] = [
-  ['title', 'Title'],
-  ['', 'Repository, workspace'],
-  ['progress', 'Progress'],
-  ['blockers', 'Blockers'],
-  ['updated', 'Updated'],
-  ['', 'State'],
-]
 
 export function Plans() {
   const { data, error } = useGet<{ plans: Plan[] }>('/api/plans')
@@ -54,12 +53,18 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const [asking, setAsking] = useState<Action>()
   const [form, setForm] = useState<{ action: string; plans: string[]; n: number }>()
+  // The button the drawer was opened with, for the focus to go back to.
+  const opener = useRef<HTMLElement>(null)
+  function openForm(action: string, plans: string[]) {
+    opener.current = document.activeElement as HTMLElement
+    setForm({ action, plans, n: Date.now() })
+  }
   const head = (
     <div className="list-head">
       <h1>Plans</h1>
-      <button type="button" className="btn new" onClick={() => setForm({ action: 'New plan', plans: [], n: Date.now() })}>
+      <Button className="new" onClick={() => openForm('New plan', [])}>
         + New plan
-      </button>
+      </Button>
       {plans && plans.length > 0 && (
         <label>
           Group by{' '}
@@ -74,10 +79,10 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   )
   // In every state of the list, so + New plan works with no plans yet, and in the same place in each, so the form and
   // what's typed in it stay when the plans load.
-  const drawer = form && (
-    <Drawer close={() => setForm(undefined)}>
-      <RequestForm key={form.n} plans={plans ?? []} action={form.action} picked={form.plans} made={(r) => location.assign(requestPath(r.slug))} autoFocus />
-    </Drawer>
+  const drawer = (
+    <RequestDrawer open={!!form} close={() => setForm(undefined)} opener={opener}>
+      {form && <RequestForm key={form.n} plans={plans ?? []} action={form.action} picked={form.plans} made={(r) => location.assign(requestPath(r.slug))} autoFocus />}
+    </RequestDrawer>
   )
   return (
     <>
@@ -123,7 +128,8 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
       setPicked(next)
     }
     const shown = filterPlans(plans, filters)
-    const filtered = filters.q || filters.repo || filters.workspace || filters.state
+    const filtered = filters.q || filters.repo || filters.workspace || filters.machine || filters.state
+    const machines = machinesOf(plans)
     return (
       <>
         <div className="filters">
@@ -144,6 +150,17 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
               </option>
             ))}
           </select>
+          {machines.length > 0 && (
+            <select aria-label="Machine" value={filters.machine} onChange={(e) => change({ machine: e.target.value })}>
+              <option value="">All machines</option>
+              {filters.machine && !machines.some((m) => m.id === filters.machine) && <option value={filters.machine}>Another machine</option>}
+              {machines.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          )}
           <select aria-label="State" value={filters.state} onChange={(e) => change({ state: e.target.value as Filters['state'] })}>
             <option value="">Any state</option>
             <option value="you">Waiting on you</option>
@@ -151,9 +168,9 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
             <option value="working">An agent is working</option>
           </select>
           {filtered && (
-            <button type="button" className="text" onClick={() => change({ q: '', repo: '', workspace: '', state: '' })}>
+            <Button variant="text" onClick={() => change({ q: '', repo: '', workspace: '', machine: '', state: '' })}>
               Clear
-            </button>
+            </Button>
           )}
           <span className="soft" role="status">
             {shown.length} {shown.length === 1 ? 'plan' : 'plans'}
@@ -163,15 +180,15 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
           picked={chosen}
           clear={() => setPicked(new Set())}
           open={setAsking}
-          form={(action) => setForm({ action, plans: chosen.map((p) => p.slug), n: Date.now() })}
+          form={(action) => openForm(action, chosen.map((p) => p.slug))}
         />
         {asking && <RequestDialog action={asking} picked={chosen} close={() => setAsking(undefined)} done={(made) => location.assign(madePath(made))} />}
         {shown.length === 0 && (
           <p>
             No plans match.{' '}
-            <button type="button" className="text" onClick={() => change({ q: '', repo: '', workspace: '', state: '' })}>
+            <Button variant="text" onClick={() => change({ q: '', repo: '', workspace: '', machine: '', state: '' })}>
               Clear the filters
-            </button>
+            </Button>
           </p>
         )}
         {sections(shown, filters.group, filters.workspace).map((s) => (
@@ -187,29 +204,6 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   }
 }
 
-/** The request form, in a drawer on the right: it stays open beside the plans until it's sent or closed. */
-function Drawer({ close, children }: { close: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && close()
-    addEventListener('keydown', esc)
-    return () => removeEventListener('keydown', esc)
-  }, [close])
-  return (
-    <aside className="drawer" aria-labelledby="drawer-title">
-      <div className="drawer-head">
-        <div>
-          <h2 id="drawer-title">New request</h2>
-          <p className="soft">An agent works on it. It can read every plan gad keeps, the code of this checkout and of the plans' repos, and the folders opened to agents. It can't change code.</p>
-        </div>
-        <button type="button" className="text" aria-label="Close the request form" onClick={close}>
-          Close
-        </button>
-      </div>
-      {children}
-    </aside>
-  )
-}
-
 function PlanTable({ plans, all, sort, sortBy, picked, pick, group }: {
   plans: Plan[]
   all: Plan[]
@@ -220,78 +214,88 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group }: {
   group: string
 }) {
   const can = plans.filter(pickable).map((p) => p.slug)
+  const columns: TableColumn<Plan, Column | 'pick' | 'repo' | 'state' | 'actions'>[] = [
+    {
+      key: 'pick',
+      label: can.length > 0 && (
+        <input type="checkbox" aria-label={`Select all in ${group}`} checked={can.every((s) => picked.has(s))} onChange={(e) => pick(can, e.target.checked)} />
+      ),
+      cell: (p) => (
+        <input
+          type="checkbox"
+          aria-label={`Select ${p.title}`}
+          checked={picked.has(p.slug) && pickable(p)}
+          disabled={!pickable(p)}
+          title={pickable(p) ? undefined : 'It has a request already'}
+          onChange={(e) => pick([p.slug], e.target.checked)}
+        />
+      ),
+    },
+    {
+      key: 'title',
+      label: 'Title',
+      sortable: true,
+      primary: true,
+      cell: (p) => (
+        <>
+          <a href={`/plans/${encodeURIComponent(p.slug)}`}>{p.title}</a>
+          {p.copy_of && <CopyOf slug={p.copy_of} all={all} />}
+          <div className="state-narrow">
+            <StateTags p={p} />
+          </div>
+        </>
+      ),
+    },
+    {
+      key: 'repo',
+      label: 'Repository, workspace',
+      cell: (p) => (
+        <>
+          {p.repo ? <span title={p.repo}>{p.repo.split('/').pop()}</span> : <span className="soft">None</span>}
+          <Where p={p} />
+        </>
+      ),
+    },
+    {
+      key: 'progress',
+      label: 'Progress',
+      sortable: true,
+      cell: (p) => `${p.counts.done} of ${p.counts.total}`,
+      td: (p) => ({ className: 'nowrap', title: `${p.counts.completed} completed, ${p.counts.skipped} skipped` }),
+    },
+    { key: 'blockers', label: 'Blockers', sortable: true, cell: (p) => p.open_blockers, td: (p) => ({ className: p.open_blockers ? undefined : 'soft' }) },
+    { key: 'updated', label: 'Updated', sortable: true, cell: (p) => <LocalDay time={p.updated_at} />, td: () => ({ className: 'nowrap' }) },
+    { key: 'state', label: 'State', cell: (p) => <StateTags p={p} /> },
+    {
+      key: 'actions',
+      label: 'Actions',
+      // As on a plan's own page: only where there's work an agent could start on.
+      cell: (p) => !closed(p) && p.counts.done < p.counts.total && <CopyIcon text={startPrompt(p)} label={`Copy the prompt to start an agent on ${p.title}`} />,
+    },
+  ]
   return (
-    <div className="scroll">
-      <table className="plans">
-        <thead>
-          <tr>
-            <th scope="col" className="c">
-              {can.length > 0 && (
-                <input type="checkbox" aria-label={`Select all in ${group}`} checked={can.every((s) => picked.has(s))} onChange={(e) => pick(can, e.target.checked)} />
-              )}
-            </th>
-            {COLUMNS.map(([column, label]) =>
-              column ? (
-                <th key={column} scope="col" aria-sort={sort.column !== column ? undefined : sort.down ? 'descending' : 'ascending'}>
-                  <button type="button" onClick={() => sortBy(column)}>
-                    {label}
-                  </button>
-                </th>
-              ) : (
-                <th key={label} scope="col">
-                  {label}
-                </th>
-              ),
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {plans.map((p) => (
-            <tr key={p.id} className={picked.has(p.slug) ? 'on' : undefined}>
-              <td className="c">
-                <input
-                  type="checkbox"
-                  aria-label={`Select ${p.title}`}
-                  checked={picked.has(p.slug) && pickable(p)}
-                  disabled={!pickable(p)}
-                  title={pickable(p) ? undefined : 'It has a request already'}
-                  onChange={(e) => pick([p.slug], e.target.checked)}
-                />
-              </td>
-              <td>
-                <a href={`/plans/${encodeURIComponent(p.slug)}`}>{p.title}</a>
-                {p.copy_of && <CopyOf slug={p.copy_of} all={all} />}
-                <div className="state-narrow">
-                  <StateTags p={p} />
-                </div>
-              </td>
-              <td>
-                {p.repo ? <span title={p.repo}>{p.repo.split('/').pop()}</span> : <span className="soft">None</span>}
-                <small className="sub">{where(p)}</small>
-              </td>
-              <td className="nowrap" title={`${p.counts.completed} completed, ${p.counts.skipped} skipped`}>
-                {p.counts.done} of {p.counts.total}
-              </td>
-              <td className={p.open_blockers ? undefined : 'soft'}>{p.open_blockers}</td>
-              <td className="nowrap">
-                <LocalDay time={p.updated_at} />
-              </td>
-              <td>
-                <StateTags p={p} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <DataTable
+      className="plans"
+      columns={columns}
+      rows={plans}
+      rowKey={(p) => p.id}
+      rowProps={(p) => ({ className: picked.has(p.slug) ? 'on' : undefined })}
+      sort={sort}
+      onSort={(key) => sortBy(key as Column)} // only the sortable columns call it
+    />
   )
 }
 
-/** Where agents worked on it: the branch, or how many workspaces. */
-function where(p: Plan) {
-  if (p.workspaces.length > 1) return `${p.workspaces.length} workspaces`
-  const w = p.workspaces[0]
-  return w ? (w.branch ?? 'detached') : ''
+/** How many workspaces agents worked on it in, and on which machines. Every row says it, so the rows are the same height. */
+function Where({ p }: { p: Plan }) {
+  const n = p.workspaces.length
+  const on = machineNames(p.workspaces)
+  return (
+    <small className="sub" title={p.workspaces.map((w) => onMachine(w.machine, w.branch ?? 'detached')).join('; ') || undefined}>
+      {n} {n === 1 ? 'workspace' : 'workspaces'}
+      {on ? `, on ${on}` : ''}
+    </small>
+  )
 }
 
 /** "Copy of" the plan it was copied from, by its title when that's listed. */
@@ -306,12 +310,12 @@ function CopyOf({ slug, all }: { slug: string; all: Plan[] }) {
 
 /** What's going on in the plan, as tags. */
 function StateTags({ p }: { p: Plan }) {
-  const tags: [string, string, string?][] = []
+  const tags: [string, Tone, string?][] = []
   const r = p.request
   const req = r && (
-    <a key="request" href={requestPath(r.slug)} className={`tag-state ${r.status === 'waiting' || r.status === 'failed' ? 'you' : 'run'}`}>
+    <Tag key="request" href={requestPath(r.slug)} tone={r.status === 'waiting' || r.status === 'failed' ? 'you' : 'run'}>
       {KIND_WORD[r.kind] ?? r.kind}: {REQ_STATUS[r.status] ?? r.status}
-    </a>
+    </Tag>
   )
   if (onYou(p)) {
     const [first] = p.yours
@@ -324,16 +328,16 @@ function StateTags({ p }: { p: Plan }) {
     tags.push([what, 'you', p.yours.map((y) => `${y.number}: ${y.title}`).join('\n')])
   }
   if (p.agent_working && !closed(p)) tags.push(['Agent working', 'run'])
-  if (finished(p)) tags.push(['Finished, not closed', ''])
-  if (p.stale && !closed(p)) tags.push(['No recent changes', ''])
+  if (finished(p)) tags.push(['Finished, not closed', 'plain'])
+  if (p.stale && !closed(p)) tags.push(['No recent changes', 'plain'])
   if (p.status === 'completed') tags.push(['Completed', 'ok'])
-  if (p.status === 'archived') tags.push(['Archived', ''])
+  if (p.status === 'archived') tags.push(['Archived', 'plain'])
   return [
     req,
-    ...tags.map(([text, kind, title]) => (
-      <span key={text} className={`tag-state ${kind}`} title={title}>
+    ...tags.map(([text, tone, title]) => (
+      <Tag key={text} tone={tone} title={title}>
         {text}
-      </span>
+      </Tag>
     )),
   ]
 }

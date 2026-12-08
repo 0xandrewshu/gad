@@ -1,15 +1,12 @@
 package cli
 
 import (
-	"context"
-	"errors"
 	"flag"
-	"fmt"
 	"io"
-	"slices"
-	"strings"
+	"net/http"
+	"net/url"
 
-	"gad/internal/plan"
+	"gad/internal/ops"
 	"gad/internal/store"
 )
 
@@ -35,121 +32,17 @@ func runStartRun(env Env, args []string) int {
 	if len(pos) != 1 {
 		return usageError(env, "runs start: want one <task> or <question>, such as 2026-12-01-demo:1.2")
 	}
-	ref := pos[0]
-	return refsCommand(env, *dbPath, *dryRun, "task or question", ref, "to see it: gad runs list",
-		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
-			start := startTask
-			if _, err := tx.BlockerPlanID(ctx, ref); err == nil {
-				start = startQuestion
-			} else if !errors.Is(err, store.ErrNotFound) {
-				return nil, err
-			}
-			id, err := start(ctx, tx, ref, *takeOver)
-			if err != nil {
-				return nil, err
-			}
-			all, err := tx.Runs(ctx)
-			if err != nil {
-				return nil, err
-			}
-			i := slices.IndexFunc(all, func(r store.Run) bool { return r.RowID == id })
-			if i < 0 { // a dry run with no session
-				return encodeIndented(map[string]any{"run": nil}), nil
-			}
-			return encodeIndented(map[string]any{"run": all[i]}), nil
-		})
-}
-
-func startTask(ctx context.Context, tx *store.Tx, id string, takeOver bool) (string, error) {
-	doc, i, err := txTask(ctx, tx, id)
-	if err != nil {
-		if strings.HasPrefix(err.Error(), "task not found") {
-			return "", fmt.Errorf("no task or question %s", id)
+	if env.remoteFor(*dbPath) {
+		q := takeOverQuery(*takeOver)
+		if q == nil {
+			q = url.Values{}
 		}
-		return "", err
+		q.Set("ref", pos[0])
+		return env.callServer(call{method: http.MethodPost, path: "/api/v1/runs", query: q, dryRun: *dryRun, hint: "to see it: gad runs list"})
 	}
-	t := &doc.Tasks[i]
-	name := doc.Plan.Slug + ":" + t.Slug
-	switch {
-	case !t.Kind.InTaskList():
-		return "", fmt.Errorf("%s is a to-do: make it a task first (gad tasks update %s, with a phase_id and kind task)", name, name)
-	case t.Status == plan.StatusCompleted || t.Status == plan.StatusSkipped || t.Status == plan.StatusPaused:
-		return "", fmt.Errorf(`%s is %s. To work on it, put it back first: gad tasks update %s '{"status": "todo"}'`, name, t.Status, name)
-	}
-	if err := startRun(ctx, tx, store.RunTask, t.ID, doc.Plan, t.Slug, takeOver); err != nil {
-		return "", err
-	}
-	if t.Status == plan.StatusInProgress {
-		return t.ID, nil
-	}
-	t.Status = plan.StatusInProgress
-	_, err = tx.SaveByID(ctx, doc)
-	var se *store.StatusError
-	if errors.As(err, &se) {
-		return "", fmt.Errorf("%s can't start yet: %s", name, se.Msg)
-	}
-	if err != nil {
-		return "", err
-	}
-	if doc, i, err = txTask(ctx, tx, id); err != nil {
-		return "", err
-	}
-	if doc.Tasks[i].Status != plan.StatusInProgress {
-		return "", fmt.Errorf("%s can't start yet: it's blocked. See gad blockers list %s --open", name, doc.Plan.Slug)
-	}
-	return id, nil
-}
-
-func startQuestion(ctx context.Context, tx *store.Tx, id string, takeOver bool) (string, error) {
-	planID, err := tx.BlockerPlanID(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	doc, err := txPlan(ctx, tx, planID)
-	if err != nil {
-		return "", err
-	}
-	b := doc.Blockers[slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == id })]
-	if !b.SentBack() {
-		return "", fmt.Errorf("%s:%s isn't something to start on: an agent works on a question only when the user sent it back", doc.Plan.Slug, b.Slug)
-	}
-	return id, startRun(ctx, tx, store.RunQuestion, id, doc.Plan, b.Slug, takeOver)
-}
-
-// startRun is tx.StartRun, with the name of what was refused in its error.
-func startRun(ctx context.Context, tx *store.Tx, entity, id string, p plan.Plan, slug string, takeOver bool) error {
-	err := tx.StartRun(ctx, entity, id, p, takeOver)
-	var taken *store.TakenError
-	if errors.As(err, &taken) {
-		return fmt.Errorf("%s:%s: %w", p.Slug, slug, err)
-	}
-	return err
-}
-
-// startPushed logs the tasks that a pushed file newly has in progress. One that another session has is only warned
-// about: the file has other edits too. base is the plan the file was made from, and saved the merged one.
-func startPushed(ctx context.Context, tx *store.Tx, file, base, saved plan.Document) error {
-	inProgress := func(d plan.Document) map[string]bool {
-		out := map[string]bool{}
-		for _, t := range d.Tasks {
-			out[t.ID] = t.Status == plan.StatusInProgress
-		}
-		return out
-	}
-	was, is := inProgress(base), inProgress(saved)
-	for _, t := range file.Tasks {
-		if t.Status != plan.StatusInProgress || was[t.ID] || !is[t.ID] {
-			continue
-		}
-		err := startRun(ctx, tx, store.RunTask, t.ID, saved.Plan, t.Slug, false)
-		var taken *store.TakenError
-		if errors.As(err, &taken) {
-			tx.Warn("%v", err)
-		} else if err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeOp(env, *dbPath, *dryRun, "task or question", pos[0], "to see it: gad runs list",
+		ops.StartRun, ops.RunStartInput{ID: pos[0], TakeOver: *takeOver},
+		func(w io.Writer, run *store.Run) error { return encodeIndented(map[string]any{"run": run})(w) })
 }
 
 // runListRuns prints the log, newest first: a plan's, or that of every plan of the repo.
@@ -165,38 +58,32 @@ func runListRuns(env Env, args []string) int {
 	if len(pos) > 1 {
 		return usageError(env, "runs list: want at most one <plan-id>")
 	}
-	var all []store.Run
-	st, err := openExisting(env, *dbPath)
-	switch {
-	case errors.Is(err, errNoDB) && len(pos) == 0: // no database yet means no runs
-	case errors.Is(err, errNoDB):
-		return fail(env, "plan not found: %s (no database at %s)", pos[0], *dbPath)
-	case err != nil:
-		return fail(env, "%v", err)
-	default:
-		defer st.Close() //nolint:errcheck // read-only
-		ctx := context.Background()
-		err = st.View(ctx, func(tx *store.Tx) error {
-			if len(pos) == 1 {
-				if _, err := txPlan(ctx, tx, pos[0]); err != nil {
-					return err
-				}
+	in := ops.RunsListInput{PlanID: argAt(pos, 0), Unfinished: *unfinished}
+	if env.remoteFor(*dbPath) {
+		q := url.Values{}
+		if *unfinished {
+			q.Set("unfinished", "1")
+		}
+		if len(pos) == 1 {
+			q.Set("plan", pos[0])
+		} else {
+			q["repo"] = env.repoNames(*allRepos)
+		}
+		return env.callServer(call{method: http.MethodGet, path: "/api/v1/runs", query: q})
+	}
+	if len(pos) == 0 {
+		// No database yet means no runs.
+		if ok, code := hasDatabase(env, *dbPath); !ok {
+			if code == ExitOK {
+				return output(env, encodeIndented(map[string]any{"runs": []store.Run{}}))
 			}
-			var err error
-			all, err = tx.Runs(ctx)
-			return err
-		})
-		if err != nil {
-			return fail(env, "%v", err)
+			return code
 		}
+		in.Repos = env.repoNames(*allRepos)
 	}
-	repos := env.repoNames(*allRepos)
-	out := []store.Run{}
-	for _, r := range all {
-		if *unfinished && !r.Unfinished || len(pos) == 1 && (r.PlanID == nil || *r.PlanID != pos[0]) || len(pos) == 0 && !store.InRepo(r.Repo, repos) {
-			continue
-		}
-		out = append(out, r)
+	runs, code, ok := viewOp(env, *dbPath, "plan", argAt(pos, 0), ops.ListRuns, in)
+	if !ok {
+		return code
 	}
-	return output(env, encodeIndented(map[string]any{"runs": out}))
+	return output(env, encodeIndented(map[string]any{"runs": runs}))
 }

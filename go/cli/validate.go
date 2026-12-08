@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"gad/internal/mdplan"
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -156,7 +157,7 @@ func validatePlan(ctx context.Context, env Env, st *store.Store, file string) Va
 	}
 
 	for _, b := range doc.Blockers {
-		for _, msg := range questionWarnings(doc, b) {
+		for _, msg := range ops.QuestionWarnings(doc, b) {
 			r.Warnings = append(r.Warnings, file+": "+msg)
 		}
 	}
@@ -166,7 +167,7 @@ func validatePlan(ctx context.Context, env Env, st *store.Store, file string) Va
 		hint := func(id string, _ bool) string {
 			return "another file given to validate is the same plan (" + id + ")"
 		}
-		created, err = createPlan(ctx, tx, doc, file, hint)
+		created, err = ops.CreatePlan(ctx, tx, doc, file, hint)
 		return err
 	})
 	if err != nil {
@@ -188,11 +189,11 @@ func validatePlan(ctx context.Context, env Env, st *store.Store, file string) Va
 		return failStep(stepReconvert, "%v", err)
 	}
 	err = st.Update(ctx, func(tx *store.Tx) error {
-		stored, err := txPlan(ctx, tx, id)
+		stored, err := ops.LoadPlan(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		_, err = updateWholePlan(ctx, tx, stored, data.Bytes(), file+" (rendered)")
+		_, err = ops.UpdateWholePlan(ctx, tx, stored, data.Bytes(), file+" (rendered)")
 		return err
 	})
 	if err != nil {

@@ -265,3 +265,14 @@ func TestPhasesCreateHugeLabel(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// TestPhasesSwapNoStaleHeadings: when two phases swap numbers, a Task Breakdown heading the renumber rewrote names the
+// other phase's old number, but isn't stale text.
+func TestPhasesSwapNoStaleHeadings(t *testing.T) {
+	t.Parallel()
+	db := storedDB(t)
+	code, _, stderr := runWithIDs("", nil, "phases", "update", `{"phases": [{"id": "`+phase1ID+`", "slug": "2B"}, {"id": "`+phase2BID+`", "slug": "1"}]}`, "--db", db)
+	if code != ExitOK || !strings.Contains(stderr, "renumbered 2B.1 → 1.1") || strings.Contains(stderr, "still name an old number") {
+		t.Errorf("exit %d: %s", code, stderr)
+	}
+}

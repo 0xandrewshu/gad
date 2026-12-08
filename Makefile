@@ -13,7 +13,7 @@ GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/i
 # `make ui gad` must finish the page before gad embeds it, even with -j in MAKEFLAGS.
 .NOTPARALLEL:
 
-.PHONY: gad dev dev-shared ui ui-check tools hooks lint generate check-generated sql-check test check ci ci-static db db-status db-down db-redo
+.PHONY: gad dev dev-shared ui ui-check tools hooks lint generate check-generated sql-check test test-docker check ci ci-static db db-status db-down db-redo
 
 # The Go module is in go/; `go -C go` runs the go command there.
 
@@ -76,6 +76,10 @@ check-generated:
 
 test:
 	go -C go test ./...
+
+# A gad server and two machines as Linux containers, each with its own hostname and checkout. Needs Docker, so ci doesn't run it. KEEP=1 leaves them running, with the page published.
+test-docker:
+	utils/make/docker-machines.sh
 
 # Fails if Go code runs SQL that isn't a sqlc query constant (no string-built SQL).
 sql-check:

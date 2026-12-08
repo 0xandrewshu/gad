@@ -3,14 +3,16 @@ import { createRoot } from 'react-dom/client'
 import { Activity } from './Activity'
 import { ArtifactPage } from './ArtifactPage'
 import { Inbox } from './Inbox'
+import { Machines } from './Machines'
 import { PlanPage } from './PlanPage'
 import { Plans } from './Plans'
 import { Requests } from './Requests'
 import { RequestView } from './RequestView'
+import { openRowsOnClick } from './rowClick'
 import { ServerPage } from './Server'
 import { Updated } from './Updated'
 
-// Eight pages, and the links between them load the page again, so there's no router.
+// Nine pages, and the links between them load the page again, so there's no router.
 const [, slug, artifact] = location.pathname.match(/^\/plans\/([^/]+)(?:\/([^/]+))?$/)?.map((s) => s && decodeURIComponent(s)) ?? []
 const request = location.pathname.match(/^\/requests(?:\/([^/]+)(\/blockers)?)?$/)
 const page =
@@ -26,12 +28,15 @@ const page =
     <Activity />
   ) : location.pathname === '/inbox' ? (
     <Inbox />
+  ) : location.pathname === '/machines' ? (
+    <Machines />
   ) : location.pathname === '/server' ? (
     <ServerPage />
   ) : (
     <Plans />
   )
 
+openRowsOnClick()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Updated />

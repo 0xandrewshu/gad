@@ -1,0 +1,11 @@
+usage: gad machines invite [--expires 1h] [--dry-run]
+
+Run on the server's machine. Print a one-time code, as {"code", "expires_at"}, that lets one
+machine join this server with gad machines join. The code is shown this once: gad keeps only
+its hash. It stops working when it's used, or after --expires (1m to 168h; 1h by default).
+
+Pass it to the other machine by hand, such as over SSH. Anyone with it, until it's used, can
+join as a machine of theirs.
+
+example:
+  gad machines invite --expires 15m

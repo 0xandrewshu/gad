@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -49,7 +50,7 @@ func runCopyPlan(env Env, args []string) int {
 	var out *bytes.Buffer
 	var from string // the original's slug
 	err := transact(ctx, st, *dryRun, func(tx *store.Tx) error {
-		orig, err := txPlan(ctx, tx, pos[0])
+		orig, err := ops.LoadPlan(ctx, tx, pos[0])
 		if err != nil {
 			return err
 		}
@@ -59,7 +60,7 @@ func runCopyPlan(env Env, args []string) int {
 			return err
 		}
 		hint := func(string, bool) string { return "pick another slug" }
-		if res, err = createPlan(ctx, tx, doc, "plans copy", hint); err != nil {
+		if res, err = ops.CreatePlan(ctx, tx, doc, "plans copy", hint); err != nil {
 			return err
 		}
 		if err := storedNew(ctx, tx, env, res.Doc.Plan.ID, "."); err != nil {
@@ -75,7 +76,7 @@ func runCopyPlan(env Env, args []string) int {
 		return fail(env, "%v", err)
 	}
 	fmt.Fprintf(env.Stderr, "%s; a copy of %s, which doesn't change. Nothing flows between the two: "+ //nolint:errcheck // stderr
-		"when the user keeps one, archive the other (gad plans update <plan> '{\"status\": \"archived\"}')\n", saveSummary(res), from)
+		"when the user keeps one, archive the other (gad plans update <plan> '{\"status\": \"archived\"}')\n", ops.SaveSummary(res), from)
 	if *dryRun {
 		if code := output(env, func(w io.Writer) error { _, err := out.WriteTo(w); return err }); code != ExitOK {
 			return code
@@ -142,17 +143,3 @@ func copyDocument(orig plan.Document, slug, title, today string) (plan.Document,
 }
 
 // warnPointing warns, as a plan is archived, of what other plans still point at it: when a copy goes on in its place, an
-// agent moves those to the copy.
-func warnPointing(ctx context.Context, tx *store.Tx, p plan.Plan) error {
-	ptrs, err := tx.PointingAt(ctx, p.ID)
-	if err != nil || len(ptrs) == 0 {
-		return err
-	}
-	var names []string
-	for _, x := range ptrs {
-		names = append(names, fmt.Sprintf("%s:%s (%s)", x.PlanSlug, x.Slug, x.What))
-	}
-	tx.Warn("%s is archived, and other plans still point at it: %s. If a copy goes on in its place, point them at the copy",
-		p.Slug, strings.Join(names, ", "))
-	return nil
-}

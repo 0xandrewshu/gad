@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { filterPlans, nextSort, readFilters, readSort, sections, sortPlans, workspaceName, writeQuery, writeSort } from './planOrder.ts'
+import { filterPlans, machinesOf, nextSort, readFilters, readSort, sections, sortPlans, workspaceName, writeQuery, writeSort } from './planOrder.ts'
 
 const p = (title, { status = 'active', created = '2026-12-01', updated = '2026-12-01T10:00:00Z', done = 0, total = 0, blockers = 0, repo = 'github.com/acme/shop', ws = [], yours = 0, working = false, slug = title } = {}) => ({
   id: title, slug, title, status, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total }, open_blockers: blockers,
-  stale: false, repo, workspaces: ws.map((b) => ({ slug: b, host: 'mac', directory: `~/code/shop-${b}`, branch: `feat/${b}`, last_at: updated })),
+  stale: false, repo, workspaces: ws.map((b) => ({ slug: b, host: 'mac', machine: { id: `m-${b}`, name: b === 'y' ? 'travel' : 'studio' }, directory: `~/code/shop-${b}`, branch: `feat/${b}`, last_at: updated })),
   yours: Array.from({ length: yours }, (_, i) => ({ number: `B${i + 1}`, kind: 'user_question', title: 'Which?' })), agent_working: working,
 })
 const order = (plans, sort) => sortPlans(plans, readSort(`?sort=${sort}`)).map((x) => x.title).join(' ')
@@ -64,6 +64,7 @@ test('sections by repo and by workspace', () => {
   assert.deepEqual(of(plans, 'workspace'), ['feat/x: a b', 'feat/y: b', 'No workspace recorded: c'])
   assert.deepEqual(of(plans, 'workspace', 'y'), ['feat/y: b', 'No workspace recorded: c'])
   assert.equal(workspaceName(plans[1].workspaces[1]), 'feat/y in shop-y')
+  assert.deepEqual(machinesOf(plans).map((m) => m.name), ['studio', 'travel'])
 })
 
 test('find and filter', () => {
@@ -77,6 +78,8 @@ test('find and filter', () => {
   assert.equal(titles('?q=2026-11-24'), 'Search autocomplete')
   assert.equal(titles('?repo=github.com/acme/web'), 'Dark mode')
   assert.equal(titles('?workspace=x'), 'Search autocomplete')
+  assert.equal(titles('?machine=m-x'), 'Search autocomplete')
+  assert.equal(titles('?machine=m-nope'), '')
   assert.equal(titles('?state=you'), 'Search autocomplete')
   assert.equal(titles('?state=finished'), 'Dark mode')
   assert.equal(titles('?state=working'), 'Search autocomplete') // not the closed one
@@ -86,7 +89,7 @@ test('find and filter', () => {
 test('filters in the address', () => {
   const sort = readSort('?sort=-updated')
   assert.equal(writeQuery(sort, readFilters('')), '?sort=-updated')
-  const f = readFilters('?q=dark mode&repo=github.com/acme/web&state=you&group=repo&workspace=x')
+  const f = readFilters('?q=dark mode&repo=github.com/acme/web&state=you&group=repo&workspace=x&machine=m-x')
   assert.deepEqual(readFilters(writeQuery(sort, f)), f)
   assert.equal(readFilters('?group=status').group, 'status')
 })

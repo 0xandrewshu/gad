@@ -21,7 +21,7 @@ func (q *Queries) DeleteComment(ctx context.Context, id string) error {
 }
 
 const getCommentByID = `-- name: GetCommentByID :one
-SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE id = ?
+SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at, machine_id FROM comments WHERE id = ?
 `
 
 func (q *Queries) GetCommentByID(ctx context.Context, id string) (Comment, error) {
@@ -45,13 +45,14 @@ func (q *Queries) GetCommentByID(ctx context.Context, id string) (Comment, error
 		&i.StartedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MachineID,
 	)
 	return i, err
 }
 
 const insertComment = `-- name: InsertComment :exec
-INSERT INTO comments (id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO comments (id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, machine_id, started_at, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertCommentParams struct {
@@ -69,6 +70,7 @@ type InsertCommentParams struct {
 	Host      sql.NullString
 	Repo      sql.NullString
 	Cwd       sql.NullString
+	MachineID sql.NullString
 	StartedAt sql.NullString
 	CreatedAt string
 	UpdatedAt string
@@ -90,6 +92,7 @@ func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) er
 		arg.Host,
 		arg.Repo,
 		arg.Cwd,
+		arg.MachineID,
 		arg.StartedAt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
@@ -98,7 +101,7 @@ func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) er
 }
 
 const listCommentReplies = `-- name: ListCommentReplies :many
-SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE parent_id = ? ORDER BY created_at, id
+SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at, machine_id FROM comments WHERE parent_id = ? ORDER BY created_at, id
 `
 
 // The replies to a comment, oldest first: what deleting it deletes too, on a plan or a request alike.
@@ -129,6 +132,7 @@ func (q *Queries) ListCommentReplies(ctx context.Context, parentID sql.NullStrin
 			&i.StartedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MachineID,
 		); err != nil {
 			return nil, err
 		}
@@ -144,7 +148,7 @@ func (q *Queries) ListCommentReplies(ctx context.Context, parentID sql.NullStrin
 }
 
 const listCommentsByPlan = `-- name: ListCommentsByPlan :many
-SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at FROM comments WHERE plan_id = ? ORDER BY created_at, id
+SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at, machine_id FROM comments WHERE plan_id = ? ORDER BY created_at, id
 `
 
 // A plan's comments, oldest first. Ones saved by the same command are in the order of their IDs.
@@ -175,6 +179,7 @@ func (q *Queries) ListCommentsByPlan(ctx context.Context, planID sql.NullString)
 			&i.StartedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MachineID,
 		); err != nil {
 			return nil, err
 		}

@@ -13,11 +13,11 @@
 # warns on every command.
 # `gad config show` prints every resolved value and where it came from.
 
-[delegation]
+[agents]
 # Folders every agent gad serve starts in this repo may read whole, but .git, .env and git-ignored files (see
 # the global example). Replaces the global read_dirs; ".." is the folder this repo sits in.
-# trusted_dirs is read from the global config only: a repo can't trust itself.
 # read_dirs = [".."]
+# There's no [delegation] here: its trusted_dirs is read from the global config only, as a repo can't trust itself.
 
 [binary]
 # The gad on your PATH runs this binary instead whenever you run gad in this repo. It does so
@@ -28,6 +28,10 @@
 [db]
 # A database for this repo alone. Left out, the repo uses the global one.
 # path = ".config/gad/gad.db"
+
+[server]
+# A server for this repo, by its name in the global config's [servers]; not with db.path above.
+# name = "work-server"
 
 [log]
 # Logs go beside the binary that runs, not where this file says, so only the level is set here.
@@ -44,3 +48,4 @@
 [serve]
 # For a port of one checkout's own, put GAD_API_PORT=<port> in .config/gad/env instead.
 # port = 8989
+# hosts is read from the global config only: a repo can't open gad serve to other names.

@@ -23,10 +23,14 @@ type Tx struct {
 	by    Change        // who the change is recorded as; see As
 	place Place         // where it's made; see Change.Place
 
-	planIDs  []string // the plans this change touched, deleted ones too
-	undoes   []string // the changes that this one undoes; see Undo
-	changeID string   // the ID this change gets, when Undo already gave it one
-	request  string   // the request this change is made for; see UndoRequest
+	planIDs  []string       // the plans this change touched, deleted ones too
+	saved    func([]string) // see OnSaved
+	undoes   []string       // the changes that this one undoes; see Undo
+	changeID string         // the ID this change gets, when Undo already gave it one
+	request  string         // the request this change is made for; see UndoRequest
+
+	machineOf  *Machine   // the machine that machineRef is of, once machine has looked it up
+	machineRef machineRef // see machine
 }
 
 // As records this transaction's change as made by c, and not by the Store's own Change: an agent that
@@ -49,8 +53,18 @@ func (t *Tx) newID() string {
 // instead of reading the same rows and saving over its changes, and a read that is later
 // followed by a write can't fail with SQLITE_BUSY on the upgrade to a write lock.
 func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
+	return s.update(ctx, s.change, fn)
+}
+
+// UpdateAs is Update recorded as made by c from the start, as Tx.As does, so that what the transaction tells c about
+// other sessions' changes (othersChanged) is about c's session, not the Store's: a server's call from another machine.
+func (s *Store) UpdateAs(ctx context.Context, c Change, fn func(*Tx) error) error {
+	return s.update(ctx, c, fn)
+}
+
+func (s *Store) update(ctx context.Context, by Change, fn func(*Tx) error) error {
 	s.dailyBackup(ctx)
-	place := s.change.place() // before the write lock: it runs git
+	place := by.place() // before the write lock: it runs git
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -59,7 +73,7 @@ func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
 	if err := s.checkStill(ctx, tx); err != nil {
 		return err
 	}
-	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: s.change, place: place}
+	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: by, place: place}
 	if err := t.startHistory(ctx, s.newID); err != nil {
 		return err
 	}
@@ -88,8 +102,15 @@ func (s *Store) Update(ctx context.Context, fn func(*Tx) error) error {
 	if s.saved != nil {
 		s.saved(t.planIDs)
 	}
+	if t.saved != nil {
+		t.saved(slices.Clone(t.planIDs))
+	}
 	return nil
 }
+
+// OnSaved sets what Update calls after this transaction commits, with the plans it touched, as SetSaved does for every
+// transaction: for a server, whose transactions are different commands'.
+func (t *Tx) OnSaved(fn func(planIDs []string)) { t.saved = fn }
 
 // SetSaved sets what Update calls after each commit, with the plans that the change touched.
 func (s *Store) SetSaved(fn func(planIDs []string)) { s.saved = fn }
@@ -124,17 +145,23 @@ func (s *Store) DryRun(ctx context.Context, fn func(*Tx) error) error {
 }
 
 // View runs fn in a read-only transaction, so its reads see one snapshot of the database. It
-// takes no write lock; in WAL mode it doesn't block writers, and they don't block it.
+// takes no write lock; in WAL mode it doesn't block writers, and they don't block it. What fn
+// warns about (Tx.Warn) goes to the warn hook once it returns.
 func (s *Store) View(ctx context.Context, fn func(*Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := fn(&Tx{q: db.New(tx)}); err != nil {
+	t := &Tx{q: db.New(tx)}
+	if err := fn(t); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.report(t)
+	return nil
 }
 
 // Save stores doc as Store.Save does, inside this transaction, and returns the plan as stored.

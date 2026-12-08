@@ -18,6 +18,7 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   five CRUD verbs `list`, `get`, `create`, `update` and `delete`. A noun may add its own verbs,
   as `plans convert` does. Register a command in `commands` in `cli.go` and write its help (see Help, below).
   `changes` and `workspaces` are written by gad itself, so they have only `list`, and `get` for a workspace.
+  `machines` too, but a machine can be renamed, with `update`.
   `runs` is a log that's only added to, so it has `list` and `start`.
   Three nouns aren't things gad stores. `daemon` (`start`, `stop`, `status`) keeps `gad serve` running, is about the
   installed gad and the shared database whatever repo it's run in, and prints one status document. `config` (`show`, `init`, `logs`) reads and sets up gad's own
@@ -28,7 +29,7 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
 - **Five commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update` and `gad serve`.** The
   first three describe gad itself. `gad update` replaces the installed gad, and opens no database. `gad serve` runs the web page and its API until interrupted, so it
   prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`) and `gad update` print text, since they're for people (see Output). `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
-  comment, change, change_item, workspace, run, or all) prints each field's name, type and one-line title, read from the
+  comment, change, change_item, workspace, machine, run, request, or all) prints each field's name, type and one-line title, read from the
   JSON Schemas in `go/schema/` (the `title` of every property; `TestFieldTitles` requires one). Like
   help, its text goes to stderr; `--json` prints the definition as standalone JSON Schema on
   stdout. A new field gets a `title` in its schema, and `gad schema` shows it with no other
@@ -203,6 +204,8 @@ Every JSON input is a single object. Which kind of object it is depends on its k
   | `db backup-restore <name>`      | `{"restored", "plans", "saved"}` (`restore.v1.json`) | the backup of what was there before |
   | `workspaces get <workspace>`    | `{"workspace": {…}}` (`workspace.v1.json`) |                                         |
   | `workspaces list`, several IDs  | `{"workspaces": […]}` (`workspaces.v1.json`) |                                       |
+  | `machines get <machine>`, `update` | `{"machine": {…}}` (`machine.v1.json`)  |                                         |
+  | `machines list`, several IDs    | `{"machines": […]}` (`machines.v1.json`)  |                                         |
   | `tasks start <task>`            | `{"task", "notes", "artifacts", "steps"}` (`tasks-start.v1.json`) |                  |
   | `tasks finish <task>`           | `{"task", "log", "next"}` (`tasks-finish.v1.json`) | the command that starts the next task, or that none is ready |
   | `runs start <task or question>` | `{"run": {…}}` (`run.v1.json`)            |                                         |

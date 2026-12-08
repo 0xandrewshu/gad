@@ -28,6 +28,8 @@
         "created_at": {"title": "when the command ran", "type": "string", "format": "date-time"},
         "workspace_id": {"title": "the workspace it ran in", "description": "The workspace the command ran in (workspace.v1.json). Left out, as are the two below, outside a git repo, for changes before migration 00005, and for gad's own.", "$ref": "plan.v1.json#/$defs/uuidv7"},
         "workspace_ref": {"title": "that workspace's slug", "description": "The workspace's slug. Read-only.", "type": "string", "minLength": 1},
+        "machine_id": {"title": "the machine it ran on", "description": "The machine the command ran on (machine.v1.json). Left out for gad's own changes, and for those made before machines with no host.", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "machine_ref": {"title": "that machine's slug, now", "description": "The machine's slug as it is now: a rename shows here too. Read-only.", "type": "string", "minLength": 1},
         "commit_hash": {"title": "the commit checked out", "description": "The commit that was checked out, in full. Also left out in a repo with no commits.", "type": "string", "minLength": 1},
         "undone_by": {"title": "the change that undid this one", "description": "The change that undid this one, the newest if there were several. Left out when none did. If that change has an undone_by that's in effect, this one is in effect again.", "$ref": "plan.v1.json#/$defs/uuidv7"},
         "request_id": {"title": "the request it was made for", "description": "An undo, or what gad changed for a request (gad requests get). Left out when none.", "$ref": "plan.v1.json#/$defs/uuidv7"}

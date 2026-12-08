@@ -2,12 +2,12 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"slices"
-	"strings"
+
+	"gad/internal/ops"
 
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -39,7 +39,11 @@ func runUndoChanges(env Env, args []string) int {
 	case *session == "" && *byRequest == "" && len(pos) == 0:
 		return usageError(env, "changes undo: want <change-id>..., or --of-session <id>")
 	}
+	remote := env.remoteFor(*dbPath)
 	for _, id := range pos {
+		if remote && *session != "" && ops.IsRef("plan", id) { // the server resolves it
+			continue
+		}
 		if !plan.ValidID(id) || (*session == "" && !slices.Contains(args, id)) { // a plan's name, which is its ID by now
 			return usageError(env, "changes undo: a change is named by its ID, as in gad changes list; a <plan> goes with --of-session")
 		}
@@ -51,102 +55,27 @@ func runUndoChanges(env Env, args []string) int {
 	if *byRequest != "" {
 		what, first = "request", *byRequest
 	}
+	in := ops.UndoInput{Request: *byRequest, Session: *session, Resolve: resolve}
+	if *session != "" {
+		in.Plan = argAt(pos, 0)
+	} else {
+		in.IDs = pos
+	}
+	if remote {
+		q := url.Values{"change": in.IDs, "of_session": {in.Session}, "plan": {in.Plan}, "request": {in.Request}, "resolve": {*how}}
+		return env.callServer(call{method: http.MethodPost, path: "/api/v1/changes/undo", query: q, dryRun: *dryRun, hint: "to see it: gad changes list", stderrLast: true})
+	}
 	var res store.UndoResult
 	code = refsCommand(env, *dbPath, *dryRun, what, first, "to see it: gad changes list",
 		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
-			ids := pos
-			if *byRequest != "" {
-				var err error
-				if ids, err = tx.RequestChanges(ctx, *byRequest); err != nil {
-					return nil, err
-				}
-			}
-			if *session != "" {
-				var err error
-				if ids, err = tx.SessionUndoable(ctx, *session, argAt(pos, 0)); err != nil {
-					return nil, err
-				}
-			}
 			var err error
-			res, _, err = tx.UndoRequest(ctx, ids, resolve, "")
-			var conflicts *store.UndoError
-			if errors.As(err, &conflicts) {
-				return nil, errors.New(conflictText(conflicts.Conflicts, resolve))
-			}
-			if err != nil {
+			if res, err = ops.UndoChanges(ctx, tx, env.deps(), in); err != nil {
 				return nil, err
 			}
-			return func(w io.Writer) error {
-				enc := json.NewEncoder(w)
-				enc.SetIndent("", "  ")
-				enc.SetEscapeHTML(false)
-				return enc.Encode(res)
-			}, nil
+			return encodeIndented(res), nil
 		})
 	if code == ExitOK || code == ExitSaved {
-		_, _ = io.WriteString(env.Stderr, undoSummary(res, *dryRun))
+		_, _ = io.WriteString(env.Stderr, ops.UndoSummary(res, *dryRun))
 	}
 	return code
-}
-
-// conflictText lists what's in the way, one line each, and what can be done about it.
-func conflictText(cs []store.UndoConflict, resolve store.UndoResolve) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "nothing undone: later work is in the way, in %s\n", count(len(cs), "place"))
-	for _, c := range cs {
-		fmt.Fprintf(&b, "  %s\n", c)
-		if c.Field != "" {
-			fmt.Fprintf(&b, "    to put back: %s\n    now:         %s\n", short(c.Old), short(c.Now))
-		}
-	}
-	if resolve == store.UndoStop {
-		b.WriteString("  --resolve=later keeps the later work and undoes the rest; --resolve=old puts the old text back over later edits")
-	} else {
-		fmt.Fprintf(&b, "  --resolve=%s can't settle all of it: change what's in the way first", resolve)
-	}
-	return b.String()
-}
-
-// short is a value on one line, cut to a readable length.
-func short(v any) string {
-	if v == nil {
-		return "(nothing)"
-	}
-	r := []rune(strings.Join(strings.Fields(fmt.Sprint(v)), " "))
-	if len(r) > 100 {
-		return string(r[:99]) + "…"
-	}
-	return string(r)
-}
-
-func undoSummary(res store.UndoResult, dryRun bool) string {
-	var b strings.Builder
-	did := "undid"
-	if dryRun {
-		did = "would undo"
-	}
-	fmt.Fprintf(&b, "%s %s, in %s", did, count(len(res.Undone), "change"), count(len(res.Rows), "row"))
-	if res.Request != "" {
-		fmt.Fprintf(&b, ", as request %s", res.Request)
-	}
-	b.WriteString("\n")
-	for _, r := range res.Rows {
-		if r.Was != "" {
-			fmt.Fprintf(&b, "  %s was %s, which another task has now\n", r.Ref, r.Was)
-		}
-	}
-	for _, c := range res.Kept {
-		fmt.Fprintf(&b, "  later work: %s\n", c)
-	}
-	if len(res.Started) > 0 {
-		b.WriteString("  started or finished since, so check their code, which stays as it is:\n")
-		for _, s := range res.Started {
-			fmt.Fprintf(&b, "    %s %s (%s", s.Ref, s.Title, s.Status)
-			if s.CommitHash != nil {
-				fmt.Fprintf(&b, ", at commit %.7s", *s.CommitHash)
-			}
-			b.WriteString(")\n")
-		}
-	}
-	return b.String()
 }

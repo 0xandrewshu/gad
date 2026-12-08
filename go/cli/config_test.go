@@ -334,3 +334,42 @@ func TestBuiltInUnknown(t *testing.T) {
 		t.Errorf("another database: %v", err)
 	}
 }
+
+// TestServerInEffect: with a server in effect, a command that opens the database is refused rather than use this
+// machine's, --db still names a local one, and config show names the server.
+func TestServerInEffect(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	global := filepath.Join(base, "g")
+	writeCfg(t, filepath.Join(global, "config.toml"), "[server]\nname = \"studio\"\n[servers.studio]\nurl = \"https://studio.example.com\"\n")
+	env, _, errb := configEnv(t, global, base, nil)
+	if code := Run(env, []string{"plans", "delete", "00000000-0000-7000-8000-000000000001", "--session", "human"}); code != ExitError {
+		t.Fatalf("plans delete: exit %d, want %d: %s", code, ExitError, errb)
+	}
+	if !strings.Contains(errb.String(), "gad: plans delete isn't available through a server yet (gad config show names the server, studio)") {
+		t.Errorf("stderr: %s", errb)
+	}
+	if _, err := os.Stat(filepath.Join(global, "gad.db")); !os.IsNotExist(err) {
+		t.Errorf("a database was made on this machine: %v", err)
+	}
+
+	env, _, errb = configEnv(t, global, base, nil)
+	if code := Run(env, []string{"plans", "list", "--db", filepath.Join(base, "own.db")}); code != ExitOK {
+		t.Fatalf("plans list --db: exit %d: %s", code, errb)
+	}
+
+	env, out, errb := configEnv(t, global, base, nil)
+	if code := Run(env, []string{"config", "show", "--json"}); code != ExitOK {
+		t.Fatalf("config show: exit %d: %s", code, errb)
+	}
+	var got map[string]configShow
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if s := got["config"].Settings[config.KeyServer]; s != (configValue{"studio", "global"}) {
+		t.Errorf("server.name = %+v", s)
+	}
+	if u := got["config"].Runtime.ServerURL; u != "https://studio.example.com" {
+		t.Errorf("server_url = %q", u)
+	}
+}

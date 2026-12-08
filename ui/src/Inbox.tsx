@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Button } from './components/Button'
+import { DataTable, type Column as TableColumn } from './components/DataTable'
 import { useGet } from './api'
 import {
   blockerRows,
@@ -95,9 +97,9 @@ function InboxView({ plans }: { plans: InboxPlan[] }) {
           ))}
         </select>
         {filtered && (
-          <button type="button" className="text" onClick={() => change(CLEAR)}>
+          <Button variant="text" onClick={() => change(CLEAR)}>
             Clear
-          </button>
+          </Button>
         )}
         <span className="grow" />
         <span className="soft" id="inbox-group">
@@ -119,9 +121,9 @@ function InboxView({ plans }: { plans: InboxPlan[] }) {
           ) : (
             <>
               Nothing matches.{' '}
-              <button type="button" className="text" onClick={() => change(CLEAR)}>
+              <Button variant="text" onClick={() => change(CLEAR)}>
                 Clear the filters
-              </button>
+              </Button>
             </>
           )}
         </p>
@@ -135,76 +137,41 @@ function InboxView({ plans }: { plans: InboxPlan[] }) {
 
 function RowTable({ tab, rows, view, sortBy }: { tab: Tab; rows: Row[]; view: View; sortBy: (c: Column) => void }) {
   const grouped = view.group === 'plan'
-  const columns = COLUMNS[tab].filter((c) => !(grouped && c.column === 'plan'))
-  const body = (rs: Row[]) => rs.map((r) => <RowLines key={r.key} row={r} tab={tab} span={columns.length - 1} planColumn={!grouped} />)
-  return (
-    <div className="scroll">
-      <table className="inbox">
-        <thead>
-          <tr>
-            {columns.map(({ column, label }) => (
-              <th key={column} scope="col" className={`c-${column}`} aria-sort={view.sort.column !== column ? undefined : view.sort.down ? 'descending' : 'ascending'}>
-                <button type="button" onClick={() => sortBy(column)}>
-                  {label}
-                </button>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        {grouped ? (
-          groupRows(rows).map((g) => (
-            <tbody key={g.plan.slug}>
-              <tr>
-                <th className="phase" colSpan={columns.length} scope="rowgroup">
-                  <a href={`/plans/${encodeURIComponent(g.plan.slug)}`}>{g.plan.title}</a> <span className="num">{g.rows.length}</span>
-                </th>
-              </tr>
-              {body(g.rows)}
-            </tbody>
-          ))
-        ) : (
-          <tbody>{body(rows)}</tbody>
-        )}
-      </table>
-    </div>
-  )
-}
-
-/** A row, and the line under it with its description. */
-function RowLines({ row: r, tab, span, planColumn }: { row: Row; tab: Tab; span: number; planColumn: boolean }) {
-  return (
-    <>
-      <tr className="main">
-        <td className="num">{r.number}</td>
-        <td className="title">
-          <a href={r.href}>{r.title}</a>
-        </td>
-        {planColumn && (
-          <td>
-            <a href={`/plans/${encodeURIComponent(r.plan.slug)}`}>{r.plan.title}</a>
-          </td>
-        )}
-        {tab === 'blockers' ? (
+  const cells: Record<Column, Omit<TableColumn<Row>, 'key' | 'label'>> = {
+    number: { cell: (r) => r.number, td: () => ({ className: 'num' }) },
+    title: { primary: true, cell: (r) => <a href={r.href}>{r.title}</a> },
+    plan: { cell: (r) => <a href={`/plans/${encodeURIComponent(r.plan.slug)}`}>{r.plan.title}</a> },
+    kind: { cell: statusLabel },
+    holds: { cell: (r) => r.holds.join(', ') },
+    status: { cell: statusLabel, td: () => ({ className: 'nowrap' }) },
+    priority: { cell: priorityLabel },
+    at: {
+      cell: (r) => (
+        <time dateTime={r.at} title={r.at && new Date(r.at).toLocaleString()}>
+          {when(r.at)}
+        </time>
+      ),
+      td: () => ({ className: 'soft' }),
+    },
+  }
+  const columns = COLUMNS[tab]
+    .filter((c) => !(grouped && c.column === 'plan'))
+    .map(({ column, label }) => ({ key: column, label, sortable: true, ...cells[column] }))
+  const table = { className: 'inbox', columns, rowKey: (r: Row) => r.key, sort: view.sort, onSort: sortBy, under: (r: Row) => r.summary, indent: true }
+  return grouped ? (
+    <DataTable
+      {...table}
+      groups={groupRows(rows).map((g) => ({
+        key: g.plan.slug,
+        heading: (
           <>
-            <td>{statusLabel(r)}</td>
-            <td>{r.holds.join(', ')}</td>
+            <a href={`/plans/${encodeURIComponent(g.plan.slug)}`}>{g.plan.title}</a> <span className="num">{g.rows.length}</span>
           </>
-        ) : (
-          <>
-            <td className="nowrap">{statusLabel(r)}</td>
-            <td>{priorityLabel(r)}</td>
-          </>
-        )}
-        <td className="soft">
-          <time dateTime={r.at} title={r.at && new Date(r.at).toLocaleString()}>
-            {when(r.at)}
-          </time>
-        </td>
-      </tr>
-      <tr className="desc">
-        <td />
-        <td colSpan={span}>{r.summary}</td>
-      </tr>
-    </>
+        ),
+        rows: g.rows,
+      }))}
+    />
+  ) : (
+    <DataTable {...table} rows={rows} />
   )
 }

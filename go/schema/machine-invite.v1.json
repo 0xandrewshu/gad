@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/machine-invite.v1.json",
+  "title": "gad machines invite, version 1",
+  "description": "Output of `gad machines invite`: a one-time code for one machine to join this server. Shown once: gad keeps only its hash.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "expires_at"],
+  "properties": {
+    "code": {"title": "the code, for gad machines join", "description": "Four groups of four letters and digits. Case, spaces and dashes don't count when it's typed.", "type": "string", "pattern": "^[a-z2-7]{4}-[a-z2-7]{4}-[a-z2-7]{4}-[a-z2-7]{4}$"},
+    "expires_at": {"title": "when it stops working", "type": "string", "format": "date-time"}
+  }
+}

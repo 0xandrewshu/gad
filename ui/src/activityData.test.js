@@ -8,11 +8,11 @@ const e = (id, { at = '2026-12-04T15:00:00', session = 'a', user = false, undone
 })
 
 test('the view in the address', () => {
-  assert.deepEqual(readView(''), { who: '', kind: '', plan: '', as: 'sessions' })
+  assert.deepEqual(readView(''), { who: '', kind: '', plan: '', machine: '', as: 'sessions' })
   assert.equal(writeView(readView('?who=nope&as=nope')), '')
-  const v = readView('?who=user&kind=answer&plan=p&as=commands')
-  assert.equal(writeView(v), '?who=user&kind=answer&plan=p&as=commands')
-  assert.equal(activityPath(v, 'x'), '/api/activity?who=user&kind=answer&plan=p&after=x') // as is the page's
+  const v = readView('?who=user&kind=answer&plan=p&machine=m1&as=commands')
+  assert.equal(writeView(v), '?who=user&kind=answer&plan=p&machine=m1&as=commands')
+  assert.equal(activityPath(v, 'x'), '/api/activity?who=user&kind=answer&plan=p&machine=m1&after=x') // as is the page's
   assert.equal(activityPath(readView('')), '/api/activity')
 })
 

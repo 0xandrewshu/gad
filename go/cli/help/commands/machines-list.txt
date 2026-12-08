@@ -1,0 +1,12 @@
+usage: gad machines list
+
+Print every machine gad wrote from, by slug, as {"machines": […]}: its name, the hostname it
+was first seen with, when it last wrote, its workspaces and the tasks in progress there.
+this_machine is true for the one the command runs on. gad schema machine lists the fields.
+
+A machine is known by the ID in its ~/.config/gad/machine.toml, which its first write makes, so
+a new hostname (another network) is still the same machine. Don't copy that file to another
+machine: the two would be one.
+
+example:
+  gad machines list

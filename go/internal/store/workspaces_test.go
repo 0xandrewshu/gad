@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"gad/internal/plan"
@@ -136,5 +138,68 @@ func TestWorkspaceInProgress(t *testing.T) {
 		if (c.want == "") != (len(got) == 0) || c.want != "" && got[c.want] != 1 || len(got) > 1 {
 			t.Errorf("step %d: in progress in %v, want %q", i, got, c.want)
 		}
+	}
+}
+
+// A workspace is of a machine, not a hostname: a new hostname on one machine
+// is the same workspace, and one hostname on two machines is two. Its slug starts with the machine's slug, and the
+// change, the workspace and a run all name the machine.
+func TestWorkspaceByMachine(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	defer s.Close() //nolint:errcheck // test cleanup
+	const a, b = "01a24ead-0000-7000-8000-00000000000a", "01a24ead-0000-7000-8000-00000000000b"
+	ma, mb := &Machine{ID: a, Host: "box.local"}, &Machine{ID: b, Host: "box.local"}
+	doc := planB()
+	if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.Save(ctx, doc); return err }); err != nil {
+		t.Fatal(err)
+	}
+	doc = load(t, s, doc.Plan.Slug)
+	save := func(m *Machine, host, title string) {
+		t.Helper()
+		m.Host = host
+		s.SetChange(Change{Actor: "me", Command: "plans update", Session: "s", Machine: m, Place: func() Place {
+			return Place{Host: host, Repo: "r", Directory: "~/a", Branch: "main", Commit: "c1"}
+		}})
+		doc.Plan.Title = title
+		if err := s.Update(ctx, func(tx *Tx) error {
+			if _, err := tx.SaveByID(ctx, doc); err != nil {
+				return err
+			}
+			return tx.logRun(ctx, runStarted, "tasks", doc.Tasks[0].ID, doc.Plan.ID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(ma, "box.local", "1")
+	save(ma, "box-2.home", "2") // a; another network
+	save(mb, "box.local", "3")  // b; the same hostname as a
+
+	rows, err := s.DB().Query(`SELECT w.slug, w.host, w.machine_id,
+		(SELECT count(*) FROM changes c WHERE c.workspace_id = w.id AND c.machine_id IS w.machine_id),
+		(SELECT count(*) FROM runs r WHERE r.workspace_id = w.id AND r.machine_id IS w.machine_id)
+		FROM workspaces w ORDER BY w.slug`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck // test cleanup after reads
+	var got []string
+	for rows.Next() {
+		var slug, host, machine string
+		var changes, runs int
+		if err := rows.Scan(&slug, &host, &machine, &changes, &runs); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s %s %s %d %d", slug, host, machine, changes, runs))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"box-2_a_main box.local " + b + " 1 1", // b's slug, since a took "box"
+		"box_a_main box.local " + a + " 2 2",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("workspaces:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

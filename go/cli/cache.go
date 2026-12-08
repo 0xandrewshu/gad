@@ -2,15 +2,16 @@ package cli
 
 import (
 	"bytes"
-	"context"
-	"encoding/json"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"gad/internal/ops"
+
 	"gad/internal/mdplan"
 	"gad/internal/plan"
-	"gad/internal/store"
 )
 
 // Shared by `plans render` and the sync commands (sync.go): the summary of the files a sync writes,
@@ -51,27 +52,14 @@ func runRenderPlan(env Env, args []string) int {
 	var doc plan.Document
 	version := "" // a stored plan's, so the output is the file a pull writes
 	if len(pos) == 1 && pos[0] != "-" && !strings.HasPrefix(strings.TrimSpace(pos[0]), "{") {
-		st, d, code := loadPlan(env, *dbPath, pos[0])
-		if st == nil {
+		if env.remoteFor(*dbPath) {
+			return env.callServer(call{method: http.MethodGet, path: "/api/v1/plans/" + url.PathEscape(pos[0]) + "/markdown", query: url.Values{"section": {*section}}})
+		}
+		md, code, ok := viewOp(env, *dbPath, "plan", pos[0], ops.RenderPlan, ops.RenderInput{ID: pos[0], Section: *section})
+		if !ok {
 			return code
 		}
-		err := st.View(context.Background(), func(tx *store.Tx) (err error) {
-			if doc, err = tx.LoadByID(context.Background(), d.Plan.ID); err == nil {
-				version, err = tx.PlanVersion(context.Background(), d.Plan.ID)
-			}
-			return err
-		})
-		st.Close() //nolint:errcheck // only read from: nothing to lose
-		if err != nil {
-			return fail(env, "%v", err)
-		}
-		if *section != "" {
-			text, titles := mdplan.RenderSection(doc, *section, version)
-			if text == nil {
-				return fail(env, "plan %s has no section %q; it has %s", doc.Plan.Slug, *section, strings.Join(titles, ", "))
-			}
-			return writeSaved(env, bytes.NewBuffer(text), false, "")
-		}
+		return writeSaved(env, bytes.NewBuffer(md), false, "")
 	} else if *section != "" {
 		return usageError(env, "plans render: --section is for a stored plan: want <plan>")
 	} else {
@@ -131,52 +119,4 @@ func printSynced(env Env, v any, saved bool, hint string) int {
 		return fail(env, "%v", err)
 	}
 	return writeSaved(env, out, saved, hint)
-}
-
-// countChanges counts the phases, tasks, notes, blockers, links and artifacts a push created,
-// changed and deleted.
-func countChanges(before *plan.Document, after plan.Document) (created, updated, deleted int) {
-	key := func(d plan.Document) map[string]string {
-		m := map[string]string{}
-		add := func(id string, v any) { b, _ := json.Marshal(v); m[id] = string(b) }
-		for _, x := range d.Phases {
-			add(x.ID, x)
-		}
-		for _, x := range d.Tasks {
-			add(x.ID, x)
-		}
-		for _, x := range d.Notes {
-			add(x.ID, x)
-		}
-		for _, x := range d.Blockers {
-			add(x.ID, x)
-		}
-		for _, x := range d.Links {
-			add(x.ID, x)
-		}
-		for _, x := range d.Artifacts {
-			add(x.ID, x)
-		}
-		return m
-	}
-	a := key(after)
-	b := map[string]string{}
-	if before != nil {
-		b = key(*before)
-	}
-	for id, v := range a {
-		old, ok := b[id]
-		switch {
-		case !ok:
-			created++
-		case old != v:
-			updated++
-		}
-	}
-	for id := range b {
-		if _, ok := a[id]; !ok {
-			deleted++
-		}
-	}
-	return created, updated, deleted
 }

@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Button } from './components/Button'
+import { Dialog } from './components/Dialog'
+import { Tag } from './components/Tag'
 import {
   activityPath,
   byDay,
@@ -19,6 +22,7 @@ import {
   type View,
 } from './activityData'
 import { get, send, undo, useGet } from './api'
+import { machineHref, onMachine, type PageMachine } from './machinesData'
 import { Stale } from './Stale'
 import { TopBar } from './TopBar'
 
@@ -29,12 +33,17 @@ export function Activity() {
   const { data, error, set } = useGet<ActivityPage>(path)
   const [older, setOlder] = useState<{ path: string; entries: Entry[]; next?: string }>()
   const [plans, setPlans] = useState<{ slug: string; title: string }[]>([])
+  const [machines, setMachines] = useState<PageMachine[]>([])
   const [open, setOpen] = useState<Set<string>>(() => new Set())
   const [asking, setAsking] = useState<Asking>()
   const [said, setSaid] = useState('')
   useEffect(() => {
     get<{ plans: { slug: string; title: string }[] }>('/api/plans').then(
       (r) => setPlans(r.plans.toSorted((a, b) => a.title.localeCompare(b.title))),
+      () => {},
+    )
+    get<{ machines: PageMachine[] }>('/api/machines').then(
+      (r) => setMachines(r.machines.toSorted((a, b) => a.name.localeCompare(b.name))),
       () => {},
     )
   }, [])
@@ -100,6 +109,17 @@ export function Activity() {
               </option>
             ))}
           </select>
+          {(machines.length > 1 || view.machine) && ( // a filter in the URL stays visible, to clear
+            <select aria-label="Machine" value={view.machine} onChange={(e) => change({ machine: e.target.value })}>
+              <option value="">All machines</option>
+              {view.machine && !machines.some((m) => m.id === view.machine) && <option value={view.machine}>Another machine</option>}
+              {machines.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          )}
           <label>
             Show as{' '}
             <select value={view.as} onChange={(e) => change({ as: e.target.value as View['as'] })}>
@@ -141,9 +161,9 @@ export function Activity() {
           ))
         )}
         {next && (
-          <button type="button" className="btn older" onClick={loadOlder}>
+          <Button className="older" onClick={loadOlder}>
             Show older changes
-          </button>
+          </Button>
         )}
         {data && <Stale error={error} />}
         {asking && <UndoDialog asking={asking} close={() => setAsking(undefined)} done={undone} />}
@@ -175,21 +195,16 @@ function SessionHead({ entries, ask }: { entries: Entry[]; ask: (a: Asking) => v
   return (
     <header>
       <b>{who(e)}</b>
-      {!e.by_user && e.directory && (
-        <small>
-          {last(e.directory)}
-          {e.branch && `, ${e.branch}`}
-        </small>
-      )}
+      {!e.by_user && (e.directory || e.machine) && <small>{[e.machine?.name, last(e.directory), e.branch].filter(Boolean).join(', ')}</small>}
       <small>{from === to ? from : `${from} to ${to}`}</small>
       <small>{plans.join(', ')}</small>
       {requests.map((r) => (
         <small key={r}>Request {r}</small>
       ))}
       {!e.by_user && e.session && n > 0 && (
-        <button type="button" className="text" onClick={() => ask({ entries, whole: true })}>
+        <Button variant="text" onClick={() => ask({ entries, whole: true })}>
           {n > 1 ? `Undo all ${n}` : 'Undo'}
-        </button>
+        </Button>
       )}
     </header>
   )
@@ -207,12 +222,11 @@ function Row({ e, as, open, toggle, ask }: { e: Entry; as: View['as']; open: boo
           {as === 'commands' && <code>gad {commandsOf(e).join(', ')}</code>} <Sentence e={e} />
           {as !== 'sessions' && (
             <small className="sub">
-              {who(e)}
-              {e.branch && ` on ${e.branch}`}, {e.plan.title}
+              {who(e)} {e.machine ? onMachine(e.machine, e.branch) : e.branch && `on ${e.branch}`}, {e.plan.title}
             </small>
           )}
         </span>
-        <span className={`tag-state${e.undone ? '' : ' kind'}`}>{tag}</span>
+        <Tag tone={e.undone ? 'plain' : 'quiet'}>{tag}</Tag>
       </button>
       {open && <More e={e} ask={ask} />}
     </>
@@ -269,11 +283,17 @@ function More({ e, ask }: { e: Entry; ask: (a: Asking) => void }) {
             <Item label="Session">
               <code title={e.session}>{short(e.session)}</code> {e.agent && <small className="soft">{e.agent}</small>} <CopyButton text={resumeCommand(e)} label="Copy resume command" />
             </Item>
+            {e.machine && (
+              <Item label="Machine">
+                <a href={machineHref(e.machine)}>{e.machine.name}</a>
+                {e.host && <small className="soft"> hostname {e.host} then</small>}
+              </Item>
+            )}
             {e.repo && <Item label="Repository">{e.repo}</Item>}
             {e.directory && (
               <Item label="Folder">
                 <code>{e.directory}</code>
-                {e.host && <small className="soft"> on {e.host}</small>}
+                {e.host && !e.machine && <small className="soft"> on {e.host}</small>}
               </Item>
             )}
             {e.branch && (
@@ -295,9 +315,9 @@ function More({ e, ask }: { e: Entry; ask: (a: Asking) => void }) {
         </p>
       ) : (
         canUndo(e) && (
-          <button type="button" className="btn" onClick={() => ask({ entries: [e], whole: false })}>
+          <Button onClick={() => ask({ entries: [e], whole: false })}>
             Undo
-          </button>
+          </Button>
         )
       )}
     </div>
@@ -320,9 +340,9 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     )
   return (
     <>
-      <button type="button" className="text" onClick={copy} title={text}>
+      <Button variant="text" onClick={copy} title={text}>
         {label}
-      </button>{' '}
+      </Button>{' '}
       <small className="soft" role="status">
         {done}
       </small>
@@ -348,7 +368,6 @@ function Lines({ lines }: { lines: string[] }) {
 
 /** Says what an undo would do, from a dry run, and does it. With later work in the way, it gives the command instead. */
 function UndoDialog({ asking, close, done }: { asking: Asking; close: () => void; done: (request: string) => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState<Undone>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -361,7 +380,6 @@ function UndoDialog({ asking, close, done }: { asking: Asking; close: () => void
     : `Undo: ${plain(e.sentence)}`.slice(0, 200)
   const body = { changes: changesOf(entries), title }
   useEffect(() => {
-    dialog.current?.showModal()
     undo({ ...body, dry_run: true }).then(setPreview, (err: Error) => setError(err.message))
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for what was asked
   }, [])
@@ -379,8 +397,7 @@ function UndoDialog({ asking, close, done }: { asking: Asking; close: () => void
   const r = preview?.result
   const inWay = preview?.conflicts ?? []
   return (
-    <dialog ref={dialog} aria-labelledby="undo-title" onClose={close} className="undo">
-      <h2 id="undo-title">{title}</h2>
+    <Dialog className="undo" title={title} close={close}>
       <p>
         {whole
           ? `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} in ${plans.join(', ')}: all that this session did from ${clock(entries.at(-1)!.start)} to ${clock(e.end)} on this page. Other sessions' work stays.`
@@ -429,16 +446,16 @@ function UndoDialog({ asking, close, done }: { asking: Asking; close: () => void
       {error && <p role="alert">{error}</p>}
       <div className="actions">
         {r && (
-          <button type="button" className="btn go" onClick={go} disabled={busy}>
+          <Button variant="go" onClick={go} disabled={busy}>
             Undo
-          </button>
+          </Button>
         )}
         {inWay.length > 0 && <CopyButton text={preview!.command} label="Copy command" />}
-        <button type="button" className="btn" onClick={() => dialog.current?.close()}>
+        <Button onClick={close}>
           Cancel
-        </button>
+        </Button>
       </div>
-    </dialog>
+    </Dialog>
   )
 }
 
@@ -476,9 +493,9 @@ export function AskAgent({ preview, changes, title }: { preview: Undone; changes
         nothing changes. It uses your Claude plan's limits.
       </p>
       {error && <p className="failed">{error}</p>}
-      <button type="button" className="btn go" disabled={busy} onClick={go}>
+      <Button variant="go" disabled={busy} onClick={go}>
         Ask an agent to undo
-      </button>
+      </Button>
     </>
   )
 }

@@ -1,4 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Button } from './components/Button'
+import { DataTable, type Column } from './components/DataTable'
+import { Dialog } from './components/Dialog'
 import { goesBack, inTheWay, type Undone } from './activityData'
 import { AskAgent } from './Activity'
 import { Clock, Coded } from './Agents'
@@ -7,6 +10,8 @@ import { Columns, startOpen, type Open } from './Columns'
 import { Html } from './Html'
 import {
   agentLine,
+  blockerStatus,
+  reviewGroups,
   cards,
   changeText,
   drafted,
@@ -33,6 +38,7 @@ import {
 import { Stale } from './Stale'
 import { problemText } from './status'
 import { useStickyHead } from './stickyHead'
+import { SubmitButton } from './SubmitButton'
 import { when } from './time'
 import { TopBar } from './TopBar'
 
@@ -138,8 +144,8 @@ function RequestTab({ data, set }: { data: RequestPage; set: SetData<RequestPage
       {data.groups.length > 0 && (
         <section>
           <h2 id="blockers">Blockers</h2>
-          {data.groups.map((g) => (
-            <Group key={g.key} slug={data.request.slug} group={g} draft={data.request.check_only} />
+          {reviewGroups(data).map((g) => (
+            <Group key={g.key} data={data} group={g} />
           ))}
         </section>
       )}
@@ -218,33 +224,29 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
       <div className="actions">
         {(draft || waitingDraft) && (
           <>
-            <button type="button" className="btn go" disabled={busy || !draft} title={draft ? undefined : 'Answer the blockers first'} onClick={() => act('apply')}>
+            <Button variant="go" disabled={busy || !draft} title={draft ? undefined : 'Answer the blockers first'} onClick={() => act('apply')}>
               Apply the drafts
-            </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => (draft ? act('discard') : act('cancel'))}>
+            </Button>
+            <Button disabled={busy} onClick={() => (draft ? act('discard') : act('cancel'))}>
               Discard the drafts
-            </button>
+            </Button>
           </>
         )}
-        {r.status === 'waiting' && data.counts.blockers === 0 && (
-          <button type="button" className="btn go" disabled={busy} onClick={() => act('submit')}>
-            Submit for another check
-          </button>
-        )}
+        {r.status === 'waiting' && <SubmitButton count={toReview(data)} disabled={busy || data.counts.blockers > 0} onClick={() => act('submit')} />}
         {(r.status === 'failed' || draft) && (
-          <button type="button" className="btn" disabled={busy} onClick={() => act('retry')}>
+          <Button disabled={busy} onClick={() => act('retry')}>
             {r.status === 'failed' ? 'Try again' : 'Check again'}
-          </button>
+          </Button>
         )}
         {(r.status === 'queued' || r.status === 'checking' || (r.status === 'waiting' && !waitingDraft) || r.status === 'failed') && (
-          <button type="button" className="btn" disabled={busy} onClick={() => act('cancel')}>
+          <Button disabled={busy} onClick={() => act('cancel')}>
             Cancel the request
-          </button>
+          </Button>
         )}
         {r.status === 'done' && !data.undone_by && !data.undo_asked && data.changes.length > 0 && (
-          <button type="button" className="btn" onClick={() => setUndoing(true)}>
+          <Button onClick={() => setUndoing(true)}>
             Undo
-          </button>
+          </Button>
         )}
         {steps.length > 0 && (
           <a className="btn" href="/activity">
@@ -318,9 +320,9 @@ function Conversation({ data, set }: { data: RequestPage; set: SetData<RequestPa
       <textarea id="reply" value={text} placeholder="Ask, explain, or say what to change" onChange={(e) => setText(e.target.value)} />
       {error && <p className="failed">{error}</p>}
       <div className="actions">
-        <button type="button" className="btn go" disabled={busy || !text.trim()} onClick={go}>
+        <Button variant="go" disabled={busy || !text.trim()} onClick={go}>
           Send
-        </button>
+        </Button>
         {answering && <span className="soft">An agent answers your last message.</span>}
       </div>
       <div className="messages">
@@ -339,9 +341,17 @@ function Conversation({ data, set }: { data: RequestPage; set: SetData<RequestPa
 }
 
 /** One group of blockers, as rows that link to the Blockers tab, or to the plan for one outside the request. */
-function Group({ slug, group, draft }: { slug: string; group: BlockerGroup; draft: boolean }) {
-  const holds = (b: BlockerGroup['blockers'][number]) =>
-    group.key === 'outside' ? '' : b.state === 'sent_back' ? 'Answered: sent back to the agent' : b.state === 'answered' ? 'Answered' : draft ? 'Holds up applying the drafts' : 'Holds up the request'
+function Group({ data, group }: { data: RequestPage; group: BlockerGroup }) {
+  const { slug, check_only: draft } = data.request
+  const holds = (x: BlockerGroup['blockers'][number]) => {
+    if (group.key === 'outside') return ''
+    const own = data.request.blockers?.find((b) => b.id === x.id)
+    if (own && own.state !== 'open') {
+      const { mark, text } = blockerStatus(data, own)
+      return `${mark} ${text}`
+    }
+    return draft ? 'Holds up applying the drafts' : 'Holds up the request'
+  }
   return (
     <>
       <h3>{group.title}</h3>
@@ -363,32 +373,11 @@ function Group({ slug, group, draft }: { slug: string; group: BlockerGroup; draf
 /** The notes, links and plans: a note opens in place. */
 function Artifacts({ slug, artifacts }: { slug: string; artifacts: PageArtifact[] }) {
   const [shown, setShown] = useState('')
-  return (
-    <div className="scroll">
-      <table className="artifacts">
-        <thead>
-          <tr>
-            <th>Artifact</th>
-            <th>Title</th>
-            <th>About</th>
-          </tr>
-        </thead>
-        <tbody>
-          {artifacts.map((a) => (
-            <ArtifactRow key={a.label + a.target} slug={slug} a={a} open={shown === a.label} toggle={() => setShown(shown === a.label ? '' : a.label)} />
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function ArtifactRow({ slug, a, open, toggle }: { slug: string; a: PageArtifact; open: boolean; toggle: () => void }) {
-  const label =
+  const label = (a: PageArtifact) =>
     a.kind === 'note' ? (
-      <button type="button" className="text" aria-expanded={open} onClick={toggle}>
+      <Button variant="text" aria-expanded={shown === a.label} onClick={() => setShown(shown === a.label ? '' : a.label)}>
         {a.label}
-      </button>
+      </Button>
     ) : a.kind === 'link' ? (
       <a href={a.target} target="_blank" rel="noreferrer">
         {a.label}
@@ -396,21 +385,19 @@ function ArtifactRow({ slug, a, open, toggle }: { slug: string; a: PageArtifact;
     ) : (
       <a href={`/plans/${encodeURIComponent(a.target)}`}>{a.label}</a>
     )
+  const columns: Column<PageArtifact>[] = [
+    { key: 'artifact', label: 'Artifact', primary: true, cell: label, td: () => ({ className: 'nowrap' }) },
+    { key: 'title', label: 'Title', cell: (a) => a.title },
+    { key: 'about', label: 'About', cell: (a) => a.about, td: () => ({ className: 'soft' }) },
+  ]
   return (
-    <>
-      <tr>
-        <td className="nowrap">{label}</td>
-        <td>{a.title}</td>
-        <td className="soft">{a.about}</td>
-      </tr>
-      {open && (
-        <tr className="note-row">
-          <td colSpan={3}>
-            <Note slug={slug} label={a.label} />
-          </td>
-        </tr>
-      )}
-    </>
+    <DataTable
+      className="artifacts"
+      columns={columns}
+      rows={artifacts}
+      rowKey={(a) => a.label + a.target}
+      under={(a) => shown === a.label && <Note slug={slug} label={a.label} />}
+    />
   )
 }
 
@@ -423,7 +410,8 @@ function Note({ slug, label }: { slug: string; label: string }) {
 /** The Blockers tab: the request's blockers by group on the left, and the one picked in the middle, to answer, send back
  * or comment on, as a plan's Blockers tab has them. The address says which: #B1. */
 function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: SetData<RequestPage>; open: Open; setOpen: (o: Open) => void }) {
-  const own = data.groups.filter((g) => g.key !== 'outside').flatMap((g) => g.blockers.map((b) => b.slug))
+  const groups = reviewGroups(data)
+  const own = groups.filter((g) => g.key !== 'outside').flatMap((g) => g.blockers.map((b) => b.slug))
   const [at, setAt] = useState(() => (own.includes(location.hash.slice(1)) ? location.hash.slice(1) : own[0]))
   useEffect(() => {
     const moved = () => own.includes(location.hash.slice(1)) && setAt(location.hash.slice(1))
@@ -460,12 +448,16 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
   }
   const left = (
     <>
-      {data.groups.map((g) => (
+      {groups.map((g) => (
         <section key={g.key}>
           <h3>{g.title}</h3>
           {g.blockers.map((x) => {
-            const [mark, state] =
-              g.key === 'outside' ? ['', `In the plan ${x.plan}`] : drafts[x.id]?.error ? ['⚠️', 'Not saved'] : STATE[x.state as RequestBlocker['state']]
+            const mine = data.request.blockers?.find((b) => b.id === x.id)
+            const { turn, mark, text: state } = drafts[x.id]?.error
+              ? { turn: 'you', mark: '⚠️', text: 'Not saved' }
+              : g.key !== 'outside' && mine
+                ? blockerStatus(data, mine)
+                : { turn: 'closed', mark: '', text: `In the plan ${x.plan}` }
             return g.key === 'outside' ? (
               <a key={x.id} className="pick" href={outsideHref(x)}>
                 <span className="num">{x.slug}</span>
@@ -488,7 +480,7 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
               >
                 <span className="num">{x.slug}</span>
                 <span>{x.title}</span>
-                <small className={`st st-${x.state === 'open' ? 'you' : 'closed'}`}>
+                <small className={`st st-${turn}`}>
                   <i>{mark}</i>
                   <span>{state}</span>
                 </small>
@@ -497,7 +489,7 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
           })}
         </section>
       ))}
-      {data.request.status === 'waiting' && data.counts.blockers === 0 && <SubmitAgain data={data} set={set} />}
+      {data.request.status === 'waiting' && <SubmitAgain data={data} set={set} />}
     </>
   )
   return (
@@ -508,22 +500,19 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
         <p>{own.length ? 'Pick a blocker on the left.' : "This request's blockers are all in its plans."}</p>
       )}
       <nav className="actions steps" aria-label="Previous and next blocker">
-        <button type="button" className="btn" disabled={i <= 0} onClick={() => go(own[i - 1])}>
+        <Button disabled={i <= 0} onClick={() => go(own[i - 1])}>
           ← Previous
-        </button>
-        <button type="button" className="btn" disabled={i < 0 || i >= own.length - 1} onClick={() => go(own[i + 1])}>
+        </Button>
+        <Button disabled={i < 0 || i >= own.length - 1} onClick={() => go(own[i + 1])}>
           Next →
-        </button>
+        </Button>
       </nav>
     </Columns>
   )
 }
 
-const STATE: Record<RequestBlocker['state'], [string, string]> = {
-  open: ['🚨', 'Unanswered'],
-  sent_back: ['✅', 'Answered: sent back'],
-  answered: ['✅', 'Answered'],
-}
+/** How many of a request's answers a check hasn't seen. */
+const toReview = (data: RequestPage) => (data.request.blockers ?? []).filter((b) => blockerStatus(data, b).turn === 'review').length
 
 /** "Question 1 of 2", "For you to do", or Answered. */
 function where(data: RequestPage, b: RequestBlocker): string {
@@ -586,7 +575,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
     save(key, note)
   }
 
-  const [mark, state] = STATE[b.state]
+  const { turn, mark, text: state } = blockerStatus(data, b)
   const head = (
     <>
       <h2 id="blocker-title" tabIndex={-1}>
@@ -596,7 +585,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         <span>
           {b.slug}. {where}
         </span>
-        <span className={`st st-${b.state === 'open' ? 'you' : 'closed'}`}>
+        <span className={`st st-${turn}`}>
           {mark} {state}
         </span>
       </p>
@@ -642,9 +631,9 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         </p>
         {open && (
           <div className="actions">
-            <button type="button" className="btn" onClick={() => edit({ changing: true })}>
+            <Button onClick={() => edit({ changing: true })}>
               Change your answer
-            </button>
+            </Button>
           </div>
         )}
         <details className="fold-plain">
@@ -672,12 +661,12 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         />
         {error && <p className="failed">{error}</p>}
         <div className="actions">
-          <button type="button" className="btn go" disabled={busy} onClick={() => post('answer', { option: '', comment: note.trim() || 'Done.' }, WORDS, note)}>
+          <Button variant="go" disabled={busy} onClick={() => post('answer', { option: '', comment: note.trim() || 'Done.' }, WORDS, note)}>
             {busy ? 'Saving…' : 'It’s done'}
-          </button>
-          <button type="button" className="btn" disabled={busy || !note.trim()} onClick={() => post('send_back', { comment: note.trim() }, CLARIFY, note)}>
+          </Button>
+          <Button disabled={busy || !note.trim()} onClick={() => post('send_back', { comment: note.trim() }, CLARIFY, note)}>
             I can't do it
-          </button>
+          </Button>
         </div>
         <Said thread={b.thread} />
       </>
@@ -826,21 +815,19 @@ function Said({ thread }: { thread: RequestBlocker['thread'] }) {
   )
 }
 
-/** Once every blocker has an answer or was sent back: the request goes to another check. */
+/** Sends the answers to another check, once every blocker has one or was sent back. */
 function SubmitAgain({ data, set }: { data: RequestPage; set: SetData<RequestPage> }) {
   const [error, setError] = useState('')
   return (
     <section className="send">
       <h3>Agents</h3>
       {error && <p className="failed">{error}</p>}
-      <button
-        type="button"
-        className="btn go"
+      <SubmitButton
+        count={toReview(data)}
+        disabled={data.counts.blockers > 0}
         onClick={() => send<RequestPage>(`/api/requests/${data.request.slug}/submit`, {}).then((p) => set(p, 'saved'), (err: Error) => setError(err.message))}
-      >
-        Submit for another check
-      </button>
-      <small>An agent checks it again with your answers. Uses your Claude plan's limits.</small>
+      />
+      <small>{data.counts.blockers > 0 ? 'Answer every blocker first.' : "An agent checks it again with your answers. Uses your Claude plan's limits."}</small>
     </section>
   )
 }
@@ -903,7 +890,6 @@ function AboutBox({ data }: { data: RequestPage }) {
 
 /** Undo of all that a request changed: what goes back, or what's in the way. */
 function UndoRequest({ page, close, done }: { page: RequestPage; close: () => void; done: (request: string) => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState<Undone>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -913,7 +899,6 @@ function UndoRequest({ page, close, done }: { page: RequestPage; close: () => vo
     title: `Undo: request ${r.slug}, ${r.title.replace(':', '')}`,
   }
   useEffect(() => {
-    dialog.current?.showModal()
     undo({ ...body, dry_run: true }).then(setPreview, (err: Error) => setError(err.message))
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for what was asked
   }, [])
@@ -930,8 +915,7 @@ function UndoRequest({ page, close, done }: { page: RequestPage; close: () => vo
   }
   const inWay = preview?.conflicts ?? []
   return (
-    <dialog ref={dialog} aria-labelledby="undo-title" onClose={close} className="undo">
-      <h2 id="undo-title">{body.title}</h2>
+    <Dialog className="undo" title={body.title} close={close}>
       {!preview && !error && <p>Checking what would change…</p>}
       {inWay.length > 0 && (
         <>
@@ -958,15 +942,15 @@ function UndoRequest({ page, close, done }: { page: RequestPage; close: () => vo
       {error && <p className="failed">{error}</p>}
       <div className="actions">
         {preview?.result && (
-          <button type="button" className="btn go" disabled={busy} onClick={go}>
+          <Button variant="go" disabled={busy} onClick={go}>
             Undo
-          </button>
+          </Button>
         )}
-        <button type="button" className="btn" onClick={() => dialog.current?.close()}>
+        <Button onClick={close}>
           Cancel
-        </button>
+        </Button>
       </div>
-    </dialog>
+    </Dialog>
   )
 }
 

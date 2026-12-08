@@ -51,12 +51,21 @@ func DaemonConfig(getenv func(string) string, args []string) (cfg *config.Resolv
 	return cfg, warning, err
 }
 
+// The daemon's status, in daemonStatus.Status.
+const (
+	daemonUp    = "up"    // its page answers
+	daemonDown  = "down"  // it isn't installed: gad daemon stop, or never started
+	daemonError = "error" // it's installed, but its page doesn't answer: starting, crashing, or another server has its port
+)
+
 // daemonStatus is what every gad daemon command prints.
 type daemonStatus struct {
-	Installed bool   `json:"installed"` // it starts at login
-	Running   bool   `json:"running"`   // its page answers
-	URL       string `json:"url"`       // "" when it isn't installed
-	Version   string `json:"version"`   // the gad that runs; "" when none does
+	Status    string `json:"status"`     // daemonUp, daemonDown or daemonError
+	Installed bool   `json:"installed"`  // it starts at login
+	Running   bool   `json:"running"`    // its page answers
+	URL       string `json:"url"`        // "" when it isn't installed
+	Version   string `json:"version"`    // the gad that runs; "" when none does
+	StartedAt string `json:"started_at"` // when the gad that runs started, RFC 3339; "" when none does, or it's a gad that doesn't say
 	PID       int    `json:"pid"`
 	DB        string `json:"db"`
 	Log       string `json:"log"`
@@ -69,25 +78,35 @@ func localURL(port int) string {
 
 // served is the version and process of the gad serve on port, or "" when there's none.
 func served(ctx context.Context, port int) (version string, pid int) {
+	s := servedAt(ctx, port, "/api/version")
+	return s.Version, s.PID
+}
+
+// servedInfo is what a gad serve says about itself.
+type servedInfo struct {
+	Version   string `json:"version"`
+	PID       int    `json:"pid"`
+	StartedAt string `json:"started_at"` // only at /api/server, which a gad before v0.7.0 doesn't have
+}
+
+// servedAt is what the gad serve on port says about itself at path; zero when there's none.
+func servedAt(ctx context.Context, port int, path string) servedInfo {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, localURL(port)+"/api/version", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, localURL(port)+path, nil)
 	if err != nil {
-		return "", 0
+		return servedInfo{}
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", 0
+		return servedInfo{}
 	}
 	defer resp.Body.Close() //nolint:errcheck // only read
-	var v struct {
-		Version string `json:"version"`
-		PID     int    `json:"pid"`
+	var v servedInfo
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v) != nil {
+		return servedInfo{}
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<10)).Decode(&v) != nil {
-		return "", 0
-	}
-	return v.Version, v.PID
+	return v
 }
 
 func (env Env) services() (*service.Manager, error) {
@@ -110,7 +129,19 @@ func (env Env) daemonStatus(ctx context.Context, m *service.Manager) (daemonStat
 		// Another gad serve may have taken the port, while the daemon is still trying to.
 		if v, pid := served(ctx, s.Port); pid == s.PID {
 			d.Version, d.Running = v, true
+			// /api/version, which open pages ask every 2 seconds, doesn't say when it started.
+			if a := servedAt(ctx, s.Port, "/api/server"); a.PID == s.PID {
+				d.StartedAt = a.StartedAt
+			}
 		}
+	}
+	switch {
+	case d.Running:
+		d.Status = daemonUp
+	case d.Installed:
+		d.Status = daemonError
+	default:
+		d.Status = daemonDown
 	}
 	return d, err
 }
@@ -133,7 +164,21 @@ func writeDaemon(w io.Writer, d daemonStatus) error {
 	case d.Installed:
 		state = "installed, not running, at " + d.URL
 	}
-	return writeFields(w, "", field{"Daemon", state}, field{"Database", d.DB}, field{"Log", d.Log}, field{"Service file", d.Service})
+	status := d.Status
+	if d.Status == daemonError {
+		status += ": its page doesn't answer. See the log"
+	}
+	return writeFields(w, "", field{"Status", status}, field{"Daemon", state}, field{"Started", startedAt(d.StartedAt)},
+		field{"Database", d.DB}, field{"Log", d.Log}, field{"Service file", d.Service})
+}
+
+// startedAt is an RFC 3339 time in the local zone, and how long ago, or "" for none.
+func startedAt(at string) string {
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return at
+	}
+	return fmt.Sprintf("%s (%s ago)", t.Local().Format("2006-01-02 15:04:05 MST"), time.Since(t).Round(time.Second))
 }
 
 // daemonCommand parses what start, restart, stop and status have in common. A nil manager means: return code.

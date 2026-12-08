@@ -11,7 +11,7 @@
 # against its own layer's root: this directory here, and the repo root (the directory holding
 # .config/gad/) in a repo layer.
 #
-# Precedence, highest first: a flag (--db), then an env var (GAD_DB, GAD_ACTOR,
+# Precedence, highest first: a flag (--db, --server), then an env var (GAD_DB, GAD_SERVER, GAD_ACTOR,
 # GAD_LOG_LEVEL, GAD_API_PORT), then the repo layer, then this file, then the built-in default.
 # `gad config show` prints every resolved value and where it came from.
 #
@@ -20,6 +20,19 @@
 [db]
 # The SQLite database. Built-in default: gad.db in this directory.
 # path = "gad.db"
+
+[server]
+# Send commands to a gad server on another machine instead of using a database on this one: the name of
+# one of the [servers] below. Env GAD_SERVER; flag --server. Of db.path and this, whichever is set
+# closer to the command wins: GAD_DB or --db over a repo's, over this file's. A layer that sets both is
+# refused. With a server in effect, a command that can't reach it fails: gad never falls back to a
+# database on this machine. Built-in default: none.
+# name = "work-server"
+
+# The servers this machine can use, by name. Only this file is read for them: a repo may pick one with
+# [server] name, but can't say where one is. https, or http://localhost:<port> through an SSH tunnel.
+# [servers.work-server]
+# url = "https://work-server.example.com"
 
 [log]
 # Where logs go depends on where the running gad binary is installed, not on any config. A binary
@@ -44,6 +57,8 @@
 # ~/code/myrepo-my-branch. Entries must be absolute or start with ~/, and symlinks are
 # resolved before comparing. Only this global file is read for this key: a repo can't trust itself.
 # trusted_dirs = ["~/code/myrepo"]
+
+[agents]
 # The folders every agent gad serve starts may read, besides the checkouts it reads for a request.
 # Each is read whole, so an agent can list it. In every git repo inside it, the file tools (Read,
 # Grep and Glob) refuse .git, every .env and what git ignores; a folder inside a checkout also has
@@ -63,6 +78,11 @@
 # GAD_API_PORT=<port> in .config/gad/env (gitignored), to give each worktree its own: it beats
 # both config files.
 # port = 8989
+# The names `gad serve` answers to besides localhost and 127.0.0.1, such as the one a TLS proxy in front of it passes on
+# (box.example.com). It still listens on 127.0.0.1 only: the proxy in front reaches it there. Global config only.
+# Anyone who can reach the page through one of these names can act as you on it; a command from another machine
+# needs that machine's token (gad machines join).
+# hosts = []
 
 # An installed gad updates itself: at most once in check_hours, a command looks for a new release in the
 # background and installs it, and the next command uses it. `gad update` does it right away, also with

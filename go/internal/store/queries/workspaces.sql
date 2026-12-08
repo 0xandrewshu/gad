@@ -6,16 +6,18 @@ SELECT w.*,
 FROM workspaces w ORDER BY w.slug;
 
 -- name: FindWorkspace :one
--- The workspace of a place; branch is '' on a detached HEAD. Uses the workspaces_place index.
+-- The workspace of a place on a machine; branch is '' on a detached HEAD. Without a machine (the store's tests), the one
+-- of the hostname that has none. The workspaces_place index finds the repo and directory.
 SELECT id FROM workspaces
-WHERE repo = sqlc.arg(repo) AND directory = sqlc.arg(directory) AND host = sqlc.arg(host) AND COALESCE(branch, '') = CAST(sqlc.arg(branch) AS TEXT);
+WHERE repo = sqlc.arg(repo) AND directory = sqlc.arg(directory) AND COALESCE(branch, '') = CAST(sqlc.arg(branch) AS TEXT)
+  AND (machine_id = sqlc.narg(machine_id) OR (sqlc.narg(machine_id) IS NULL AND machine_id IS NULL AND host = sqlc.arg(host)));
 
 -- name: WorkspaceSlugTaken :one
 SELECT EXISTS (SELECT 1 FROM workspaces WHERE slug = ?) AS taken;
 
 -- name: InsertWorkspace :exec
-INSERT INTO workspaces (id, slug, host, repo, directory, branch, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO workspaces (id, slug, host, machine_id, repo, directory, branch, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListInProgress :many
 -- Every task in progress, in plans that aren't completed or archived, with its plan's slug.
@@ -31,11 +33,13 @@ WHERE i.plan_id = ? AND i.entity = 'tasks' AND i.row_id = ?
 ORDER BY i.change_id, i.id;
 
 -- name: ListPlanTaskStatuses :many
--- Every task's status after each change to it in one plan, oldest first, with where and by whom the change was made.
+-- Every task's status after each change to it in one plan, oldest first, with where (machine too) and by whom the change was made.
 -- The workspace is NULL for a change made outside a git repo or before workspaces.
 SELECT i.row_id, CAST(COALESCE(json_extract(i.row, '$.status'), '') AS TEXT) AS status,
   c.created_at, COALESCE(c.session, '') AS session, COALESCE(c.host, '') AS host, COALESCE(c.commit_hash, '') AS commit_hash,
-  COALESCE(w.directory, c.cwd, '') AS directory, w.branch
+  COALESCE(w.directory, c.cwd, '') AS directory, w.branch,
+  COALESCE(m.id, '') AS machine_id, COALESCE(m.title, '') AS machine_title
 FROM change_items i JOIN changes c ON c.id = i.change_id LEFT JOIN workspaces w ON w.id = c.workspace_id
+  LEFT JOIN machines m ON m.id = c.machine_id
 WHERE i.plan_id = ? AND i.entity = 'tasks' AND c.undone_by IS NULL
 ORDER BY i.change_id, i.id;

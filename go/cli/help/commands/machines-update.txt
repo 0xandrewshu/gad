@@ -1,0 +1,13 @@
+usage: gad machines update <machine> [json] [--dry-run]
+
+Rename a machine. The fields:
+  title   its name for people
+  slug    its name in commands: a-z, 0-9 and -. Left out, it follows a new title
+          ("Build Box" gives build-box)
+The other fields of gad machines get may be sent back as they are; updated_at, when sent, must
+be the stored one. Rows name a machine by its ID, so the new name shows everywhere, history
+included. Workspace slugs made before keep the old name.
+
+examples:
+  gad machines update sams-macbook-pro '{"title": "Laptop"}'
+  gad machines get mini | jq '.machine.title = "Mini"' | gad machines update mini

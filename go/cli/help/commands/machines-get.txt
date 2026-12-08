@@ -1,0 +1,6 @@
+usage: gad machines get <machine>…
+
+Print one machine, or several as a list, by ID or slug. gad schema machine lists the fields.
+
+example:
+  gad machines get sams-macbook-pro

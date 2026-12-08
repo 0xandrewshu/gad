@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
+	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -19,12 +20,6 @@ import (
 // The artifacts commands list, add, change and remove a
 // plan's files and web pages. They mirror the links commands, and are the only way to add one: gad
 // stores where a file is, never what it says, and gives it its label.
-
-// artifactFields are the keys an artifact item may have: a stored artifact's fields, as
-// `artifacts get` prints them. label is read-only and ignored.
-var artifactFields = []string{
-	"id", "plan_id", "slug", "title", "kind", "target", "task_ids", "created_at", "updated_at", "label",
-}
 
 // runListArtifacts prints a plan's artifacts, in label order.
 func runListArtifacts(env Env, args []string) int {
@@ -40,45 +35,16 @@ func runListArtifacts(env Env, args []string) int {
 		return usageError(env, "artifacts list: want exactly one <plan-id>")
 	}
 	if *kind != "" && !plan.ArtifactKind(*kind).Valid() {
-		return usageError(env, "artifacts list: %v", badKind(plan.ArtifactKinds, *kind))
+		return usageError(env, "artifacts list: %v", ops.BadKind(plan.ArtifactKinds, *kind))
 	}
-	st, code := openFor(env, *dbPath, "plan", pos[0])
-	if st == nil {
+	if env.remoteFor(*dbPath) {
+		return env.callServer(call{method: http.MethodGet, path: "/api/v1/plans/" + url.PathEscape(pos[0]) + "/artifacts", query: url.Values{"kind": {*kind}, "task": {*task}}})
+	}
+	out, code, ok := viewOp(env, *dbPath, "plan", pos[0], ops.ListArtifacts, ops.ArtifactsListInput{PlanID: pos[0], Kind: *kind, Task: *task})
+	if !ok {
 		return code
 	}
-	defer st.Close() //nolint:errcheck // read-only
-	ctx := context.Background()
-	var out []plan.StoredArtifact
-	err := st.View(ctx, func(tx *store.Tx) error {
-		doc, err := txPlan(ctx, tx, pos[0])
-		if err != nil {
-			return err
-		}
-		all, err := storedArtifacts(ctx, tx, doc)
-		for _, a := range all {
-			if (*kind == "" || string(a.Kind) == *kind) && (*task == "" || slices.Contains(a.TaskIDs, *task)) {
-				out = append(out, a)
-			}
-		}
-		return err
-	})
-	if err != nil {
-		return fail(env, "%v", err)
-	}
 	return output(env, func(w io.Writer) error { return plan.EncodeArtifacts(w, out, true) })
-}
-
-// storedArtifacts returns a loaded plan's artifacts as stored, in label order.
-func storedArtifacts(ctx context.Context, tx *store.Tx, doc plan.Document) ([]plan.StoredArtifact, error) {
-	stamps, err := tx.ArtifactStamps(ctx, doc.Plan.ID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]plan.StoredArtifact, len(doc.Artifacts))
-	for i, a := range doc.Artifacts {
-		out[i] = plan.StoredArtifact{Artifact: a, CreatedAt: stamps[a.ID].CreatedAt, UpdatedAt: stamps[a.ID].UpdatedAt, LabelText: a.Label()}
-	}
-	return out, nil
 }
 
 // runGetArtifact prints one artifact, or several as a list, in argument order.
@@ -101,44 +67,21 @@ func runGetArtifact(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	st, code := openFor(env, *dbPath, "artifact", pos[0])
-	if st == nil {
+	if env.remoteFor(*dbPath) {
+		if !*withText {
+			return env.remoteGet("artifacts", pos)
+		}
+		out, code, ok := env.remoteArtifactTexts(pos, *dir)
+		if !ok {
+			return code
+		}
+		return output(env, func(w io.Writer) error { return ops.EncodeArtifactTexts(w, out, in.List, true) })
+	}
+	out, code, ok := viewOp(env, *dbPath, "artifact", pos[0], ops.GetArtifacts, ops.ArtifactsGetInput{IDs: pos, Text: *withText, Dir: *dir})
+	if !ok {
 		return code
 	}
-	defer st.Close() //nolint:errcheck // read-only
-	ctx := context.Background()
-	var out []plan.StoredArtifact
-	var texts []artifactText
-	files := env.noteFiles(*dir)
-	// One transaction, so the text is the one of the target printed with it.
-	err = st.View(ctx, func(tx *store.Tx) error {
-		b := newArtifactBatch(ctx, tx, env, in, "")
-		for _, id := range pos {
-			a, err := b.storedNow(id)
-			if err != nil {
-				return err
-			}
-			out = append(out, a)
-			if *withText {
-				t, err := files.withText(ctx, tx, a)
-				if err != nil {
-					return fmt.Errorf("%s: %w", a.Target, err)
-				}
-				texts = append(texts, t)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return fail(env, "%v", err)
-	}
-	if !*withText {
-		return output(env, func(w io.Writer) error { return plan.EncodeArtifacts(w, out, in.list) })
-	}
-	if !in.list && len(texts) == 1 {
-		return output(env, encodeIndented(map[string]artifactText{"artifact": texts[0]}))
-	}
-	return output(env, encodeIndented(map[string][]artifactText{"artifacts": texts}))
+	return output(env, func(w io.Writer) error { return ops.EncodeArtifactTexts(w, out, in.List, *withText) })
 }
 
 const artifactDirUsage = "the plans directory, to check that a new target's file is there"
@@ -160,32 +103,20 @@ func runCreateArtifact(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	if len(in.items) > 0 {
-		if _, ok := in.items[0]["request_id"]; ok {
+	if len(in.Items) > 0 {
+		if _, ok := in.Items[0]["request_id"]; ok {
 			return createRequestArtifacts(env, *dbPath, *dryRun, in)
 		}
 	}
 	id := ""
-	if len(in.items) > 0 {
-		id, _, _ = in.items[0].str("plan_id")
+	if len(in.Items) > 0 {
+		id, _, _ = in.Items[0].Str("plan_id")
 	}
-	return refsCommand(env, *dbPath, *dryRun, "plan", id, "to see the result: gad artifacts list <plan-id>",
-		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
-			b := newArtifactBatch(ctx, tx, env, in, *dir)
-			ids := make([]string, len(in.items))
-			for i := range in.items {
-				id, err := b.create(i)
-				if err != nil {
-					return nil, in.itemErr(i, err)
-				}
-				ids[i] = id
-			}
-			enc, err := b.finish(ids)
-			if err == nil && !*dryRun {
-				err = env.noteFiles(*dir).write(ctx, tx, b.writes)
-			}
-			return enc, err
-		})
+	if env.remoteFor(*dbPath) {
+		return env.remoteArtifactWrite(http.MethodPost, "", in, *dir, *dryRun)
+	}
+	return env.artifactBatch(*dbPath, *dryRun, "plan", id, "to see the result: gad artifacts list <plan-id>", in, *dir,
+		func(b *ops.ArtifactBatch) ([]plan.StoredArtifact, error) { return ops.CreateArtifacts(b, *dryRun) })
 }
 
 // runUpdateArtifact changes the fields given for one artifact or a body of them.
@@ -202,20 +133,11 @@ func runUpdateArtifact(env Env, args []string) int {
 	if code != ExitOK {
 		return code
 	}
-	return refsCommand(env, *dbPath, *dryRun, "artifact", id, "to see the result: gad artifacts get "+id,
-		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
-			b := newArtifactBatch(ctx, tx, env, in, *dir)
-			for i := range in.items {
-				if err := b.update(i); err != nil {
-					return nil, in.itemErr(i, err)
-				}
-			}
-			enc, err := b.finish(in.ids)
-			if err == nil && !*dryRun {
-				err = env.noteFiles(*dir).write(ctx, tx, b.writes)
-			}
-			return enc, err
-		})
+	if env.remoteFor(*dbPath) {
+		return env.remoteArtifactWrite(http.MethodPatch, id, in, *dir, *dryRun)
+	}
+	return env.artifactBatch(*dbPath, *dryRun, "artifact", id, "to see the result: gad artifacts get "+id, in, *dir,
+		func(b *ops.ArtifactBatch) ([]plan.StoredArtifact, error) { return ops.UpdateArtifacts(b, *dryRun) })
 }
 
 // runDeleteArtifact deletes artifacts and prints them as they were. The files themselves stay.
@@ -227,411 +149,29 @@ func runDeleteArtifact(env Env, args []string) int {
 	if done {
 		return code
 	}
+	if env.remoteFor(*dbPath) {
+		return env.remoteDelete(pos, "artifacts", "artifact", *dryRun)
+	}
 	in, first, code := deleteArgs(env, pos, "artifacts", "artifact")
 	if code != ExitOK {
 		return code
 	}
-	return refsCommand(env, *dbPath, *dryRun, "artifact", first, lostDeletes,
-		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
-			b := newArtifactBatch(ctx, tx, env, in, "")
-			deleted := make([]plan.StoredArtifact, len(in.items))
-			for i := range in.items {
-				a, err := b.remove(i)
-				if err != nil {
-					return nil, in.itemErr(i, err)
-				}
-				deleted[i] = a
-			}
-			if _, err := b.finish(nil); err != nil {
-				return nil, err
-			}
-			return func(w io.Writer) error { return plan.EncodeArtifacts(w, deleted, in.list) }, nil
-		})
+	return env.artifactBatch(*dbPath, *dryRun, "artifact", first, lostDeletes, in, "", ops.DeleteArtifacts)
 }
 
-// artifactBatch applies artifact items to the plans they touch, in one transaction.
-type artifactBatch struct {
-	refPlans
-	env   Env
-	in    bulkInput
-	dir   string         // the plans directory new targets are looked for in
-	items map[string]int // artifact ID -> the item that set its target or slug, to blame for a clash
-	// writes are the texts that items give their files, written once every item has passed its checks.
-	writes []fileWrite
-}
-
-func newArtifactBatch(ctx context.Context, tx *store.Tx, env Env, in bulkInput, dir string) *artifactBatch {
-	return &artifactBatch{
-		refPlans: refPlans{ctx: ctx, tx: tx, docs: map[string]*plan.Document{}},
-		env:      env, in: in, dir: dir, items: map[string]int{},
-	}
-}
-
-func (b *artifactBatch) artifact(id string) (*plan.Document, int, error) {
-	pid, err := b.tx.ArtifactPlanID(b.ctx, id)
-	if err == nil {
-		var d *plan.Document
-		if d, err = b.plan(pid); err == nil {
-			if i := slices.IndexFunc(d.Artifacts, func(a plan.Artifact) bool { return a.ID == id }); i >= 0 {
-				return d, i, nil
-			}
-			err = store.ErrNotFound
-		}
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, -1, fmt.Errorf("artifact not found: %s", id)
-	}
-	return nil, -1, err
-}
-
-// storedNow reads an artifact as it's stored, whatever the batch has changed since.
-func (b *artifactBatch) storedNow(id string) (plan.StoredArtifact, error) {
-	pid, err := b.tx.ArtifactPlanID(b.ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return plan.StoredArtifact{}, fmt.Errorf("artifact not found: %s", id)
-	}
-	if err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	doc, err := txPlan(b.ctx, b.tx, pid)
-	if err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	as, err := storedArtifacts(b.ctx, b.tx, doc)
-	if err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	for _, a := range as {
-		if a.ID == id {
-			return a, nil
-		}
-	}
-	return plan.StoredArtifact{}, fmt.Errorf("artifact not found: %s", id)
-}
-
-func (b *artifactBatch) lookupID(i int) (string, error) {
-	id := b.in.ids[i]
-	if !b.in.args && !plan.ValidID(id) {
-		return "", badID(id)
-	}
-	return id, nil
-}
-
-func (b *artifactBatch) backstop(i int, op string) error {
-	obj := b.in.items[i]
-	if _, ok := obj["id"]; !ok && b.in.ids[i] != "" {
-		obj = cloneWith(obj, "id", strconv.Quote(b.in.ids[i]))
-	}
-	return checkItemSchema(obj, "artifacts", op)
-}
-
-func (b *artifactBatch) create(i int) (string, error) {
-	obj := b.in.items[i]
-	if err := obj.checkKeys(append(artifactFields, "text", "file_version")...); err != nil {
-		return "", err
-	}
-	text, base, hasText, err := takeText(obj, false)
-	if err != nil {
-		return "", err
-	}
-	for _, f := range []string{"plan_id", "title", "target"} {
-		if _, ok := obj[f]; !ok {
-			return "", fmt.Errorf("%s is required", f)
-		}
-	}
-	planID, _, err := obj.str("plan_id")
-	if err != nil {
-		return "", err
-	}
-	if !plan.ValidID(planID) {
-		return "", fmt.Errorf("plan_id %q isn't a lowercase UUIDv7", planID)
-	}
-	doc, err := b.plan(planID)
-	if err != nil {
-		return "", err
-	}
-	a := plan.Artifact{PlanID: planID}
-	id, hasID, err := obj.str("id")
-	switch {
-	case err != nil:
-		return "", err
-	case !hasID:
-		a.ID = b.env.newID()
-	case !plan.ValidID(id):
-		return "", badID(id)
-	default:
-		if _, err := b.tx.ArtifactPlanID(b.ctx, id); err == nil {
-			return "", fmt.Errorf("artifact %s already exists; to change it: gad artifacts update %s", id, id)
-		} else if !errors.Is(err, store.ErrNotFound) {
-			return "", err
-		}
-		a.ID = id
-	}
-	if a.Slug, _, err = obj.str("slug"); err != nil {
-		return "", err
-	}
-	if a.Slug != "" && !hasID {
-		return "", errors.New("leave slug out: gad gives a new artifact its number (a slug is taken only with the id of a deleted one, to restore it)")
-	}
-	if err := b.apply(obj, doc, &a); err != nil {
-		return "", err
-	}
-	if hasText {
-		if err := b.addWrite(a.ID, a.Target, text, base); err != nil {
-			return "", err
-		}
-	} else if err := b.checkFile(a.Target); err != nil {
-		return "", err
-	}
-	if err := kindFor(obj, &a); err != nil {
-		return "", err
-	}
-	if _, ok := plan.ArtifactNumber(a.Slug, a.Kind); a.Slug != "" && !ok {
-		return "", fmt.Errorf("slug %q isn't %s-<number>", a.Slug, a.Kind)
-	}
-	if err := b.backstop(i, opCreate); err != nil {
-		return "", err
-	}
-	doc.Artifacts = append(doc.Artifacts, a)
-	b.items[a.ID] = i
-	return a.ID, nil
-}
-
-// addWrite has the file written with the text once the batch has passed its checks.
-func (b *artifactBatch) addWrite(id, target string, text []byte, base string) error {
-	if plan.IsURL(target) {
-		return errors.New("text is for a file, and the target is a web page")
-	}
-	if slices.ContainsFunc(b.writes, func(w fileWrite) bool { return w.target == target }) {
-		return fmt.Errorf("%s gets text from two items", target)
-	}
-	if len(text) > store.MaxArtifactText {
-		return fmt.Errorf("text is %d KB, over the limit of %d KB", len(text)>>10, store.MaxArtifactText>>10)
-	}
-	b.writes = append(b.writes, fileWrite{id, target, text, base})
-	return nil
-}
-
-// kindFor sets a new artifact's kind: the one given, or the one its target says.
-func kindFor(obj object, a *plan.Artifact) error {
-	k, ok, err := obj.str("kind")
-	switch {
-	case err != nil:
-		return err
-	case !ok:
-		if a.Kind = plan.KindOfTarget(a.Target); a.Kind == "" {
-			return fmt.Errorf("target %s isn't in a folder that says its kind (logs, mocks, notes, research, tasks, todos): give kind", a.Target)
-		}
-	case !plan.ArtifactKind(k).Valid():
-		return badKind(plan.ArtifactKinds, k)
-	default:
-		a.Kind = plan.ArtifactKind(k)
-	}
-	return nil
-}
-
-// checkFile looks for a file target in the plans directory. A missing one is a warning, since it may
-// be on another branch, unless the path works from here instead, which is a mistake gad can name.
-func (b *artifactBatch) checkFile(target string) error {
-	if plan.IsURL(target) {
-		return nil
-	}
-	if _, err := os.Stat(b.dir); err != nil {
-		return nil //nolint:nilerr // no plans directory here: nothing to check against
-	}
-	p := filepath.FromSlash(target)
-	if _, err := os.Stat(filepath.Join(b.dir, p)); err == nil || !os.IsNotExist(err) {
-		return nil //nolint:nilerr // there, or not ours to judge
-	}
-	if _, err := os.Stat(p); err == nil {
-		if rel, err := filepath.Rel(b.dir, p); err == nil {
-			return fmt.Errorf("target %s: write it relative to the plan's file: %s", target, filepath.ToSlash(rel))
-		}
-	}
-	warnf(b.env, "%s isn't there (saved anyway; it may be on another branch)", filepath.ToSlash(filepath.Join(b.dir, p)))
-	return nil
-}
-
-func (b *artifactBatch) update(i int) error {
-	obj := b.in.items[i]
-	if err := obj.checkKeys(append(artifactFields, "text", "file_version")...); err != nil {
-		return err
-	}
-	text, base, hasText, err := takeText(obj, true)
-	if err != nil {
-		return err
-	}
-	id, err := b.lookupID(i)
-	if err != nil {
-		return err
-	}
-	doc, k, err := b.artifact(id)
-	if err != nil {
-		return err
-	}
-	a := &doc.Artifacts[k]
-	m, err := b.tx.ArtifactStamps(b.ctx, doc.Plan.ID)
-	if err != nil {
-		return err
-	}
-	st := m[id]
-	if err := checkStale(obj, st); err != nil {
-		return err
-	}
-	kind := string(a.Kind)
-	for _, f := range []struct {
-		key    string
-		stored *string
-	}{{"id", &a.ID}, {"plan_id", &a.PlanID}, {"slug", &a.Slug}, {"kind", &kind}, {"created_at", &st.CreatedAt}} {
-		if err := obj.unchanged(f.key, f.stored); err != nil {
-			if f.key == "kind" || f.key == "slug" {
-				return fmt.Errorf("%w; people know it as %s: to give it another kind, delete it and add it again", err, a.Label())
-			}
-			return err
-		}
-	}
-	was := a.Target
-	if err := b.apply(obj, doc, a); err != nil {
-		return err
-	}
-	if hasText {
-		if err := b.addWrite(a.ID, a.Target, text, base); err != nil {
-			return err
-		}
-	} else if a.Target != was {
-		if err := b.checkFile(a.Target); err != nil {
-			return err
-		}
-	}
-	if a.Target != was {
-		b.items[id] = i
-	}
-	return b.backstop(i, opUpdate)
-}
-
-func (b *artifactBatch) remove(i int) (plan.StoredArtifact, error) {
-	obj := b.in.items[i]
-	if err := obj.checkKeys(artifactFields...); err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	id, err := b.lookupID(i)
-	if err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	was, err := b.storedNow(id)
-	if err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	doc, k, err := b.artifact(id)
-	if err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	if err := checkStale(obj, store.Stamps{CreatedAt: was.CreatedAt, UpdatedAt: was.UpdatedAt}); err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	if got, ok, err := obj.str("plan_id"); err != nil {
-		return plan.StoredArtifact{}, err
-	} else if ok && got != was.PlanID {
-		return plan.StoredArtifact{}, fmt.Errorf("plan_id %s doesn't match the stored artifact's %s", got, was.PlanID)
-	}
-	if err := b.backstop(i, opDelete); err != nil {
-		return plan.StoredArtifact{}, err
-	}
-	doc.Artifacts = slices.Delete(doc.Artifacts, k, k+1)
-	return was, nil
-}
-
-// apply sets the title, target and tasks obj gives on a, and checks them. Tasks may be given by
-// number, since the plan is known; obj then gets their IDs, which is what the schema wants.
-func (b *artifactBatch) apply(obj object, doc *plan.Document, a *plan.Artifact) error {
-	if v, ok, err := obj.str("title"); err != nil {
-		return err
-	} else if ok {
-		a.Title = v
-	}
-	if v, ok, err := obj.str("target"); err != nil {
-		return err
-	} else if ok {
-		a.Target = v
-	}
-	if raw, ok := obj["task_ids"]; ok {
-		var refs []string
-		if err := json.Unmarshal(raw, &refs); err != nil || refs == nil {
-			return errors.New("task_ids: want a list of tasks ([] for the plan as a whole)")
-		}
-		ids := make([]string, len(refs))
-		for i, ref := range refs {
-			slug := strings.TrimPrefix(ref, doc.Plan.Slug+":")
-			k := slices.IndexFunc(doc.Tasks, func(t plan.Task) bool { return t.ID == ref || t.Slug == slug })
-			if k < 0 {
-				return fmt.Errorf("task_ids: no task %s in plan %s", ref, doc.Plan.Slug)
-			}
-			ids[i] = doc.Tasks[k].ID
-		}
-		a.TaskIDs = ids
-		fixed, err := json.Marshal(ids)
-		if err != nil {
-			return err
-		}
-		obj["task_ids"] = fixed
-	}
-	if msg := doc.CheckArtifact(*a); msg != "" {
-		return errors.New(msg)
-	}
-	return nil
-}
-
-// finish checks that no two artifacts of a plan share a target or a slug, now that every item has
-// run (so two may trade files), saves each plan once, and returns how to print the ones in ids.
-func (b *artifactBatch) finish(ids []string) (func(io.Writer) error, error) {
-	for _, pid := range b.order {
-		as := b.docs[pid].Artifacts
-		for i, a := range as {
-			item, ok := b.items[a.ID]
-			if !ok {
-				continue
-			}
-			for j, o := range as {
-				// Of two items that clash, blame the second.
-				if other, both := b.items[o.ID]; i == j || both && other > item {
-					continue
-				}
-				if o.Target == a.Target {
-					name := o.Label()
-					if name == "" {
-						name = "another new artifact"
-					}
-					return nil, b.in.itemErr(item, fmt.Errorf("target %s is already %s (%s); to tie it to more tasks, update its task_ids", a.Target, name, o.ID))
-				}
-				if o.Slug != "" && o.Slug == a.Slug {
-					return nil, b.in.itemErr(item, fmt.Errorf("slug %s is taken by artifact %s", a.Slug, o.ID))
-				}
-			}
-		}
-	}
-	byID := map[string]plan.StoredArtifact{}
-	for _, pid := range b.order {
-		res, err := b.tx.SaveByID(b.ctx, *b.docs[pid])
+// artifactBatch runs fn on an artifact batch of in, and prints the artifacts it returns. dir is the plans directory new
+// targets are looked for in.
+func (env Env) artifactBatch(dbPath string, dryRun bool, what, id, hint string, in ops.BulkInput, dir string,
+	fn func(*ops.ArtifactBatch) ([]plan.StoredArtifact, error),
+) int {
+	return refsCommand(env, dbPath, dryRun, what, id, hint, func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
+		warn := func(format string, a ...any) { warnf(env, format, a...) }
+		out, err := fn(ops.NewArtifactBatch(ctx, tx, in, env.newID, warn, dir))
 		if err != nil {
 			return nil, err
 		}
-		as, err := storedArtifacts(b.ctx, b.tx, res.Doc)
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range as {
-			byID[a.ID] = a
-		}
-	}
-	out := make([]plan.StoredArtifact, len(ids))
-	for i, id := range ids {
-		a, ok := byID[id]
-		if !ok {
-			return nil, fmt.Errorf("artifact %s missing after save", id)
-		}
-		out[i] = a
-	}
-	return func(w io.Writer) error { return plan.EncodeArtifacts(w, out, b.in.list) }, nil
+		return func(w io.Writer) error { return plan.EncodeArtifacts(w, out, in.List) }, nil
+	})
 }
 
 // requestArtifactRef splits a request's artifact as people name it, "r16:note-1", into the request and the artifact.
@@ -676,40 +216,40 @@ func getRequestArtifact(env Env, dbPath string, pos []string, withText bool) int
 
 // createRequestArtifacts adds notes or links to a request: every item names it, with request_id ("16", "r16" or its
 // ID). It prints the request, with its artifacts.
-func createRequestArtifacts(env Env, dbPath string, dryRun bool, in bulkInput) int {
-	first, _, _ := in.items[0].str("request_id")
+func createRequestArtifacts(env Env, dbPath string, dryRun bool, in ops.BulkInput) int {
+	first, _, _ := in.Items[0].Str("request_id")
 	return refsCommand(env, dbPath, dryRun, "request", first, "to see it: gad requests get "+first,
 		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
 			var r store.Request
-			for i, obj := range in.items {
-				if err := obj.checkKeys("request_id", "kind", "title", "target", "text"); err != nil {
-					return nil, in.itemErr(i, err)
+			for i, obj := range in.Items {
+				if err := obj.CheckKeys("request_id", "kind", "title", "target", "text"); err != nil {
+					return nil, in.ItemErr(i, err)
 				}
-				ref, ok, err := obj.str("request_id")
+				ref, ok, err := obj.Str("request_id")
 				if err != nil || !ok || ref == "" {
-					return nil, in.itemErr(i, errors.Join(err, errors.New("request_id is required in each, or in none")))
+					return nil, in.ItemErr(i, errors.Join(err, errors.New("request_id is required in each, or in none")))
 				}
 				var a store.NewRequestArtifact
-				kind, _, err := obj.str("kind")
+				kind, _, err := obj.Str("kind")
 				if err != nil {
-					return nil, in.itemErr(i, err)
+					return nil, in.ItemErr(i, err)
 				}
 				a.Kind = plan.ArtifactKind(kind)
-				if a.Title, _, err = obj.str("title"); err != nil {
-					return nil, in.itemErr(i, err)
+				if a.Title, _, err = obj.Str("title"); err != nil {
+					return nil, in.ItemErr(i, err)
 				}
-				if a.Target, _, err = obj.str("target"); err != nil {
-					return nil, in.itemErr(i, err)
+				if a.Target, _, err = obj.Str("target"); err != nil {
+					return nil, in.ItemErr(i, err)
 				}
-				if a.Text, _, err = obj.nullable("text"); err != nil {
-					return nil, in.itemErr(i, err)
+				if a.Text, _, err = obj.Nullable("text"); err != nil {
+					return nil, in.ItemErr(i, err)
 				}
 				made, err := tx.AddRequestArtifact(ctx, ref, a)
 				if err != nil {
-					return nil, in.itemErr(i, err)
+					return nil, in.ItemErr(i, err)
 				}
 				if r.ID != "" && made.RequestID != r.ID { // the output is the one request
-					return nil, in.itemErr(i, fmt.Errorf("request %s isn't request %s, which the first item names: one request at a time", ref, r.Slug))
+					return nil, in.ItemErr(i, fmt.Errorf("request %s isn't request %s, which the first item names: one request at a time", ref, r.Slug))
 				}
 				if r, err = tx.Request(ctx, made.RequestID); err != nil {
 					return nil, err
@@ -717,4 +257,129 @@ func createRequestArtifacts(env Env, dbPath string, dryRun bool, in bulkInput) i
 			}
 			return encodeIndented(map[string]any{"request": r}), nil
 		})
+}
+
+// Through a server, the plans directory stays this machine's: the server
+// reads no paths. The client reads an artifact's file where the database has no text of it, and checks a new target
+// against its directory, before it sends the call.
+
+// remoteArtifactTexts gets the artifacts with their texts from the server, and reads from dir the file of each that
+// the database has no text of.
+func (env Env) remoteArtifactTexts(refs []string, dir string) ([]ops.ArtifactText, int, bool) {
+	got, code, ok := fetchServer[struct {
+		Artifacts []ops.ArtifactText `json:"artifacts"`
+		Artifact  *ops.ArtifactText  `json:"artifact"`
+	}](env, call{method: http.MethodGet, path: "/api/v1/artifacts/" + joinRefs(refs), query: url.Values{"text": {"1"}}})
+	if !ok {
+		return nil, code, false
+	}
+	out := got.Artifacts
+	if got.Artifact != nil {
+		out = []ops.ArtifactText{*got.Artifact}
+	}
+	for i, a := range out {
+		if a.Text != nil || plan.IsURL(a.Target) || dir == "" {
+			continue
+		}
+		text, where, err := ops.ReadDirFile(dir, a.Target)
+		if err != nil {
+			return nil, fail(env, "%s: %v", a.Target, err), false
+		}
+		out[i].File, out[i].FileVersion = where, plan.FileVersion(text)
+		if text != nil {
+			t := string(text)
+			out[i].Text = &t
+		}
+	}
+	return out, ExitOK, true
+}
+
+// remoteArtifactWrite sends artifacts create (POST) or update (PATCH, id the one an update names before its input),
+// after doing what needs this machine's plans directory: a new target is checked against it, and a text for a file
+// the database has no text of is checked against the file there, then sent as written for the database's version.
+func (env Env) remoteArtifactWrite(method, id string, in ops.BulkInput, dir string, dryRun bool) int {
+	var stored []ops.ArtifactText // update: each item's artifact as it is, for its target and where its text is
+	if method == http.MethodPatch {
+		needed := slices.ContainsFunc(in.Items, func(obj ops.Object) bool {
+			_, text := obj["text"]
+			_, target := obj["target"]
+			return text || target
+		})
+		if needed {
+			// Each with its item's plan_id, as the server resolves it: note-1 in plan demo is demo:note-1.
+			refs := slices.Clone(in.IDs)
+			for i, ref := range refs {
+				if p, ok, _ := in.Items[i].Str("plan_id"); ok && p != "" && !plan.ValidID(ref) && !strings.Contains(ref, ":") {
+					refs[i] = p + ":" + ref
+				}
+			}
+			var code int
+			var ok bool
+			if stored, code, ok = env.remoteArtifactTexts(refs, ""); !ok {
+				return code
+			}
+		}
+	}
+	warn := func(format string, a ...any) { warnf(env, format, a...) }
+	for i, obj := range in.Items {
+		target, hasTarget, err := obj.Str("target")
+		if err != nil {
+			return fail(env, "%v", in.ItemErr(i, err))
+		}
+		var was *ops.ArtifactText
+		if stored != nil {
+			was = &stored[i]
+			if !hasTarget {
+				target = was.Target
+			}
+		}
+		_, hasText := obj["text"]
+		if !hasText {
+			if hasTarget && (was == nil || target != was.Target) {
+				if err := ops.CheckTargetFile(dir, target, warn); err != nil {
+					return fail(env, "%v", in.ItemErr(i, err))
+				}
+			}
+			continue
+		}
+		if was != nil && was.Text != nil || plan.IsURL(target) {
+			continue // the database has its text, or it's a web page: the server checks it
+		}
+		// As the save checks it, once every item has run: the error names the file, not the item.
+		now, _, err := ops.ReadDirFile(dir, target)
+		if err != nil {
+			return fail(env, "%s: %v", target, err)
+		}
+		if now == nil {
+			continue
+		}
+		text, _, _ := obj.Str("text")
+		base, err := ops.TextVersion(obj, method == http.MethodPatch) // an update's text needs a file_version, "" included
+		if err != nil {
+			return fail(env, "%v", in.ItemErr(i, err))
+		}
+		if err := ops.CheckFileVersion(target, now, []byte(text), base); err != nil {
+			return fail(env, "%v", err)
+		}
+		obj["file_version"] = json.RawMessage(strconv.Quote(plan.FileVersion(nil)))
+	}
+	var body []byte
+	var err error
+	if in.Wrapped {
+		body, err = json.Marshal(map[string][]ops.Object{"artifacts": in.Items})
+	} else {
+		body, err = json.Marshal(in.Items[0])
+	}
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	c := call{method: method, path: "/api/v1/artifacts", body: body, dryRun: dryRun, hint: "to see the result: gad artifacts list <plan-id>"}
+	if in.Name == "<argument>" {
+		c.argument = true
+	}
+	if method == http.MethodPatch && !in.Wrapped {
+		c.path += "/" + url.PathEscape(id)
+		c.hint = "to see the result: gad artifacts get " + id
+	}
+	return env.callServer(c)
 }

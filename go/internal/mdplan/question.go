@@ -43,7 +43,7 @@ type PageQuestion struct {
 
 // What an agent can be asked about a question.
 const (
-	SubmitClarify = "clarify" // rewrite it, since the user found it unclear
+	SubmitClarify = "clarify" // answer what the user asked about it, in its thread; change it only if it has to
 	SubmitReview  = "review"  // look for what's wrong with the user's answer, or left open by it
 )
 

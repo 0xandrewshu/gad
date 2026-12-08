@@ -7,11 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
-	"gad/internal/mdplan"
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -62,67 +63,40 @@ func runListTasks(env Env, args []string) int {
 		return usageError(env, "tasks list: unknown kind %q (want task, todo or all)", *kind)
 	}
 	if *status != "" && !plan.Status(*status).Valid() {
-		return usageError(env, "tasks list: %s", badStatus(*status))
+		return usageError(env, "tasks list: %s", ops.BadStatus(*status))
 	}
-	list := plan.TaskList{}
-	var st *store.Store
+	in := ops.TasksListInput{
+		PlanStatus: *planStatus, Phase: *phase, Status: *status, Kind: *kind, Ready: *ready, Fields: *withFields,
+	}
+	if env.remoteFor(*dbPath) {
+		q := url.Values{"plan_status": {*planStatus}, "status": {*status}, "kind": {*kind}, "phase": {*phase}}
+		if *ready {
+			q.Set("ready", "1")
+		}
+		if *withFields {
+			q.Set("fields", "1")
+		}
+		path := "/api/v1/tasks"
+		if len(pos) == 1 {
+			path = "/api/v1/plans/" + url.PathEscape(pos[0]) + "/tasks"
+		} else {
+			q["repo"] = env.repoNames(*allRepos)
+		}
+		return env.callServer(call{method: http.MethodGet, path: path, query: q})
+	}
 	if len(pos) == 1 {
-		if st, code = openFor(env, *dbPath, "plan", pos[0]); st == nil {
-			return code
-		}
-	} else {
+		in.PlanID = pos[0]
+	} else if ok, code := hasDatabase(env, *dbPath); code != ExitOK {
+		return code
+	} else if !ok {
 		// Across plans, no database yet means no tasks; don't create an empty one to say so.
-		var err error
-		if st, err = openExisting(env, *dbPath); errors.Is(err, errNoDB) {
-			return output(env, func(w io.Writer) error { return plan.EncodeTaskList(w, list) })
-		} else if err != nil {
-			return fail(env, "%v", err)
-		}
+		return output(env, func(w io.Writer) error { return plan.EncodeTaskList(w, plan.TaskList{}) })
+	} else {
+		in.Repos = env.repoNames(*allRepos)
 	}
-	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
-	ctx := context.Background()
-	type planTasks struct {
-		doc    plan.Document
-		stamps map[string]store.Stamps
-	}
-	var plans []planTasks
-	var repos []string
-	if len(pos) == 0 {
-		repos = env.repoNames(*allRepos)
-	}
-	err := st.View(ctx, func(tx *store.Tx) error {
-		docs, err := txPlans(ctx, tx, pos, *planStatus, repos)
-		if err != nil {
-			return err
-		}
-		for _, doc := range docs {
-			stamps, err := tx.TaskStamps(ctx, doc.Plan.ID)
-			if err != nil {
-				return err
-			}
-			plans = append(plans, planTasks{doc, stamps})
-		}
-		return nil
-	})
-	if err != nil {
-		return fail(env, "%v", err)
-	}
-	if *phase != "" && findPhase(plans[0].doc, *phase) < 0 {
-		return fail(env, "phase not found in plan %s: %s", plans[0].doc.Plan.ID, *phase)
-	}
-	for _, p := range plans {
-		for _, t := range p.doc.Tasks {
-			if (*phase == "" || string(t.PhaseID) == *phase) && (*status == "" || string(t.Status) == *status) &&
-				(*kind == "all" || string(t.Kind) == *kind || (*kind == "" && t.Kind.InTaskList())) &&
-				(!*ready || t.Status == plan.StatusTodo || t.Status == plan.StatusInProgress) {
-				if !*withFields {
-					// About 1 KB a task: left out of lists unless asked for (get, next, create and
-					// update always print them).
-					t.Design, t.RelevantFiles, t.Unknowns, t.Verification = nil, nil, nil, nil
-				}
-				list.Tasks = append(list.Tasks, stored(t, p.stamps))
-			}
-		}
+	list, code, ok := viewOp(env, *dbPath, "plan", argAt(pos, 0), ops.ListTasks, in)
+	if !ok {
+		return code
 	}
 	return output(env, func(w io.Writer) error { return plan.EncodeTaskList(w, list) })
 }
@@ -135,33 +109,6 @@ func planStatusFlag(fs *flag.FlagSet) *string {
 }
 
 func validPlanStatus(s string) bool { return s == "all" || plan.PlanStatus(s).Valid() }
-
-// txPlans loads the plan named by ids (one ID), or with no ID every plan of repos (all with
-// none) with status planStatus ("all" for every plan), in `plans list` order.
-func txPlans(ctx context.Context, tx *store.Tx, ids []string, planStatus string, repos []string) ([]plan.Document, error) {
-	if len(ids) == 1 {
-		doc, err := txPlan(ctx, tx, ids[0])
-		if err != nil {
-			return nil, err
-		}
-		return []plan.Document{doc}, nil
-	}
-	all, err := tx.PlanIDs(ctx, repos...)
-	if err != nil {
-		return nil, err
-	}
-	var docs []plan.Document
-	for _, id := range all {
-		doc, err := tx.LoadByID(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if planStatus == "all" || string(doc.Plan.Status) == planStatus {
-			docs = append(docs, doc)
-		}
-	}
-	return docs, nil
-}
 
 // runGetTask prints one task, or several as a task list, in argument order. They may come from
 // several plans; an unknown ID prints nothing.
@@ -180,43 +127,21 @@ func runGetTask(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	st, code := openFor(env, *dbPath, "task", pos[0])
-	if st == nil {
+	if env.remoteFor(*dbPath) {
+		q := url.Values{}
+		if *markdown {
+			q.Set("markdown", "1")
+		}
+		return env.callServer(call{method: http.MethodGet, path: "/api/v1/tasks/" + joinRefs(pos), query: q})
+	}
+	out, code, ok := viewOp(env, *dbPath, "task", pos[0], ops.GetTasks, ops.TasksGetInput{IDs: pos, Markdown: *markdown})
+	if !ok {
 		return code
 	}
-	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
-	ctx := context.Background()
-	var tasks []plan.StoredTask
-	var parts [][]byte
-	err = st.View(ctx, func(tx *store.Tx) error {
-		for _, id := range pos {
-			doc, i, err := txTask(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			if *markdown {
-				version, err := tx.PlanVersion(ctx, doc.Plan.ID)
-				if err != nil {
-					return err
-				}
-				parts = append(parts, mdplan.RenderTask(doc.Tasks[i], doc, version))
-				continue
-			}
-			stamps, err := tx.TaskStamps(ctx, doc.Plan.ID)
-			if err != nil {
-				return err
-			}
-			tasks = append(tasks, stored(doc.Tasks[i], stamps))
-		}
-		return nil
-	})
-	if err != nil {
-		return fail(env, "%v", err)
-	}
 	if *markdown {
-		return writeSaved(env, bytes.NewBuffer(bytes.Join(parts, []byte("\n"))), false, "")
+		return writeSaved(env, bytes.NewBuffer(out.Markdown), false, "")
 	}
-	return printTasks(env, in, tasks)
+	return printTasks(env, in, out.Tasks)
 }
 
 // markdownFlag adds --markdown to a get.
@@ -224,43 +149,14 @@ func markdownFlag(fs *flag.FlagSet, update string) *bool {
 	return fs.Bool("markdown", false, "print markdown instead of JSON, to edit and send back to "+update)
 }
 
-// txTask loads, in tx, the plan holding the task with the given ID, and the task's index in it.
-func txTask(ctx context.Context, tx *store.Tx, id string) (plan.Document, int, error) {
-	planID, err := tx.TaskPlanID(ctx, id)
-	if err == nil {
-		var doc plan.Document
-		if doc, err = tx.LoadByID(ctx, planID); err == nil {
-			for i, t := range doc.Tasks {
-				if t.ID == id {
-					return doc, i, nil
-				}
-			}
-			err = store.ErrNotFound
-		}
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		return plan.Document{}, -1, fmt.Errorf("task not found: %s", id)
-	}
-	return plan.Document{}, -1, err
-}
-
 // printTasks prints one task as task.v1.json, or a list as tasks.v1.json when in.list is set.
-func printTasks(env Env, in bulkInput, tasks []plan.StoredTask) int {
+func printTasks(env Env, in ops.BulkInput, tasks []plan.StoredTask) int {
 	return output(env, encodeTasks(in, tasks))
 }
 
-// encodeTasks encodes tasks as printTasks prints them.
-func encodeTasks(in bulkInput, tasks []plan.StoredTask) func(io.Writer) error {
-	if !in.list && len(tasks) == 1 {
-		return func(w io.Writer) error {
-			return plan.EncodeTask(w, plan.TaskDocument{Task: tasks[0]})
-		}
-	}
-	list := plan.TaskList{Tasks: tasks}
-	if list.Tasks == nil {
-		list.Tasks = []plan.StoredTask{}
-	}
-	return func(w io.Writer) error { return plan.EncodeTaskList(w, list) }
+// encodeTasks encodes tasks as printTasks prints them (ops.EncodeTasks).
+func encodeTasks(in ops.BulkInput, tasks []plan.StoredTask) func(io.Writer) error {
+	return func(w io.Writer) error { return ops.EncodeTasks(w, in.List, tasks) }
 }
 
 // seeTasks is the hint after a saved create or update whose output couldn't be written: how to
@@ -287,112 +183,6 @@ const lostDeletes = "the deleted rows can't be printed again; to keep a copy, ru
 
 func seeNothing([]plan.StoredTask) string { return lostDeletes }
 
-func badStatus(s string) string {
-	return fmt.Sprintf("unknown status %q (want todo, in_progress, completed, skipped, paused or blocked)", s)
-}
-
-// applyTaskFields sets the fields create and update share from obj onto t. It checks phases
-// against doc, which holds t; slug clashes are checked by batch.finish.
-func applyTaskFields(obj object, doc plan.Document, t *plan.Task) error {
-	if t.Kind.Or() == plan.KindTodo {
-		// A todo has no phase: phase_id may only be absent or null (checked by requiredFields on
-		// create, and here on update).
-		if v, ok, err := obj.nullable("phase_id"); err != nil {
-			return err
-		} else if ok && v != nil {
-			return errors.New("a todo has no phase: leave phase_id out or send null")
-		}
-	} else if phaseID, ok, err := obj.str("phase_id"); err != nil {
-		return err
-	} else if ok {
-		if findPhase(doc, phaseID) < 0 {
-			return fmt.Errorf("phase_id %s is not a phase of plan %s", phaseID, doc.Plan.ID)
-		}
-		t.PhaseID = plan.NullID(phaseID)
-	}
-	if slug, ok, err := obj.str("slug"); err != nil {
-		return err
-	} else if ok {
-		if t.Kind.Or() == plan.KindTodo && !plan.ValidTodoSlug(slug) {
-			return fmt.Errorf("a todo's slug %q doesn't look like todo-1", slug)
-		}
-		if t.Kind.InTaskList() && !plan.ValidTaskSlug(slug) {
-			return fmt.Errorf("slug %q doesn't look like 1.1 or 2B.3", slug)
-		}
-		t.Slug = slug // clashes are checked by batch.finish, once every item has run
-	}
-	if title, ok, err := obj.str("title"); err != nil {
-		return err
-	} else if ok {
-		if title == "" {
-			return errors.New("title is empty")
-		}
-		if strings.Contains(title, "\n") {
-			return errors.New("title has a line break; a title is one line (put the rest in comments)")
-		}
-		t.Title = title
-	}
-	if s, ok, err := obj.str("status"); err != nil {
-		return err
-	} else if ok {
-		if !plan.Status(s).Valid() {
-			return errors.New(badStatus(s))
-		}
-		t.Status = plan.Status(s)
-	}
-	if p, ok, err := obj.str("priority"); err != nil {
-		return err
-	} else if ok {
-		if !plan.Priority(p).Valid() {
-			return fmt.Errorf("unknown priority %q (want high, medium or low)", p)
-		}
-		t.Priority = plan.Priority(p)
-	}
-	if c, ok, err := obj.nullable("comments"); err != nil {
-		return err
-	} else if ok {
-		if c != nil && t.Kind.InTaskList() && strings.Contains(*c, "\n") {
-			return errors.New("comments has a line break; a Task List cell is one line")
-		}
-		t.Comments = c
-	}
-	return applyBreakdownFields(obj, doc, t)
-}
-
-// applyBreakdownFields sets the Task Breakdown fields obj gives (null clears one).
-func applyBreakdownFields(obj object, doc plan.Document, t *plan.Task) error {
-	ptrs := []**string{&t.Design, &t.RelevantFiles, &t.Unknowns, &t.Verification}
-	for i, name := range plan.FieldNames {
-		v, ok, err := obj.nullable(name)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		if v != nil {
-			if strings.TrimSpace(*v) == "" {
-				return fmt.Errorf("%s is empty; send null to clear it", name)
-			}
-			if t.Kind.Or() == plan.KindTodo {
-				return fmt.Errorf("a todo has no Task Breakdown fields; %s is for tasks", name)
-			}
-			if err := mdplan.CheckField(*v); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			for _, n := range doc.Notes {
-				if n.Kind == plan.NoteBreakdown && string(n.TaskID) == t.ID && strings.TrimSpace(n.Body) != "" {
-					return fmt.Errorf("task %s's Task Breakdown entry is free text, not fields (note %s, %s): "+
-						"edit that note with gad notes update, or empty its body first (gad notes update %s '{\"body\": \"\"}') "+
-						"and then set the fields", t.Slug, n.Slug, n.ID, n.ID)
-				}
-			}
-		}
-		*ptrs[i] = v
-	}
-	return nil
-}
-
 // runCreateTask adds one task, or every task in a wrapper body, and prints them.
 func runCreateTask(env Env, args []string) int {
 	fs := newFlagSet(env, "gad tasks create")
@@ -406,99 +196,65 @@ func runCreateTask(env Env, args []string) int {
 	if len(pos) > 1 {
 		return usageError(env, "tasks create: want at most one JSON object, or <plan>:<phase> and markdown on stdin")
 	}
+	remote := env.remoteFor(*dbPath)
 	if phase := argAt(pos, 0); phase == "" || !looksLikeInput(phase) {
 		md, err := markdownInput(&env, "")
+		// Through a server, a reference isn't resolved here: the server resolves it.
+		isPhase := plan.ValidID(phase) || remote && ops.IsRef("phase", phase)
 		switch {
 		case err != nil:
 			return fail(env, "read stdin: %v", err)
-		case md != nil && !plan.ValidID(phase):
+		case md != nil && !isPhase:
 			return fail(env, "which phase? gad tasks create <plan>:<phase> < task.md (phase %q not found)", phase)
 		case md != nil:
 			return createTaskParts(env, *dbPath, *dryRun, phase, md)
-		case plan.ValidID(phase):
+		case isPhase:
 			return fail(env, "with <plan>:<phase>, gad tasks create wants markdown on stdin, starting with ### <title>; JSON has its own phase_id")
 		}
 	}
-	in, err := readBulk(env, argAt(pos, 0), opCreate)
+	if remote {
+		body, argument, err := remoteInput(env, argAt(pos, 0))
+		if err != nil {
+			return fail(env, "%v", err)
+		}
+		return env.callServer(call{
+			method: http.MethodPost, path: "/api/v1/tasks", body: body, argument: argument, dryRun: *dryRun,
+			hint: "to see the result: gad tasks list <plan-id>",
+		})
+	}
+	in, err := readBulk(env, argAt(pos, 0), ops.OpCreate)
 	if err != nil {
 		return fail(env, "%v", err)
 	}
 	what, id := "phase", ""
-	if len(in.items) > 0 {
-		id, _, _ = in.items[0].str("phase_id")
-		if k, _ := itemKind(in.items[0]); k == plan.KindTodo {
+	if len(in.Items) > 0 {
+		id, _, _ = in.Items[0].Str("phase_id")
+		if k, _ := ops.ItemKind(in.Items[0]); k == plan.KindTodo {
 			what = "plan"
-			id, _, _ = in.items[0].str("plan_id")
+			id, _, _ = in.Items[0].Str("plan_id")
 		}
 	}
-	if !in.wrapped {
-		// The single form's checks come before opening the database, as they always have.
-		obj := in.items[0]
-		if err := obj.checkKeys(createFields...); err != nil {
-			return fail(env, "%v", in.itemErr(0, err))
-		}
-		kind, err := itemKind(obj)
-		if err == nil && kind.InTaskList() {
-			_, _, err = obj.str("phase_id")
-		}
-		if err == nil {
-			err = requiredFields(obj, kind)
-		}
-		if err != nil {
-			return fail(env, "%v", in.itemErr(0, err))
-		}
+	// The single form's checks come before opening the database, as they always have.
+	if err := ops.CheckCreateOne(in); err != nil {
+		return fail(env, "%v", err)
 	}
-	return runBatch(env, *dbPath, *dryRun, what, id, in, seeTasks, func(b *batch) ([]plan.StoredTask, error) {
-		ids := make([]string, len(in.items))
-		for i := range in.items {
-			id, err := b.create(i)
-			if err != nil {
-				return nil, in.itemErr(i, err)
-			}
-			ids[i] = id
-		}
-		// After every item, so that one may name a task that a later one adds.
-		for i, id := range ids {
-			if err := b.block(i, id); err != nil {
-				return nil, in.itemErr(i, err)
-			}
-		}
-		if err := b.finish(); err != nil {
-			return nil, err
-		}
-		return b.result(ids)
-	})
+	return runBatch(env, *dbPath, *dryRun, what, id, in, seeTasks, ops.CreateTasks)
 }
 
 // createTaskParts adds the tasks that were sent as markdown to a phase.
 func createTaskParts(env Env, dbPath string, dryRun bool, phaseID string, md []byte) int {
+	if env.remoteFor(dbPath) {
+		return env.callServer(call{
+			method: http.MethodPost, path: "/api/v1/phases/" + url.PathEscape(phaseID) + "/tasks", body: md, markdown: true,
+			dryRun: dryRun, hint: "to see the result: gad tasks list <plan-id>",
+		})
+	}
 	in, err := readTaskParts(md)
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	return runBatch(env, dbPath, dryRun, "phase", phaseID, in, seeTasks, func(b *batch) ([]plan.StoredTask, error) {
-		ids := make([]string, len(in.parts))
-		for i := range in.parts {
-			id, err := b.createPart(i, phaseID)
-			if err != nil {
-				return nil, in.itemErr(i, err)
-			}
-			ids[i] = id
-		}
-		// After every task, so that one may name a task that a later one adds.
-		for i, id := range ids {
-			err := b.block(i, id)
-			if err == nil {
-				err = b.createdPart(i, id)
-			}
-			if err != nil {
-				return nil, in.itemErr(i, err)
-			}
-		}
-		if err := b.finish(); err != nil {
-			return nil, err
-		}
-		return b.result(ids)
+	return runBatch(env, dbPath, dryRun, "phase", phaseID, in, seeTasks, func(b *ops.TaskBatch) ([]plan.StoredTask, error) {
+		return ops.CreateTaskParts(b, phaseID)
 	})
 }
 
@@ -522,7 +278,7 @@ func runUpdateTask(env Env, args []string) int {
 	switch {
 	case len(pos) == 2:
 		id, arg = pos[0], pos[1]
-	case len(pos) == 1 && plan.ValidID(pos[0]):
+	case len(pos) == 1 && (plan.ValidID(pos[0]) || env.remoteFor(*dbPath) && ops.IsRef("task", pos[0])):
 		id = pos[0]
 	case len(pos) == 1:
 		arg = pos[0]
@@ -531,22 +287,14 @@ func runUpdateTask(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "read stdin: %v", err)
 	}
-	var in bulkInput
+	if env.remoteFor(*dbPath) {
+		return remoteUpdate(env, id, arg, md, *dryRun, *takeOver)
+	}
+	var in ops.BulkInput
 	if md != nil {
-		if in, err = readTaskParts(md); err == nil {
-			for i, p := range in.parts {
-				switch {
-				case id != "" && len(in.parts) == 1 && p.ID != "" && p.ID != id:
-					err = fmt.Errorf("<stdin>: this is task %s, not %s", p.ID, id)
-				case id == "" && len(in.parts) == 1 && p.ID != "":
-					id = p.ID
-				case p.ID == "" && (id == "" || len(in.parts) > 1):
-					err = in.itemErr(i, errors.New("which task? Its first line has no ID. Read the task with gad tasks get <task> --markdown, and send that back with your changes"))
-				}
-			}
-		}
+		in, err = readTaskParts(md)
 	} else {
-		in, err = readBulk(env, arg, opUpdate)
+		in, err = readBulk(env, arg, ops.OpUpdate)
 	}
 	if errors.Is(err, errNoInput) && id == "" {
 		return usageError(env, "tasks update: want <task-id> [json], or a body with several tasks on stdin")
@@ -554,33 +302,13 @@ func runUpdateTask(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	switch {
-	case in.wrapped && id != "":
-		return usageError(env, "tasks update: a body with several tasks takes no <task-id>; each item has its id")
-	case !in.wrapped && id == "":
-		return usageError(env, "tasks update: want <task-id> [json], or a body with several tasks")
-	case !in.wrapped:
-		in.ids[0] = id // an id in the object must equal it (it can't be updated)
+	first, err := ops.UpdateTarget(&in, id)
+	if err != nil {
+		return failOp(env, err)
 	}
-	first := id
-	if first == "" && len(in.ids) > 0 {
-		first = in.ids[0]
-	}
-	return runBatch(env, *dbPath, *dryRun, "task", first, in, seeTasks, func(b *batch) ([]plan.StoredTask, error) {
-		b.takeOver = *takeOver
-		for i := range in.items {
-			update := b.update
-			if in.parts != nil {
-				update = b.updatePart
-			}
-			if err := update(i); err != nil {
-				return nil, in.itemErr(i, err)
-			}
-		}
-		if err := b.finish(); err != nil {
-			return nil, err
-		}
-		return b.result(in.ids)
+	return runBatch(env, *dbPath, *dryRun, "task", first, in, seeTasks, func(b *ops.TaskBatch) ([]plan.StoredTask, error) {
+		b.TakeOver = *takeOver
+		return ops.UpdateTasks(b)
 	})
 }
 
@@ -594,10 +322,20 @@ func runDeleteTask(env Env, args []string) int {
 	if done {
 		return code
 	}
-	var in bulkInput
+	var in ops.BulkInput
 	var err error
+	if len(pos) == 0 && env.remoteFor(*dbPath) {
+		body, _, err := remoteInput(env, "")
+		if errors.Is(err, errNoInput) {
+			return usageError(env, "tasks delete: want <task-id>…, or a body with a tasks list on stdin")
+		}
+		if err != nil {
+			return fail(env, "%v", err)
+		}
+		return env.callServer(call{method: http.MethodDelete, path: "/api/v1/tasks", body: body, dryRun: *dryRun, hint: lostDeletes})
+	}
 	if len(pos) == 0 {
-		if in, err = readBulk(env, "", opDelete); errors.Is(err, errNoInput) || (err == nil && !in.wrapped) {
+		if in, err = readBulk(env, "", ops.OpDelete); errors.Is(err, errNoInput) || (err == nil && !in.Wrapped) {
 			return usageError(env, "tasks delete: want <task-id>…, or a body with a tasks list on stdin")
 		}
 	} else {
@@ -606,29 +344,22 @@ func runDeleteTask(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	first := ""
-	if len(in.ids) > 0 {
-		first = in.ids[0]
+	if env.remoteFor(*dbPath) {
+		return env.callServer(call{method: http.MethodDelete, path: "/api/v1/tasks/" + joinRefs(pos), dryRun: *dryRun, hint: lostDeletes})
 	}
-	return runBatch(env, *dbPath, *dryRun, "task", first, in, seeNothing, func(b *batch) ([]plan.StoredTask, error) {
-		deleted := make([]plan.StoredTask, len(in.items))
-		for i := range in.items {
-			t, err := b.remove(i)
-			if err != nil {
-				return nil, in.itemErr(i, err)
-			}
-			deleted[i] = t
-		}
-		return deleted, b.finish()
-	})
+	first := ""
+	if len(in.IDs) > 0 {
+		first = in.IDs[0]
+	}
+	return runBatch(env, *dbPath, *dryRun, "task", first, in, seeNothing, ops.DeleteTasks)
 }
 
 // runBatch opens the database and runs fn on a batch in one store.Update (store.DryRun with
 // --dry-run), then prints the tasks it returns. The output is encoded before the commit and
 // written after it; if the write fails, hint says how to see the saved result. what and id name
 // the missing thing when there's no database.
-func runBatch(env Env, dbPath string, dryRun bool, what, id string, in bulkInput,
-	hint func([]plan.StoredTask) string, fn func(*batch) ([]plan.StoredTask, error),
+func runBatch(env Env, dbPath string, dryRun bool, what, id string, in ops.BulkInput,
+	hint func([]plan.StoredTask) string, fn func(*ops.TaskBatch) ([]plan.StoredTask, error),
 ) int {
 	st, code := openFor(env, dbPath, what, id)
 	if st == nil {
@@ -638,9 +369,9 @@ func runBatch(env Env, dbPath string, dryRun bool, what, id string, in bulkInput
 	ctx := context.Background()
 	var tasks []plan.StoredTask
 	var out *bytes.Buffer
-	var b *batch
+	var b *ops.TaskBatch
 	err := transact(ctx, st, dryRun, func(tx *store.Tx) (err error) {
-		b = newBatch(ctx, tx, env, in)
+		b = ops.NewTaskBatch(ctx, tx, in, env.newID)
 		if tasks, err = fn(b); err != nil {
 			return err
 		}
@@ -650,8 +381,8 @@ func runBatch(env Env, dbPath string, dryRun bool, what, id string, in bulkInput
 	if err != nil {
 		return fail(env, "%v", err)
 	}
-	for _, say := range b.said {
-		fmt.Fprintln(env.Stderr, say()) //nolint:errcheck // stderr: nowhere left to report a failed write
+	for _, line := range b.SaidLines() {
+		fmt.Fprintln(env.Stderr, line) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	if code := writeSaved(env, out, !dryRun, hint(tasks)); code != ExitOK {
 		return code
@@ -688,25 +419,28 @@ func argAt(pos []string, i int) string {
 	return ""
 }
 
-// findPhase returns the index of the phase with the given ID, or -1.
-func findPhase(doc plan.Document, id string) int {
-	for i, ph := range doc.Phases {
-		if ph.ID == id {
-			return i
-		}
+// remoteUpdate is `tasks update` through a server: the task named before the input, if any, goes in the path as given,
+// and the input, JSON or markdown, as the body.
+func remoteUpdate(env Env, id, arg string, md []byte, dryRun, takeOver bool) int {
+	c := call{
+		method: http.MethodPatch, path: "/api/v1/tasks", query: takeOverQuery(takeOver), dryRun: dryRun,
+		hint: "to see the result: gad tasks get <task-id>",
 	}
-	return -1
-}
-
-// nextTodoSlug returns todo-<n+1>, where n is the highest to-do number in the plan.
-func nextTodoSlug(doc plan.Document) string {
-	max := 0
-	for _, t := range doc.Tasks {
-		if rest, ok := strings.CutPrefix(t.Slug, "todo-"); ok {
-			if n, err := strconv.Atoi(rest); err == nil && n > max {
-				max = n
-			}
-		}
+	if id != "" {
+		c.path += "/" + url.PathEscape(id)
+		c.hint = "to see the result: gad tasks get " + id
 	}
-	return fmt.Sprintf("todo-%d", max+1)
+	if md != nil {
+		c.body, c.markdown = md, true
+		return env.callServer(c)
+	}
+	var err error
+	c.body, c.argument, err = remoteInput(env, arg)
+	if errors.Is(err, errNoInput) && id == "" {
+		return usageError(env, "tasks update: want <task-id> [json], or a body with several tasks on stdin")
+	}
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	return env.callServer(c)
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { get, useGet } from './api'
+import { DataTable, type Column } from './components/DataTable'
 import { filterLines, parseLines, type LogFilters, type LogLine } from './logsData'
 import { Stale } from './Stale'
 import { when } from './time'
@@ -163,51 +164,61 @@ function Logs({ s }: { s: Server }) {
       ) : shown.length === 0 ? (
         <p>{lines.length === 0 ? 'The log is empty.' : 'Nothing matches.'}</p>
       ) : (
-        <div className="scroll">
-          <table className="log">
-            <thead>
-              <tr>
-                <th scope="col">Time</th>
-                <th scope="col">Source</th>
-                <th scope="col">Level</th>
-                <th scope="col">Message</th>
-                <th scope="col">Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((l) => (
-                <tr key={l.key} className={l.level === 'ERROR' ? 'error' : l.level === 'WARN' ? 'warn' : undefined}>
-                  <td className="nowrap soft">
-                    <time dateTime={l.time} title={l.time && new Date(l.time).toLocaleString()}>
-                      {when(l.time)}
-                    </time>
-                  </td>
-                  <td className="nowrap">{l.source ? (
-                      l.source.toUpperCase()
-                    ) : (
-                      <span className="soft" title="Logged by a gad from before lines said where they came from">
-                        –
-                      </span>
-                    )}</td>
-                  <td className="nowrap">{l.level.toLowerCase()}</td>
-                  <td>{l.msg}</td>
-                  <td className="soft">
-                    {l.pid !== undefined && l.pid !== s.pid && <span>pid={l.pid} </span>}
-                    {l.details.map(([k, v]) => (
-                      <span key={k}>
-                        {k}={v}{' '}
-                      </span>
-                    ))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          className="log"
+          columns={logColumns(s.pid)}
+          rows={shown}
+          rowKey={(l) => String(l.key)}
+          rowProps={(l) => ({ className: l.level === 'ERROR' ? 'error' : l.level === 'WARN' ? 'warn' : undefined })}
+        />
       )}
     </>
   )
 }
+
+/** The log's columns. A line from another process than this server, `pid`, says which. */
+const logColumns = (pid: number): Column<LogLine>[] => [
+  {
+    key: 'time',
+    label: 'Time',
+    cell: (l) => (
+      <time dateTime={l.time} title={l.time && new Date(l.time).toLocaleString()}>
+        {when(l.time)}
+      </time>
+    ),
+    td: () => ({ className: 'nowrap soft' }),
+  },
+  {
+    key: 'source',
+    label: 'Source',
+    cell: (l) =>
+      l.source ? (
+        l.source.toUpperCase()
+      ) : (
+        <span className="soft" title="Logged by a gad from before lines said where they came from">
+          –
+        </span>
+      ),
+    td: () => ({ className: 'nowrap' }),
+  },
+  { key: 'level', label: 'Level', cell: (l) => l.level.toLowerCase(), td: () => ({ className: 'nowrap' }) },
+  { key: 'message', label: 'Message', cell: (l) => l.msg },
+  {
+    key: 'details',
+    label: 'Details',
+    cell: (l) => (
+      <>
+        {l.pid !== undefined && l.pid !== pid && <span>pid={l.pid} </span>}
+        {l.details.map(([k, v]) => (
+          <span key={k}>
+            {k}={v}{' '}
+          </span>
+        ))}
+      </>
+    ),
+    td: () => ({ className: 'soft' }),
+  },
+]
 
 const MODE: Record<string, string> = {
   local: 'Local: built in a checkout of gad',
@@ -277,37 +288,37 @@ function Fields({ rows }: { rows: [string, string | undefined, 'text'?][] }) {
   )
 }
 
+type Setting = { key: string; value: unknown; source: string }
+
+const SETTING_COLUMNS: Column<Setting>[] = [
+  { key: 'key', label: 'Key', header: true, cell: (s) => <code>{s.key}</code> },
+  {
+    key: 'value',
+    label: 'Value',
+    cell: ({ value }) =>
+      value === null || value === undefined || value === '' ? (
+        <span className="soft">none</span>
+      ) : (
+        <code>{typeof value === 'string' ? value : JSON.stringify(value)}</code>
+      ),
+  },
+  { key: 'from', label: 'From', cell: (s) => s.source },
+]
+
 function Settings({ settings }: { settings: Record<string, { value: unknown; source: string }> }) {
-  const keys = Object.keys(settings).sort()
+  const rows = Object.keys(settings)
+    .sort()
+    .map((key) => ({ key, ...settings[key] }))
   return (
     <>
       <h2>Settings</h2>
-      <div className="scroll">
-        <table className="fields">
-          <thead>
-            <tr>
-              <th scope="col">Key</th>
-              <th scope="col">Value</th>
-              <th scope="col">From</th>
-            </tr>
-          </thead>
-          <tbody>
-            {keys.map((k) => {
-              const { value, source } = settings[k]
-              const shown = value === null || value === undefined || value === '' ? undefined : typeof value === 'string' ? value : JSON.stringify(value)
-              return (
-                <tr key={k} className={source === 'default' || source === 'unset' ? 'soft' : undefined}>
-                  <th scope="row">
-                    <code>{k}</code>
-                  </th>
-                  <td>{shown ? <code>{shown}</code> : <span className="soft">none</span>}</td>
-                  <td>{source}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        className="fields"
+        columns={SETTING_COLUMNS}
+        rows={rows}
+        rowKey={(s) => s.key}
+        rowProps={(s) => ({ className: s.source === 'default' || s.source === 'unset' ? 'soft' : undefined })}
+      />
     </>
   )
 }

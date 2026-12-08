@@ -10,7 +10,7 @@ import (
 	"gad/internal/agent"
 )
 
-// opened is what an agent may read in the folders the user opened to agents: those of delegation.read_dirs whole (folders), and those a request names as the git repos in them (dirs);
+// opened is what an agent may read in the folders the user opened to agents: those of agents.read_dirs whole (folders), and those a request names as the git repos in them (dirs);
 // and what to tell it about them, a section of its prompt, empty when there are none.
 func (a *Agents) opened(asked []string) (dirs, folders []string, prompt string) {
 	var b strings.Builder

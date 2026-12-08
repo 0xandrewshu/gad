@@ -212,17 +212,23 @@ func (t *Tx) ArtifactPlanID(ctx context.Context, id string) (string, error) {
 // ArtifactTargets returns the targets of every plan's artifacts, by plan slug, for the plans of repos, a
 // repo's names (InRepo). Targets are paths relative to each plan's file, so another repo's say nothing
 // about this one's files.
-func (s *Store) ArtifactTargets(ctx context.Context, repos []string) (map[string][]string, error) {
-	out := map[string][]string{}
-	err := s.View(ctx, func(tx *Tx) error {
-		rows, err := tx.q.ListArtifactTargets(ctx)
-		for _, r := range rows {
-			if InRepo(strPtr(r.Repo), repos) {
-				out[r.Slug] = append(out[r.Slug], r.Target)
-			}
-		}
+func (s *Store) ArtifactTargets(ctx context.Context, repos []string) (out map[string][]string, err error) {
+	err = s.View(ctx, func(tx *Tx) error {
+		out, err = tx.ArtifactTargets(ctx, repos)
 		return err
 	})
+	return out, err
+}
+
+// ArtifactTargets is Store.ArtifactTargets in t.
+func (t *Tx) ArtifactTargets(ctx context.Context, repos []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	rows, err := t.q.ListArtifactTargets(ctx)
+	for _, r := range rows {
+		if InRepo(strPtr(r.Repo), repos) {
+			out[r.Slug] = append(out[r.Slug], r.Target)
+		}
+	}
 	return out, err
 }
 

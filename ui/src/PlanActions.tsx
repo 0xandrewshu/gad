@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Button } from './components/Button'
+import { Dialog } from './components/Dialog'
 import { get, send } from './api'
 import type { Page } from './plan'
 import { closed, type Plan } from './planOrder'
@@ -29,43 +31,43 @@ export function ActionBar({
       <div className="action-bar" role="toolbar" aria-label="Ask about the plans you picked">
         <b>{picked.length} selected</b>
         {shut === picked.length ? (
-          <button type="button" className="btn" onClick={() => form('Reopen')}>
+          <Button onClick={() => form('Reopen')}>
             Reopen
-          </button>
+          </Button>
         ) : (
           <small role="status" className="soft">
             {shut} of them {shut === 1 ? 'is' : 'are'} closed: pick only closed plans to reopen them, or only open ones for the rest.
           </small>
         )}
-        <button type="button" className="text" onClick={clear}>
+        <Button variant="text" onClick={clear}>
           Clear
-        </button>
+        </Button>
       </div>
     )
   return (
     <div className="action-bar" role="toolbar" aria-label="Ask about the plans you picked">
       <b>{picked.length} selected</b>
-      <button type="button" className="btn" onClick={() => form('Update')}>
+      <Button onClick={() => form('Update')}>
         Update
-      </button>
-      <button type="button" className="btn" onClick={() => form('Archive')}>
+      </Button>
+      <Button onClick={() => form('Archive')}>
         Archive
-      </button>
-      <button type="button" className="btn" onClick={() => form('Close')}>
+      </Button>
+      <Button onClick={() => form('Close')}>
         Close
-      </button>
+      </Button>
       {picked.length === 1 ? (
-        <button type="button" className="btn" onClick={() => open('spin_off')}>
+        <Button onClick={() => open('spin_off')}>
           Spin off tasks
-        </button>
+        </Button>
       ) : (
-        <button type="button" className="btn" aria-disabled={repos > 1} onClick={() => (repos > 1 ? setWhy(true) : open('combine'))}>
+        <Button aria-disabled={repos > 1} onClick={() => (repos > 1 ? setWhy(true) : open('combine'))}>
           Combine
-        </button>
+        </Button>
       )}
-      <button type="button" className="text" onClick={clear}>
+      <Button variant="text" onClick={clear}>
         Clear
-      </button>
+      </Button>
       {repos > 1 && (
         <small role="status" className={why ? 'why' : 'soft'}>
           Plans from different repositories can't be combined.
@@ -128,7 +130,6 @@ export function RequestDialog({
   close: () => void
   done: (made: string[]) => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const w = WORDS[action]
   const [checkOnly, setCheckOnly] = useState(false)
   const [note, setNote] = useState('')
@@ -136,7 +137,6 @@ export function RequestDialog({
   const [tasks, setTasks] = useState<Set<string>>(() => new Set())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => dialog.current?.showModal(), [])
   const n = picked.length
   const title = `${w.verb}: ${n === 1 ? picked[0].title : `${n} plans`}`
   const named = action === 'combine' || action === 'spin_off'
@@ -169,8 +169,7 @@ export function RequestDialog({
     else done(made)
   }
   return (
-    <dialog ref={dialog} aria-labelledby="ask-title" onClose={close} className="ask">
-      <h2 id="ask-title">{title}</h2>
+    <Dialog className="ask" title={title} close={close}>
       <p>{w.why}</p>
       {n > 1 && (
         <details open={n < 5}>
@@ -222,14 +221,14 @@ export function RequestDialog({
       <textarea id="ask-note" value={note} onChange={(e) => setNote(e.target.value)} />
       {error && <p className="failed">{error}</p>}
       <div className="actions">
-        <button type="button" className="btn go" disabled={busy || (action === 'spin_off' && !tasks.size)} onClick={go}>
+        <Button variant="go" disabled={busy || (action === 'spin_off' && !tasks.size)} onClick={go}>
           {w.ask(n)}
-        </button>
-        <button type="button" className="btn" onClick={() => dialog.current?.close()}>
+        </Button>
+        <Button onClick={close}>
           Cancel
-        </button>
+        </Button>
       </div>
-    </dialog>
+    </Dialog>
   )
 }
 
