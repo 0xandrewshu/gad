@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { blockersOf, dropPicks, headline, inline, needsOf, promptFor, startPrompt, stateOf, stillNeeds, tasksAfter } from './needs.ts'
+import { blockersOf, dropPicks, headline, inline, lookupPrompt, needsOf, promptFor, startPrompt, stateOf, stillNeeds, tasksAfter } from './needs.ts'
 
 // Tasks are written short: t('1.2', { waits: ['1.1', 'user: say yes', 'plan-b:2.1', 'ext: a release'] }).
 const t = (slug, { waits = [], ...more } = {}) => ({
@@ -145,7 +145,16 @@ test('the prompt names everything in full', () => {
 
 test('the prompt that starts an agent', () => {
   const text = startPrompt(page([t('1.1')]))
-  for (const want of ['plans/demo.md', '`gad tasks next demo`']) assert.ok(text.includes(want), want)
+  for (const want of ['`gad tasks next demo`', 'gad plans get demo', 'not a file in the repo']) assert.ok(text.includes(want), want)
+  assert.ok(!text.includes('plans/demo.md'))
+  const remote = startPrompt(page([t('1.1')]), 'https://box.example.com')
+  for (const want of ['gad server at https://box.example.com', 'runtime.server_url', 'another machine']) assert.ok(remote.includes(want), want)
+})
+
+test('the lookup prompt names the plan and the server, and ends open for more words', () => {
+  const text = lookupPrompt(page([t('1.1')]), 'http://localhost:8989')
+  for (const want of ['`demo`', 'summarize its goal, its current state, and what\'s next', 'http://localhost:8989', 'gad plans get demo', 'runtime.server_url']) assert.ok(text.includes(want), want)
+  assert.ok(text.endsWith('\n\n'))
 })
 
 test('a pick is dropped when its question changed, and the comment stays', () => {

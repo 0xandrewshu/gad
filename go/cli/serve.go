@@ -153,7 +153,7 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 		hosts = env.Config.ServeHosts
 	}
 	served := api.Config{
-		Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), About: env.about(dbPath), Log: env.Logger,
+		Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), About: env.about(dbPath), Log: env.Logger, PollLog: env.PollLogger,
 		Hosts: hosts, Machine: env.self.Known,
 	}
 	var watching sync.WaitGroup

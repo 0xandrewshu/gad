@@ -22,7 +22,7 @@ import (
 
 const (
 	// Every is how often a daemon polls.
-	Every = 15 * time.Second
+	Every = 5 * time.Second
 	// maxRuns is how many agents work at a time, as on a server.
 	maxRuns = 2
 )
@@ -160,13 +160,15 @@ func (p *poller) start(ctx context.Context, w api.Work) {
 func (p *poller) work(ctx context.Context, w api.Work) (api.JobReply, bool) {
 	dir := p.Checkout(w.Repo, w.Directories)
 	if dir == "" {
-		return api.JobReply{Problem: agent.Failed, Detail: "it has no checkout of " + w.Repo}, true
+		return api.JobReply{Declined: true, Detail: "it has no checkout of " + w.Repo}, true
 	}
 	read, folders, more := api.Opened(p.ReadDirs)
 	// The session the server logged the run's start with, so that what the agent writes with gad is the run's.
 	out, err := p.Runner.Run(ctx, agent.Request{Dir: dir, ReadDirs: read, Folders: folders, Prompt: w.Prompt + more, Schema: w.Schema, Session: "serve-" + w.ID})
 	var failed *agent.Error
 	switch {
+	case errors.As(err, &failed) && failed.Problem == agent.NotInstalled:
+		return api.JobReply{Declined: true, Detail: "Claude Code isn't installed there, or not on the daemon's PATH"}, true
 	case errors.As(err, &failed):
 		return api.JobReply{Problem: failed.Problem, Detail: failed.Detail}, failed.Problem != agent.Stopped
 	case err != nil:

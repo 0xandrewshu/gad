@@ -509,3 +509,49 @@ func runRevokeMachine(env Env, args []string) int {
 	}
 	return code
 }
+
+// runMergeMachine moves one machine's workspaces and history onto another and deletes its row: for one computer that
+// got several rows, as when its hostname changed. It prints the machine that remains.
+func runMergeMachine(env Env, args []string) int {
+	fs := newFlagSet(env, "gad machines merge")
+	dbPath := dbFlag(env, fs)
+	dryRun := dryRunFlag(fs)
+	pos, code, done := env.parseFlags(fs, args)
+	if done {
+		return code
+	}
+	if len(pos) != 2 {
+		return usageError(env, "machines merge: want <from> <into>, two machines of gad machines list; <from> is deleted")
+	}
+	from, into := pos[0], pos[1]
+	hint := "to see the result: gad machines get " + into
+	return refsCommandHint(env, *dbPath, *dryRun, "machine", from, &hint,
+		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
+			all, err := env.machinesIn(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
+			src, err := findMachine(all, from)
+			if err != nil {
+				return nil, err
+			}
+			dst, err := findMachine(all, into)
+			if err != nil {
+				return nil, err
+			}
+			if src.ThisMachine {
+				return nil, fmt.Errorf("machine %s is the one this runs on: merge the others into it, not it into another", src.Slug)
+			}
+			if err := tx.MergeMachines(ctx, src.ID, dst.ID); err != nil {
+				return nil, fmt.Errorf("machines merge %s %s: %w", src.Slug, dst.Slug, err)
+			}
+			hint = "to see the result: gad machines get " + dst.ID
+			if all, err = env.machinesIn(ctx, tx); err != nil {
+				return nil, err
+			}
+			if dst, err = findMachine(all, dst.ID); err != nil {
+				return nil, err
+			}
+			return encodeMachines([]machineOut{dst}, false), nil
+		})
+}

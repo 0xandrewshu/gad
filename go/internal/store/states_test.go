@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -134,6 +135,25 @@ func TestBlockerStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("cancelled", "dropped/ B1:done B2:done B3:dropped")
+	// Reopening changes the request's status only: its blockers stay as they were, nothing is queued, and it's logged.
+	if err := update(func(tx *Tx) error { _, err := tx.ReopenRequest(ctx, r.Slug); return err }); err != nil {
+		t.Fatal(err)
+	}
+	is("reopened", "open/reopened B1:done B2:done B3:dropped")
+	var finished sql.NullString
+	var logged int
+	if err := s.DB().QueryRow("SELECT finished_at FROM requests WHERE slug = ?", r.Slug).Scan(&finished); err != nil || finished.Valid {
+		t.Errorf("a reopened request's finished_at: %v, %v", finished, err)
+	}
+	if err := s.DB().QueryRow("SELECT count(*) FROM runs WHERE entity = 'requests' AND row_id = ? AND action = 'reopened'", r.ID).Scan(&logged); err != nil || logged != 1 {
+		t.Errorf("reopen log rows: %d, %v", logged, err)
+	}
+	if err := update(func(tx *Tx) error { _, err := tx.ReopenRequest(ctx, r.Slug); return err }); err == nil {
+		t.Error("reopened a request that is open")
+	}
+	if err := update(func(tx *Tx) error { _, err := tx.CancelRequest(ctx, r.Slug); return err }); err != nil {
+		t.Fatal(err)
+	}
 	if err := answer("B3"); err == nil {
 		t.Error("answered a blocker of a dropped request")
 	}

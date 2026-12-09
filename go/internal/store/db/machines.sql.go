@@ -10,6 +10,15 @@ import (
 	"database/sql"
 )
 
+const deleteMachine = `-- name: DeleteMachine :exec
+DELETE FROM machines WHERE id = ?
+`
+
+func (q *Queries) DeleteMachine(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteMachine, id)
+	return err
+}
+
 const findInvite = `-- name: FindInvite :one
 SELECT id, expires_at, used_at FROM machine_invites WHERE code_hash = ?
 `
@@ -183,6 +192,18 @@ func (q *Queries) MachineExists(ctx context.Context, id string) (bool, error) {
 	return found, err
 }
 
+const machineHasToken = `-- name: MachineHasToken :one
+SELECT EXISTS (SELECT 1 FROM machines WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL) AS live
+`
+
+// Whether a machine's token still works: joined, and not revoked.
+func (q *Queries) MachineHasToken(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, machineHasToken, id)
+	var live bool
+	err := row.Scan(&live)
+	return live, err
+}
+
 const machineSlugTaken = `-- name: MachineSlugTaken :one
 SELECT EXISTS (SELECT 1 FROM machines WHERE slug = ?) AS taken
 `
@@ -192,6 +213,125 @@ func (q *Queries) MachineSlugTaken(ctx context.Context, slug string) (bool, erro
 	var taken bool
 	err := row.Scan(&taken)
 	return taken, err
+}
+
+const mergeClashingWorkspaces = `-- name: MergeClashingWorkspaces :many
+SELECT a.slug FROM workspaces a JOIN workspaces b
+  ON b.repo = a.repo AND b.directory = a.directory AND COALESCE(b.branch, '') = COALESCE(a.branch, '') AND b.machine_id = ?
+WHERE a.machine_id = ? ORDER BY a.slug
+`
+
+type MergeClashingWorkspacesParams struct {
+	MachineID   sql.NullString
+	MachineID_2 sql.NullString
+}
+
+// The workspaces of one machine that the other has a workspace for, in the same repo, directory and branch.
+func (q *Queries) MergeClashingWorkspaces(ctx context.Context, arg MergeClashingWorkspacesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, mergeClashingWorkspaces, arg.MachineID, arg.MachineID_2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var slug string
+		if err := rows.Scan(&slug); err != nil {
+			return nil, err
+		}
+		items = append(items, slug)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const mergeMachineChanges = `-- name: MergeMachineChanges :exec
+UPDATE changes SET machine_id = ? WHERE machine_id = ?
+`
+
+type MergeMachineChangesParams struct {
+	MachineID   sql.NullString
+	MachineID_2 sql.NullString
+}
+
+func (q *Queries) MergeMachineChanges(ctx context.Context, arg MergeMachineChangesParams) error {
+	_, err := q.db.ExecContext(ctx, mergeMachineChanges, arg.MachineID, arg.MachineID_2)
+	return err
+}
+
+const mergeMachineComments = `-- name: MergeMachineComments :exec
+UPDATE comments SET machine_id = ? WHERE machine_id = ?
+`
+
+type MergeMachineCommentsParams struct {
+	MachineID   sql.NullString
+	MachineID_2 sql.NullString
+}
+
+func (q *Queries) MergeMachineComments(ctx context.Context, arg MergeMachineCommentsParams) error {
+	_, err := q.db.ExecContext(ctx, mergeMachineComments, arg.MachineID, arg.MachineID_2)
+	return err
+}
+
+const mergeMachineInvites = `-- name: MergeMachineInvites :exec
+UPDATE machine_invites SET machine_id = ? WHERE machine_id = ?
+`
+
+type MergeMachineInvitesParams struct {
+	MachineID   sql.NullString
+	MachineID_2 sql.NullString
+}
+
+func (q *Queries) MergeMachineInvites(ctx context.Context, arg MergeMachineInvitesParams) error {
+	_, err := q.db.ExecContext(ctx, mergeMachineInvites, arg.MachineID, arg.MachineID_2)
+	return err
+}
+
+const mergeMachineJobs = `-- name: MergeMachineJobs :exec
+UPDATE agent_jobs SET machine_id = ? WHERE machine_id = ?
+`
+
+type MergeMachineJobsParams struct {
+	MachineID   sql.NullString
+	MachineID_2 sql.NullString
+}
+
+func (q *Queries) MergeMachineJobs(ctx context.Context, arg MergeMachineJobsParams) error {
+	_, err := q.db.ExecContext(ctx, mergeMachineJobs, arg.MachineID, arg.MachineID_2)
+	return err
+}
+
+const mergeMachineRuns = `-- name: MergeMachineRuns :exec
+UPDATE runs SET machine_id = ? WHERE machine_id = ?
+`
+
+type MergeMachineRunsParams struct {
+	MachineID   sql.NullString
+	MachineID_2 sql.NullString
+}
+
+func (q *Queries) MergeMachineRuns(ctx context.Context, arg MergeMachineRunsParams) error {
+	_, err := q.db.ExecContext(ctx, mergeMachineRuns, arg.MachineID, arg.MachineID_2)
+	return err
+}
+
+const mergeMachineWorkspaces = `-- name: MergeMachineWorkspaces :exec
+UPDATE workspaces SET machine_id = ? WHERE machine_id = ?
+`
+
+type MergeMachineWorkspacesParams struct {
+	MachineID   sql.NullString
+	MachineID_2 sql.NullString
+}
+
+func (q *Queries) MergeMachineWorkspaces(ctx context.Context, arg MergeMachineWorkspacesParams) error {
+	_, err := q.db.ExecContext(ctx, mergeMachineWorkspaces, arg.MachineID, arg.MachineID_2)
+	return err
 }
 
 const revokeMachine = `-- name: RevokeMachine :exec

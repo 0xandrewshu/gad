@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
-import { useGet } from './api'
+import { send, useGet } from './api'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
 import { RequestDrawer } from './components/RequestDrawer'
 import type { Plan } from './planOrder'
 import { RequestForm } from './RequestForm'
-import { groups, requestPath, statusOf, turnOf, type Listed } from './requestsData'
+import { cancellable, eachPlan, groups, reopenable, requestPath, statusOf, turnOf, type Listed } from './requestsData'
 import { Stale } from './Stale'
-import { when } from './time'
+import { LocalDay } from './components/LocalDay'
 import { TopBar } from './TopBar'
 
 /** The path of the request form, in the place of a request's number: the list with the form open. */
@@ -21,9 +21,36 @@ export function Requests() {
   const plans = useGet<{ plans: Plan[] }>('/api/plans').data?.plans ?? []
   const [asking, setAsking] = useState(() => location.pathname === requestPath(NEW))
   const opener = useRef<HTMLElement>(null)
+  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState('')
   function close() {
     setAsking(false)
     history.replaceState(null, '', '/requests')
+  }
+  // A request that can be closed, or one that has finished and can be reopened, can be picked. One that has moved on
+  // since drops out of the pick.
+  const closable = new Set((all ?? []).filter(cancellable).map((r) => r.slug))
+  const reopens = new Set((all ?? []).filter(reopenable).map((r) => r.slug))
+  const can = new Set([...closable, ...reopens])
+  const toClose = [...picked].filter((n) => closable.has(n))
+  const toReopen = [...picked].filter((n) => reopens.has(n))
+  const pick = (numbers: string[], on: boolean) => {
+    setPicked((now) => {
+      const next = new Set(now)
+      for (const n of numbers) (on ? next.add(n) : next.delete(n))
+      return next
+    })
+  }
+  // Each is one call to the API, in turn, and a mechanical one: no agent is started. One that fails doesn't stop the rest.
+  async function change(numbers: string[], what: 'cancel' | 'reopen', done: string) {
+    setBusy(true)
+    setSaid('')
+    const { ok, failed } = await eachPlan(numbers, (n) => send(`/api/requests/${n}/${what}`, {}))
+    // Only the requests that were done leave the pick: what was picked or cleared meanwhile stays as the user left it.
+    setPicked((now) => new Set([...now].filter((n) => !ok.some((o) => o.plan === n))))
+    if (failed.length) setSaid(`Couldn't ${done} ${failed.map((f) => `${f.plan} (${f.error})`).join(', ')}.${ok.length ? ` ${ok.length} done.` : ''}`)
+    setBusy(false)
   }
   return (
     <>
@@ -41,6 +68,25 @@ export function Requests() {
             + New request
           </Button>
         </div>
+        {toClose.length + toReopen.length > 0 && (
+          <div className="action-bar" role="toolbar" aria-label="Act on the requests you picked">
+            <b>{toClose.length + toReopen.length} selected</b>
+            {toClose.length > 0 && (
+              <Button disabled={busy} onClick={() => change(toClose, 'cancel', 'close')}>
+                Close {toClose.length === 1 ? 'request' : 'requests'}
+              </Button>
+            )}
+            {toReopen.length > 0 && (
+              <Button disabled={busy} onClick={() => change(toReopen, 'reopen', 'reopen')}>
+                Reopen {toReopen.length === 1 ? 'request' : 'requests'}
+              </Button>
+            )}
+            <Button variant="text" onClick={() => setPicked(new Set())}>
+              Clear
+            </Button>
+          </div>
+        )}
+        {said && <p role="alert" className="failed">{said}</p>}
         <p className="soft">Ask an agent about your plans and repos: explain how something works, make or change plans, or look into a problem.</p>
         {!all ? (
           list.error ? (
@@ -57,7 +103,7 @@ export function Requests() {
               <h2>
                 {title} <span className="num">{rows.length}</span>
               </h2>
-              <DataTable className="requests-list" columns={COLUMNS} rows={rows} rowKey={(r) => r.slug} />
+              <DataTable className="requests-list" columns={columns(rows, can, picked, pick)} rows={rows} rowKey={(r) => r.slug} rowProps={(r) => ({ className: picked.has(r.slug) && can.has(r.slug) ? 'on' : undefined })} />
             </section>
           ))
         )}
@@ -70,7 +116,22 @@ export function Requests() {
   )
 }
 
-const COLUMNS: Column<Listed>[] = [
+const columns = (rows: Listed[], can: Set<string>, picked: Set<string>, pick: (numbers: string[], on: boolean) => void): Column<Listed>[] => [
+  {
+    key: 'pick',
+    label: (() => {
+      const here = rows.filter((r) => can.has(r.slug)).map((r) => r.slug)
+      return here.length > 0 ? (
+        <input type="checkbox" aria-label="Select all in this section" checked={here.every((n) => picked.has(n))} onChange={(e) => pick(here, e.target.checked)} />
+      ) : (
+        <span className="sr-only">Select</span>
+      )
+    })(),
+    cell: (r) =>
+      can.has(r.slug) && (
+        <input type="checkbox" aria-label={`Select request ${r.slug}`} checked={picked.has(r.slug)} onChange={(e) => pick([r.slug], e.target.checked)} />
+      ),
+  },
   { key: 'number', label: '#', cell: (r) => r.slug, td: () => ({ className: 'num' }) },
   { key: 'title', label: 'Request', primary: true, cell: (r) => <a href={requestPath(r.slug)}>{r.title}</a> },
   {
@@ -98,14 +159,6 @@ const COLUMNS: Column<Listed>[] = [
       )
     },
   },
-  {
-    key: 'asked',
-    label: 'Asked',
-    cell: (r) => (
-      <time dateTime={r.created_at} title={new Date(r.created_at).toLocaleString()}>
-        {when(r.created_at)}
-      </time>
-    ),
-    td: () => ({ className: 'soft' }),
-  },
+  { key: 'created', label: 'Created', cell: (r) => <LocalDay time={r.created_at} />, td: () => ({ className: 'nowrap' }) },
+  { key: 'updated', label: 'Updated', cell: (r) => <LocalDay time={r.updated_at} />, td: () => ({ className: 'nowrap' }) },
 ]

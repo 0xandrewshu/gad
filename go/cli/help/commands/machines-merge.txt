@@ -1,0 +1,10 @@
+usage: gad machines merge <from> <into> [--dry-run]
+
+For one computer that got several rows, such as after its hostname changed. Moves <from>'s
+workspaces, changes, runs, comments and jobs onto <into>, then deletes <from>. Prints <into>.
+Refused when <from> is the machine this runs on, when its token still works (revoke it first),
+or when both have a workspace for the same repo, directory and branch; nothing changes then.
+Workspace slugs keep the old machine's name. It can't be undone: try --dry-run first.
+
+example:
+  gad machines merge sams-macbook-pro mac-home-net-2

@@ -88,23 +88,27 @@ gad daemon poll     # or run it by hand, in the foreground, to watch it
 
 Where the global config picks a server, `gad daemon start` runs the poller in place of `gad serve`. The service
 keeps the `PATH` of the shell you ran it in, to find `claude`: run it again if that changes. The daemon asks the
-server every 15 seconds and runs at most 2 agents at a time. The **Machines** page shows which are polling.
+server every 5 seconds and runs at most 2 agents at a time. The **Machines** page shows which are polling.
 
-**Which machine gets a question.** Only one whose daemon polled in the last minute and that has used the plan's repo:
+**Who has a question.** The server decides, and each step answers or times out, so a question never waits for
+nobody. It goes to the first of these, and moves on to the next when that one declines or doesn't take it within 15
+seconds (its daemon has no free slot, say), or when its daemon goes silent before it was handed the job:
 
-1. the one that changed the plan last,
-2. else the one that used the repo most recently,
-3. else the server itself, if it has a checkout of the repo and Claude Code,
-4. else the question comes back to you, and says why.
+1. the machine that changed the plan last, if its daemon polled in the last minute and it has used the plan's repo,
+2. else another such machine, the one that used the repo most recently first, one after the other,
+3. else the server itself, in a checkout of the repo on its own computer, if it has Claude Code,
+4. else the question comes back to you, with every reason in order ("beta: it has no checkout of github.com/acme/shop.
+   alpha: it didn't take the job within 15s. No other machine ...").
 
-`serve.agents = false` in the server's global config stops step 3: the server then runs no agents at all. A server
-that no client daemon has ever polled behaves as before, running agents itself.
+A daemon declines a job when it has no checkout of the repo, or Claude Code isn't installed there. `serve.agents =
+false` in the server's global config stops step 3: the server then runs no agents at all. Step 3 needs no daemon
+anywhere: a server that none has polled runs agents itself, and a question it can't run comes back to you at once.
 
 **While it runs,** the question shows the machine, under its title and in the list, and **Stop** reaches the daemon at
 its next poll. It comes back to you, with your answer kept, when:
 
 - nothing is heard from the daemon for a minute (it stopped, or the machine sleeps or is offline),
-- the run fails: Claude Code isn't installed or logged in there, you hit your usage limit, or it takes over 5 minutes,
+- the run fails: Claude Code isn't logged in there, you hit your usage limit, or it takes over 5 minutes,
 - no machine could take it at all.
 
 The server writes the prompt, with the whole plan in it, and saves the reply. The daemon only runs Claude in its

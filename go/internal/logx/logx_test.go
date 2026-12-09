@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestDir(t *testing.T) {
@@ -204,5 +206,88 @@ func TestFollowsAnotherRotation(t *testing.T) {
 	log.Info("no directory")
 	if b, err := os.ReadFile(filepath.Join(moved, FileName)); err != nil || !strings.Contains(string(b), "no directory") {
 		t.Errorf("the old file has %q, %v", b, err)
+	}
+}
+
+// A windowed log rotates by age: a file left from before the window rotates at once, and what's older than the window
+// before it is deleted.
+func TestOpenWindow(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, PollFileName)
+	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".1", []byte("older\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-4 * time.Hour)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	log, c, err := OpenWindow(dir, PollFileName, 1<<20, 1, 3*time.Hour, "info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck // a test
+	log.Info("now")
+	read := func(p string) string {
+		b, _ := os.ReadFile(p) //nolint:errcheck // a missing file reads as empty
+		return string(b)
+	}
+	if got := read(path + ".1"); got != "old\n" {
+		t.Errorf("rotated: %q", got)
+	}
+	if got := read(path); !strings.Contains(got, `"msg":"now"`) || strings.Contains(got, "old") {
+		t.Errorf("current: %q", got)
+	}
+	if _, err := os.Stat(path + ".2"); err == nil {
+		t.Error("kept more than one rotated file")
+	}
+	// Past the window while running: the next line starts a new file.
+	l := c.(*file)
+	l.started = time.Now().Add(-4 * time.Hour)
+	log.Info("later")
+	if got := read(path); strings.Contains(got, `"msg":"now"`) || !strings.Contains(got, `"msg":"later"`) {
+		t.Errorf("after the window: %q", got)
+	}
+	if got := read(path + ".1"); !strings.Contains(got, `"msg":"now"`) {
+		t.Errorf("the window before: %q", got)
+	}
+}
+
+// The window is measured from the log's first line, not its last write: a busy log, which another gad wrote a moment ago,
+// still rotates when it began more than a window ago. Rotated files past the last window are deleted, and so are any
+// beyond the backups.
+func TestOpenWindowByFirstLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	began := time.Now().Add(-25 * time.Hour).Format(time.RFC3339Nano)
+	if err := os.WriteFile(path, []byte(`{"time":"`+began+`","msg":"first"}`+"\n"+`{"time":"`+time.Now().Format(time.RFC3339Nano)+`","msg":"just now"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for n, age := range map[int]time.Duration{1: time.Hour, 2: 5 * 24 * time.Hour, 5: time.Hour, 40: time.Hour} {
+		p := path + "." + strconv.Itoa(n)
+		if err := os.WriteFile(p, []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		past := time.Now().Add(-age)
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, c, err := OpenWindow(dir, FileName, 1<<20, 3, 24*time.Hour, "info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()                  //nolint:errcheck // a test
+	b, _ := os.ReadFile(path + ".1") //nolint:errcheck // a missing file reads as empty
+	if !strings.Contains(string(b), `"first"`) {
+		t.Errorf("the old log didn't rotate: %q", b)
+	}
+	// What was .2 (5 days old) is .3 now: still older than 4 windows, so it's gone; .5 is past the backups.
+	for _, n := range []string{"3", "5", "40"} {
+		if _, err := os.Stat(path + "." + n); err == nil {
+			t.Errorf("gad.log.%s was kept", n)
+		}
 	}
 }

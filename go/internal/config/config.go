@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -52,6 +53,9 @@ const (
 	KeyLogLevel     = "log.level"
 	KeyLogMaxSizeMB = "log.max_size_mb"
 	KeyLogBackups   = "log.max_backups"
+	KeyLogHours     = "log.rotate_hours"
+	KeyPollHours    = "log.poll_rotate_hours"
+	KeyPollBackups  = "log.poll_max_backups"
 	KeyActor        = "identity.actor"
 	KeyBinaryPath   = "binary.path"
 	KeyTrustedDirs  = "delegation.trusted_dirs"
@@ -66,7 +70,7 @@ const (
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyUpdateAuto, KeyUpdateHours}
+var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyLogHours, KeyPollHours, KeyPollBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyUpdateAuto, KeyUpdateHours}
 
 // Sources of a value.
 const (
@@ -83,6 +87,9 @@ const (
 	DefaultLogLevel     = "info"
 	DefaultLogMaxSizeMB = 5
 	DefaultLogBackups   = 3
+	DefaultLogHours     = 24 // log.rotate_hours: gad.log also rotates when its first line is this old
+	DefaultPollHours    = 3  // log.poll_rotate_hours: the same for poll.log, the client daemons' polls
+	DefaultPollBackups  = 1  // log.poll_max_backups
 	DefaultActor        = "unknown"
 	DefaultStaleDays    = 14 // plans.stale_after_days: a plan untouched this many days is stale
 	DefaultServePort    = 8989
@@ -105,6 +112,9 @@ type file struct {
 		Level     *string `toml:"level"`
 		MaxSizeMB *int    `toml:"max_size_mb"`
 		Backups   *int    `toml:"max_backups"`
+		Hours     *int    `toml:"rotate_hours"`
+		PollHours *int    `toml:"poll_rotate_hours"`
+		PollKeep  *int    `toml:"poll_max_backups"`
 	} `toml:"log"`
 	Identity struct {
 		Actor *string `toml:"actor"`
@@ -159,7 +169,10 @@ type Resolved struct {
 	SharedDB    string // the global layer's database, whatever DBPath is
 	LogLevel    string
 	LogMaxBytes int64
-	LogBackups  int // rotated logs kept: gad.log.1 (newest) to gad.log.<LogBackups>
+	LogBackups  int           // rotated logs kept: gad.log.1 (newest) to gad.log.<LogBackups>
+	LogWindow   time.Duration // gad.log rotates when its first line is this old; 0 rotates by size only
+	PollWindow  time.Duration // the same for poll.log
+	PollBackups int           // rotated poll logs kept
 	Actor       string
 	BinaryPath  string   // the repo layer's [binary] path; empty when unset
 	TrustedDirs []string // from the global layer only; ~ expanded
@@ -315,9 +328,10 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 	return &Resolved{
 		GlobalDir: global, DBPath: db, SharedDB: db, LogLevel: DefaultLogLevel,
 		LogMaxBytes: DefaultLogMaxSizeMB << 20, LogBackups: DefaultLogBackups, Actor: DefaultActor,
+		LogWindow: DefaultLogHours * time.Hour, PollWindow: DefaultPollHours * time.Hour, PollBackups: DefaultPollBackups,
 		StaleDays: DefaultStaleDays, ServePort: DefaultServePort,
 		Sources: map[string]string{
-			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault,
+			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault, KeyLogHours: SourceDefault, KeyPollHours: SourceDefault, KeyPollBackups: SourceDefault,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyReadDirs: SourceDefault, KeyStaleDays: SourceDefault,
 			KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault, KeyServer: SourceUnset,
 			KeyServeHosts: SourceDefault, KeyServeAgents: SourceDefault,
@@ -456,6 +470,7 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 
 	r.Values = map[string]any{
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
+		KeyLogHours: int(r.LogWindow.Hours()), KeyPollHours: int(r.PollWindow.Hours()), KeyPollBackups: r.PollBackups,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyReadDirs: r.ReadDirs, KeyStaleDays: r.StaleDays,
 		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyServeAgents: r.ServeAgents, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
 		KeyServer: r.Server,
@@ -615,6 +630,7 @@ func untrustedLayer(f *file, root, home string) (*file, []string, error) {
 	for key, set := range map[string]bool{
 		KeyServer:   f.Server.Name != nil, // an untrusted repo could send this machine's commands, and its token, anywhere
 		KeyLogLevel: f.Log.Level != nil, KeyLogMaxSizeMB: f.Log.MaxSizeMB != nil, KeyLogBackups: f.Log.Backups != nil,
+		KeyLogHours: f.Log.Hours != nil, KeyPollHours: f.Log.PollHours != nil, KeyPollBackups: f.Log.PollKeep != nil,
 		KeyActor: f.Identity.Actor != nil, KeyBinaryPath: f.Binary.Path != nil, KeyStaleDays: f.Plans.StaleAfterDays != nil,
 		KeyServePort: f.Serve.Port != nil, KeyReadDirs: f.readDirs() != nil,
 	} {
@@ -711,6 +727,25 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 			return fmt.Errorf("%s: must be 0 to 100, not %d", KeyLogBackups, *f.Log.Backups)
 		}
 		r.LogBackups, r.Sources[KeyLogBackups] = *f.Log.Backups, source
+	}
+	for _, h := range []struct {
+		key string
+		set *int
+		to  *time.Duration
+	}{{KeyLogHours, f.Log.Hours, &r.LogWindow}, {KeyPollHours, f.Log.PollHours, &r.PollWindow}} {
+		if h.set == nil {
+			continue
+		}
+		if *h.set < 0 || *h.set > 24*365 {
+			return fmt.Errorf("%s: must be 0 (rotate by size only) to %d, not %d", h.key, 24*365, *h.set)
+		}
+		*h.to, r.Sources[h.key] = time.Duration(*h.set)*time.Hour, source
+	}
+	if f.Log.PollKeep != nil {
+		if *f.Log.PollKeep < 0 || *f.Log.PollKeep > 100 {
+			return fmt.Errorf("%s: must be 0 to 100, not %d", KeyPollBackups, *f.Log.PollKeep)
+		}
+		r.PollBackups, r.Sources[KeyPollBackups] = *f.Log.PollKeep, source
 	}
 	if f.Identity.Actor != nil {
 		r.Actor, r.Sources[KeyActor] = *f.Identity.Actor, source

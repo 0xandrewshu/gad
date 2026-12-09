@@ -27,7 +27,7 @@ type elsewhere struct {
 // elsewhere reads it. It's read in the transaction, and put on the page after: the server's own runs may start in
 // between.
 func (c Config) elsewhere(ctx context.Context, tx *store.Tx, planID string, origin plan.StoredPlan) (e elsewhere, err error) {
-	if e.used, err = tx.AnyDaemon(ctx); err != nil || !e.used {
+	if e.used, err = tx.AnyDaemon(ctx); err != nil {
 		return e, err
 	}
 	repo := ""
@@ -82,10 +82,10 @@ func (e elsewhere) on(p PageAgent) PageAgent {
 	if e.can {
 		p.Off, p.Where = "", ""
 	}
-	if !e.used {
-		return p
-	}
 	for i, r := range p.Runs {
+		if !e.used {
+			break // no daemons: the server's runs are all there is, and say nothing of machines
+		}
 		p.Runs[i].Machine = thisServer
 		if r.State == "running" || r.State == "waiting" {
 			p.Runs[i].Note = "No machine with this repo is polling."
@@ -97,6 +97,8 @@ func (e elsewhere) on(p PageAgent) PageAgent {
 			p.Runs = append(p.Runs, r)
 		case r.State != "failed": // a machine's live job is later than whatever the server last did
 			p.Runs[i] = r
+		case p.Runs[i].State == runStopped || p.Runs[i].State == runChanged:
+			p.Runs[i] = r // the user stopped it, or it changed, and the send since failed
 		case p.Runs[i].State == "failed" && !startedAfter(p.Runs[i].StartedAt, r.sent):
 			// Both failed: the later attempt's failure is the one to show, not the first one's.
 			p.Runs[i] = r

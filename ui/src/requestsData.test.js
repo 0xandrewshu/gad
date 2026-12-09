@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus } from './requestsData.ts'
+import { cancellable, reopenable, agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus } from './requestsData.ts'
 
 const r = (slug, state, more = {}) => ({
   slug,
@@ -89,7 +89,7 @@ test('a draft is the user\'s turn, and the Summary cards', () => {
 
 test('the request form\'s button, from the action', () => {
   assert.equal(autoLabel(''), 'Start automatically')
-  assert.equal(autoLabel('  Archive these'), 'Archive automatically')
+  assert.equal(autoLabel('  Archive these'), 'Close automatically')
   assert.equal(autoLabel('update'), 'Update automatically')
   assert.equal(autoLabel('New plan'), 'Create automatically')
   assert.equal(autoLabel('Create a plan'), 'Create automatically')
@@ -138,7 +138,7 @@ test('the plans an action fits, as the server checks them', () => {
   assert.equal(fitsAction({ status: 'active', request: { slug: '1', holds: true } }, ''), false)
   assert.equal(fitsAction({ status: 'active', request: { slug: '1', holds: false } }, ''), true)
   assert.equal(onePerPlan('Close'), true)
-  assert.equal(onePerPlan('Archive'), false)
+  assert.equal(onePerPlan('Archive'), true)
 })
 
 test('kindOfAction finds the kind as the server\'s KindOfAction does', () => {
@@ -156,7 +156,7 @@ test('kindOfAction finds the kind as the server\'s KindOfAction does', () => {
   }
   assert.equal(onePerPlan('.Close'), true)
   assert.equal(onePerPlan(',close,'), true)
-  assert.equal(autoLabel('.Archive'), 'Archive automatically')
+  assert.equal(autoLabel('.Archive'), 'Close automatically')
 })
 
 test('outsideHref: a question by its number, an action by its ID, as the plan\'s Blockers tab has them', () => {
@@ -197,4 +197,13 @@ test("a request's blocker reads as its stored state", () => {
   assert.equal(at('review'), '⌛ In review')
   assert.equal(at('done'), '✅ Done')
   assert.equal(at('dropped'), '✖️ Dropped')
+})
+
+test('a finished request is reopened, an open one closed, and a reopened one is closed or tried again', () => {
+  assert.equal(reopenable({ status: 'dropped' }), true)
+  assert.equal(reopenable({ status: 'done' }), true)
+  assert.equal(reopenable({ status: 'review' }), false)
+  assert.equal(cancellable({ status: 'review', step: 'queued', check_only: false }), true)
+  assert.equal(cancellable({ status: 'open', step: 'reopened', check_only: false }), true)
+  assert.equal(cancellable({ status: 'done', step: 'changed', check_only: false }), false)
 })

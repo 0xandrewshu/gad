@@ -714,8 +714,8 @@ func (t *Tx) RetryRequest(ctx context.Context, ref string) (Request, error) {
 	if err != nil {
 		return r, err
 	}
-	if r.Status != StatusOpen || deref(r.Step) != StepFailed && !r.Drafted() {
-		return r, fmt.Errorf("request %s is %s: only one that failed, or drafts, are checked again", r.Slug, r.Status)
+	if r.Status != StatusOpen || deref(r.Step) != StepFailed && deref(r.Step) != StepReopened && !r.Drafted() {
+		return r, fmt.Errorf("request %s is %s: only one that failed, was reopened, or has drafts is checked again", r.Slug, r.Status)
 	}
 	if err := t.alone(ctx, r); err != nil {
 		return r, err

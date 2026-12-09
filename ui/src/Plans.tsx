@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { LABEL, TURN } from './states'
 import { Button } from './components/Button'
 import { CopyIcon } from './components/CopyIcon'
+import { LocalDay } from './components/LocalDay'
 import { DataTable, type Column as TableColumn } from './components/DataTable'
 import { RequestDrawer } from './components/RequestDrawer'
 import { Tag, type Tone } from './components/Tag'
@@ -27,7 +28,7 @@ import {
   type Plan,
   type Sort,
 } from './planOrder'
-import { startPrompt } from './needs'
+import { lookupPrompt, startPrompt } from './needs'
 import { machineNames, onMachine } from './machinesData'
 import { RequestForm } from './RequestForm'
 import { requestPath } from './requestsData'
@@ -53,6 +54,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   const [filters, setFilters] = useState(() => readFilters(location.search))
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const [asking, setAsking] = useState<Action>()
+  const [showClosed, setShowClosed] = useState(false)
   const [form, setForm] = useState<{ action: string; plans: string[]; n: number }>()
   // The button the drawer was opened with, for the focus to go back to.
   const opener = useRef<HTMLElement>(null)
@@ -192,14 +194,24 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
             </Button>
           </p>
         )}
-        {sections(shown, filters.group, filters.workspace).map((s) => (
-          <section key={s.title + (s.directory ?? '')} aria-label={`${s.title} plans`}>
-            <h2>
-              {s.title} {s.directory && <small className="soft">in <code>{s.directory}</code></small>} <span className="num">{s.plans.length}</span>
-            </h2>
-            <PlanTable plans={sortPlans(s.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={s.title} />
-          </section>
-        ))}
+        {sections(shown, filters.group, filters.workspace).map((s) => {
+          // The closed plans are many and rarely wanted, so that section folds, like a Notion toggle. A search opens it.
+          const folds = filters.group === 'status' && s.title === 'Closed'
+          const open = !folds || showClosed || filters.q !== ''
+          return (
+            <section key={s.title + (s.directory ?? '')} aria-label={`${s.title} plans`}>
+              <h2>
+                {folds && filters.q === '' && (
+                  <button type="button" className="fold-toggle" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${s.title} plans`} onClick={() => setShowClosed(!open)}>
+                    <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+                  </button>
+                )}
+                {s.title} {s.directory && <small className="soft">in <code>{s.directory}</code></small>} <span className="num">{s.plans.length}</span>
+              </h2>
+              {open && <PlanTable plans={sortPlans(s.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={s.title} />}
+            </section>
+          )
+        })}
       </>
     )
   }
@@ -265,13 +277,25 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group }: {
       td: (p) => ({ className: 'nowrap', title: `${p.counts.completed} completed, ${p.counts.skipped} skipped` }),
     },
     { key: 'blockers', label: 'Blockers', sortable: true, cell: (p) => p.open_blockers, td: (p) => ({ className: p.open_blockers ? undefined : 'soft' }) },
+    {
+      key: 'created',
+      label: 'Created',
+      sortable: true,
+      cell: (p) => (p.created_time ? <LocalDay time={p.created_time} /> : (p.created_at ?? <span className="soft">Unknown</span>)),
+      td: () => ({ className: 'nowrap' }),
+    },
     { key: 'updated', label: 'Updated', sortable: true, cell: (p) => <LocalDay time={p.updated_at} />, td: () => ({ className: 'nowrap' }) },
     { key: 'state', label: 'State', cell: (p) => <StateTags p={p} /> },
     {
       key: 'actions',
       label: 'Actions',
       // As on a plan's own page: only where there's work an agent could start on.
-      cell: (p) => !closed(p) && p.counts.done < p.counts.total && <CopyIcon text={startPrompt(p)} label={`Copy the prompt to start an agent on ${p.title}`} />,
+      cell: (p) => (
+        <>
+          {!closed(p) && p.counts.done < p.counts.total && <CopyIcon icon="play" text={startPrompt(p, location.origin)} label={`Copy the prompt to start an agent on ${p.title}`} />}
+          <CopyIcon icon="search" text={lookupPrompt(p, location.origin)} label={`Copy the prompt to look up ${p.title} in gad and summarize it`} />
+        </>
+      ),
     },
   ]
   return (
@@ -344,12 +368,3 @@ function StateTags({ p }: { p: Plan }) {
 }
 
 const KIND_WORD: Record<string, string> = { close: 'Close', archive: 'Archive', combine: 'Combine', spin_off: 'Spin off', undo: 'Undo' }
-/** A timestamp's day here, written as created_at is (Swedish dates are YYYY-MM-DD). */
-function LocalDay({ time }: { time: string }) {
-  const at = new Date(time)
-  return (
-    <time dateTime={time} title={at.toLocaleString()}>
-      {at.toLocaleDateString('sv')}
-    </time>
-  )
-}

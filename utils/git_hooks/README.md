@@ -13,7 +13,7 @@ relative, so each worktree runs its own branch's copy of the hooks, and a branch
 folder runs none. To undo it: `git config --unset core.hooksPath`.
 
 Skip some checks with `SKIP=<check>,<check>` (the names in the hook's output, such as
-`SKIP=go-test-race git push`), or all of them with `--no-verify`. A missing tool fails its check
+`SKIP=go-test git push`), or all of them with `--no-verify`. A missing tool fails its check
 and says to run `make tools`.
 
 ## pre-commit: sub-second checks on the staged files
@@ -37,7 +37,6 @@ branch.
 | `go-mod-tidy`   | Same                                                | `go -C go mod tidy -diff`                                             |
 | `go-vet`        | Same                                                | `go -C go vet ./...`                                                  |
 | `sql-check`     | Same                                                | `utils/checks/sql-check.sh`                                          |
-| `go-test-race`  | Same                                                | `go -C go test -race ./...`                                           |
 | `sqlc-diff`     | SQL under `go/internal/store/` or `.config/sqlc/` changed | `sqlc -f .config/sqlc/sqlc.yaml diff`                   |
 | `ui-check`      | A file in `ui/` changed                             | `make ui-check`: type checks the web page (needs Node)          |
 | `migrations`    | A migration changed                                 | `utils/checks/migration-check.sh`: each migration down and up again, comparing schemas, on a throwaway database |
@@ -69,7 +68,7 @@ fails doesn't stop the others, so one run reports every failure.
 | `make ci-static`: sql-check | pre-push `sql-check`                          | `utils/checks/sql-check.sh`                                                          |
 | `make ci-static`: sqlc | pre-push `sqlc-diff`                          | `make check-generated`                                                          |
 | `make ci-static`: migrations | pre-push `migrations`                         | `utils/checks/migration-check.sh`                                                    |
-| test (`<shard>`)     | pre-push `go-test-race`                       | `utils/checks/test-race.sh <shard>` (`--list` names them); all at once: `go -C go test -race ./...` |
+| test (`<shard>`)     | CI and `make ci` only (pre-push has no `-race`)                       | `utils/checks/test-race.sh <shard>` (`--list` names them); all at once: `go -C go test -race ./...` |
 | gad daemon under systemd | none                                    | `GAD_TEST_DAEMON=1 go -C go test -count=1 -run TestDaemonService .` (adds and removes a service; launchd on a Mac) |
 | govulncheck          | none                                          | `go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...`                        |
 | gad plans validate   | none                                          | `make gad && bin/gad plans validate plans/[0-9]*-*.md`                                     |

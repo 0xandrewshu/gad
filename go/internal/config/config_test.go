@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -51,6 +52,18 @@ func TestLoad(t *testing.T) {
 		vars               map[string]string
 		check              func(t *testing.T, r *Resolved, home, g, repo string)
 	}{
+		{name: "log rotation defaults", cwd: "-", check: func(t *testing.T, r *Resolved, _, _, _ string) {
+			want(t, r.LogWindow, 24*time.Hour)
+			want(t, r.PollWindow, 3*time.Hour)
+			want(t, r.PollBackups, 1)
+			want(t, r.Sources[KeyPollHours], SourceDefault)
+		}},
+		{name: "log rotation set", global: "[log]\nrotate_hours = 0\npoll_rotate_hours = 6\npoll_max_backups = 2\n", cwd: "-", check: func(t *testing.T, r *Resolved, _, _, _ string) {
+			want(t, r.LogWindow, time.Duration(0))
+			want(t, r.PollWindow, 6*time.Hour)
+			want(t, r.PollBackups, 2)
+			want(t, r.Sources[KeyPollHours], SourceGlobal)
+		}},
 		{name: "no files", cwd: "-", check: func(t *testing.T, r *Resolved, home, g, _ string) {
 			want(t, r.DBPath, filepath.Join(g, DBName))
 			want(t, r.LogLevel, "info")
@@ -193,6 +206,8 @@ func TestLoadErrors(t *testing.T) {
 		{name: "bad level", global: trust, repo: "[log]\nlevel = \"loud\"\n", want: `"loud" is not one of`},
 		{name: "bad size", global: "[log]\nmax_size_mb = 0\n", want: "at least 1"},
 		{name: "negative backups", global: trust, repo: "[log]\nmax_backups = -1\n", want: "must be 0 to 100"},
+		{name: "negative rotate hours", global: "[log]\nrotate_hours = -1\n", want: "log.rotate_hours: must be 0 (rotate by size only) to 8760, not -1"},
+		{name: "too many poll backups", global: "[log]\npoll_max_backups = 101\n", want: "log.poll_max_backups: must be 0 to 100"},
 		{name: "negative stale days", global: "[plans]\nstale_after_days = -1\n", want: "plans.stale_after_days: must be 0 or more"},
 		{name: "update.auto isn't a boolean", global: "[update]\nauto = \"install\"\n", want: "update.auto"},
 		{name: "update.check_hours is 0", global: "[update]\ncheck_hours = 0\n", want: "update.check_hours: must be 1 to 8760, not 0"},

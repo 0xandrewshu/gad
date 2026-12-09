@@ -163,10 +163,10 @@ trusted_dirs = ["~/code/apps"]
 - **A handover shows in both logs:**
   - the installed gad writes any delegation warning to the global log, before it execs;
   - `bin/gad` records `delegated_from` on every line.
-- **Rotation:** when a command starts and `gad.log` is over `log.max_size_mb` (default 5), it
-  becomes `gad.log.1` and older ones shift up (`.1` → `.2`). Anything past `log.max_backups`
-  (default 3) is deleted, so the most a log dir holds is about `max_size_mb × (max_backups + 1)`.
-  `max_backups = 0` deletes a full log instead.
+- **Rotation:** a log rotates when it is over `log.max_size_mb` (default 5) or its first line is older than
+  `log.rotate_hours` (default 24): `gad.log` becomes `gad.log.1` and older ones shift up. Anything past `log.max_backups`
+  (default 3), or older than that many windows, is deleted. A server's `poll.log` (the client daemons' polls) does the
+  same with `log.poll_rotate_hours` (3) and `log.poll_max_backups` (1). `max_backups = 0` deletes a full log instead.
 
 ### The ports: `.config/gad/env`
 

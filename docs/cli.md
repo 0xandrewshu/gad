@@ -60,6 +60,7 @@ SQLite.
 | `gad machines list`                                  | Lists the computers gad wrote from, with their workspaces and tasks in progress ([below](#machines)) |
 | `gad machines get <machine>…` / `update <machine>`   | Prints one or more, by ID or slug; `update` renames one (`{"title": …}`), `--dry-run` |
 | `gad machines invite` / `join <server> <code>`       | On a server, a one-time code; on another machine, joins that server with it ([servers](servers.md)) |
+| `gad machines merge <from> <into>`                   | Moves one machine's workspaces and history onto another and deletes the emptied row, for one computer that got several (a hostname that changed); `--dry-run` |
 | `gad machines revoke <machine>`                      | On a server, stops a machine's token at once; its history stays, and a new join undoes it; `--dry-run` |
 | `gad runs start <task or question>`                  | Says that you start on it, unless another agent has and isn't finished ([below](#several-agents-on-one-plan)); `--take-over`, `--dry-run` |
 | `gad runs list [<plan-id>]`                          | Lists what agents started on, newest first (`--unfinished`)     |
@@ -813,9 +814,9 @@ picked, its bar offers Close, Archive, Combine (plans of one repo) and Spin off 
 its tasks). The dialog makes one request for each plan to close or archive, and one to combine or spin off, and can ask
 only for a check. A request is titled by its action and target: "Close: Plan files and URLs", "Combine: 2 plans". The
 Requests page (`/requests`) lists the requests in tables by whose turn it is, with "+ New request" opening the form in a
-drawer. A request's own page has the issues with their options, what the agent checked, what gad did, and Cancel, Undo and
+drawer. Each request in the tables has a check box: picking some offers Close (cancel, for those that can be) and Reopen (for done or dropped ones, for when an agent closed one too soon). Both are calls to the API, not agents: Reopen only sets the request back to `open`, step `reopened`, clears its finish time, and adds a `reopened` line to the runs log (`gad runs list`); its blockers and comments stay as they were, and nothing is queued until Try again. A request's own page has the issues with their options, what the agent checked, what gad did, and Cancel, Undo and
 "Submit to agent", which sends the answered ones and tries the failed ones again. The bar's count is what waits on the user. The API: `POST /api/requests`, and `POST
-/api/requests/<number>/cancel` and `/retry`. `GET /api/plans` gives each plan its open `request`.
+/api/requests/<number>/cancel`, `/reopen` and `/retry`. `GET /api/plans` gives each plan its open `request`.
 
 **Undo by an agent.** When later work is in the way of an undo, the Undo dialog on the Activity and Requests pages offers
 "Ask an agent to undo" (`POST /api/undo/ask` with the changes). That makes a request of kind undo, checked like the others:
@@ -931,7 +932,7 @@ gad config init --repo   # writes <git root>/.config/gad/config.toml, and prints
 gad config show          # settings (each value and its source), and runtime (paths, and which gad this is)
 ```
 
-The keys: `db.path`, `server.name` (with `[servers.<name>] url`, global only: "The database", below), `log.level`, `log.max_size_mb`, `log.max_backups`, `identity.actor`,
+The keys: `db.path`, `server.name` (with `[servers.<name>] url`, global only: "The database", below), `log.level`, `log.max_size_mb`, `log.max_backups`, `log.rotate_hours`, `log.poll_rotate_hours`, `log.poll_max_backups`, `identity.actor`,
 `plans.stale_after_days` (when `gad plans list` calls a plan stale; default 14), `serve.port` (what
 `gad serve` listens on; default 8989; a trusted repo's gitignored `.config/gad/env` can also set it,
 as `GAD_API_PORT=<port>`, for one checkout alone), `serve.hosts` (global only: the names `gad serve` answers to
@@ -1063,9 +1064,13 @@ prints on stderr. The start and end lines name the command (or `unknown`), the f
 (never their values) and the exit code. The copied `gad:` lines are the warnings and errors as
 printed, cut to 500 characters, so they can quote input, such as a reference that wasn't found. The
 log goes where the running binary lives: a binary inside a repo with a `.config/gad/` logs to
-`<repo>/.config/gad/logs/gad.log`, and any other binary to `~/.config/gad/logs/gad.log`. When
-the log is over `log.max_size_mb` (default 5), the next command or line rotates it: `gad.log` becomes
-`gad.log.1`, older ones shift up one, and anything past `log.max_backups` (default 3) is deleted.
+`<repo>/.config/gad/logs/gad.log`, and any other binary to `~/.config/gad/logs/gad.log`. A log rotates when it is over `log.max_size_mb` (default 5) or its first line is more than `log.rotate_hours` old
+(default 24; 0 rotates by size only), at the next command or line: `gad.log` becomes `gad.log.1`, older ones shift up
+one, and anything past `log.max_backups` (default 3) is deleted, as is any rotated file older than
+`max_backups + 1` of those windows. So `gad.log` holds 3 to 4 days by default.
+A server also writes `poll.log` beside it, for the client daemons' polls (one every 5 seconds from each machine,
+which would fill `gad.log`). It has the same size limit and rotation, with its own `log.poll_rotate_hours` (default 3)
+and `log.poll_max_backups` (default 1), so it holds 3 to 6 hours. A poll that fails is in `gad.log`.
 With `max_backups = 0` a full log is just deleted.
 
 `gad serve` also writes a `Request received` line for each HTTP request, except an open page's checks for changes

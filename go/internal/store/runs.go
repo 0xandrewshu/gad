@@ -24,8 +24,9 @@ const (
 
 // What a row of the log says.
 const (
-	runStarted = "started"
-	runEnded   = "ended"
+	runStarted  = "started"
+	runEnded    = "ended"
+	runReopened = "reopened" // the user reopened a request that had finished
 )
 
 // RunRecent is how long after a start others are told to leave it. After that they have to ask the user, since the

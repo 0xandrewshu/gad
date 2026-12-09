@@ -40,7 +40,7 @@ var nounDescriptions = map[string]string{
 	"tasks":      "Work items, to-dos.",
 	"notes":      "Sections, e.g. the Work Log.",
 	"blockers":   "What a task waits on.",
-	"links":      "Where a plan came from and went.",
+	"links":      "A plan's origin and successors.",
 	"artifacts":  "Files, web pages.",
 	"comments":   "Talk on a blocker.",
 	"changes":    "Every write, and who.",

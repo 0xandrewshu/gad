@@ -364,3 +364,43 @@ func (q *Queries) SilentMachine(ctx context.Context, id string) (SilentMachineRo
 	err := row.Scan(&i.Title, &i.PolledAt)
 	return i, err
 }
+
+const triedJobs = `-- name: TriedJobs :many
+SELECT machine_id, error FROM agent_jobs WHERE entity = ? AND row_id = ? AND sent_updated_at = ? AND ended_at IS NOT NULL ORDER BY id
+`
+
+type TriedJobsParams struct {
+	Entity        string
+	RowID         string
+	SentUpdatedAt string
+}
+
+type TriedJobsRow struct {
+	MachineID sql.NullString
+	Error     sql.NullString
+}
+
+// What was sent for one row as it stood (its updated_at when sent), the first first: the machines tried so far, and why
+// each one came back. A send with no machine has none.
+func (q *Queries) TriedJobs(ctx context.Context, arg TriedJobsParams) ([]TriedJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, triedJobs, arg.Entity, arg.RowID, arg.SentUpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TriedJobsRow{}
+	for rows.Next() {
+		var i TriedJobsRow
+		if err := rows.Scan(&i.MachineID, &i.Error); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

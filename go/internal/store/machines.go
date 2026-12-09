@@ -442,3 +442,64 @@ func (t *Tx) RevokeMachine(ctx context.Context, id string) (bool, error) {
 	}
 	return false, fmt.Errorf("machine %s: not found", id)
 }
+
+// MergeMachines moves everything recorded for machine from (workspaces, changes, runs, comments, jobs, invites) onto
+// machine into, and deletes from's row (`gad machines merge`). It's for one computer that got several rows, such as
+// after its hostname changed. It refuses when from still has a working token, since the row would take it along, and
+// when both machines have a workspace for the same repo, directory and branch. Workspace slugs keep the old name.
+func (t *Tx) MergeMachines(ctx context.Context, from, into string) error {
+	if from == into {
+		return errors.New("a machine can't be merged into itself")
+	}
+	for _, id := range []string{from, into} {
+		found, err := t.q.MachineExists(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("machine %s: not found", id)
+		}
+	}
+	live, err := t.q.MachineHasToken(ctx, from)
+	if err != nil {
+		return err
+	}
+	if live {
+		return errors.New("its token still works: run gad machines revoke on it first")
+	}
+	clash, err := t.q.MergeClashingWorkspaces(ctx, db.MergeClashingWorkspacesParams{MachineID: nullStr(&into), MachineID_2: nullStr(&from)})
+	if err != nil {
+		return err
+	}
+	if len(clash) > 0 {
+		return fmt.Errorf("both machines have a workspace for %s: nothing was changed", strings.Join(clash, ", "))
+	}
+	to, was := nullStr(&into), nullStr(&from)
+	steps := []func() error{
+		func() error {
+			return t.q.MergeMachineWorkspaces(ctx, db.MergeMachineWorkspacesParams{MachineID: to, MachineID_2: was})
+		},
+		func() error {
+			return t.q.MergeMachineChanges(ctx, db.MergeMachineChangesParams{MachineID: to, MachineID_2: was})
+		},
+		func() error {
+			return t.q.MergeMachineRuns(ctx, db.MergeMachineRunsParams{MachineID: to, MachineID_2: was})
+		},
+		func() error {
+			return t.q.MergeMachineComments(ctx, db.MergeMachineCommentsParams{MachineID: to, MachineID_2: was})
+		},
+		func() error {
+			return t.q.MergeMachineJobs(ctx, db.MergeMachineJobsParams{MachineID: to, MachineID_2: was})
+		},
+		func() error {
+			return t.q.MergeMachineInvites(ctx, db.MergeMachineInvitesParams{MachineID: to, MachineID_2: was})
+		},
+		func() error { return t.q.DeleteMachine(ctx, from) },
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

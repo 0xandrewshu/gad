@@ -66,6 +66,8 @@ type Env struct {
 	Config *config.Resolved
 	// Logger gets a start and an end line per command (logging.go). Nil logs nothing.
 	Logger *slog.Logger
+	// PollLogger gets the lines for the client daemons' polls, which would fill Logger's file. Nil: they go to Logger, at debug.
+	PollLogger *slog.Logger
 	// Warnings, such as the config's, were printed before the command ran: they're logged after its start line,
 	// with its source, so the Server page can say which gad they came from.
 	Warnings []string
@@ -145,6 +147,7 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"invite": runInviteMachine,
 		"join":   runJoinMachine,
 		"list":   runListMachines,
+		"merge":  runMergeMachine,
 		"revoke": runRevokeMachine,
 		"update": runUpdateMachine,
 	},

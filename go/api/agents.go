@@ -46,7 +46,7 @@ type AgentConfig struct {
 	// there's none. Nil finds none, and then agents only read plans of Dir's repo.
 	Checkout func(ctx context.Context, tx *store.Tx, origin plan.StoredPlan) string
 	// Anywhere: with no Dir, as the background daemon has none, run a blocker's agent in whatever checkout Checkout
-	// finds, once client daemons are in use here.
+	// finds on this machine, when no client machine is assigned it.
 	Anywhere bool
 	// Off: the user turned this server's agents off (serve.agents), so Runner starts none.
 	Off bool
@@ -405,7 +405,9 @@ func (a *Agents) checkout(ctx context.Context, tx *store.Tx, origin plan.StoredP
 	case a == nil:
 		return ""
 	case a.Dir == "":
-		if used, err := tx.AnyDaemon(ctx); err != nil || !used || !a.Anywhere || a.Checkout == nil {
+		// The background server has no Dir, so it claims what no machine is assigned: it runs the agent in a checkout
+		// of the plan's repo on its own computer, daemons or not. (Checkout only finds this machine's.)
+		if !a.Anywhere || a.Checkout == nil {
 			return ""
 		}
 		return a.Checkout(ctx, tx, origin)
@@ -625,16 +627,16 @@ func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page 
 	}, nil
 }
 
-// dispatch gives a question that was just sent to a client machine's daemon, when daemons are in use here. With none that can take it, the server runs it itself if it can (off is ""), and else
-// the question goes back to the user. With no daemons at all, nothing changes: the server runs it, or it waits for
-// gad tasks next.
+// dispatch gives a question that was just sent to a client machine's daemon, when daemons are in use here. Every send ends with an owner or a reason, in this order: a client machine that is
+// polling and has the repo; else this server, if it can run it (off is ""); else the question goes back to the user as
+// failed, with why. With no daemons at all the first step is skipped.
 func (c Config) dispatch(ctx context.Context, tx *store.Tx, planID string, origin plan.StoredPlan, off string, q *asked) error {
 	if q.what == mdplan.SubmitChanges {
 		return nil
 	}
 	used, err := tx.AnyDaemon(ctx)
-	if err != nil || !used {
-		return err
+	if err != nil || !used && off == "" {
+		return err // the server runs it
 	}
 	repo := ""
 	if origin.Repo != nil {
@@ -657,7 +659,10 @@ func (c Config) dispatch(ctx context.Context, tx *store.Tx, planID string, origi
 		if what == "" {
 			what = "this plan's repo"
 		}
-		job.Error = "No machine with " + what + " is polling, and this server can't run it."
+		job.Error = "No machine with " + what + " is polling, and " + serverCant(off, repo) + "."
+		if !used {
+			job.Error = "No machine is polling, and " + serverCant(off, repo) + "."
+		}
 	}
 	q.elsewhere = true
 	if err := tx.SendJob(ctx, job); err != nil {

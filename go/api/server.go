@@ -48,6 +48,7 @@ type Config struct {
 	Version   string           // this gad's, so that an open page can tell when it's another one
 	About     About            // what the Server page shows: the binary, the database and the config in effect
 	Log       *slog.Logger     // gets a line for each request; nil logs none
+	PollLog   *slog.Logger     // gets those for a client daemon's polls, which would fill Log; nil: they go to Log, at debug
 	// Hosts are the names the server answers to besides localhost and 127.0.0.1 (serve.hosts), lowercase: the name a
 	// TLS proxy in front of it passes on as Host.
 	Hosts []string
@@ -88,6 +89,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/requests", c.createRequest)
 	mux.HandleFunc("GET /api/requests/{number}", c.getRequest)
 	mux.HandleFunc("POST /api/requests/{number}/cancel", c.requestAction(cancelRequest))
+	mux.HandleFunc("POST /api/requests/{number}/reopen", c.requestAction(reopenRequest))
 	mux.HandleFunc("POST /api/requests/{number}/retry", c.requestAction(retryRequest))
 	mux.HandleFunc("POST /api/requests/{number}/apply", c.requestAction(applyDrafts))
 	mux.HandleFunc("POST /api/requests/{number}/discard", c.requestAction(discardDrafts))
@@ -118,7 +120,7 @@ func New(c Config) http.Handler {
 	mux.Handle("/", uiHandler(c.UI))
 	h := localOnly(c.Hosts, sameSite(c.machineToken(mux)))
 	if c.Log != nil {
-		h = logRequests(c.Log, h) // outermost, so refused requests are logged too; it leaves out the page's checks (versionPath)
+		h = logRequests(c.Log, c.PollLog, h) // outermost, so refused requests are logged too; it leaves out the page's checks (versionPath)
 	}
 	return h
 }
@@ -230,6 +232,7 @@ type ListedPlan struct {
 	AgentWorking bool              `json:"agent_working"` // an agent saved to it in the last 15 minutes
 	AgentAt      *string           `json:"agent_at"`      // when, if so
 	Request      *ListedReq        `json:"request"`       // its unfinished request, if any
+	CreatedTime  *string           `json:"created_time"`  // the moment it was made, from its ID, when that's on its Created day; else null
 }
 
 // ListedReq is a plan's unfinished request, for its tag on the Plans page.
@@ -290,7 +293,7 @@ func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPl
 	}
 	out := make([]ListedPlan, 0, len(plans))
 	for _, p := range plans {
-		l := ListedPlan{StoredPlan: p, Workspaces: []ListedWorkspace{}, Yours: []ListedYours{}, Request: open[p.ID]}
+		l := ListedPlan{StoredPlan: p, Workspaces: []ListedWorkspace{}, Yours: []ListedYours{}, Request: open[p.ID], CreatedTime: createdTime(p.Plan, time.Local)}
 		if s := states[p.ID]; s != nil {
 			l.Workspaces = listedWorkspaces(s.Workspaces, workspaces, machines)
 			for _, y := range s.Yours {

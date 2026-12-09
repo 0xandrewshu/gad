@@ -38,6 +38,10 @@
 # level = "info"
 # max_size_mb = 5
 # max_backups = 3
+# max_backups = 3
+# rotate_hours = 24
+# poll_rotate_hours = 3
+# poll_max_backups = 1
 
 [identity]
 # actor = "unknown"

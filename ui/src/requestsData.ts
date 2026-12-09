@@ -15,7 +15,7 @@ export type Request = {
   title: string
   kind: 'close' | 'archive' | 'combine' | 'spin_off' | 'update' | 'new_plan' | 'general' | 'reopen' | 'undo'
   status: 'open' | 'ready' | 'review' | 'done' | 'dropped' // whose turn
-  step: 'questions' | 'draft' | 'failed' | 'answers' | 'queued' | 'checking' | 'applying' | 'changed' | 'unchanged' | null
+  step: 'questions' | 'draft' | 'failed' | 'answers' | 'queued' | 'checking' | 'applying' | 'changed' | 'unchanged' | 'reopened' | null
   body: string | null
   action: string | null
   check_only: boolean
@@ -169,6 +169,15 @@ export const drafted = (r: Pick<Request, 'status' | 'step'>) => r.status === 'op
 export const asking = (r: Pick<Request, 'status' | 'step'>) => r.status === 'ready' || (r.status === 'open' && r.step === 'questions')
 
 export const failed = (r: Pick<Request, 'status' | 'step'>) => r.status === 'open' && r.step === 'failed'
+/** The user took a finished request back: it waits for them to try it again or close it. */
+export const reopened = (r: Pick<Request, 'status' | 'step'>) => r.status === 'open' && r.step === 'reopened'
+/** Whether the request is finished, so it can be reopened. */
+export const reopenable = (r: Pick<Request, 'status'>) => r.status === 'done' || r.status === 'dropped'
+
+/** Whether the request can be cancelled, as the request's page offers it: while it's in review, while it asks and no draft
+ * waits for the answers, or once it failed. */
+export const cancellable = (r: Pick<Request, 'status' | 'step' | 'check_only'>) =>
+  r.status === 'review' || (asking(r) && !r.check_only) || failed(r) || reopened(r)
 
 export type Turn = StateTurn
 
@@ -186,6 +195,7 @@ export function statusOf(r: Listed, undoneBy = r.undone_by ?? ''): [string, stri
 function more(r: Listed): string {
   if (drafted(r)) return 'draft ready'
   if (failed(r)) return 'agent failed'
+  if (reopened(r)) return 'reopened'
   if (r.status === 'open' && r.issues > 0) return r.open === r.issues ? `${r.issues} ${r.issues === 1 ? 'blocker' : 'blockers'}` : `${r.open} of ${r.issues} left`
   if (r.status === 'review') return r.step === 'applying' ? 'applying' : r.step === 'queued' ? 'queued' : 'checking'
   return r.status === 'done' && r.step === 'unchanged' && r.check_only ? 'checked only' : ''
@@ -296,7 +306,7 @@ export function changeText(c: Change): string {
 
 /** What the request does when nobody has checked it yet: the steps of its kind. */
 export const KIND_DOES: Record<Request['kind'], string[]> = {
-  close: ['Record what was learned, in the parent plan or the plan itself', 'Keep what was put off as to-dos', 'Mark the plan completed'],
+  close: ['Decide from its tasks whether the work was finished or stopped', 'Record what was learned, or why it stopped, in the parent plan or the plan itself', 'Mark the plan completed, or archived when tasks stay open'],
   archive: ['Record why it stopped', 'Mark the work that was done', 'Mark the plan archived. Its open tasks stay open'],
   combine: ['Make a new plan with the open tasks of each', 'Archive the plans, with links to the new one'],
   spin_off: ['Make a new plan with the tasks you picked', 'Move them there, with links between the two plans'],
@@ -311,7 +321,8 @@ export const KIND_DOES: Record<Request['kind'], string[]> = {
  * finds it: the text up to the first space, with punctuation trimmed from both ends. */
 export function kindOfAction(action: string): Request['kind'] {
   const verb = action.toLowerCase().trim().split(' ')[0].replace(/^[.,:;!]+|[.,:;!]+$/g, '')
-  if (verb === 'archive' || verb === 'close' || verb === 'update' || verb === 'reopen') return verb
+  if (verb === 'archive') return 'close' // Archive and Close are one action: the agent picks completed or archived
+  if (verb === 'close' || verb === 'update' || verb === 'reopen') return verb
   if (verb === 'new' || verb === 'create') return 'new_plan'
   return 'general'
 }
@@ -347,7 +358,7 @@ export const onePerPlan = (action: string) => kindOfAction(action) === 'close'
 /** The request form's primary button, from the action's kind: what it does once nothing needs the user. */
 export function autoLabel(action: string): string {
   const kind = kindOfAction(action)
-  if (kind === 'archive') return 'Archive automatically'
+  if (kind === 'close') return 'Close automatically'
   if (kind === 'update') return 'Update automatically'
   if (kind === 'reopen') return 'Reopen automatically'
   if (kind === 'new_plan') return 'Create automatically'

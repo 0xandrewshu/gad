@@ -42,6 +42,11 @@
 # max_size_mb = 5       # the most gad.log may hold before it's rotated (checked at each line)
 # max_backups = 3       # rotated logs kept: gad.log.1 (newest) to gad.log.3; the oldest is deleted.
 #                       # 0 keeps none: a full log is deleted. At most 100.
+# rotate_hours = 24     # gad.log also rotates when its first line is this old, at the next line. Rotated logs older than
+#                       # (max_backups + 1) of these are deleted. 0 rotates by size only. gad.log holds 3 to 4 days.
+# poll_rotate_hours = 3 # poll.log, where a server writes the client daemons' polls (one every 5 seconds from each machine,
+#                       # which would fill gad.log): the same, with its own size limit above
+# poll_max_backups = 1  # rotated poll logs kept: poll.log.1. With 3 hours it holds 3 to 6 hours.
 
 [identity]
 # The default for --actor, the name recorded on each change; env GAD_ACTOR. Built-in default: "unknown".

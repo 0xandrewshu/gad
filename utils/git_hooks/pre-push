@@ -3,7 +3,7 @@
 # fails the push if any check failed.
 #
 # Install once per clone (worktrees share it): `make tools hooks`.
-# Skip some:  SKIP=go-test-race,migrations git push ...     Skip all:  git push --no-verify
+# Skip some:  SKIP=go-test,migrations git push ...     Skip all:  git push --no-verify
 #
 # What "changed" means: the files that differ between the remote's copy of each pushed branch and
 # the commit being pushed. For a new branch, the base is where it forked from the remote's default
@@ -13,7 +13,9 @@
 # Which checks run:
 #   any change          gitleaks over the pushed commits (backstop for pre-commit's scan)
 #   Go files, go.mod    golangci-lint (lint + gofumpt/goimports) on changed lines only,
-#                       go mod tidy -diff, go vet, utils/checks/sql-check.sh, go test -race
+#                       go mod tidy -diff, go vet, utils/checks/sql-check.sh, go test (every
+#                       package). Not go test -race: the race detector makes SQLite ~25x slower
+#                       (6+ minutes), so only CI and make ci run it.
 #   SQL, sqlc.yaml      sqlc diff (.config/sqlc/sqlc.yaml)
 #   ui/                 make ui-check: the web page's type check (needs Node)
 #   migrations          utils/checks/migration-check.sh: goose up, reset, up on a throwaway database
@@ -76,7 +78,7 @@ fix_hint() {
     go-mod-tidy) echo "Fix: go -C go mod tidy, then commit." ;;
     go-vet) echo "Fix the findings above by hand (go -C go vet ./...)." ;;
     sql-check) echo "Run SQL only through sqlc query constants (see utils/checks/sql-check.sh)." ;;
-    go-test-race) echo "Rerun: go -C go test -race ./..." ;;
+    go-test) echo "Rerun: go -C go test ./..." ;;
     sqlc-diff) echo "Fix: make generate, then commit." ;;
     ui-check) echo "Fix the type errors by hand (make ui-check)." ;;
     migrations) echo "Check that each migration's +goose Down undoes its Up." ;;
@@ -151,7 +153,7 @@ if $go_changed; then
   run go-mod-tidy   go -C go mod tidy -diff
   run go-vet        go -C go vet ./...
   run sql-check     utils/checks/sql-check.sh
-  run go-test-race  go -C go test -race ./...
+  run go-test       go -C go test ./...
 else
   skip go "no Go files changed"
 fi

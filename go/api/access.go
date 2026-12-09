@@ -15,11 +15,12 @@ const maxLogged = 2048
 // logRequests writes a "Request received" line to log for each request, with what a load balancer's access
 // log holds. It never logs a request or response body, cookies or other headers. A 5xx, or a handler
 // that panicked, is logged at error, and everything else at info. An open page's checks for changes
-// (versionPath) are logged only when they fail, and those on its agents only at debug: they would fill the log.
+// (versionPath) are logged only when they fail, and those on its agents, and each daemon's poll (every 5 seconds),
+// only at debug, or in pollLog when there is one: they would fill the log.
 //
 // Each request gets an ID, which is also in its X-Request-Id response header and in the lines of the
 // agents it starts (requestID).
-func logRequests(log *slog.Logger, next http.Handler) http.Handler {
+func logRequests(log, pollLog *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &recorder{ResponseWriter: w}
@@ -38,10 +39,14 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 			level := slog.LevelInfo
 			if !finished || rec.status >= http.StatusInternalServerError {
 				level = slog.LevelError
-			} else if rec.status == http.StatusOK && (r.Pattern == agentsPattern || r.Pattern == requestAgentPattern || r.Pattern == logsPattern) {
+			} else if rec.status == http.StatusOK && (r.Pattern == agentsPattern || r.Pattern == requestAgentPattern || r.Pattern == logsPattern || isPoll(r)) {
 				level = slog.LevelDebug
 			}
-			log.Log(r.Context(), level, "Request received",
+			out := log
+			if finished && rec.status == http.StatusOK && isPoll(r) && pollLog != nil { // a poll that panicked stays an error in the main log
+				out, level = pollLog, slog.LevelInfo // its own file, which rotates every few hours (logx.OpenWindow)
+			}
+			out.Log(r.Context(), level, "Request received",
 				"request_id", id,
 				"method", clip(r.Method),
 				"url", clip(r.RequestURI),

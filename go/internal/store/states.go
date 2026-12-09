@@ -29,6 +29,7 @@ const (
 	StepQuestions = "questions" // open: blockers to answer
 	StepDraft     = "draft"     // open: drafts to apply
 	StepFailed    = "failed"    // open: the agent didn't finish
+	StepReopened  = "reopened"  // open: the user took a finished request back; nothing has run since
 	StepAnswers   = "answers"   // ready
 	StepQueued    = "queued"    // review: no agent has it yet
 	StepChecking  = "checking"  // review: an agent is checking it
@@ -51,7 +52,7 @@ func OpenRequest(status string) bool { return status != StatusDone && status != 
 // Holds reports whether a request keeps its plans from taking another. A finished one doesn't, nor one that failed or
 // has drafts: those wait for the user, and a newer request may overtake them.
 func (r Request) Holds() bool {
-	waits := r.Status == StatusOpen && (deref(r.Step) == StepDraft || deref(r.Step) == StepFailed)
+	waits := r.Status == StatusOpen && (deref(r.Step) == StepDraft || deref(r.Step) == StepFailed || deref(r.Step) == StepReopened)
 	return OpenRequest(r.Status) && !waits
 }
 

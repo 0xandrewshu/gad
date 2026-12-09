@@ -207,3 +207,48 @@ func TestMachineReloadsID(t *testing.T) {
 		t.Error("an unreadable machine.toml: the write was saved")
 	}
 }
+
+// MergeMachines moves one machine's changes onto another and deletes its row; it refuses itself, a live token and a
+// machine that doesn't exist.
+func TestMergeMachines(t *testing.T) {
+	s, _ := openTemp(t)
+	old := &Machine{Host: "old.local", Save: func(string, string) error { return nil }}
+	cur := &Machine{Host: "new.local", Save: func(string, string) error { return nil }}
+	if err := write(t, s, old, "one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(t, s, cur, "two"); err != nil {
+		t.Fatal(err)
+	}
+	merge := func(from, into string) error {
+		return s.Update(context.Background(), func(tx *Tx) error { return tx.MergeMachines(context.Background(), from, into) })
+	}
+	if err := merge(old.ID, old.ID); err == nil {
+		t.Error("merged into itself")
+	}
+	if err := merge(old.ID, "nope"); err == nil {
+		t.Error("merged into a machine that doesn't exist")
+	}
+	if _, err := s.DB().Exec("UPDATE machines SET token_hash = 'x' WHERE id = ?", old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := merge(old.ID, cur.ID); err == nil {
+		t.Error("merged a machine with a live token")
+	}
+	if _, err := s.DB().Exec("UPDATE machines SET revoked_at = '2026-12-09T00:00:00Z' WHERE id = ?", old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := merge(old.ID, cur.ID); err != nil {
+		t.Fatal(err)
+	}
+	var n, left int
+	if err := s.DB().QueryRow("SELECT count(*) FROM changes WHERE machine_id = ?", cur.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().QueryRow("SELECT count(*) FROM machines WHERE id = ?", old.ID).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 || left != 0 {
+		t.Errorf("changes on the remaining machine: %d (want 2), rows left for the merged one: %d", n, left)
+	}
+}

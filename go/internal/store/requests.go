@@ -34,13 +34,11 @@ const (
 var RequestKinds = []string{RequestClose, RequestArchive, RequestCombine, RequestSpinOff, RequestUpdate, RequestNewPlan, RequestGeneral, RequestReopen}
 
 // KindOfAction is the kind of request that the form's Action field asks for, from its first word: "Archive these" is
-// archive, "New plan" new_plan. Any other words make a general request.
+// close (as is "Close"; kind archive is still made by naming it), "New plan" new_plan. Any other words make a general request.
 func KindOfAction(action string) string {
 	first, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(action)), " ")
 	switch strings.Trim(first, ".,:;!") {
-	case "archive":
-		return RequestArchive
-	case "close":
+	case "archive", "close": // one action: the check decides whether the plan is completed or archived
 		return RequestClose
 	case "update":
 		return RequestUpdate
@@ -423,6 +421,35 @@ func (t *Tx) CancelRequest(ctx context.Context, ref string) (Request, error) {
 		if err := t.setRequestBlocker(ctx, b, StatusDropped, "", outcome); err != nil {
 			return Request{}, err
 		}
+	}
+	return t.Request(ctx, r.ID)
+}
+
+// ReopenRequest takes a finished request back: it's the user's again, at step reopened, with no finished_at. Only its
+// status changes: its blockers, comments and what it changed stay as they were, and nothing is queued, so no agent
+// starts on it until the user says so ("Try again"). It's logged in the runs log, as an agent's start and end are.
+func (t *Tx) ReopenRequest(ctx context.Context, ref string) (Request, error) {
+	r, err := t.Request(ctx, ref)
+	if err != nil {
+		return Request{}, err
+	}
+	if OpenRequest(r.Status) {
+		return Request{}, fmt.Errorf("request %s is %s: only a done or dropped request is reopened", r.Slug, r.Status)
+	}
+	if r.Kind == RequestUndo {
+		return Request{}, fmt.Errorf("request %s is an undo: make a new request to undo again", r.Slug)
+	}
+	// The old check's proposal goes, so a worker that was slow to carry it out can't apply it after a reopen and a retry.
+	if err := t.q.ClearRequestProposal(ctx, r.ID); err != nil {
+		return Request{}, err
+	}
+	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{
+		Status: StatusOpen, Step: nullStr(nonEmpty(StepReopened)), FinishedAt: t.finishedAt(StatusOpen), UpdatedAt: t.now, ID: r.ID,
+	}); err != nil {
+		return Request{}, err
+	}
+	if err := t.logRun(ctx, runReopened, "requests", r.ID, ""); err != nil {
+		return Request{}, err
 	}
 	return t.Request(ctx, r.ID)
 }

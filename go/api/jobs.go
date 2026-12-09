@@ -56,6 +56,9 @@ type JobReply struct {
 	Session string          `json:"session,omitempty"` // Claude Code's
 	Problem agent.Problem   `json:"problem,omitempty"`
 	Detail  string          `json:"detail,omitempty"`
+	// Declined: the machine can't run it at all (no checkout, no Claude Code), and never started. The job moves on to
+	// the next machine, or this server, instead of coming back to the user.
+	Declined bool `json:"declined,omitempty"`
 }
 
 // JobDone answers a JobReply. Used is false for a job that was over by then: nothing was saved.
@@ -218,8 +221,9 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 	m, _ := MachineOf(ctx)
 	id := r.PathValue("job")
 	used := false
+	var here []*asked // for this server to run, once saved
 	err := c.Store.Update(ctx, func(tx *store.Tx) error {
-		used = false
+		used, here = false, nil
 		if err := stillMachine(ctx, tx); err != nil {
 			return err
 		}
@@ -232,6 +236,17 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 		}
 		if !j.Live {
 			return nil
+		}
+		if in.Declined {
+			listed, err := tx.List(ctx)
+			if err != nil {
+				return err
+			}
+			q, err := c.reassign(ctx, tx, j, m.Title, strings.TrimSpace(in.Detail), listed)
+			if q != nil {
+				here = append(here, q)
+			}
+			return err
 		}
 		if in.Problem != "" {
 			return c.giveBack(ctx, tx, j, c.jobChange(ctx, j.ID), failureText(m.Title, in))
@@ -292,6 +307,7 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 		opError(w, err)
 		return
 	}
+	c.startHere(here)
 	writeValue(w, http.StatusOK, JobDone{Used: used})
 }
 
@@ -345,50 +361,84 @@ func (c Config) giveBack(ctx context.Context, tx *store.Tx, j store.SentJob, by 
 	return setInReview(ctx, tx, j.PlanID, []string{j.RowID}, store.StatusOpen, store.StepFailed)
 }
 
-// expireJobs gives back what daemons that went silent were to run. Nothing expires within DaemonSilence of since, when
-// the server started: a daemon couldn't poll before that.
+// expireJobs moves on what daemons didn't take or went silent on. A job its daemon was never handed goes to the next
+// machine, or this server, when the daemon is silent or hasn't taken it within ClaimDeadline (it has no free slot, say);
+// one it was handed goes back to the user when the daemon is silent. A daemon isn't called silent within DaemonSilence
+// of since, when the server started: it couldn't poll before that. The claim deadline still counts then.
 func (c Config) expireJobs(ctx context.Context, since time.Time) error {
 	now := c.Now()
-	if now.Sub(since) < store.DaemonSilence {
-		return nil
+	starting := now.Sub(since) < store.DaemonSilence
+	// due says what to do with a job now, and with which machine's name: "" for nothing.
+	due := func(tx *store.Tx, j store.SentJob) (name, why string, err error) {
+		name, quiet, err := tx.Silent(ctx, j, now)
+		switch {
+		case err != nil:
+			return "", "", err
+		case quiet && !starting && j.ClaimedAt != "":
+			return name, name + " stopped answering.", nil
+		case quiet && !starting:
+			return name, "its daemon stopped answering", nil
+		case j.ClaimedAt == "" && j.CreatedAt < now.Add(-ClaimDeadline).UTC().Format("2006-01-02T15:04:05.000000Z07:00"):
+			return name, "it didn't take the job within " + ClaimDeadline.String(), nil
+		}
+		return "", "", nil
 	}
-	var silent bool
+	var needed bool
 	if err := c.Store.View(ctx, func(tx *store.Tx) error {
 		live, err := tx.LiveJobs(ctx)
 		if err != nil {
 			return err
 		}
 		for _, j := range live {
-			_, quiet, err := tx.Silent(ctx, j, now)
-			if err != nil {
+			if _, why, err := due(tx, j); err != nil || why != "" {
+				needed = true
 				return err
 			}
-			silent = silent || quiet
 		}
 		return nil
-	}); err != nil || !silent { // nothing to write, which is nearly always
+	}); err != nil || !needed { // nothing to write, which is nearly always
 		return err
 	}
-	return c.Store.Update(ctx, func(tx *store.Tx) error {
+	listed, err := c.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	var here []*asked // for this server to run, once saved
+	err = c.Store.Update(ctx, func(tx *store.Tx) error {
+		here = nil
 		live, err := tx.LiveJobs(ctx)
 		if err != nil {
 			return err
 		}
 		for _, j := range live {
-			name, quiet, err := tx.Silent(ctx, j, now)
-			if err != nil {
-				return err
+			name, why, err := due(tx, j)
+			if err != nil || why == "" {
+				if err != nil {
+					return err
+				}
+				continue
 			}
-			if !quiet {
+			if j.ClaimedAt == "" {
+				q, err := c.reassign(ctx, tx, j, name, why, listed)
+				if err != nil {
+					return err
+				}
+				if q != nil {
+					here = append(here, q)
+				}
 				continue
 			}
 			by := store.Change{Actor: "agent", Agent: "claude-code", Command: "serve", Session: "serve-" + j.ID}
-			if err := c.giveBack(ctx, tx, j, by, name+" stopped answering."); err != nil {
+			if err := c.giveBack(ctx, tx, j, by, why); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if err == nil {
+		c.startHere(here)
+	}
+	return err
 }
 
 // WatchJobs looks every few seconds for jobs whose daemon went silent, until ctx is done.
@@ -397,7 +447,7 @@ func (c Config) WatchJobs(ctx context.Context) {
 		c.Now = time.Now
 	}
 	since := c.Now()
-	t := time.NewTicker(10 * time.Second)
+	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
 		select {

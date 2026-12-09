@@ -244,6 +244,8 @@ func lead(r store.Request, n RequestCounts) string {
 		return fmt.Sprintf("The drafts are ready: apply them to change %d %s, or discard them.", n.DraftPlans, plural(n.DraftPlans, "plan", "plans"))
 	case step == store.StepFailed:
 		return "The agent failed: try again."
+	case step == store.StepReopened:
+		return "Reopened: try again to have an agent check it, or close it."
 	case r.Status == store.StatusOpen && n.Blockers > 0 && r.CheckOnly:
 		return fmt.Sprintf("The drafts are ready. Answer the %s, then apply them.", blockers)
 	case r.Status == store.StatusOpen && n.Blockers > 0:

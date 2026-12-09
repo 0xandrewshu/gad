@@ -179,10 +179,19 @@ func proxied(r *http.Request) bool {
 }
 
 func (c Config) logMachine(r *http.Request, msg string, args ...any) {
-	if c.Log != nil {
-		c.Log.Info(msg, append([]any{"request_id", requestID(r.Context())}, args...)...)
+	args = append([]any{"request_id", requestID(r.Context())}, args...)
+	switch {
+	case msg == "machine call" && isPoll(r) && c.PollLog != nil:
+		c.PollLog.Info(msg, args...)
+	case msg == "machine call" && isPoll(r) && c.Log != nil:
+		c.Log.Debug(msg, args...)
+	case c.Log != nil:
+		c.Log.Info(msg, args...)
 	}
 }
+
+// isPoll reports whether r is a client daemon's poll, which comes every few seconds.
+func isPoll(r *http.Request) bool { return r.Method == http.MethodPost && r.URL.Path == PollPath }
 
 // getMe is GET /api/v1/machines/me: the machine the token names.
 func (c Config) getMe(w http.ResponseWriter, r *http.Request) {

@@ -549,7 +549,8 @@ func TestWholeBatchFails(t *testing.T) {
 	}
 }
 
-// TestAgentsOff: where no agent can be started, the page says why, and what's sent waits in review for one.
+// TestAgentsOff: where no agent can be started, the page says why, and what's sent comes back to the user as failed,
+// with the reason, so that nothing waits for an owner that doesn't exist.
 func TestAgentsOff(t *testing.T) {
 	f := newAgentFixture(t)
 	f.clarify("1.1")
@@ -559,7 +560,7 @@ func TestAgentsOff(t *testing.T) {
 		if err := json.Unmarshal(request(f.h, "GET", "/api/plans/demo", "localhost").Body.Bytes(), &p); err != nil || p.Agent.Off != why || p.Agent.Where != where {
 			t.Errorf("off %q %q, %v; want %q %q", p.Agent.Off, p.Agent.Where, err, why, where)
 		}
-		if w := f.send("1.1"); why != "" && (w.Code != http.StatusOK || f.task("1.1").Question.Status != "review") {
+		if w := f.send("1.1"); why != "" && (w.Code != http.StatusOK || f.task("1.1").Question.Status != "open" || f.task("1.1").Question.Step != "failed") {
 			t.Errorf("%s: %d %s", why, w.Code, w.Body)
 		}
 	}
@@ -578,7 +579,7 @@ func TestAgentsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	off("other_repo", "~/code/other")
-	if f.states() != "" {
+	if f.states() != "1.1 failed machine" {
 		t.Errorf("runs: %s", f.states())
 	}
 	f.h = New(Config{Store: f.st, UI: builtUI})

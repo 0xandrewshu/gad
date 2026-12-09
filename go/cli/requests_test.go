@@ -92,7 +92,7 @@ func TestRequestInWords(t *testing.T) {
 	if r.Request.Kind != store.RequestUpdate || r.Request.Title != "Update the plan" || len(r.Request.Plans) != 1 {
 		t.Errorf("an update: %+v", r.Request)
 	}
-	if got := runErr(t, "", "requests", "create", `{"action": "Archive"}`, "--db", db); !strings.Contains(got, "archive needs a plan") {
+	if got := runErr(t, "", "requests", "create", `{"action": "Archive"}`, "--db", db); !strings.Contains(got, "close needs a plan") {
 		t.Errorf("an archive of nothing: %s", got)
 	}
 

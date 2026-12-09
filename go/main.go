@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -65,13 +66,30 @@ func openLog(env *cli.Env, cwd string) func() {
 	env.Logger = logx.Discard
 	self, _ := os.Executable() //nolint:errcheck // an empty path logs to the global dir
 	dir := logx.Dir(self, os.Getenv("HOME"), env.Config.GlobalDir)
-	log, c, err := logx.Open(dir, env.Config.LogMaxBytes, env.Config.LogBackups, env.Config.LogLevel)
+	log, c, err := logx.OpenWindow(dir, logx.FileName, env.Config.LogMaxBytes, env.Config.LogBackups, env.Config.LogWindow, env.Config.LogLevel)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gad: warning: log: %v\n", err) //nolint:errcheck // stderr: nowhere left to report a failed write
 		return func() {}
 	}
+	if pl, pc, err := logx.OpenWindow(dir, logx.PollFileName, env.Config.LogMaxBytes, env.Config.PollBackups, env.Config.PollWindow, "info"); err == nil {
+		env.PollLogger = pl.With("pid", os.Getpid())
+		prev := c
+		c = closers{prev, pc}
+	}
 	env.Logger = log.With("pid", os.Getpid(), "exe", self, "delegated_from", os.Getenv(config.EnvDelegatedFrom), "cwd", tildeHome(cwd, os.Getenv("HOME")))
 	return func() { _ = c.Close() }
+}
+
+type closers []io.Closer
+
+func (cs closers) Close() error {
+	var first error
+	for _, c := range cs {
+		if err := c.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // execve replaces this process with another program. It's named so utils/checks/sql-check.sh, which

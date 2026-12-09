@@ -6,6 +6,7 @@ export type Plan = {
   title: string
   status: string
   created_at: string | null
+  created_time?: string | null // the moment, when gad knows it
   updated_at: string
   counts: { completed: number; skipped: number; done: number; total: number }
   open_blockers: number
@@ -26,7 +27,7 @@ const by = {
   title: (p: Plan) => p.title,
   progress: (p: Plan) => (p.counts.total ? p.counts.done / p.counts.total : 0),
   blockers: (p: Plan) => p.open_blockers,
-  created: (p: Plan) => p.created_at ?? '',
+  created: (p: Plan) => p.created_time ?? p.created_at ?? '', // the moment when it's known, else the day
   updated: (p: Plan) => Date.parse(p.updated_at),
 }
 export type Column = keyof typeof by

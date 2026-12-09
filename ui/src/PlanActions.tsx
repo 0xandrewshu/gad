@@ -6,10 +6,10 @@ import type { Page } from './plan'
 import { closed, type Plan } from './planOrder'
 import { requestPath } from './requestsData'
 
-export type Action = 'close' | 'archive' | 'combine' | 'spin_off'
+export type Action = 'close' | 'combine' | 'spin_off'
 
-/** The bar under the filters once plans are picked: what can be asked of them. Update,
- * Archive and Close open the request form, filled in for that action; Combine and
+/** The bar under the filters once plans are picked: what can be asked of them. Update
+ * and Close open the request form, filled in for that action; Combine and
  * Spin off keep their dialog, which names the new plan and picks the tasks. */
 export function ActionBar({
   picked,
@@ -50,9 +50,6 @@ export function ActionBar({
       <Button onClick={() => form('Update')}>
         Update
       </Button>
-      <Button onClick={() => form('Archive')}>
-        Archive
-      </Button>
       <Button onClick={() => form('Close')}>
         Close
       </Button>
@@ -80,20 +77,15 @@ export function ActionBar({
 const WORDS: Record<Action, { verb: string; why: string; checks: string[]; ask: (n: number) => string }> = {
   close: {
     verb: 'Close',
-    why: 'Its work is done. An agent checks it. Then gad records what was learned and marks it completed.',
+    why: 'It ends. An agent checks it: finished work is marked completed, and work that stopped is marked archived, keeping its open tasks.',
     checks: [
-      'Every task is done or dropped, and its code is on main',
+      'Whether every task is done or dropped (completed), or some stay open (archived)',
+      'Finished work has its code on main; stopped work has why it stopped, written down',
       'No other plan waits on its tasks',
-      'Code and docs that mention the plan become a to-do for a later PR',
+      'Code and docs that mention a finished plan become a to-do for a later PR',
       'No agent is working on it',
     ],
     ask: (n) => (n > 1 ? `Request ${n} closes` : 'Request close'),
-  },
-  archive: {
-    verb: 'Archive',
-    why: 'It stops unfinished. It keeps its open tasks and can be taken up again.',
-    checks: ['No other plan waits on its tasks', "Work that's half done on a branch is named", 'No agent is working on it'],
-    ask: (n) => (n > 1 ? `Request ${n} archives` : 'Request archive'),
   },
   combine: {
     verb: 'Combine',
@@ -118,7 +110,7 @@ const WORDS: Record<Action, { verb: string; why: string; checks: string[]; ask: 
   },
 }
 
-/** The dialog that makes the requests: one for each plan to close or archive, one to combine, one to spin off. */
+/** The dialog that makes the requests: one for each plan to close, one to combine, one to spin off. */
 export function RequestDialog({
   action,
   picked,

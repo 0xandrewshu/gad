@@ -159,7 +159,7 @@ func TestRequestsInWords(t *testing.T) {
 		{"New plan", "For the CSV export.", nil, RequestNewPlan, "New plan"},
 		{"create one from these", "x", ids[:1], RequestNewPlan, "create one from these"},
 		{"Update: mark 1.1 done", "", ids[:2], RequestUpdate, "Update: mark 1.1 done"},
-		{"Archive", "", ids[:2], RequestArchive, "Archive: 2 plans"},
+		{"Archive", "", ids[:1], RequestClose, "Close: " + basic(t).Plan.Title},
 	} {
 		in := NewRequest{Plans: tc.plans}
 		if tc.action != "" {

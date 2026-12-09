@@ -357,11 +357,16 @@ h2 small {
 .plans th.c-blockers {
   width: 6.5rem;
 }
+.plans th.c-created,
 .plans th.c-updated {
-  width: 7rem;
+  width: 6.5rem;
+}
+.plans .c-created,
+.plans .c-updated {
+  padding-right: 1rem;
 }
 .plans th.c-actions {
-  width: 5rem;
+  width: 6rem;
 }
 .plans .c-actions {
   text-align: center;
@@ -403,6 +408,7 @@ h2 small {
     display: block;
     margin-top: 0.2rem;
   }
+  .plans .c-created,
   .plans .c-blockers,
   .plans .c-state {
     display: none;
@@ -418,12 +424,13 @@ h2 small {
   .top {
     padding: 0 1rem;
   }
+  .plans .c-created,
   .plans .c-updated,
   .plans .c-repo {
     display: none;
   }
   .plans th.c-actions {
-    width: 4.5rem;
+    width: 5.5rem;
   }
 }
 /* Task List rows: # | Task | Status | Priority | What it needs */
@@ -1634,6 +1641,12 @@ ins {
   table-layout: fixed;
   min-width: 44rem;
 }
+.requests-list th.c-pick {
+  width: 2.2rem;
+}
+.requests-list tr.on td {
+  background: var(--pick);
+}
 .requests-list th.c-number {
   width: 3.5rem;
 }
@@ -1643,8 +1656,13 @@ ins {
 .requests-list th.c-status {
   width: 22%;
 }
-.requests-list th.c-asked {
-  width: 9rem;
+.requests-list th.c-created,
+.requests-list th.c-updated {
+  width: 6.5rem;
+}
+.requests-list .c-created,
+.requests-list .c-updated {
+  padding-right: 1rem;
 }
 .requests-list td.c-plans {
   overflow-wrap: anywhere;
@@ -1654,7 +1672,8 @@ ins {
     min-width: 0;
   }
   .requests-list .c-plans,
-  .requests-list .c-asked {
+  .requests-list .c-created,
+  .requests-list .c-updated {
     display: none;
   }
   .requests-list th.c-status {
@@ -1965,4 +1984,19 @@ pre.diff .del {
 .log tr.warn td.c-level {
   color: var(--you);
   font-weight: 600;
+}
+
+/* The toggle in front of a section heading that folds (the closed plans on the Plans page). */
+.fold-toggle {
+  all: unset;
+  cursor: pointer;
+  display: inline-block;
+  width: 1.4em;
+  margin-left: -1.4em;
+  color: var(--soft);
+  text-align: center;
+}
+.fold-toggle:hover,
+.fold-toggle:focus-visible {
+  color: inherit;
 }

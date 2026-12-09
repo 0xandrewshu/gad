@@ -17,6 +17,8 @@ import {
   changeText,
   drafted,
   asking,
+  cancellable,
+  reopened,
   failed,
   unanswered,
   KIND_DOES,
@@ -237,12 +239,12 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
           </>
         )}
         {asking(r) && <SubmitButton count={toReview(data)} disabled={busy || data.counts.blockers > 0} onClick={() => act('submit')} />}
-        {(failed(r) || draft) && (
+        {(failed(r) || reopened(r) || draft) && (
           <Button disabled={busy} onClick={() => act('retry')}>
-            {failed(r) ? 'Try again' : 'Check again'}
+            {failed(r) || reopened(r) ? 'Try again' : 'Check again'}
           </Button>
         )}
-        {(r.status === 'review' || (asking(r) && !waitingDraft) || failed(r)) && (
+        {cancellable(r) && (
           <Button disabled={busy} onClick={() => act('cancel')}>
             Cancel the request
           </Button>

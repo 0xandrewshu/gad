@@ -11,6 +11,16 @@ import (
 	"strings"
 )
 
+const clearRequestProposal = `-- name: ClearRequestProposal :exec
+UPDATE requests SET proposal = NULL WHERE id = ?
+`
+
+// A reopened request has no proposal to carry out: the next check makes its own.
+func (q *Queries) ClearRequestProposal(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, clearRequestProposal, id)
+	return err
+}
+
 const insertRequest = `-- name: InsertRequest :exec
 INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at, step)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -392,7 +402,7 @@ func (q *Queries) NextRequestSlug(ctx context.Context) (string, error) {
 }
 
 const openRequestOfPlan = `-- name: OpenRequestOfPlan :many
-SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed'))
+SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed', 'reopened'))
 `
 
 // The open requests about a plan: at most one, which Go checks. A failed one, or one with drafts, waits on the user and

@@ -98,8 +98,9 @@ func (t *Tx) Checkouts(ctx context.Context, machineID, repo string) ([]string, e
 }
 
 // PickMachine chooses among the machines whose daemon is up at now and that have a checkout of repo: the one that last
-// changed the plan, else the one that used the repo last. ok is false when none can take it.
-func (t *Tx) PickMachine(ctx context.Context, planID, repo string, now time.Time) (p Pick, ok bool, err error) {
+// changed the plan, else the one that used the repo last, but not one of skip (those that already turned it down). ok is
+// false when none can take it.
+func (t *Tx) PickMachine(ctx context.Context, planID, repo string, now time.Time, skip ...string) (p Pick, ok bool, err error) {
 	since := now.Add(-DaemonSilence).UTC().Format(timeFormat)
 	up, err := t.q.PollingMachines(ctx, nullStr(&since))
 	if err != nil || len(up) == 0 || repo == "" {
@@ -118,7 +119,7 @@ func (t *Tx) PickMachine(ctx context.Context, planID, repo string, now time.Time
 	}
 	var can []Pick
 	for _, m := range up {
-		if used[m.ID] != "" {
+		if used[m.ID] != "" && !slices.Contains(skip, m.ID) {
 			can = append(can, Pick{m.ID, m.Title})
 		}
 	}
@@ -251,6 +252,32 @@ func (t *Tx) PlanJobs(ctx context.Context, planID string) ([]BlockerJob, error) 
 		}
 		at[j.RowID] = len(out)
 		out = append(out, j)
+	}
+	return out, nil
+}
+
+// Attempt is one machine that a send was tried on, and why it came back, "" for one that is still live or came back
+// with no reason.
+type Attempt struct {
+	MachineID, Machine, Why string
+}
+
+// Attempts returns the machines a row was sent to as it stood, the first first, for those that are over.
+func (t *Tx) Attempts(ctx context.Context, entity, rowID, sentUpdatedAt string) ([]Attempt, error) {
+	rows, err := t.q.TriedJobs(ctx, db.TriedJobsParams{Entity: entity, RowID: rowID, SentUpdatedAt: sentUpdatedAt})
+	if err != nil {
+		return nil, err
+	}
+	out := []Attempt{}
+	for _, r := range rows {
+		if !r.MachineID.Valid {
+			continue
+		}
+		m, err := t.q.SilentMachine(ctx, r.MachineID.String)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Attempt{MachineID: r.MachineID.String, Machine: m.Title, Why: r.Error.String})
 	}
 	return out, nil
 }

@@ -277,15 +277,27 @@ ${steps}
 Say so if something isn't written down, or if it no longer matches the code. Don't change any files, start the work or record an answer: I'll decide after we've talked.`
 }
 
-/** What "Copy prompt" in the Summary, and the copy icon on the Plans page, copy: it starts an agent on the plan. */
-export const startPrompt = ({ slug }: { slug: string }) => `Work on the plan \`${slug}\`, in plans/${slug}.md.
+/** Where the plan is, for a prompt: the gad server whose page this is, which may be on another machine. The agent's own
+ * gad has to talk to it, or it would read and write a different copy of the plan. */
+const whereIsIt = (server: string) =>
+  server
+    ? `The plan is in the gad server at ${server}, which may be on another machine: it isn't a file in the repo. Check that your \`gad\` talks to that server (\`gad config show\` prints \`runtime.server_url\`; a tunnel or another name for the same server is fine). On the machine that runs that server, \`runtime.server_url\` is blank and the shared database is the same one: that's fine too. If it uses another database or another server instead, stop and tell me, rather than work on a different copy of the plan.`
+    : 'The plan is in the gad database, not a file in the repo.'
 
-1. Read the plan first, above all its Task Update Workflow, and follow that as you go.
+/** What "Copy prompt" in the Summary, and the play icon on the Plans page, copy: it starts an agent on the plan. server is
+ * the address of the page it's copied from. */
+export const startPrompt = ({ slug }: { slug: string }, server = '') => `Work on the plan \`${slug}\`. ${whereIsIt(server)}
+
+1. Read the plan first (\`gad plans get ${slug}\`), above all its Task Update Workflow, and follow that as you go.
 2. Run \`gad tasks next ${slug}\` for the task to do, and carry on with it if it has already been started. If another agent seems to be at work on it, ask me first.
-3. Do that task, verify it as the plan says, and update the plan. Then take the next one.
+3. Do that task, verify it as the plan says, and update the plan in gad. Then take the next one.
 4. When you need a decision from me, don't wait and don't guess. File it as a blocker of the plan, of kind user_question, with the background, the options and your recommendation, make it hold up only the tasks that need it, and go on with the next task.
 5. When there's no task left that you can do, stop, and tell me what's done and what waits on me.
 `
+
+/** What the magnifying glass on the Plans page copies. The user types their own words after it, so it ends open. */
+export const lookupPrompt = ({ slug }: { slug: string }, server = '') =>
+  `Look up the plan \`${slug}\` in Gad for context, and summarize its goal, its current state, and what's next. ${whereIsIt(server)} Read it with \`gad plans get ${slug}\` and \`gad tasks next --dry-run ${slug}\`. Don't change anything.\n\n`
 
 /** What the user has picked and written that isn't saved yet, by blocker. editing is for an answer that
  * a click doesn't change until they ask for it. */

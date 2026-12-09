@@ -48,3 +48,34 @@ SELECT id FROM machines WHERE token_hash = ?;
 -- name: RevokeMachine :exec
 -- Its token stops working; token_hash stays, so a call with it is refused with the machine's name.
 UPDATE machines SET revoked_at = ?, updated_at = ? WHERE id = ? AND revoked_at IS NULL;
+
+-- name: MachineHasToken :one
+-- Whether a machine's token still works: joined, and not revoked.
+SELECT EXISTS (SELECT 1 FROM machines WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL) AS live;
+
+-- name: MergeClashingWorkspaces :many
+-- The workspaces of one machine that the other has a workspace for, in the same repo, directory and branch.
+SELECT a.slug FROM workspaces a JOIN workspaces b
+  ON b.repo = a.repo AND b.directory = a.directory AND COALESCE(b.branch, '') = COALESCE(a.branch, '') AND b.machine_id = ?
+WHERE a.machine_id = ? ORDER BY a.slug;
+
+-- name: MergeMachineWorkspaces :exec
+UPDATE workspaces SET machine_id = ? WHERE machine_id = ?;
+
+-- name: MergeMachineChanges :exec
+UPDATE changes SET machine_id = ? WHERE machine_id = ?;
+
+-- name: MergeMachineRuns :exec
+UPDATE runs SET machine_id = ? WHERE machine_id = ?;
+
+-- name: MergeMachineComments :exec
+UPDATE comments SET machine_id = ? WHERE machine_id = ?;
+
+-- name: MergeMachineJobs :exec
+UPDATE agent_jobs SET machine_id = ? WHERE machine_id = ?;
+
+-- name: MergeMachineInvites :exec
+UPDATE machine_invites SET machine_id = ? WHERE machine_id = ?;
+
+-- name: DeleteMachine :exec
+DELETE FROM machines WHERE id = ?;

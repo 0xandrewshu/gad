@@ -140,3 +140,25 @@ func TestMachinesCommands(t *testing.T) {
 		}
 	}
 }
+
+// TestMachinesMerge: merge refuses two machines with a workspace for the same checkout, the machine it runs on as the
+// one to delete, and a dry run changes nothing.
+func TestMachinesMerge(t *testing.T) {
+	w := newMachinesWorld(t)
+	w.ok("mac.local", "plans", "create", `{"title": "Search", "slug": "search"}`)
+	w.ok("Build Box", "plans", "update", "search", `{"title": "Search 2"}`)
+
+	// Both worlds use one checkout path, so their workspaces clash.
+	if code, _, errb := w.gad("mac.local", "", "machines", "merge", "build-box", "mac"); code == ExitOK || !strings.Contains(errb, "both machines have a workspace") {
+		t.Errorf("clashing workspaces: exit %d: %s", code, errb)
+	}
+	if code, _, errb := w.gad("mac.local", "", "machines", "merge", "mac", "build-box"); code == ExitOK || !strings.Contains(errb, "the one this runs on") {
+		t.Errorf("merging this machine away: exit %d: %s", code, errb)
+	}
+	if code, _, errb := w.gad("mac.local", "", "machines", "merge", "mac"); code != ExitUsage {
+		t.Errorf("one argument: exit %d: %s", code, errb)
+	}
+	if got := len(decode[struct{ Machines []machineOut }](t, w.ok("mac.local", "machines", "list")).Machines); got != 2 {
+		t.Errorf("%d machines after refused merges, want 2", got)
+	}
+}

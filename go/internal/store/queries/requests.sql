@@ -20,7 +20,7 @@ SELECT * FROM request_plans ORDER BY request_id, role DESC, id;
 -- name: OpenRequestOfPlan :many
 -- The open requests about a plan: at most one, which Go checks. A failed one, or one with drafts, waits on the user and
 -- doesn't count, as before 00018. Uses request_plans_plan_id.
-SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed'));
+SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed', 'reopened'));
 
 -- name: SetRequestStatus :execrows
 UPDATE requests SET status = ?, step = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?;
@@ -43,6 +43,10 @@ UPDATE requests SET title = ?, updated_at = ? WHERE id = ?;
 -- name: SetRequestCheck :execrows
 -- What a check found, once it's done: the proposal, the agent's session, and the status it leads to.
 UPDATE requests SET proposal = ?, check_session = ?, status = ?, step = ?, finished_at = ?, updated_at = ? WHERE id = ?;
+
+-- name: ClearRequestProposal :exec
+-- A reopened request has no proposal to carry out: the next check makes its own.
+UPDATE requests SET proposal = NULL WHERE id = ?;
 
 -- name: SetRequestPlanVersion :exec
 -- The plan's version when a check looked at it.

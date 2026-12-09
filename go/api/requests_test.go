@@ -116,6 +116,14 @@ func TestIssues(t *testing.T) {
 	if w := f.post("/api/requests/2/submit", `{}`); w.Code != http.StatusConflict {
 		t.Errorf("cancelled, submit: %d", w.Code)
 	}
+	// Reopening is by the API, mechanical: only the status moves, back to the user's turn, with nothing queued.
+	if w := f.post("/api/requests/2/reopen", `{}`); w.Code != http.StatusOK {
+		t.Errorf("reopened: %d %s", w.Code, w.Body)
+	}
+	f.status("2", "open/reopened")
+	if w := f.post("/api/requests/2/reopen", `{}`); w.Code != http.StatusConflict {
+		t.Errorf("reopened one that is open: %d", w.Code)
+	}
 	if w := request(f.h, "GET", "/api/requests/9", "localhost"); w.Code != http.StatusNotFound {
 		t.Errorf("no request: %d", w.Code)
 	}

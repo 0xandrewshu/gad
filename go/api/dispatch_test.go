@@ -251,8 +251,8 @@ func TestPollAndReply(t *testing.T) {
 	}
 }
 
-// The background daemon has no checkout of its own. Once client daemons are in use, it runs what no machine can in a
-// checkout it finds, unless its agents are turned off.
+// The background daemon has no checkout of its own. It runs what no machine is assigned in a checkout it finds on its
+// own computer, with or without client daemons, unless its agents are turned off or it finds none.
 func TestServerWithoutACheckout(t *testing.T) {
 	ctx := context.Background()
 	f := newAgentFixture(t)
@@ -274,9 +274,14 @@ func TestServerWithoutACheckout(t *testing.T) {
 	}
 	f.agents.Dir, f.agents.Anywhere = "", true
 	f.agents.Checkout = func(context.Context, *store.Tx, plan.StoredPlan) string { return "/work/shop" }
-	if got := off(); got != "no_checkout" {
+	if got := off(); got != "" {
 		t.Errorf("before any client daemon: %q", got)
 	}
+	f.agents.Checkout = func(context.Context, *store.Tx, plan.StoredPlan) string { return "" }
+	if got := off(); got != "no_checkout" {
+		t.Errorf("with no checkout found: %q", got)
+	}
+	f.agents.Checkout = func(context.Context, *store.Tx, plan.StoredPlan) string { return "/work/shop" }
 	join(t, f.st, "01a24ead-0000-7000-8000-00000000000a", "laptop")
 	if _, err := f.st.DB().Exec(`UPDATE machines SET polled_at = '2020-01-01T00:00:00.000000Z'`); err != nil {
 		t.Fatal(err)
@@ -287,5 +292,147 @@ func TestServerWithoutACheckout(t *testing.T) {
 	f.agents.Off = true
 	if got := off(); got != "turned_off" {
 		t.Errorf("turned off: %q", got)
+	}
+}
+
+// A send has one owner at each step: the machine that last changed the plan, then another that has the repo, then this
+// server, then the user, with why each one passed. A decline moves it on at once, and so does a daemon that doesn't take
+// the job within ClaimDeadline.
+func TestChain(t *testing.T) {
+	const a, b = "01a24ead-0000-7000-8000-00000000000a", "01a24ead-0000-7000-8000-00000000000b"
+	for _, c := range []struct {
+		name   string
+		server bool
+		last   string // what the chain ends in: running on the server, or the user
+	}{
+		{"it ends on this server", true, "server"},
+		{"it ends with the user", false, "user"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newAgentFixture(t)
+			f.runner.none = !c.server
+			st := f.st
+			tokens := map[string]string{a: join(t, st, a, "alpha"), b: join(t, st, b, "beta")}
+			var now time.Time
+			cfg := Config{Store: st, UI: builtUI, Agents: f.agents, Now: func() time.Time {
+				if now.IsZero() {
+					return time.Now()
+				}
+				return now
+			}}
+			h := New(cfg)
+			post := func(m, path, body string) string {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodPost, "http://localhost"+path, strings.NewReader(body))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set(ProtocolHeader, "1")
+				r.Header.Set("Authorization", "Bearer "+tokens[m])
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != http.StatusOK {
+					t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+				}
+				return w.Body.String()
+			}
+			poll := func(m string, free int) (out PollOut) {
+				t.Helper()
+				if err := json.Unmarshal([]byte(post(m, PollPath, fmt.Sprintf(`{"running": [], "free": %d}`, free))), &out); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			// Both have the repo; b changed the plan last, so it goes first.
+			for _, m := range []string{a, b} {
+				st.SetChange(store.Change{
+					Actor: "agent", Command: "tasks update", Session: "s" + m, Machine: &store.Machine{ID: m, Host: m},
+					Place: func() store.Place {
+						return store.Place{Host: m, Repo: "github.com/acme/shop", Directory: "~/shop", Branch: "main"}
+					},
+				})
+				if err := st.Update(ctx, func(tx *store.Tx) error {
+					doc, err := tx.Load(ctx, "demo")
+					if err != nil {
+						return err
+					}
+					if err := tx.SetPlanOrigin(ctx, doc.Plan.ID, "github.com/acme/shop", "main", ""); err != nil {
+						return err
+					}
+					doc.Plan.Title += "."
+					_, err = tx.SaveByID(ctx, doc)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.SetChange(store.Change{Actor: "user", Command: "serve", Session: "human"})
+			poll(a, 2)
+			poll(b, 2)
+			holder := func() string {
+				t.Helper()
+				var id string
+				if err := st.DB().QueryRow(`SELECT coalesce(machine_id, '') FROM agent_jobs WHERE ended_at IS NULL`).Scan(&id); err != nil {
+					return ""
+				}
+				return id
+			}
+			f.clarify("1.6")
+			if w := f.send("1.6"); w.Code != http.StatusOK {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			if got := holder(); got != b {
+				t.Fatalf("first: %q, want b", got)
+			}
+			// b takes it, finds it has no checkout, and declines: it moves on to a at once.
+			work := poll(b, 2).Work
+			if len(work) != 1 {
+				t.Fatalf("work: %+v", work)
+			}
+			post(b, JobPath+work[0].ID, `{"declined": true, "detail": "it has no checkout of github.com/acme/shop"}`)
+			if got := holder(); got != a {
+				t.Fatalf("after b declined: %q, want a", got)
+			}
+			// a is polling but has no free slot, and doesn't take it within the deadline.
+			poll(a, 0)
+			now = time.Now().Add(ClaimDeadline + time.Second)
+			// Just after the server started: a daemon isn't called silent yet, but the claim deadline counts.
+			if err := cfg.expireJobs(ctx, now.Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			var status, step, why string
+			if err := st.DB().QueryRow(`SELECT status, coalesce(step, '') FROM blockers WHERE outcome LIKE 'Clarify:%'`).Scan(&status, &step); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.DB().QueryRow(`SELECT group_concat(coalesce(error, ''), ' ') FROM agent_jobs`).Scan(&why); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"beta: it has no checkout of github.com/acme/shop.", "alpha: it didn't take the job within 15s."} {
+				if !strings.Contains(why, want) {
+					t.Errorf("reasons %q lack %q", why, want)
+				}
+			}
+			if c.last == "user" {
+				if status != "open" || step != "failed" || !strings.Contains(why, "Claude Code isn't installed on this server") {
+					t.Errorf("with the user: %s/%s %q", status, step, why)
+				}
+				return
+			}
+			if status != "review" || holder() != "" {
+				t.Errorf("on the server: %s/%s, held by %q", status, step, holder())
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				f.runner.mu.Lock()
+				n := len(f.runner.runs)
+				f.runner.mu.Unlock()
+				if n == 1 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the server started no run")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
 	}
 }

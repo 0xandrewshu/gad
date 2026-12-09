@@ -107,7 +107,7 @@ func TestLogRequestsAgents(t *testing.T) {
 // TestLogRequestsPanic: a handler that panics is logged as an error, and the panic goes on to net/http.
 func TestLogRequestsPanic(t *testing.T) {
 	var buf bytes.Buffer
-	h := logRequests(slog.New(slog.NewJSONHandler(&buf, nil)), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := logRequests(slog.New(slog.NewJSONHandler(&buf, nil)), nil, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom")
 	}))
 	func() {
@@ -129,5 +129,31 @@ func TestLogRequestsClips(t *testing.T) {
 	request(h, "GET", "/?"+strings.Repeat("x", 10*maxLogged), "localhost")
 	if url, _ := logLine(t, &buf)["url"].(string); len(url) != maxLogged+len("…") {
 		t.Errorf("logged a URL of %d bytes", len(url))
+	}
+}
+
+// TestLogRequestsPoll: a daemon's poll that works goes to the poll log when there is one, and at debug in the main log
+// when there isn't. One that fails is in the main log either way.
+func TestLogRequestsPoll(t *testing.T) {
+	f := newAgentFixture(t)
+	for _, withPoll := range []bool{true, false} {
+		var main, polls bytes.Buffer
+		c := Config{Store: f.st, UI: builtUI, Agents: f.agents, Log: slog.New(slog.NewJSONHandler(&main, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		if withPoll {
+			c.PollLog = slog.New(slog.NewJSONHandler(&polls, nil))
+		}
+		h := New(c)
+		token := join(t, f.st, "01a24ead-0000-7000-8000-00000000000a"+map[bool]string{true: "", false: ""}[withPoll], "laptop")
+		r := httptest.NewRequest(http.MethodPost, "http://localhost"+PollPath, strings.NewReader(`{"running": [], "free": 2}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(ProtocolHeader, "1")
+		r.Header.Set("Authorization", "Bearer "+token)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		switch {
+		case withPoll && (main.Len() != 0 || !strings.Contains(polls.String(), PollPath)):
+			t.Errorf("with a poll log: main %q, polls %q", main.String(), polls.String())
+		case !withPoll && !strings.Contains(main.String(), `"level":"DEBUG"`):
+			t.Errorf("without one: %q", main.String())
+		}
 	}
 }

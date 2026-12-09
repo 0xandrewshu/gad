@@ -52,3 +52,8 @@ SELECT title, polled_at FROM machines WHERE id = ?;
 -- latest one of each.
 SELECT sqlc.embed(j), b.slug, b.status, b.step FROM agent_jobs j JOIN blockers b ON b.id = j.row_id
 WHERE j.plan_id = ? AND j.entity = 'blockers' ORDER BY j.id;
+
+-- name: TriedJobs :many
+-- What was sent for one row as it stood (its updated_at when sent), the first first: the machines tried so far, and why
+-- each one came back. A send with no machine has none.
+SELECT machine_id, error FROM agent_jobs WHERE entity = ? AND row_id = ? AND sent_updated_at = ? AND ended_at IS NOT NULL ORDER BY id;

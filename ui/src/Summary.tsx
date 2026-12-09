@@ -62,7 +62,7 @@ export function Summary({ page }: { page: Page }) {
       )}
       {page.workspaces.length > 0 && <Workspaces page={page} />}
       {page.status === 'active' && tasks.some((t) => !isDone(t)) && (
-        <CopyPrompt prompt={startPrompt(page)}>
+        <CopyPrompt prompt={startPrompt(page, location.origin)}>
           <span className="soft">To start an agent on this plan, paste this into a new session:</span>
         </CopyPrompt>
       )}

@@ -161,7 +161,7 @@ type requestIn struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-// requestAction is POST /api/requests/{number}/cancel, /retry ("Try again"), /apply or /discard.
+// requestAction is POST /api/requests/{number}/cancel, /reopen, /retry ("Try again"), /apply or /discard.
 func (c Config) requestAction(do func(*store.Tx, *http.Request, requestIn) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in requestIn
@@ -189,6 +189,11 @@ func (c Config) requestAction(do func(*store.Tx, *http.Request, requestIn) error
 		}
 		writeValue(w, http.StatusOK, p)
 	}
+}
+
+func reopenRequest(tx *store.Tx, r *http.Request, _ requestIn) error {
+	_, err := tx.ReopenRequest(r.Context(), r.PathValue("number"))
+	return err
 }
 
 func cancelRequest(tx *store.Tx, r *http.Request, _ requestIn) error {

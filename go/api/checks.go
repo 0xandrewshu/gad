@@ -629,10 +629,19 @@ var (
 
 // checkSteps are what to check for each kind of request.
 var checkSteps = map[string]string{
-	store.RequestClose: "\n" + closeSteps + `
-Propose: the tasks' statuses, the to-dos, the section in the parent plan (or this one), and the plan's status completed.
-If its work was never done, ask the user whether to archive it instead: then propose the steps to archive a plan, with
-status archived.
+	store.RequestClose: `
+Closing a plan ends it, finished or not. Decide which from the tasks: when every task is done or skipped, the plan is
+finished, so check:
+` + "\n" + closeSteps + `
+and propose the tasks' statuses, the to-dos, the section in the parent plan (or this one), and the plan's status completed.
+
+When tasks are still open, the plan stopped unfinished, so check:
+` + "\n" + archiveSteps + `
+and propose the tasks' statuses, the section with the reason, the section in the parent plan (or this one), and the plan's
+status archived. Its open tasks stay open.
+
+Say in the summary which of the two you chose and why. Don't ask the user which to choose; ask only when the tasks don't
+show whether the work was finished.
 `,
 	store.RequestArchive: "\n" + archiveSteps + `
 Propose: the tasks' statuses, the section with the reason, the section in the parent plan (or this one), and the plan's
@@ -704,7 +713,8 @@ Compare what gad knows, below, with the code and the git history. For each thing
 Each verdict has evidence: files and lines, commits, or what the plan says.
 Whatever the request's kind, you may propose any change gad knows, to the plans it's about, their parent plans and the
 plans it makes. The kind is what the user asked first: when what you find calls for something else, such as archiving a
-plan they asked to close whose work was never done, ask them, and propose what they choose.
+plan they asked to close whose work was never done, ask them, and propose what they choose. A request to close a plan is
+the exception: it ends the plan as completed or archived, as its own steps say, without asking.
 `
 
 // checkSchema is the reply's JSON schema. The kinds of change are the ones gad knows how to make.
