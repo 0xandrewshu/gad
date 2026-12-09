@@ -83,6 +83,11 @@
 # Anyone who can reach the page through one of these names can act as you on it; a command from another machine
 # needs that machine's token (gad machines join).
 # hosts = []
+# false: gad serve runs no agents itself. A question you submit on its page then goes only to a client machine that
+# runs gad daemon and has the plan's repo; when none is polling, it comes back to you to submit again. Before any
+# client machine has polled, it waits for the next agent on the plan. A request (the Requests page) is only ever
+# run by this server's own agents, so false leaves requests waiting. Global config only.
+# agents = true
 
 # An installed gad updates itself: at most once in check_hours, a command looks for a new release in the
 # background and installs it, and the next command uses it. `gad update` does it right away, also with

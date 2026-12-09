@@ -8,6 +8,24 @@ import (
 	"database/sql"
 )
 
+type AgentJob struct {
+	ID            string
+	PlanID        sql.NullString
+	Entity        string
+	RowID         string
+	MachineID     sql.NullString
+	Kind          string
+	CommentID     sql.NullString
+	SentUpdatedAt string
+	TakeOver      int64
+	ClaimedAt     sql.NullString
+	SeenAt        sql.NullString
+	EndedAt       sql.NullString
+	Error         sql.NullString
+	CreatedAt     string
+	UpdatedAt     string
+}
+
 type Artifact struct {
 	ID        string
 	PlanID    sql.NullString
@@ -148,6 +166,7 @@ type Machine struct {
 	RevokedAt  sql.NullString
 	CreatedAt  string
 	UpdatedAt  string
+	PolledAt   sql.NullString
 }
 
 type MachineInvite struct {

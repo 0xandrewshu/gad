@@ -14,6 +14,8 @@ export type PageMachine = {
   joined_at: string | null
   last_seen_at: string | null
   revoked_at: string | null
+  polled_at: string | null // when its client daemon last asked for work
+  polling: boolean // it asked within the last minute
   workspaces: { slug: string; repo: string; directory: string; branch: string | null; last_used_at: string | null }[]
   in_progress: { plan: string; plan_title: string; task: string; title: string; started_at: string; branch: string | null }[]
 }

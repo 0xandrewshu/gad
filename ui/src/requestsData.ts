@@ -49,7 +49,7 @@ export type RequestBlocker = {
 /** What a request's agents are doing (GET /api/requests/{number}/agent): its check, and its reply to the user's last
  * message, while they wait, run, or failed. */
 export type RequestAgent = {
-  off: '' | 'not_installed' | 'no_checkout'
+  off: '' | 'turned_off' | 'not_installed' | 'no_checkout'
   max: number
   running: number
   runs: (Run & { task: 'check' | 'reply'; ahead: number })[]
@@ -70,6 +70,7 @@ export function agentLine(status: Request['status'], a: RequestAgent): { kind: '
   const failed = a.runs.find((r) => r.state === 'failed' || r.state === 'stopped')
   if (failed) return { kind: 'failed', text: failed.task === 'check' ? 'The agent didn’t finish checking it' : 'The agent didn’t reply to your message', run: failed }
   if (status === 'review') {
+    if (a.off === 'turned_off') return { kind: 'off', text: 'No agent can start: this server’s agents are turned off (serve.agents)' }
     if (a.off === 'not_installed') return { kind: 'off', text: 'No agent can start: Claude Code isn’t on this machine’s PATH' }
     if (a.off === 'no_checkout') return { kind: 'off', text: 'No agent can start: gad serve runs outside a git checkout' }
     return { kind: 'wait', text: 'Queued: an agent starts on it in a few seconds' }

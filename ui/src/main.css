@@ -1875,6 +1875,13 @@ pre.diff .del {
 .agent-status.off .dot {
   background: var(--bad);
 }
+.agent-status small.sub {
+  display: block;
+  color: var(--soft);
+}
+.machines .polling {
+  color: var(--done);
+}
 @keyframes agent-pulse {
   50% {
     opacity: 0.3;

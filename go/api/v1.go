@@ -201,10 +201,8 @@ func (c Config) writeV1(w http.ResponseWriter, r *http.Request, fn v1Write) {
 		tx.SetForce(r.FormValue("force") == "1")
 		// The token again, under the write lock a revoke or a new join also takes: one that changed since the call
 		// was let in saves nothing.
-		if token, ok := tokenOf(ctx); ok {
-			if _, err := tx.MachineByToken(ctx, token); err != nil {
-				return err
-			}
+		if err := stillMachine(ctx, tx); err != nil {
+			return err
 		}
 		var err error
 		if stderr, err = fn(ctx, tx, ops.InTx(ctx, tx), body, &out); err != nil {

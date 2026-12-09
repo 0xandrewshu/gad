@@ -101,6 +101,16 @@ func tokenOf(ctx context.Context) (string, bool) {
 	return c.token, ok
 }
 
+// stillMachine checks the call's token again in tx, under the write lock a revoke or a new join also takes: a token that
+// was revoked since the call was let in saves nothing. A call outside /api/v1 has none.
+func stillMachine(ctx context.Context, tx *store.Tx) error {
+	if token, ok := tokenOf(ctx); ok {
+		_, err := tx.MachineByToken(ctx, token)
+		return err
+	}
+	return nil
+}
+
 // machineToken lets a /api/v1 call through only with a machine's token, as Authorization: Bearer <token>, and puts
 // the machine in the request's context: the server takes the machine from the token, never from what the client
 // says. The join is the exception: its code stands in for a token. The page's routes are left as they are.

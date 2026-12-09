@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands in for Claude Code in utils/make/docker-machines.sh: it answers at once with which machine it's on, or never,
+# when the prompt says HANG.
+prompt=$(cat)
+case $prompt in *HANG*) exec sleep 600 ;; esac
+printf '{"type":"result","subtype":"success","is_error":false,"result":"x","structured_output":{"design":"","reply":"Stand-in on %s."},"session_id":"%s"}\n' \
+  "$(hostname)" "$(cat /proc/sys/kernel/random/uuid)"

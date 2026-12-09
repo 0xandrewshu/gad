@@ -121,7 +121,7 @@ func (q *Queries) InsertMachine(ctx context.Context, arg InsertMachineParams) er
 }
 
 const listMachines = `-- name: ListMachines :many
-SELECT id, slug, title, host, joined_at, last_seen_at, revoked_at, created_at, updated_at FROM machines ORDER BY slug
+SELECT id, slug, title, host, joined_at, last_seen_at, revoked_at, created_at, updated_at, polled_at FROM machines ORDER BY slug
 `
 
 type ListMachinesRow struct {
@@ -134,6 +134,7 @@ type ListMachinesRow struct {
 	RevokedAt  sql.NullString
 	CreatedAt  string
 	UpdatedAt  string
+	PolledAt   sql.NullString
 }
 
 // Every machine, by slug (`gad machines list`). The token's hash is the server's alone: never read here.
@@ -156,6 +157,7 @@ func (q *Queries) ListMachines(ctx context.Context) ([]ListMachinesRow, error) {
 			&i.RevokedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PolledAt,
 		); err != nil {
 			return nil, err
 		}

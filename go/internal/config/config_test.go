@@ -311,7 +311,7 @@ func TestRepoExampleParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range Keys {
-		if k == KeyTrustedDirs || k == KeyUpdateAuto || k == KeyUpdateHours || k == KeyServeHosts {
+		if k == KeyTrustedDirs || k == KeyUpdateAuto || k == KeyUpdateHours || k == KeyServeHosts || k == KeyServeAgents {
 			continue // global only
 		}
 		if name := k[strings.LastIndex(k, ".")+1:]; !strings.Contains(RepoExample, "# "+name+" = ") {

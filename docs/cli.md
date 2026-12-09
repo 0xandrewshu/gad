@@ -59,7 +59,7 @@ SQLite.
 | `gad workspaces get <workspace>…`                    | Prints one or more of them, by ID or slug                       |
 | `gad machines list`                                  | Lists the computers gad wrote from, with their workspaces and tasks in progress ([below](#machines)) |
 | `gad machines get <machine>…` / `update <machine>`   | Prints one or more, by ID or slug; `update` renames one (`{"title": …}`), `--dry-run` |
-| `gad machines invite` / `join <server> <code>`       | On a server, a one-time code; on another machine, joins that server with it ([below](#one-server)) |
+| `gad machines invite` / `join <server> <code>`       | On a server, a one-time code; on another machine, joins that server with it ([servers](servers.md)) |
 | `gad machines revoke <machine>`                      | On a server, stops a machine's token at once; its history stays, and a new join undoes it; `--dry-run` |
 | `gad runs start <task or question>`                  | Says that you start on it, unless another agent has and isn't finished ([below](#several-agents-on-one-plan)); `--take-over`, `--dry-run` |
 | `gad runs list [<plan-id>]`                          | Lists what agents started on, newest first (`--unfinished`)     |
@@ -617,7 +617,7 @@ it is, so a hostname that changes with the network doesn't make a new one. Don't
 computer: the two would be one machine. `gad machines list` shows them, `gad machines update <machine>
 '{"title": "Laptop"}'` renames one, and `gad changes list --machine <machine>` shows what was changed on one.
 
-Several machines can share one database through a gad server: see [One server for several machines](#one-server) below.
+Several machines can share one database through a gad server: see [One server for several machines](servers.md).
 
 ```sh
 gad tasks update <task-id> '{"status": "completed"}' --actor alice
@@ -865,70 +865,8 @@ changes when it needs to, and others' only when you ask.
 <a id="one-server"></a>
 ### One server for several machines
 
-One machine, the server, keeps the database and runs `gad serve`. Every other machine joins it once and from then on
-sends its commands there, so agents on a laptop and on a desktop work on the same plans. Each change still names the
-machine, workspace and session it came from.
-
-1. **Make the server reachable.** `gad serve` listens on 127.0.0.1 only. Either put a TLS reverse proxy in front of it (Caddy, nginx or any other that terminates https), and list the name it
-   passes on in the server's global config, so gad answers to it:
-
-   ```toml
-   [serve]
-   hosts = ["box.example.com"]
-   ```
-
-   or, with no proxy, open an SSH tunnel from each other machine (`ssh -N -L 8989:localhost:8989 box`) and use
-   `http://localhost:8989`, which needs no `serve.hosts`.
-2. **Invite.** On the server, `gad machines invite` prints a one-time code (it expires after an hour, or `--expires`
-   from 1m to 168h). Pass it over by hand. Anyone with the code can join until it's used.
-3. **Join.** On the other machine, name the server in its global config, `~/.config/gad/config.toml`, and pick it:
-
-   ```toml
-   [server]
-   name = "box"
-
-   [servers.box]
-   url = "https://box.example.com"   # or "http://localhost:8989" through the tunnel
-   ```
-
-   then run `gad machines join box <code>`. It sends the machine's ID and name, from `~/.config/gad/machine.toml`, and
-   keeps the token the server answers with in `~/.config/gad/servers.toml` (mode 0600); the server keeps only its
-   hash. To use the server only for some commands, leave out `[server] name` and set `GAD_SERVER=box` for them, or
-   pick it in a trusted repo's `.config/gad/config.toml`.
-4. **Name it.** The server calls a machine by its hostname. On the server, `gad machines update <machine>
-   '{"title": "studio"}'` renames it everywhere, history included.
-
-**What runs where.** Through a server, gad sends the command and what it read to the server, which runs it on its
-database and answers with what the command prints, so its output, errors and exit codes are the same. What the
-command reads or writes on this machine stays here: `sync push` reads the plan files here and `sync pull` writes them
-here, `artifacts --dir` reads its folder here, and the session, checkout, branch and commit are this machine's. These
-go through a server: `plans` (but `copy`, `delete` and `files`), `phases`, `tasks`, `notes`, `blockers`, `links`,
-`comments`, `artifacts`, `runs`, `workspaces`, `changes list` and `changes undo`, and `sync push` and `pull`.
-`requests` and `plans copy`, `delete` and `files` refuse, as do the `machines` commands, which run on the server's machine; `--db` with a
-database here runs any command on that database instead. `config`, `db`, `serve`, `daemon` and `update` are
-about this machine, and never go to the server.
-
-Each call carries the machine's token, and the server takes the machine from it, never from what the client says;
-`GET /api/v1/machines/me` names it. Before its first call, gad checks that the server answers its protocol (`GET
-/api/version` lists them), and if not, says which side to update. Update the server first: it keeps answering the
-protocol before its own while the clients catch up. A body over 32 MB is refused before it's sent, and nothing is
-saved. A call that times out (2 minutes) fails and names the server, but the server may have saved a write before it
-answered: check the plan, or `gad changes list`, before trying it again. gad doesn't follow redirects to or from a
-server. Both sides log each call with the same `request_id`.
-
-**Revoking.** `gad machines revoke <machine>` on the server stops a machine's token at once (a lost laptop): its
-calls are refused, naming it. The machine and its history stay, and it can come back by joining again with a new
-code. A machine that lost its token joins again the same way, keeping its ID, name and history; the old token stops
-working.
-
-**The page.** The server's page lists every machine under Machines (`/machines`), and names the machine first
-wherever work is shown: on the plans list, with a filter, on a plan's summary and task list, and on Activity, with a
-filter. It doesn't do everything yet:
-
-- It needs no token: anyone who can reach it through a listed name can act as you on it. Keep it on a private network.
-- An agent it starts runs on the server's machine, with that machine's checkouts and Claude login, whichever machine
-  the browser is on.
-- Requests are made and run on the server's machine only.
+One machine keeps the database and runs `gad serve`, and the others join it and send their commands there. Setup,
+what runs where, and the client daemon that runs the page's agents are in [docs/servers.md](servers.md).
 
 ## Bulk edits
 

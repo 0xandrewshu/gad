@@ -377,6 +377,7 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 	var dir, inserted string
 	var next *PageNext
 	started := []PageStarted{}
+	var away elsewhere
 	err = c.Store.Update(ctx, func(tx *store.Tx) error {
 		var err error
 		doc, page, err = c.loadPage(ctx, tx, slug, origin)
@@ -406,13 +407,16 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if _, origin.UpdatedAt, err = tx.PlanTimes(ctx, doc.Plan.ID); err != nil { // fn's change
 			return err
 		}
+		if away, err = c.elsewhere(ctx, tx, doc.Plan.ID, origin); err != nil {
+			return err
+		}
 		started, err = c.Agents.startedOn(ctx, tx, doc)
 		return err
 	})
 	if err == nil && saved != nil {
 		saved()
 	}
-	return newPage(page, c.Agents.page(doc, origin, dir), started, next, doc, origin, inserted), err
+	return newPage(page, away.on(c.Agents.page(doc, origin, dir)), started, next, doc, origin, inserted), err
 }
 
 func writeRefusal(w http.ResponseWriter, err error, page Page) {

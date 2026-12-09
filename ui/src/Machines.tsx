@@ -1,4 +1,5 @@
-import { useGet } from './api'
+import { useEffect } from 'react'
+import { get, useGet } from './api'
 import { machineState, repoName, type PageMachine } from './machinesData'
 import { Stale } from './Stale'
 import { when } from './time'
@@ -6,7 +7,18 @@ import { TopBar } from './TopBar'
 
 /** The machines that run gad against this server, and what agents on each work on: one row a machine, as the approved mockup has it. */
 export function Machines() {
-  const { data, error } = useGet<{ machines: PageMachine[] }>('/api/machines')
+  const { data, error, set } = useGet<{ machines: PageMachine[] }>('/api/machines')
+  // A daemon's poll isn't a change of what gad keeps, so the page's check of its version never finds it: ask for the
+  // machines again, as often as a daemon polls, so that "Polling" ends when the last daemon stops.
+  useEffect(() => {
+    const every = setInterval(() => {
+      if (document.hidden) return
+      get<{ machines: PageMachine[] }>('/api/machines')
+        .then((now) => set(now, 'part'))
+        .catch(() => {})
+    }, 15000)
+    return () => clearInterval(every)
+  }, [set])
   return (
     <>
       <TopBar at="machines" />
@@ -43,6 +55,7 @@ function MachineTable({ machines }: { machines: PageMachine[] }) {
             <th scope="col">Last seen</th>
             <th scope="col">Workspaces</th>
             <th scope="col">In progress</th>
+            <th scope="col">Daemon</th>
             <th scope="col">State</th>
           </tr>
         </thead>
@@ -82,6 +95,18 @@ function MachineTable({ machines }: { machines: PageMachine[] }) {
                         </small>
                       </div>
                     ))
+                  )}
+                </td>
+                <td className="nowrap">
+                  {m.polled_at ? (
+                    <>
+                      {m.polling ? <span className="polling">Polling</span> : 'Not polling'}
+                      <small className="sub" title={m.polled_at}>
+                        last {when(m.polled_at)}
+                      </small>
+                    </>
+                  ) : (
+                    <span className="soft">—</span>
                   )}
                 </td>
                 <td>

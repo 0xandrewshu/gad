@@ -10,5 +10,7 @@ file. --json prints {"daemon": {...}}:
   db          the database it shows
   log         its log
   service     the file that launchd or systemd runs it from
+A poller (gad daemon poll) shows the server, when it last answered and why the last poll failed
+(server, polled_at, problem), in place of the address and database.
 installed but not running: it crashes or its port is taken, and it's tried again every few
 seconds. See its log, or run gad daemon start to find out why.

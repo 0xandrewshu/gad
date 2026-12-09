@@ -24,6 +24,14 @@ func (l launchd) render(s Spec) string {
 		_ = xml.EscapeText(&b, []byte(v)) // a Builder takes every write
 		return "<string>" + b.String() + "</string>"
 	}
+	command := "<string>serve</string>\n\t\t" + text("--port="+strconv.Itoa(s.Port))
+	if s.Poll {
+		command = "<string>daemon</string>\n\t\t<string>poll</string>"
+	}
+	path := ""
+	if s.Path != "" {
+		path = "\n\t\t<key>PATH</key>\n\t\t" + text(s.Path)
+	}
 	// It runs in / so that it's in no repo. An empty GAD_DB is none, whatever the login session has. A clean
 	// exit is someone stopping it, so it stays stopped.
 	return `<?xml version="1.0" encoding="UTF-8"?>
@@ -36,8 +44,7 @@ func (l launchd) render(s Spec) string {
 	<key>ProgramArguments</key>
 	<array>
 		` + text(s.Exe) + `
-		<string>serve</string>
-		` + text("--port="+strconv.Itoa(s.Port)) + `
+		` + command + `
 	</array>
 	<key>WorkingDirectory</key>
 	<string>/</string>
@@ -48,7 +55,7 @@ func (l launchd) render(s Spec) string {
 		<key>GAD_DB</key>
 		<string></string>
 		<key>` + EnvDaemon + `</key>
-		<string>1</string>
+		<string>1</string>` + path + `
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>

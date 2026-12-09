@@ -1,0 +1,10 @@
+usage: gad daemon poll
+
+Ask the server in effect (server.name, GAD_SERVER) every 5 seconds for the agent runs that its
+page sent to this machine, run each with Claude Code in a checkout here, and send back the replies.
+At most 2 run at a time. It goes on until you stop it. gad daemon start runs this in the
+background where the global config picks a server; run it by hand to watch it work.
+Needs a joined machine (gad machines join) and claude on the PATH.
+
+example:
+  gad daemon poll

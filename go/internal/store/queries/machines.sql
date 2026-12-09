@@ -22,7 +22,7 @@ UPDATE machines SET last_seen_at = ? WHERE id = ?;
 
 -- name: ListMachines :many
 -- Every machine, by slug (`gad machines list`). The token's hash is the server's alone: never read here.
-SELECT id, slug, title, host, joined_at, last_seen_at, revoked_at, created_at, updated_at FROM machines ORDER BY slug;
+SELECT id, slug, title, host, joined_at, last_seen_at, revoked_at, created_at, updated_at, polled_at FROM machines ORDER BY slug;
 
 -- name: SetMachineName :exec
 UPDATE machines SET slug = ?, title = ?, updated_at = ? WHERE id = ?;

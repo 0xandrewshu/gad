@@ -45,6 +45,11 @@ type AgentConfig struct {
 	// Checkout finds a checkout on this machine of a plan of another repo than Dir's, for an agent to read: "" when
 	// there's none. Nil finds none, and then agents only read plans of Dir's repo.
 	Checkout func(ctx context.Context, tx *store.Tx, origin plan.StoredPlan) string
+	// Anywhere: with no Dir, as the background daemon has none, run a blocker's agent in whatever checkout Checkout
+	// finds, once client daemons are in use here.
+	Anywhere bool
+	// Off: the user turned this server's agents off (serve.agents), so Runner starts none.
+	Off bool
 	// MergedPRs lists a branch's merged PRs in the repo of dir, for a check: the agent can't ask GitHub. Nil asks no one.
 	MergedPRs func(ctx context.Context, dir, branch string) ([]gitrepo.PR, error)
 }
@@ -324,6 +329,11 @@ type PageRun struct {
 	StartedAt string        `json:"started_at"` // "" while it waits
 	Problem   agent.Problem `json:"problem"`    // why it failed
 	Detail    string        `json:"detail"`
+	// Machine is where it runs or ran, where client daemons are in use, and Note a line about that.
+	Machine string `json:"machine"`
+	Note    string `json:"note"`
+
+	sent string // for a client machine's run: when it was sent, to tell which of two failed attempts is later
 }
 
 // page is the state of the plan's runs, in the order of its questions.
@@ -392,8 +402,13 @@ func (a *Agents) has(u store.Unfinished) bool {
 // this machine, or "" when there's none. It reads in tx: the store has one connection, which tx holds.
 func (a *Agents) checkout(ctx context.Context, tx *store.Tx, origin plan.StoredPlan) string {
 	switch {
-	case a == nil || a.Dir == "":
+	case a == nil:
 		return ""
+	case a.Dir == "":
+		if used, err := tx.AnyDaemon(ctx); err != nil || !used || !a.Anywhere || a.Checkout == nil {
+			return ""
+		}
+		return a.Checkout(ctx, tx, origin)
 	case store.InRepo(origin.Repo, a.Repos):
 		return a.Dir
 	case a.Checkout != nil:
@@ -405,7 +420,9 @@ func (a *Agents) checkout(ctx context.Context, tx *store.Tx, origin plan.StoredP
 // off says why no agent can be started on a plan whose checkout is dir.
 func (a *Agents) off(origin plan.StoredPlan, dir string) (why, where string) {
 	switch {
-	case a != nil && a.Dir == "": // first: the daemon has no checkout, nor a PATH that Claude Code is on
+	case a != nil && a.Off:
+		return "turned_off", ""
+	case a != nil && a.Dir == "" && dir == "": // before the next: a daemon with no checkout may have no PATH to Claude Code
 		return "no_checkout", ""
 	case a == nil || !a.Runner.Installed():
 		return "not_installed", ""
@@ -438,11 +455,16 @@ func (c Config) getAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var dir string
-	if err := c.Store.View(r.Context(), func(tx *store.Tx) error { dir = c.Agents.checkout(r.Context(), tx, origin); return nil }); err != nil {
+	var away elsewhere
+	if err := c.Store.View(r.Context(), func(tx *store.Tx) (err error) {
+		dir = c.Agents.checkout(r.Context(), tx, origin)
+		away, err = c.elsewhere(r.Context(), tx, doc.Plan.ID, origin)
+		return err
+	}); err != nil {
 		writeRefusal(w, err, Page{})
 		return
 	}
-	writeValue(w, http.StatusOK, c.Agents.page(doc, origin, dir))
+	writeValue(w, http.StatusOK, away.on(c.Agents.page(doc, origin, dir)))
 }
 
 // refused is a question of a batch that wasn't sent.
@@ -489,6 +511,9 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
+			if err := c.dispatch(r.Context(), tx, doc.Plan.ID, origin, off, &ask); err != nil {
+				return err
+			}
 			asked = append(asked, ask)
 		}
 		return nil
@@ -506,7 +531,7 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 		c.Agents.Log.Info("Blockers submitted", "request_id", requestID(r.Context()), "plan", slug,
 			"blockers", len(in.Questions), "sent", len(asked), "refused", len(no), "tasks", strings.Join(tasks, ","))
 		for _, q := range asked {
-			if off != "" || q.what == mdplan.SubmitChanges {
+			if off != "" || q.elsewhere || q.what == mdplan.SubmitChanges {
 				continue
 			}
 			q.failed = func() { c.handBack(q) }
@@ -534,6 +559,7 @@ type asked struct {
 	send         int    // which send of the question it is (Agents.send)
 	takeOver     bool   // start on it though another agent has
 	failed       func() // hands the question back to the user when the run fails; nil for a request's
+	elsewhere    bool   // dispatch settled it: it's a client machine's, or came back
 }
 
 // session is what the run is called in the log of what agents start on. Claude Code's own session isn't known before it
@@ -599,6 +625,50 @@ func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page 
 	}, nil
 }
 
+// dispatch gives a question that was just sent to a client machine's daemon, when daemons are in use here. With none that can take it, the server runs it itself if it can (off is ""), and else
+// the question goes back to the user. With no daemons at all, nothing changes: the server runs it, or it waits for
+// gad tasks next.
+func (c Config) dispatch(ctx context.Context, tx *store.Tx, planID string, origin plan.StoredPlan, off string, q *asked) error {
+	if q.what == mdplan.SubmitChanges {
+		return nil
+	}
+	used, err := tx.AnyDaemon(ctx)
+	if err != nil || !used {
+		return err
+	}
+	repo := ""
+	if origin.Repo != nil {
+		repo = *origin.Repo
+	}
+	pick, ok, err := tx.PickMachine(ctx, planID, repo, c.Now())
+	if err != nil {
+		return err
+	}
+	job := store.Job{
+		PlanID: planID, Entity: "blockers", RowID: q.id, MachineID: pick.ID, Kind: q.what, CommentID: q.comment,
+		SentUpdatedAt: q.updatedAt, TakeOver: q.takeOver,
+	}
+	switch {
+	case ok:
+	case off == "":
+		return tx.EndJobs(ctx, job.Entity, job.RowID) // an earlier send's
+	default:
+		what := repo
+		if what == "" {
+			what = "this plan's repo"
+		}
+		job.Error = "No machine with " + what + " is polling, and this server can't run it."
+	}
+	q.elsewhere = true
+	if err := tx.SendJob(ctx, job); err != nil {
+		return err
+	}
+	if job.Error != "" {
+		return tx.SetBlockerState(ctx, q.id, store.StatusOpen, store.StepFailed)
+	}
+	return nil
+}
+
 // setInReview moves those of the plan's blockers in ids that are still in review.
 func setInReview(ctx context.Context, tx *store.Tx, planID string, ids []string, status, step string) error {
 	stamps, err := tx.BlockerStamps(ctx, planID)
@@ -660,7 +730,22 @@ func (c Config) stopAgents(w http.ResponseWriter, r *http.Request) {
 	// A run that the user stops isn't an error: what it was on is theirs again, to send when they like.
 	// Halted inside the transaction: nothing can be sent again between the stop and what it saves.
 	err = c.Store.Update(r.Context(), func(tx *store.Tx) error {
-		return setInReview(r.Context(), tx, doc.Plan.ID, c.Agents.halt(doc.Plan.ID, id, false), store.StatusReady, "")
+		stopped := c.Agents.halt(doc.Plan.ID, id, false)
+		live, err := tx.LiveJobs(r.Context())
+		if err != nil {
+			return err
+		}
+		for _, j := range live { // a client machine's: its daemon is told at its next poll
+			if j.PlanID != doc.Plan.ID || (id != "" && j.RowID != id) {
+				continue
+			}
+			by := store.Change{Actor: "agent", Agent: "claude-code", Command: "serve", Session: "serve-" + j.ID}
+			if err := c.endRun(r.Context(), tx, j, by, ""); err != nil {
+				return err
+			}
+			stopped = append(stopped, j.RowID)
+		}
+		return setInReview(r.Context(), tx, doc.Plan.ID, stopped, store.StatusReady, "")
 	})
 	if err != nil {
 		writeRefusal(w, err, Page{})
@@ -688,6 +773,9 @@ type RequestRun struct {
 func (a *Agents) request(id string) RequestAgent {
 	p := RequestAgent{Max: maxRuns, Runs: []RequestRun{}}
 	switch {
+	case a != nil && a.Off:
+		p.Off = "turned_off"
+		return p
 	case a == nil || !a.Runner.Installed():
 		p.Off = "not_installed"
 		return p

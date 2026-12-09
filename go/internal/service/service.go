@@ -33,6 +33,10 @@ type Spec struct {
 	Port   int
 	Home   string // the global config directory: GAD_HOME
 	ErrLog string // what gad prints before its log is open, where the manager doesn't keep that itself
+	// Poll runs a client machine's poller, gad daemon poll, in place of gad serve; Port is then unused.
+	Poll bool
+	// Path is the PATH it gets: the manager's own is too short to find claude. "" keeps the manager's.
+	Path string
 }
 
 // State is what's there now.

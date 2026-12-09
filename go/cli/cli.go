@@ -186,6 +186,7 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"show": runConfigShow,
 	},
 	"daemon": {
+		"poll":    runDaemonPoll,
 		"restart": runDaemonRestart,
 		"start":   runDaemonStart,
 		"status":  runDaemonStatus,

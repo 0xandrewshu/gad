@@ -85,6 +85,8 @@ type PageMachine struct {
 	JoinedAt   *string `json:"joined_at"`    // when it last joined; null if it never did (this server, or before servers)
 	LastSeenAt *string `json:"last_seen_at"` // when it last wrote here
 	RevokedAt  *string `json:"revoked_at"`   // when its token was stopped; null while it may run commands
+	PolledAt   *string `json:"polled_at"`    // when its client daemon last asked for work; null if it never did
+	Polling    bool    `json:"polling"`      // the daemon asked within the last minute, so it can run agents
 	// Workspaces are its checkouts that gad has seen, the latest used first.
 	Workspaces []MachineWorkspace `json:"workspaces"`
 	// InProgress are the tasks last started on it that still are in progress.
@@ -130,7 +132,8 @@ func (c Config) getMachines(w http.ResponseWriter, r *http.Request) {
 			out.Machines = append(out.Machines, PageMachine{
 				ID: m.ID, Name: m.Title, Slug: m.Slug, Host: m.Host, ThisServer: c.Machine != nil && m.ID == c.Machine(),
 				JoinedAt: m.JoinedAt, LastSeenAt: m.LastSeenAt, RevokedAt: m.RevokedAt,
-				Workspaces: []MachineWorkspace{}, InProgress: []MachineTask{},
+				Workspaces: []MachineWorkspace{}, InProgress: []MachineTask{}, PolledAt: m.PolledAt,
+				Polling: m.RevokedAt == nil && polledSince(m.PolledAt, c.Now().Add(-store.DaemonSilence)),
 			})
 		}
 		for i := range out.Machines {
@@ -164,6 +167,12 @@ func (c Config) getMachines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeValue(w, http.StatusOK, out)
+}
+
+// polledSince reports whether a daemon's last poll, if any, is after since.
+func polledSince(polled *string, since time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, deref(polled))
+	return err == nil && at.After(since)
 }
 
 // taskInProgress reads a task in progress named "<plan>:<task>", as Workspace.InProgress names it, with when and on

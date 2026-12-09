@@ -63,6 +63,11 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
     body = (
       <>
         <p>
+          {off === 'turned_off' && (
+            <>
+              This server’s agents are turned off (<code>serve.agents</code>), and no client machine with this repo is polling.
+            </>
+          )}
           {off === 'not_installed' && (
             <>
               Asking an agent from here needs Claude Code, and <code>claude</code> isn’t on this machine’s PATH.
@@ -70,7 +75,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
           )}
           {off === 'no_checkout' && (
             <>
-              An agent needs the code this plan is about. Run <code>gad serve</code> in its repo to ask one.
+              This server isn’t running in a git checkout (a background <code>gad daemon</code> starts in <code>/</code>), so it can’t start an agent in this plan’s code. Run <code>gad serve</code> in its repo, or update gad and restart the daemon, to ask one here.
             </>
           )}
           {off === 'other_repo' && (
@@ -92,18 +97,27 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
     const working = runs.filter((r) => r.state === 'running').length
     const waiting = runs.filter((r) => r.state === 'waiting').length
     // These two stop a whole batch, so they aren't only about one question.
+    const machines = new Set(runs.filter(isLive).map((r) => r.machine))
+    const on = machines.size === 1 ? [...machines][0] : '' // named when they're all on one
     const whole = runs.find((r) => r.problem === 'not_logged_in' || r.problem === 'usage_limit')
     body = (
       <>
         <div className={working + waiting > 0 ? 'busy' : undefined}>
           <div role="status">
-            {working + waiting > 0 && (
+            {working > 0 && (
               <>
-                <b>{working === 1 ? '1 agent' : `${working} agents`} at work</b>
+                <b>
+                  {working === 1 ? '1 agent' : `${working} agents`} at work{on && ` on ${on}`}
+                </b>
                 <small>
                   {waiting} waiting (max {max} at work)
                 </small>
               </>
+            )}
+            {working === 0 && waiting > 0 && (
+              <b>
+                {waiting === 1 ? '1 agent' : `${waiting} agents`} waiting{on && ` for ${on}`}
+              </b>
             )}
           </div>
           {working + waiting > 0 && (
@@ -191,6 +205,36 @@ export function StartedBox({ live, started: s, task }: { live: Live; started: St
         </div>
       )}
       {error && <p role="alert">{error}</p>}
+    </div>
+  )
+}
+
+/** Whether a run is shown as a line under the question's title, naming its machine, instead of in a box. */
+export const onLine = (r?: Run) => !!r && (r.problem === 'machine' || (isLive(r) && !!r.machine))
+
+/** Where a question's agent is, or why it came back from a client machine, under the question's title. */
+export function MachineLine({ live, run: r }: { live: Live; run: Run }) {
+  const [error, setError] = useState('')
+  const name = <b>{r.machine}</b>
+  // Stops this question's agent only: the button under the list of blockers stops them all.
+  const halt = () => stopAgents(live, r.task).catch((err: Error) => setError(`Not stopped: ${err.message}`))
+  return (
+    <div className={`agent-status ${r.state === 'running' ? 'busy' : r.state === 'failed' ? 'failed' : ''}`} role="status">
+      <span className="dot" aria-hidden="true" />
+      <div>
+        {r.state === 'running' ? (
+          <>
+            An agent is working on {name} · <Clock since={r.started_at} />
+          </>
+        ) : r.state === 'waiting' ? (
+          <>Waiting for {name}</>
+        ) : (
+          r.detail
+        )}
+        {r.note && <small className="sub">{r.note}</small>}
+        {error && <small role="alert">{error}</small>}
+      </div>
+      {isLive(r) && <Button onClick={halt}>{r.state === 'running' ? 'Stop' : 'Don’t send this one'}</Button>}
     </div>
   )
 }

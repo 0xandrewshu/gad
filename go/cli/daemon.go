@@ -39,7 +39,7 @@ func IsDaemon(args []string) bool { return len(args) > 0 && args[0] == "daemon" 
 // the daemon needs none, so a config that can't be read is only a warning then.
 func DaemonConfig(getenv func(string) string, args []string) (cfg *config.Resolved, warning string, err error) {
 	cfg, err = config.Load(func(k string) string {
-		if k == "GAD_DB" || k == "GAD_API_PORT" {
+		if k == "GAD_DB" || k == "GAD_API_PORT" || k == "GAD_SERVER" && len(args) > 1 && args[1] != "poll" {
 			return ""
 		}
 		return getenv(k)
@@ -70,6 +70,11 @@ type daemonStatus struct {
 	DB        string `json:"db"`
 	Log       string `json:"log"`
 	Service   string `json:"service"` // the service manager's file
+	// Of a client machine's daemon, which polls a server instead of showing a page: the server's URL, when it last
+	// answered, and why the last poll failed.
+	Server   string `json:"server,omitempty"`
+	PolledAt string `json:"polled_at,omitempty"`
+	Problem  string `json:"problem,omitempty"`
 }
 
 func localURL(port int) string {
@@ -122,6 +127,10 @@ func (env Env) daemonStatus(ctx context.Context, m *service.Manager) (daemonStat
 		Installed: s.Installed, PID: s.PID, Service: s.File,
 		DB: env.Config.SharedDB, Log: filepath.Join(env.Config.GlobalDir, "logs", logx.FileName),
 	}
+	if s.Installed && s.Port == 0 {
+		env.pollStatus(&d, s.PID)
+		return d, err
+	}
 	if s.Installed {
 		d.URL = localURL(s.Port)
 	}
@@ -155,6 +164,9 @@ func printDaemon(env Env, d daemonStatus, asJSON bool) int {
 }
 
 func writeDaemon(w io.Writer, d daemonStatus) error {
+	if d.Server != "" {
+		return writePolling(w, d)
+	}
 	state := "not installed"
 	switch {
 	case d.Running:
@@ -262,6 +274,10 @@ func startDaemon(env Env, m *service.Manager, verb string, port int, keepPort, a
 	if err != nil {
 		return daemonFail(env, name, err)
 	}
+	path := env.Getenv("PATH")
+	if env.Config.Server != "" {
+		return startPoller(ctx, env, m, name, exe, path, asJSON)
+	}
 	if keepPort && was.Installed && was.Port != 0 {
 		port = was.Port
 	}
@@ -279,7 +295,7 @@ func startDaemon(env Env, m *service.Manager, verb string, port int, keepPort, a
 	if err := os.Remove(errLog); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fail(env, "%s: %v", name, err)
 	}
-	if err := m.Install(ctx, service.Spec{Exe: exe, Port: port, Home: env.Config.GlobalDir, ErrLog: errLog}); err != nil {
+	if err := m.Install(ctx, service.Spec{Exe: exe, Port: port, Home: env.Config.GlobalDir, ErrLog: errLog, Path: path}); err != nil {
 		return daemonFail(env, name, err)
 	}
 	d, err := env.awaitDaemon(ctx, m)

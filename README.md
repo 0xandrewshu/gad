@@ -37,7 +37,7 @@ They all work on one SQLite database, `~/.config/gad/gad.db` unless a repo sets 
 plan with its files, comments and history, so back up `~/.config/gad/` with your home folder
 ([Backups](docs/cli.md#backups)).
 To share it between computers, one runs `gad serve` and the others join it ([One server for several
-machines](docs/cli.md#one-server)).
+machines](docs/servers.md)), and can run the agents you ask for on its page.
 
 gad is opinionated about how agents work: its skills commit plan changes and carry on to the next task without
 asking, and stop only for what can't be undone (a push, a merge, a deploy, production access, real spend). A project's
@@ -164,7 +164,7 @@ and gad can only undo what changed in its database.
 The page has no login. It listens only on 127.0.0.1 and refuses what other web sites send, but any account or
 program on your computer can use it, including to have an agent run commands as you. So don't run it on a
 shared computer. To share it with your other machines, put it behind a TLS reverse proxy on a private network, or
-an SSH tunnel ([One server for several machines](docs/cli.md#one-server)): anyone who can reach it there can
+an SSH tunnel ([One server for several machines](docs/servers.md)): anyone who can reach it there can
 also run commands as you, so share it only with machines and people you'd give a shell. Never expose it to the
 internet. Commands from other machines need a machine's token. `gad daemon start` keeps the page running while
 you're logged in, without the part that starts agents.

@@ -20,9 +20,17 @@ type systemd struct {
 }
 
 func (systemd) render(s Spec) string {
+	command := "serve --port=" + strconv.Itoa(s.Port)
+	if s.Poll {
+		command = "daemon poll"
+	}
 	// % starts a specifier in a unit, also inside quotes.
 	quote := func(v string) string {
 		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`).Replace(v) + `"`
+	}
+	path := ""
+	if s.Path != "" {
+		path = " " + quote("PATH="+s.Path)
 	}
 	// It runs in / so that it's in no repo. An empty GAD_DB is none, whatever the user's systemd has. A clean
 	// exit is someone stopping it, so it stays stopped.
@@ -31,9 +39,9 @@ func (systemd) render(s Spec) string {
 Description=gad serve: the web page for your plans
 
 [Service]
-ExecStart=` + quote(s.Exe) + ` serve --port=` + strconv.Itoa(s.Port) + `
+ExecStart=` + quote(s.Exe) + ` ` + command + `
 WorkingDirectory=/
-Environment=` + quote("GAD_HOME="+s.Home) + ` GAD_DB= ` + EnvDaemon + `=1
+Environment=` + quote("GAD_HOME="+s.Home) + ` GAD_DB= ` + EnvDaemon + `=1` + path + `
 Restart=on-failure
 RestartSec=5
 

@@ -9,9 +9,16 @@ import (
 // gadOnPath makes the agent's `gad` this gad with this database, whatever the checkout's config says, and returns the
 // PATH that finds it.
 func (c Claude) gadOnPath(tmp, session string) ([]string, error) {
-	db, err := filepath.Abs(c.DB)
-	if err != nil {
-		return nil, err
+	where := "GAD_SERVER=" + quote(c.Server) + " GAD_DB="
+	if c.Server == "" {
+		db, err := filepath.Abs(c.DB)
+		if err != nil {
+			return nil, err
+		}
+		where = "GAD_DB=" + quote(db)
+	}
+	if c.Home != "" {
+		where = "GAD_HOME=" + quote(c.Home) + " " + where
 	}
 	bin := filepath.Join(tmp, "bin")
 	if err := os.Mkdir(bin, 0o700); err != nil {
@@ -23,7 +30,7 @@ func (c Claude) gadOnPath(tmp, session string) ([]string, error) {
 	// A write records its session. gad would look for the transcript of Claude Code's own, which this run doesn't keep,
 	// so it gets the server's name for the run, and an agent's name that isn't checked that way.
 	// GAD_DELEGATED keeps it from handing over to a checkout's own build, and CI from updating itself.
-	script := "#!/bin/sh\nCI=1 GAD_DELEGATED=1 GAD_ACTOR=agent AI_AGENT=gad-serve GAD_SESSION=" + quote(session) + " GAD_DB=" + quote(db) + " exec " + quote(c.Gad) + ` "$@"` + "\n"
+	script := "#!/bin/sh\nCI=1 GAD_DELEGATED=1 GAD_ACTOR=agent AI_AGENT=gad-serve GAD_SESSION=" + quote(session) + " " + where + " exec " + quote(c.Gad) + ` "$@"` + "\n"
 	if err := os.WriteFile(filepath.Join(bin, "gad"), []byte(script), 0o700); err != nil { //nolint:gosec // a script to run, readable only by the user
 		return nil, err
 	}

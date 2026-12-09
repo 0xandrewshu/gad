@@ -1,0 +1,412 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"gad/internal/agent"
+	"gad/internal/mdplan"
+	"gad/internal/plan"
+	"gad/internal/store"
+)
+
+// The calls of a client machine's daemon. The server writes each prompt and saves each
+// reply; the daemon only runs Claude in its own checkout.
+
+const (
+	// PollPath is the daemon's poll: its check-in, new work and what to stop.
+	PollPath = "/api/v1/agent/poll"
+	// JobPath is where a daemon sends what a job came to: POST /api/v1/agent/jobs/{job}.
+	JobPath = "/api/v1/agent/jobs/"
+)
+
+// PollIn is what a daemon says: the jobs it's running, and how many more it can take.
+type PollIn struct {
+	Running []string `json:"running"`
+	Free    int      `json:"free"`
+}
+
+// PollOut is what it's told.
+type PollOut struct {
+	Work []Work   `json:"work"`
+	Stop []string `json:"stop"` // jobs it said it's running that are over: stop them
+}
+
+// Work is one job to run.
+type Work struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // clarify or review
+	Plan string `json:"plan"` // its slug
+	Item string `json:"item"` // the question's number
+	Repo string `json:"repo"` // whose checkout to run in
+	// Directories are where this machine has used the repo, the latest first, with ~ for its home directory.
+	Directories []string `json:"directories"`
+	Prompt      string   `json:"prompt"`
+	Schema      string   `json:"schema"`
+}
+
+// JobReply is what a job came to: an output that fits its schema, or why there's none.
+type JobReply struct {
+	Output  json.RawMessage `json:"output,omitempty"`
+	Session string          `json:"session,omitempty"` // Claude Code's
+	Problem agent.Problem   `json:"problem,omitempty"`
+	Detail  string          `json:"detail,omitempty"`
+}
+
+// JobDone answers a JobReply. Used is false for a job that was over by then: nothing was saved.
+type JobDone struct {
+	Used bool `json:"used"`
+}
+
+// jobChange is who a job's writes are by: an agent on the machine whose token the call has. The command isn't serve,
+// so that this machine counts as one that changed the plan.
+func (c Config) jobChange(ctx context.Context, jobID string) store.Change {
+	by := c.remoteChange(ctx, Where{Actor: "agent", Agent: "claude-code", Command: "daemon", Session: "serve-" + jobID})
+	by.Place = nil
+	return by
+}
+
+// askedOf is the question a job is for, as it was sent.
+func askedOf(j store.SentJob, doc plan.Document) asked {
+	q := asked{
+		plan: j.PlanID, id: j.RowID, slug: doc.Plan.Slug, what: j.Kind, updatedAt: j.SentUpdatedAt, comment: j.CommentID,
+		request: j.ID, takeOver: j.TakeOver,
+	}
+	if i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == j.RowID }); i >= 0 {
+		q.number = doc.Blockers[i].Slug
+	}
+	return q
+}
+
+// poll is POST /api/v1/agent/poll.
+func (c Config) poll(w http.ResponseWriter, r *http.Request) {
+	var in PollIn
+	if err := readBody(w, r, &in); err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
+	ctx := r.Context()
+	m, _ := MachineOf(ctx)
+	// Not in a transaction of their own: listing reads, and the store has one connection.
+	listed, err := c.Store.List(ctx)
+	if err != nil {
+		opError(w, err)
+		return
+	}
+	out := PollOut{Work: []Work{}, Stop: []string{}}
+	err = c.Store.Update(ctx, func(tx *store.Tx) error {
+		out = PollOut{Work: []Work{}, Stop: []string{}}
+		if err := stillMachine(ctx, tx); err != nil {
+			return err
+		}
+		if err := tx.SeePoll(ctx, m.ID); err != nil {
+			return err
+		}
+		live, err := tx.LiveJobs(ctx)
+		if err != nil {
+			return err
+		}
+		mine := map[string]store.SentJob{}
+		for _, j := range live {
+			if j.MachineID == m.ID {
+				mine[j.ID] = j
+			}
+		}
+		for _, id := range in.Running {
+			j, ok := mine[id]
+			if ok {
+				// A question that changed since it was sent: its reply wouldn't be used.
+				doc, err := tx.LoadByID(ctx, j.PlanID)
+				if err != nil {
+					return err
+				}
+				_, _, err = askedQuestion(ctx, tx, askedOf(j, doc))
+				if errors.Is(err, errChanged) {
+					ok = false
+					err = c.endRun(ctx, tx, j, c.jobChange(ctx, j.ID), "")
+					delete(mine, id)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			if !ok {
+				out.Stop = append(out.Stop, id)
+				continue
+			}
+			if err := tx.SeeJob(ctx, id); err != nil {
+				return err
+			}
+		}
+		for _, j := range live {
+			if _, ok := mine[j.ID]; !ok || j.ClaimedAt != "" || len(out.Work) >= in.Free {
+				continue
+			}
+			work, ok, err := c.claim(ctx, tx, j, listed)
+			if err != nil {
+				return err
+			}
+			if ok {
+				out.Work = append(out.Work, work)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		opError(w, err)
+		return
+	}
+	writeValue(w, http.StatusOK, out)
+}
+
+// claim hands a job to its daemon: it logs the start, so that other agents see the question is taken, and writes the
+// prompt. ok is false for a job that's over instead: the question changed, or another agent has it.
+func (c Config) claim(ctx context.Context, tx *store.Tx, j store.SentJob, listed []plan.StoredPlan) (Work, bool, error) {
+	doc, err := tx.LoadByID(ctx, j.PlanID)
+	if err != nil {
+		return Work{}, false, err
+	}
+	q := askedOf(j, doc)
+	doc, b, err := askedQuestion(ctx, tx, q)
+	if errors.Is(err, errChanged) {
+		return Work{}, false, tx.EndJob(ctx, j.ID, "")
+	}
+	if err != nil {
+		return Work{}, false, err
+	}
+	tx.As(c.jobChange(ctx, j.ID))
+	var taken *store.TakenError
+	if err := tx.StartRun(ctx, store.RunQuestion, b.ID, doc.Plan, j.TakeOver); errors.As(err, &taken) {
+		return Work{}, false, tx.EndJob(ctx, j.ID, "")
+	} else if err != nil {
+		return Work{}, false, err
+	}
+	work := Work{ID: j.ID, Kind: j.Kind, Plan: doc.Plan.Slug, Item: b.Slug}
+	if i := slices.IndexFunc(listed, func(p plan.StoredPlan) bool { return p.ID == j.PlanID }); i >= 0 && listed[i].Repo != nil {
+		work.Repo = *listed[i].Repo
+	}
+	if work.Directories, err = tx.Checkouts(ctx, j.MachineID, work.Repo); err != nil {
+		return Work{}, false, err
+	}
+	// "" for the checkout: the server reads none of the daemon's files, so the plan goes in whole.
+	if j.Kind == mdplan.SubmitReview {
+		work.Prompt, work.Schema = c.reviewPrompt(doc, b, ""), reviewSchema
+	} else {
+		thread, err := tx.Comments(ctx, doc.Plan.ID)
+		if err != nil {
+			return Work{}, false, err
+		}
+		work.Prompt, work.Schema = c.clarifyPrompt(doc, b, "", thread), clarifySchema
+	}
+	return work, true, tx.ClaimJob(ctx, j.ID)
+}
+
+// jobDone is POST /api/v1/agent/jobs/{job}. A reply to a job that's over saves nothing, so a daemon can send one
+// again when it didn't hear the answer.
+func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
+	var in JobReply
+	if err := readBody(w, r, &in); err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
+	ctx := r.Context()
+	m, _ := MachineOf(ctx)
+	id := r.PathValue("job")
+	used := false
+	err := c.Store.Update(ctx, func(tx *store.Tx) error {
+		used = false
+		if err := stillMachine(ctx, tx); err != nil {
+			return err
+		}
+		j, err := tx.Job(ctx, id)
+		if err != nil {
+			return err
+		}
+		if j.MachineID != m.ID {
+			return store.ErrNotFound
+		}
+		if !j.Live {
+			return nil
+		}
+		if in.Problem != "" {
+			return c.giveBack(ctx, tx, j, c.jobChange(ctx, j.ID), failureText(m.Title, in))
+		}
+		doc, err := tx.LoadByID(ctx, j.PlanID)
+		if err != nil {
+			return err
+		}
+		q := askedOf(j, doc)
+		doc, b, err := askedQuestion(ctx, tx, q)
+		if errors.Is(err, errChanged) {
+			return c.endRun(ctx, tx, j, c.jobChange(ctx, j.ID), "")
+		}
+		if err != nil {
+			return err
+		}
+		// Another run took the question over since: its reply is the one that counts.
+		runs, err := tx.UnfinishedRuns(ctx, j.PlanID)
+		if err != nil {
+			return err
+		}
+		if u, ok := runs[j.RowID]; !ok || u.Session != q.session() {
+			return tx.EndJob(ctx, j.ID, "")
+		}
+		by := c.jobChange(ctx, j.ID)
+		if err := c.endRun(ctx, tx, j, by, ""); err != nil {
+			return err
+		}
+		by.Session = in.Session
+		tx.As(by)
+		// The saves of a local run, with this machine as who wrote the comments.
+		name := by.Agent
+		remote := c
+		remote.Agents = &Agents{AgentConfig: AgentConfig{By: plan.Comment{Actor: by.Actor, Agent: &name, Host: &by.Host}}}
+		said := plan.Comment{ParentID: plan.NullID(j.CommentID), StartedAt: &j.ClaimedAt}
+		reply := agent.Reply{Output: in.Output, Session: in.Session}
+		used = true
+		if j.Kind == mdplan.SubmitReview {
+			return remote.saveReview(ctx, tx, doc, b, reply, said)
+		}
+		return remote.saveRewrite(ctx, tx, doc, b, reply, said)
+	})
+	var bad *agent.Error
+	if errors.As(err, &bad) { // a reply that doesn't fit: nothing was saved, and the question goes back
+		used = false
+		err = c.Store.Update(ctx, func(tx *store.Tx) error {
+			if err := stillMachine(ctx, tx); err != nil {
+				return err
+			}
+			j, err := tx.Job(ctx, id)
+			if err != nil || !j.Live {
+				return err
+			}
+			return c.giveBack(ctx, tx, j, c.jobChange(ctx, j.ID), failureText(m.Title, JobReply{Problem: bad.Problem, Detail: bad.Detail}))
+		})
+	}
+	if err != nil {
+		opError(w, err)
+		return
+	}
+	writeValue(w, http.StatusOK, JobDone{Used: used})
+}
+
+// failureText says why a run on a machine came to nothing.
+func failureText(machine string, r JobReply) string {
+	why := map[agent.Problem]string{
+		agent.NotInstalled: "Claude Code isn't installed there, or not on the daemon's PATH",
+		agent.Outdated:     "Claude Code there is too old",
+		agent.NotLoggedIn:  "Claude Code isn't logged in there",
+		agent.UsageLimit:   "the Claude usage limit was reached",
+		agent.TooSlow:      "it took too long",
+		agent.BadReply:     "it gave no usable reply",
+	}[r.Problem]
+	if why == "" {
+		why = strings.TrimSpace(r.Detail)
+	}
+	return "The agent on " + machine + " failed: " + strings.TrimSuffix(why, ".") + "."
+}
+
+// endRun ends a job, and logs that its run stopped.
+func (c Config) endRun(ctx context.Context, tx *store.Tx, j store.SentJob, by store.Change, why string) error {
+	tx.As(by)
+	if err := tx.EndRun(ctx, store.RunQuestion, j.RowID, j.PlanID); err != nil {
+		return err
+	}
+	return tx.EndJob(ctx, j.ID, why)
+}
+
+// giveBack ends a job and gives the user its question again, with why, unless it's another question by now.
+func (c Config) giveBack(ctx context.Context, tx *store.Tx, j store.SentJob, by store.Change, why string) error {
+	// Another run took the question over since (gad runs start --take-over): it's that run's, and its reply counts.
+	runs, err := tx.UnfinishedRuns(ctx, j.PlanID)
+	if err != nil {
+		return err
+	}
+	if u, ok := runs[j.RowID]; ok && u.Session != "serve-"+j.ID {
+		return tx.EndJob(ctx, j.ID, why)
+	}
+	if err := c.endRun(ctx, tx, j, by, why); err != nil {
+		return err
+	}
+	doc, err := tx.LoadByID(ctx, j.PlanID)
+	if err != nil {
+		return err
+	}
+	if _, _, err := askedQuestion(ctx, tx, askedOf(j, doc)); errors.Is(err, errChanged) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return setInReview(ctx, tx, j.PlanID, []string{j.RowID}, store.StatusOpen, store.StepFailed)
+}
+
+// expireJobs gives back what daemons that went silent were to run. Nothing expires within DaemonSilence of since, when
+// the server started: a daemon couldn't poll before that.
+func (c Config) expireJobs(ctx context.Context, since time.Time) error {
+	now := c.Now()
+	if now.Sub(since) < store.DaemonSilence {
+		return nil
+	}
+	var silent bool
+	if err := c.Store.View(ctx, func(tx *store.Tx) error {
+		live, err := tx.LiveJobs(ctx)
+		if err != nil {
+			return err
+		}
+		for _, j := range live {
+			_, quiet, err := tx.Silent(ctx, j, now)
+			if err != nil {
+				return err
+			}
+			silent = silent || quiet
+		}
+		return nil
+	}); err != nil || !silent { // nothing to write, which is nearly always
+		return err
+	}
+	return c.Store.Update(ctx, func(tx *store.Tx) error {
+		live, err := tx.LiveJobs(ctx)
+		if err != nil {
+			return err
+		}
+		for _, j := range live {
+			name, quiet, err := tx.Silent(ctx, j, now)
+			if err != nil {
+				return err
+			}
+			if !quiet {
+				continue
+			}
+			by := store.Change{Actor: "agent", Agent: "claude-code", Command: "serve", Session: "serve-" + j.ID}
+			if err := c.giveBack(ctx, tx, j, by, name+" stopped answering."); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// WatchJobs looks every few seconds for jobs whose daemon went silent, until ctx is done.
+func (c Config) WatchJobs(ctx context.Context) {
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	since := c.Now()
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := c.expireJobs(ctx, since); err != nil && ctx.Err() == nil && c.Log != nil {
+				c.Log.Error("Can't look for silent daemons", "error", err)
+			}
+		}
+	}
+}

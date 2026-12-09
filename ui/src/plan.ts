@@ -34,15 +34,17 @@ export type Next = { title: string; href: string; same: Record<string, { href: s
 export type Started = { task: string; where: string; machine: Machine | null; started_at: string }
 
 /** The agents that the page can start (go/api/agents.go). off is why it can't, and where is the other repo. */
-export type PageAgent = { off: '' | 'not_installed' | 'no_checkout' | 'other_repo'; where: string; max: number; runs: Run[] }
+export type PageAgent = { off: '' | 'turned_off' | 'not_installed' | 'no_checkout' | 'other_repo'; where: string; max: number; runs: Run[] }
 
 /** An agent on a question, until it's done. Its reply is then in the question's thread. */
 export type Run = {
   task: string
   state: 'waiting' | 'running' | 'stopped' | 'failed' | 'changed'
   started_at: string
-  problem: '' | 'not_installed' | 'outdated' | 'not_logged_in' | 'usage_limit' | 'too_slow' | 'bad_reply' | 'taken' | 'failed' | 'stopped'
+  problem: '' | 'not_installed' | 'outdated' | 'not_logged_in' | 'usage_limit' | 'too_slow' | 'bad_reply' | 'taken' | 'failed' | 'stopped' | 'machine'
   detail: string
+  machine: string // where it runs or ran, "" unless client machines are in use
+  note: string // a line about that
 }
 
 /** html leaves out the Task List's table, which is between html and after_html. */

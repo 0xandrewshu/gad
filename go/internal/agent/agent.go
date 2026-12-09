@@ -75,6 +75,12 @@ type Claude struct {
 	// Gad is the gad program that the agent's `gad` runs, on the database at DB. With either empty, it's whatever
 	// its PATH finds.
 	Gad, DB string
+	// Server, in place of DB, is the gad server that the agent's `gad` talks to, as server.name has it: a client
+	// daemon's runs.
+	Server string
+	// Home is the daemon's global config folder ($GAD_HOME), where its server's name and token are: the agent's `gad`
+	// reads them there, though the run's environment has no GAD_ variables. "" is the default folder.
+	Home string
 }
 
 const (
@@ -171,7 +177,7 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 		closed[checkouts+i] = append(closed[checkouts+i], names...)
 	}
 	var env []string // more of the agent's environment
-	if c.Gad != "" && c.DB != "" {
+	if c.Gad != "" && (c.DB != "" || c.Server != "") {
 		if env, err = c.gadOnPath(tmp, r.Session); err != nil {
 			return Reply{}, failed(err)
 		}

@@ -48,4 +48,4 @@
 [serve]
 # For a port of one checkout's own, put GAD_API_PORT=<port> in .config/gad/env instead.
 # port = 8989
-# hosts is read from the global config only: a repo can't open gad serve to other names.
+# hosts and agents are read from the global config only: they are about this machine, not a repo.

@@ -290,3 +290,13 @@ func TestRender(t *testing.T) {
 		t.Error("a path with a line break was written")
 	}
 }
+
+// A client machine's service runs the poller, with the PATH of the shell that installed it.
+func TestRenderPoller(t *testing.T) {
+	s := Spec{Exe: "/usr/local/bin/gad", Home: "/h/.config/gad", ErrLog: "/h/err", Poll: true, Path: "/h/.local/bin:/usr/bin"}
+	for name, got := range map[string]string{"launchd": launchd{}.render(s), "systemd": systemd{}.render(s)} {
+		if !strings.Contains(got, "poll") || strings.Contains(got, "serve --port") || strings.Contains(got, "--port=") || !strings.Contains(got, "/h/.local/bin:/usr/bin") {
+			t.Errorf("%s:\n%s", name, got)
+		}
+	}
+}

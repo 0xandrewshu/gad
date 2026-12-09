@@ -287,7 +287,7 @@ func (c Config) material(b *strings.Builder, doc plan.Document, q *plan.Blocker,
 	}
 
 	file := filepath.ToSlash(filepath.Join(c.Files.Plans, doc.Plan.Slug+".md"))
-	if info, err := os.Stat(filepath.Join(dir, file)); err == nil && info.Mode().IsRegular() && c.Files.Plans != "" {
+	if info, err := os.Stat(filepath.Join(dir, file)); dir != "" && err == nil && info.Mode().IsRegular() && c.Files.Plans != "" {
 		fmt.Fprintf(b, "The plan is in `%s`. The question above is newer than the one in that file.\n\n", file)
 		return
 	}

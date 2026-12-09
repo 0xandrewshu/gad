@@ -59,13 +59,14 @@ const (
 	KeyStaleDays    = "plans.stale_after_days"
 	KeyServePort    = "serve.port"
 	KeyServeHosts   = "serve.hosts"
+	KeyServeAgents  = "serve.agents"
 	KeyServer       = "server.name"
 	KeyUpdateAuto   = "update.auto"
 	KeyUpdateHours  = "update.check_hours"
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyServeHosts, KeyUpdateAuto, KeyUpdateHours}
+var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyUpdateAuto, KeyUpdateHours}
 
 // Sources of a value.
 const (
@@ -122,6 +123,8 @@ type file struct {
 	Serve struct {
 		Port  *int     `toml:"port"`
 		Hosts []string `toml:"hosts"` // only the global config may have it
+		// Agents false: gad serve runs no agents itself. Only the global config may have it.
+		Agents *bool `toml:"agents"`
 	} `toml:"serve"`
 	Server struct {
 		Name *string `toml:"name"`
@@ -171,6 +174,8 @@ type Resolved struct {
 	// ServeHosts is serve.hosts: the names `gad serve` answers to besides localhost, such as the one a TLS proxy in front
 	// of it passes on, lowercase. From the global config only.
 	ServeHosts []string
+	// ServeAgents is serve.agents: whether gad serve runs agents itself. From the global config only.
+	ServeAgents bool
 	// Update is [update]: whether and how often gad looks for a new release by itself.
 	Update Update
 	// Server is server.name: the server in [servers] that commands go to instead of a database on this machine. Empty
@@ -315,9 +320,9 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyReadDirs: SourceDefault, KeyStaleDays: SourceDefault,
 			KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault, KeyServer: SourceUnset,
-			KeyServeHosts: SourceDefault,
+			KeyServeHosts: SourceDefault, KeyServeAgents: SourceDefault,
 		},
-		TrustedDirs: []string{}, ReadDirs: []string{}, Update: defaultUpdate, Servers: map[string]string{}, ServeHosts: []string{},
+		TrustedDirs: []string{}, ReadDirs: []string{}, Update: defaultUpdate, Servers: map[string]string{}, ServeHosts: []string{}, ServeAgents: true,
 	}, nil
 }
 
@@ -352,6 +357,9 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 			}
 			r.Sources[KeyServeHosts] = SourceGlobal
 		}
+		if g.Serve.Agents != nil {
+			r.ServeAgents, r.Sources[KeyServeAgents] = *g.Serve.Agents, SourceGlobal
+		}
 		if err := r.apply(g, global, SourceGlobal, home); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
 		}
@@ -381,6 +389,9 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		}
 		if f.Serve.Hosts != nil {
 			return nil, fmt.Errorf("%s: %s is read from the global config only: a repo can't open gad serve to other names", path, KeyServeHosts)
+		}
+		if f.Serve.Agents != nil {
+			return nil, fmt.Errorf("%s: %s is read from the global config only: it's about this machine, not a repo", path, KeyServeAgents)
 		}
 		if f.Servers != nil {
 			return nil, fmt.Errorf("%s: [servers] is read from the global config only: a repo can pick a server with [server] name, "+
@@ -446,7 +457,7 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 	r.Values = map[string]any{
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyReadDirs: r.ReadDirs, KeyStaleDays: r.StaleDays,
-		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
+		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyServeAgents: r.ServeAgents, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
 		KeyServer: r.Server,
 	}
 	return r, nil

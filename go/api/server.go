@@ -74,6 +74,8 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST "+JoinPath, c.joinMachine)
 	mux.HandleFunc("GET "+mePath, c.getMe)
 	mux.HandleFunc("GET /api/v1/plans/{plan}", c.v1GetPlan)
+	mux.HandleFunc("POST "+PollPath, c.poll)
+	mux.HandleFunc("POST "+JobPath+"{job}", c.jobDone)
 	c.v1TaskRoutes(mux)
 	c.v1RefRoutes(mux)
 	c.v1PlanRoutes(mux)
@@ -344,7 +346,11 @@ func (c Config) pageIn(ctx context.Context, tx *store.Tx, slug string, origin pl
 		return Page{}, err
 	}
 	origin.UpdatedAt = updated // at the moment the page is
-	page := newPage(p, c.Agents.page(doc, origin, c.Agents.checkout(ctx, tx, origin)), started, next, doc, origin, inserted)
+	away, err := c.elsewhere(ctx, tx, doc.Plan.ID, origin)
+	if err != nil {
+		return Page{}, err
+	}
+	page := newPage(p, away.on(c.Agents.page(doc, origin, c.Agents.checkout(ctx, tx, origin))), started, next, doc, origin, inserted)
 	page.Workspaces, err = planWorkspaces(ctx, tx, c.Now(), doc.Plan.ID)
 	return page, err
 }

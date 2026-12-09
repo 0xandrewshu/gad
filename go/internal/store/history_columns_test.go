@@ -25,6 +25,7 @@ var noHistory = map[string]string{
 	"request_tasks":    "as requests",
 	"machines":         "not part of a plan, and never deleted: the history points at them (migration 00017)",
 	"machine_invites":  "a log itself, and not part of a plan",
+	"agent_jobs":       "run state, not part of a plan (migration 00019)",
 	"goose_db_version": "goose's list of migrations",
 }
 

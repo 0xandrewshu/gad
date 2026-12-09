@@ -10,6 +10,11 @@ import (
 	"gad/internal/agent"
 )
 
+// Opened is what a client daemon's run may read besides its checkout: its own agents.read_dirs.
+func Opened(readDirs []string) (dirs, folders []string, prompt string) {
+	return (&Agents{AgentConfig: AgentConfig{ReadDirs: readDirs}}).opened(nil)
+}
+
 // opened is what an agent may read in the folders the user opened to agents: those of agents.read_dirs whole (folders), and those a request names as the git repos in them (dirs);
 // and what to tell it about them, a section of its prompt, empty when there are none.
 func (a *Agents) opened(asked []string) (dirs, folders []string, prompt string) {

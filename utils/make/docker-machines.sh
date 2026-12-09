@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runs one gad server and two machines as Linux containers on one Docker network, each with its own hostname, home,
-# machine ID and git checkout: `make test-docker`. It follows docs/cli.md,
-# "One server for several machines", with socat serving TLS in front of gad serve, as a reverse proxy would. Each
+# machine ID and git checkout: `make test-docker`. It follows docs/servers.md, with socat serving TLS in front of gad serve, as a reverse proxy would. Each
 # machine joins, works a task in a session of its own, and pushes or pulls a plan file; then the server's records are
-# checked, and a revoked machine is refused. Needs Docker; not part of make ci.
+# checked, and a revoked machine is refused. Between those, each machine runs gad daemon poll with a stand-in claude, and
+# questions sent from the server's page go to one of them: to the machine that
+# last changed the plan, to the other once that one is gone, and back to the user when the run's daemon dies. That takes
+# about 3 minutes. Needs Docker; not part of make ci.
 #
 # Usage: utils/make/docker-machines.sh
 #   KEEP=1       leave the containers running afterwards, with the server's page on http://localhost:$PAGE_PORT
@@ -126,6 +128,61 @@ check "studio's changes name it" '[.changes[]] | length > 0' gad changes list --
 check "the machine page lists both, and what travel has in progress" \
   '[.machines[] | select(.name == "travel") | .in_progress[].task] == ["2B.1"]' \
   wget -qO- http://127.0.0.1:8988/api/machines
+
+step "start a client daemon on each machine"
+for m in studio travel; do
+  docker cp utils/make/docker-machines/claude "$id-$m:/usr/local/bin/claude"
+  docker exec -d -w / -e GAD_SESSION=daemon -e SSL_CERT_FILE=/certs/cert.pem "$id-$m" gad daemon poll
+done
+page=http://localhost:$PAGE_PORT
+on travel gad plans create --slug redirects <utils/make/docker-machines/question.md >/dev/null 2>&1 || fail "travel couldn't store a plan"
+
+# eventually <what> <seconds> <path> <jq filter>: what the page's API returns passes the filter within that time.
+eventually() {
+  local what=$1 secs=$2 path=$3 filter=$4 out=
+  for _ in $(seq "$secs"); do
+    out=$(curl -sf "$page$path" || true)
+    if echo "$out" | srv jq -e "$filter" >/dev/null 2>&1; then
+      echo "ok: $what"
+      return
+    fi
+    sleep 1
+  done
+  echo "$out" >&2
+  fail "$what"
+}
+# send <note>: send question B1 back with the note, as the page does, and submit it to an agent.
+send() {
+  local at
+  question() { curl -sf "$page/api/plans/redirects" | srv jq -r '.questions[0].question.updated_at'; }
+  at=$(question)
+  curl -sf -H 'Content-Type: application/json' -d "{\"option\":\"clarify\",\"note\":\"$1\",\"updated_at\":\"$at\"}" \
+    "$page/api/plans/redirects/questions/B1/answer" >/dev/null || fail "couldn't answer B1"
+  at=$(question)
+  curl -sf -H 'Content-Type: application/json' -d "{\"questions\":[{\"task\":\"B1\",\"updated_at\":\"$at\"}]}" \
+    "$page/api/plans/redirects/agent" | srv jq -e '.refused == []' >/dev/null || fail "B1 wasn't sent"
+}
+replied() { echo "[.. | strings | select(test(\"Stand-in on $1\"))] | length > 0"; }
+
+eventually "both daemons are polling" 40 /api/machines '[.machines[] | select(.polling) | .name] | sort == ["studio", "travel"]'
+
+step "a question goes to the machine that last changed the plan"
+send "Where are they defined?"
+# Not checked while it runs: the stand-in replies at once, so the run may be over before anything looks. The reply
+# says where it ran.
+eventually "travel's agent replied" 40 /api/plans/redirects "$(replied travel)"
+
+step "with that machine gone, the other one takes it"
+docker exec "$id-travel" pkill -9 -f 'gad daemon poll'
+eventually "travel counts as gone after a minute" 90 /api/machines '[.machines[] | select(.polling) | .name] == ["studio"]'
+send "And on the other machine?"
+eventually "studio's agent replied" 40 /api/plans/redirects "$(replied studio)"
+
+step "a daemon that dies mid-run gives the question back"
+send "HANG until killed"
+eventually "studio is running it" 40 /api/plans/redirects/agent '.runs[0] | .machine == "studio" and .state == "running"'
+docker exec "$id-studio" pkill -9 -f 'gad daemon poll'
+eventually "the question came back" 100 /api/plans/redirects/agent '.runs[0] | .state == "failed" and .detail == "studio stopped answering."'
 
 step "revoke travel"
 srv gad machines revoke travel >/dev/null

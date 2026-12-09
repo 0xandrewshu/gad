@@ -1,6 +1,6 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './components/Button'
-import { Agents, Clock, RunBox, StartedBox } from './Agents'
+import { Agents, Clock, MachineLine, onLine, RunBox, StartedBox } from './Agents'
 import { Refused, save } from './api'
 import { Holds, numberOf, titleOf } from './BlockersSection'
 import { Columns, type Open } from './Columns'
@@ -100,6 +100,7 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
         <span>{yours ? `${yours.kind === 'ask' ? 'For you to do, ' : 'Question '}${you.indexOf(yours) + 1} of ${you.length}` : b.kind === 'outside' ? 'Outside this plan' : shut ? 'For you' : 'Yours to answer later'}</span>
         {b.kind !== 'outside' && <TurnNow page={page} b={b} />}
       </p>
+      {!shut && onLine(runOf(page, b.key)) && <MachineLine live={live} run={runOf(page, b.key)!} />}
       {shut && <Shut page={page} b={b} draft={draft} noted={!box.post} />}
       {!shut && (!yours || (b.kind === 'question' && isWaiting(b.task))) && <Later page={page} b={b} />}
       {b.kind === 'question' && b.task.question && <From page={page} comments={b.task.question.replies} />}
@@ -220,7 +221,17 @@ function PickNote({ page, b }: { page: Page; b: Blocker }) {
     const waits = waitsFor(page, b.kind === 'ask' ? b.waits : b.task)
     return line(MARK.later, <>Not ready{waits.length > 0 ? <> · waiting for <Bits bits={waits.map(unlinked)} /></> : ' · on hold'}</>, 'st st-later')
   }
-  if (turn !== 'later' && turn !== 'outside') return line(MARK[turn], <TurnText page={page} b={b} />, `st st-${turn}`)
+  const run = runOf(page, b.key)
+  const on = isLive(run) && run!.machine // where its agent is, when client machines are in use
+  if (turn !== 'later' && turn !== 'outside')
+    return line(
+      MARK[turn],
+      <>
+        <TurnText page={page} b={b} />
+        {on && ` · ${on}`}
+      </>,
+      `st st-${turn}`,
+    )
   const request = b.kind === 'outside' ? b.waits.request : null
   if (request && request.status !== 'completed') return line(MARK.agent, `Asked an agent, as ${request.task}`, 'st st-agent')
   return (
@@ -510,7 +521,7 @@ function Answer({ live, b, draft, change, box }: FormProps<AskedBlocker>) {
     <Thread
       page={page}
       comments={q.replies}
-      run={other ? <StartedBox live={live} started={other} task={b.task} /> : run && <RunBox live={live} run={run} back={!q.answer || q.sent_back !== ''} waiting={waiting} />}
+      run={other ? <StartedBox live={live} started={other} task={b.task} /> : run && !onLine(run) && <RunBox live={live} run={run} back={!q.answer || q.sent_back !== ''} waiting={waiting} />}
     />
   )
 

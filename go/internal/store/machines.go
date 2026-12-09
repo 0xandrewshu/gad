@@ -207,6 +207,7 @@ type MachineRow struct {
 	RevokedAt  *string `json:"revoked_at"`   // when its token was stopped; nil while it may run commands
 	CreatedAt  string  `json:"created_at"`
 	UpdatedAt  string  `json:"updated_at"`
+	PolledAt   *string `json:"-"` // when its client daemon last asked for work; null if it never did
 }
 
 // Machines returns every machine, by slug.
@@ -220,6 +221,7 @@ func (t *Tx) Machines(ctx context.Context) ([]MachineRow, error) {
 		out = append(out, MachineRow{
 			ID: r.ID, Slug: r.Slug, Title: r.Title, Host: r.Host, JoinedAt: strPtr(r.JoinedAt),
 			LastSeenAt: strPtr(r.LastSeenAt), RevokedAt: strPtr(r.RevokedAt), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			PolledAt: strPtr(r.PolledAt),
 		})
 	}
 	return out, nil

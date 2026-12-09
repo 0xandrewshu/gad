@@ -126,6 +126,8 @@ export function sends(page: Page, blockers: Blockers): { label: string; text: st
 export function problemText(r: Run): string {
   const said = r.detail && ` It said: “${r.detail.replace(/\.$/, '')}”.`
   switch (r.problem) {
+    case 'machine':
+      return r.detail
     case 'not_installed':
       return 'Claude Code isn’t on this machine’s PATH anymore.'
     case 'outdated':

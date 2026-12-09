@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"gad/internal/gitrepo"
 	"gad/internal/logx"
 	"gad/internal/plan"
+	"gad/internal/service"
 	"gad/internal/store"
 )
 
@@ -150,11 +152,17 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 	if env.Config != nil {
 		hosts = env.Config.ServeHosts
 	}
+	served := api.Config{
+		Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), About: env.about(dbPath), Log: env.Logger,
+		Hosts: hosts, Machine: env.self.Known,
+	}
+	var watching sync.WaitGroup
+	defer watching.Wait() // before the database closes
+	watch, unwatch := context.WithCancel(ctx)
+	defer unwatch()
+	watching.Go(func() { served.WatchJobs(watch) })
 	srv := &http.Server{
-		Handler: api.New(api.Config{
-			Store: st, StaleDays: days, Now: env.Now, Files: files, Agents: agents, User: user, Version: buildVersion(), About: env.about(dbPath), Log: env.Logger,
-			Hosts: hosts, Machine: env.self.Known,
-		}),
+		Handler:           api.New(served),
 		ReadHeaderTimeout: 10 * time.Second,
 		// A whole request, body included, as a client's call may take (callTimeout): a client that sends a body slowly,
 		// or never finishes it, can't hold a connection and its memory open for long.
@@ -265,8 +273,12 @@ func (env Env) agents(files api.Files, dbPath string) *api.Agents {
 	}
 	postedBy(env, &by, &c.By)
 	c.Checkout = env.checkoutOf()
+	c.Anywhere = env.Getenv(service.EnvDaemon) != ""
 	if env.Config != nil {
 		c.ReadDirs = env.Config.ReadDirs
+		if !env.Config.ServeAgents {
+			c.Off, c.Runner = true, noAgents{}
+		}
 	}
 	if repo.Name != "" {
 		c.Dir = files.Root
@@ -274,6 +286,15 @@ func (env Env) agents(files api.Files, dbPath string) *api.Agents {
 		c.By.Repo = &repo.Name
 	}
 	return api.NewAgents(c)
+}
+
+// noAgents is the runner of a gad serve whose agents are turned off.
+type noAgents struct{}
+
+func (noAgents) Installed() bool { return false }
+
+func (noAgents) Run(context.Context, agent.Request) (agent.Reply, error) {
+	return agent.Reply{}, &agent.Error{Problem: agent.NotInstalled, Detail: "agents are turned off (serve.agents)"}
 }
 
 // userChange is who the page's answers are recorded as: the user. An agent may have started the
