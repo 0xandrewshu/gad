@@ -89,7 +89,7 @@
         },
         "outcome": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/outcome",
-          "description": "How it was resolved. On update, an outcome for a blocker that isn't resolved clears it now (resolved_at) and adds a Work Log entry for its task."
+          "description": "How it was resolved. A user_question's or user_action's outcome is the user's reply: it stays open until a review closes it (blockers update), unless resolved_at is sent. For any other kind it resolves the blocker."
         },
         "resolved_at": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/resolved_at",
@@ -111,6 +111,14 @@
         },
         "open": {
           "type": "boolean",
+          "description": "Read-only; ignored."
+        },
+        "status": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        },
+        "step": {
+          "type": "string",
           "description": "Read-only; ignored."
         },
         "task_ref": {

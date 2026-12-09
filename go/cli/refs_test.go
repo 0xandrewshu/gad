@@ -121,7 +121,7 @@ func TestBlockersCommands(t *testing.T) {
 
 	// Clearing: an outcome sets resolved_at, adds a Work Log entry, and 1.2 goes to ⬜ (it had no
 	// entry before that).
-	out, stderr = runOK(t, "", "blockers", "update", mine.ID, `{"outcome": "approved"}`, "--db", db)
+	out, stderr = runOK(t, "", "blockers", "update", mine.ID, `{"outcome": "approved", "review": "Checked."}`, "--db", db)
 	resolved := blockerOf(t, out)
 	if resolved.ResolvedAt == nil || resolved.Outcome == nil || *resolved.Outcome != "approved" || resolved.Open {
 		t.Errorf("resolved: %+v", resolved)
@@ -261,7 +261,7 @@ func TestClearFromListOutput(t *testing.T) {
 	db := storedDB(t)
 	mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db)
 	listed := mustRun(t, "blockers", "list", basicID, "--open", "--db", db)
-	got := blockersOf(t, mustRunIn(t, strings.Replace(listed, `"outcome": null`, `"outcome": "approved"`, 1), "blockers", "update", "--db", db))
+	got := blockersOf(t, mustRunIn(t, strings.Replace(listed, `"outcome": null`, `"outcome": "approved", "review": "Checked."`, 1), "blockers", "update", "--db", db))
 	if len(got) != 1 || got[0].ResolvedAt == nil || got[0].Open {
 		t.Fatalf("got %+v", got)
 	}

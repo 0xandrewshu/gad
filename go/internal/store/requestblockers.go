@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,13 +16,6 @@ import (
 // B1, B2 within the request, in the format and states of a plan's. They wait on nothing, and nothing in a plan waits on
 // them: the request does, since gad changes nothing while one is open. They have no history, as requests don't.
 
-// Request blocker states, for the page's groups.
-const (
-	RequestBlockerOpen     = "open"      // waits on the user
-	RequestBlockerSentBack = "sent_back" // the user asked to clarify it: with an agent, at the next check
-	RequestBlockerAnswered = "answered"  // the user answered or did it
-)
-
 // RequestBlocker is a question or an action on a request, with what was said on it.
 type RequestBlocker struct {
 	ID         string         `json:"id"`
@@ -34,13 +26,14 @@ type RequestBlocker struct {
 	Body       *string        `json:"body"` // the background, options and recommendation, or the steps to take, as markdown
 	Outcome    *string        `json:"outcome"`
 	ResolvedAt *string        `json:"resolved_at"`
-	State      string         `json:"state"`
+	Status     string         `json:"status"` // open, ready, review, done or dropped
+	Step       *string        `json:"step"`   // clarify: the reply sends it back
 	Thread     []plan.Comment `json:"thread"` // oldest first
 	CreatedAt  string         `json:"created_at"`
 	UpdatedAt  string         `json:"updated_at"`
 }
 
-// Open reports whether it holds the request up: answered, it doesn't.
+// Open reports whether it holds the request up: until a check closes it, or it's dropped.
 func (b RequestBlocker) Open() bool { return b.ResolvedAt == nil }
 
 // NewRequestBlocker is what AddRequestBlocker is asked for.
@@ -64,33 +57,16 @@ func (t *Tx) RequestBlockers(ctx context.Context, requestID string) ([]RequestBl
 	for _, r := range rows {
 		b := RequestBlocker{
 			ID: r.ID, RequestID: requestID, Slug: r.Slug, Title: r.Title, Kind: r.Kind, Body: strPtr(r.Body),
-			Outcome: strPtr(r.Outcome), ResolvedAt: strPtr(r.ResolvedAt), Thread: []plan.Comment{}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			Outcome: strPtr(r.Outcome), ResolvedAt: strPtr(r.ResolvedAt), Status: r.Status, Step: strPtr(r.Step), Thread: []plan.Comment{}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
 		for _, c := range said {
 			if c.BlockerID.String == r.ID {
 				b.Thread = append(b.Thread, comment(c))
 			}
 		}
-		b.State = RequestBlockerOpen
-		switch {
-		case b.ResolvedAt != nil:
-			b.State = RequestBlockerAnswered
-		case lastOfKinds(b.Thread, plan.CommentSendBack, plan.CommentAnswer) == plan.CommentSendBack:
-			b.State = RequestBlockerSentBack
-		}
 		out = append(out, b)
 	}
 	return out, nil
-}
-
-// lastOfKinds is the kind of the newest comment of one of these kinds, or "".
-func lastOfKinds(cs []plan.Comment, kinds ...plan.CommentKind) plan.CommentKind {
-	for i := len(cs) - 1; i >= 0; i-- {
-		if slices.Contains(kinds, cs[i].Kind) {
-			return cs[i].Kind
-		}
-	}
-	return ""
 }
 
 // RequestBlocker returns one of a request's blockers, by its ID or its number (B2).
@@ -140,7 +116,14 @@ func (t *Tx) AddRequestBlocker(ctx context.Context, ref string, in NewRequestBlo
 		return RequestBlocker{}, err
 	}
 	// One that the checking agent files isn't a change the check would miss: the check's save finds it.
-	if r.Status != RequestChecking {
+	if r.Status == StatusReady || r.Status == StatusOpen && deref(r.Step) == StepDraft {
+		if err := t.alone(ctx, r); err != nil {
+			return RequestBlocker{}, err
+		}
+		if err := t.moveRequest(ctx, r, StatusOpen, StepQuestions, ""); err != nil {
+			return RequestBlocker{}, err
+		}
+	} else if deref(r.Step) != StepChecking {
 		if err := t.q.TouchRequest(ctx, db.TouchRequestParams{UpdatedAt: t.now, ID: r.ID}); err != nil {
 			return RequestBlocker{}, err
 		}
@@ -148,14 +131,13 @@ func (t *Tx) AddRequestBlocker(ctx context.Context, ref string, in NewRequestBlo
 	return t.RequestBlocker(ctx, r.ID, id)
 }
 
-// AnswerRequestBlocker saves the user's answer to a blocker of an open request, or what they did, and resolves it; or
-// changes the answer they gave. The agent sees it at the next check.
+// AnswerRequestBlocker saves the user's answer to a blocker of an open request, or what they did, or changes the reply
+// they gave. It's closed only by the next check, which gets it.
 func (t *Tx) AnswerRequestBlocker(ctx context.Context, ref, blocker, body string) (RequestBlocker, error) {
 	return t.sayOnRequestBlocker(ctx, ref, blocker, body, plan.CommentAnswer)
 }
 
-// SendBackRequestBlocker asks for a blocker to be clarified or changed: it stays open, with an agent, until the next
-// check takes it up.
+// SendBackRequestBlocker asks for a blocker to be clarified or changed: a reply like an answer, for the next check.
 func (t *Tx) SendBackRequestBlocker(ctx context.Context, ref, blocker, body string) (RequestBlocker, error) {
 	return t.sayOnRequestBlocker(ctx, ref, blocker, body, plan.CommentSendBack)
 }
@@ -175,19 +157,18 @@ func (t *Tx) sayOnRequestBlocker(ctx context.Context, ref, blocker, body string,
 	if body = strings.TrimSpace(body); body == "" {
 		return RequestBlocker{}, errors.New("write an answer")
 	}
-	row, err := t.q.GetBlockerByID(ctx, b.ID)
-	if err != nil {
-		return RequestBlocker{}, err
-	}
-	outcome, resolved := sql.NullString{}, sql.NullString{}
+	var outcome *string
+	step := StepClarify
 	if kind == plan.CommentAnswer {
-		outcome, resolved = sql.NullString{String: body, Valid: true}, sql.NullString{String: t.now, Valid: true}
+		outcome, step = &body, ""
 	}
-	err = t.q.UpdateBlocker(ctx, db.UpdateBlockerParams{
-		Title: row.Title, Kind: row.Kind, Body: row.Body, RelevantFiles: row.RelevantFiles, Outcome: outcome, ResolvedAt: resolved,
-		UpdatedAt: t.now, ID: b.ID,
-	})
-	if err != nil {
+	// While the request is with an agent, the reply is sent already: the next check gets it.
+	status := StatusReady
+	if r.Status == StatusReview {
+		status = StatusReview
+	}
+	b.ResolvedAt = nil
+	if err := t.setRequestBlocker(ctx, b, status, step, outcome); err != nil {
 		return RequestBlocker{}, err
 	}
 	// A second answer, before the agent saw the first, changes it.
@@ -201,16 +182,32 @@ func (t *Tx) sayOnRequestBlocker(ctx context.Context, ref, blocker, body string,
 			return RequestBlocker{}, err
 		}
 	}
-	if r.Status == RequestChecking && r.Proposal != nil {
+	switch {
+	case r.Status == StatusReview && deref(r.Step) == StepApplying:
 		// A check saved what it proposes, from the blocker as it was, and gad hasn't carried it out yet: the proposal goes,
 		// and the request is checked again. A check that's still running isn't saved: updated_at moves.
 		if _, err := t.q.SetRequestCheck(ctx, db.SetRequestCheckParams{
-			CheckSession: nullStr(r.CheckSession), Status: RequestQueued, UpdatedAt: t.now, ID: r.ID,
+			CheckSession: nullStr(r.CheckSession), Status: StatusReview, Step: nullStr(nonEmpty(StepQueued)), UpdatedAt: t.now, ID: r.ID,
 		}); err != nil {
 			return RequestBlocker{}, err
 		}
-	} else if err := t.q.TouchRequest(ctx, db.TouchRequestParams{UpdatedAt: t.now, ID: r.ID}); err != nil {
-		return RequestBlocker{}, err
+	case takesAnswers(r):
+		// Its turn follows its blockers: the user's while one has no reply, then waiting to be sent.
+		all, err := t.RequestBlockers(ctx, r.ID)
+		if err != nil {
+			return RequestBlocker{}, err
+		}
+		status, step := StatusReady, StepAnswers
+		if slices.ContainsFunc(all, func(x RequestBlocker) bool { return x.Status == StatusOpen }) {
+			status, step = StatusOpen, StepQuestions
+		}
+		if err := t.moveRequest(ctx, r, status, step, ""); err != nil {
+			return RequestBlocker{}, err
+		}
+	default:
+		if err := t.q.TouchRequest(ctx, db.TouchRequestParams{UpdatedAt: t.now, ID: r.ID}); err != nil {
+			return RequestBlocker{}, err
+		}
 	}
 	return t.RequestBlocker(ctx, r.ID, b.ID)
 }
@@ -237,26 +234,22 @@ func (t *Tx) fileQuestion(ctx context.Context, requestID, text string) error {
 	return err
 }
 
-// takeUp resolves the blockers that were sent back before a check: the check has them, and asks again what it still needs.
-func (t *Tx) takeUp(ctx context.Context, requestID string) error {
+// closeReviewed closes the blockers whose replies a check was given: it asks again, as a new blocker, what it still
+// needs.
+func (t *Tx) closeReviewed(ctx context.Context, requestID string) error {
 	all, err := t.RequestBlockers(ctx, requestID)
 	if err != nil {
 		return err
 	}
 	for _, b := range all {
-		if b.State != RequestBlockerSentBack {
+		if b.Status != StatusReview {
 			continue
 		}
-		row, err := t.q.GetBlockerByID(ctx, b.ID)
-		if err != nil {
-			return err
+		outcome := b.Outcome
+		if outcome == nil {
+			outcome = nonEmpty("Sent back: the next check took it up.")
 		}
-		err = t.q.UpdateBlocker(ctx, db.UpdateBlockerParams{
-			Title: row.Title, Kind: row.Kind, Body: row.Body, RelevantFiles: row.RelevantFiles,
-			Outcome: sql.NullString{String: "Sent back: the next check took it up.", Valid: true}, ResolvedAt: sql.NullString{String: t.now, Valid: true},
-			UpdatedAt: t.now, ID: b.ID,
-		})
-		if err != nil {
+		if err := t.setRequestBlocker(ctx, b, StatusDone, "", outcome); err != nil {
 			return err
 		}
 	}

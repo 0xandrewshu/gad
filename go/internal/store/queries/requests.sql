@@ -3,8 +3,8 @@
 SELECT CAST(COALESCE(MAX(CAST(slug AS INTEGER)), 0) + 1 AS TEXT) AS slug FROM requests;
 
 -- name: InsertRequest :exec
-INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at, step)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertRequestPlan :exec
 INSERT INTO request_plans (id, request_id, plan_id, plan_slug, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?);
@@ -18,11 +18,12 @@ SELECT * FROM requests ORDER BY CAST(slug AS INTEGER);
 SELECT * FROM request_plans ORDER BY request_id, role DESC, id;
 
 -- name: OpenRequestOfPlan :many
--- The open requests about a plan: at most one, which Go checks. Uses request_plans_plan_id.
-SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL;
+-- The open requests about a plan: at most one, which Go checks. A failed one, or one with drafts, waits on the user and
+-- doesn't count, as before 00018. Uses request_plans_plan_id.
+SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed'));
 
 -- name: SetRequestStatus :execrows
-UPDATE requests SET status = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?;
+UPDATE requests SET status = ?, step = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?;
 
 -- name: InsertRequestComment :exec
 -- A comment on a request: it has no plan, and no history.
@@ -41,7 +42,7 @@ UPDATE requests SET title = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetRequestCheck :execrows
 -- What a check found, once it's done: the proposal, the agent's session, and the status it leads to.
-UPDATE requests SET proposal = ?, check_session = ?, status = ?, finished_at = ?, updated_at = ? WHERE id = ?;
+UPDATE requests SET proposal = ?, check_session = ?, status = ?, step = ?, finished_at = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetRequestPlanVersion :exec
 -- The plan's version when a check looked at it.

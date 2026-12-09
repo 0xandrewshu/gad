@@ -808,6 +808,8 @@
       "required": [
         "created_at",
         "updated_at",
+        "status",
+        "step",
         "open",
         "task_ref"
       ],
@@ -821,6 +823,23 @@
           "title": "when the row's contents last changed",
           "description": "When the row's contents last changed.",
           "$ref": "#/$defs/timestamp"
+        },
+        "status": {
+          "title": "whose turn it is",
+          "description": "Read-only: not_ready (waits on something else), open (yours to answer), ready (replied, not sent), review (an agent's), done or dropped.",
+          "enum": [
+            "not_ready",
+            "open",
+            "ready",
+            "review",
+            "done",
+            "dropped"
+          ]
+        },
+        "step": {
+          "title": "why or how far, within the status",
+          "description": "Read-only: failed when open because a review didn't finish; clarify or changes for a question that was sent back; else empty.",
+          "type": "string"
         },
         "open": {
           "title": "whether it still blocks its task",

@@ -15,7 +15,7 @@ export type Plan = {
   workspaces: Workspace[]
   yours: { number: string; kind: 'user_question' | 'user_action'; title: string }[]
   agent_working: boolean
-  request?: { slug: string; kind: string; status: string } | null // its open request
+  request?: { slug: string; kind: string; status: string; step?: string | null; holds: boolean } | null // its unfinished request
 }
 
 /** Where agents worked on a plan, the latest first. */
@@ -67,7 +67,7 @@ export const closed = (p: Plan) => p.status === 'completed' || p.status === 'arc
 /** It has a question or an action for the user now. */
 export const onYou = (p: Plan) => !closed(p) && p.yours.length > 0
 /** It can be picked for a request: it has no open request. A closed one can be reopened. */
-export const pickable = (p: Plan) => !p.request
+export const pickable = (p: Plan) => !p.request?.holds
 /** Every task is done or dropped, and the plan isn't closed. */
 export const finished = (p: Plan) => !closed(p) && p.counts.total > 0 && p.counts.done === p.counts.total
 

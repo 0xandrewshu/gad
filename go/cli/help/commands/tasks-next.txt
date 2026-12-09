@@ -5,10 +5,13 @@ Print {"task", "question", "skipped"}: the task to work on next, and the ones pa
 what holds them. The next task is the first ⌛, else the first ⬜ by priority (high, then medium,
 then low), in Task List order, passing over ⏸️, 🚫, tasks with an open blocker, and what another
 session started and hasn't finished. It only looks: begin the task with gad tasks start <task>.
-"question" is set, and "task" null, when the user sent a question back and no task is ⌛. Its
-outcome starts with "Clarify:" or "Request changes:" and says why. Reply under the comment it was
-sent back with, change the body only if the question has to change (or make the changes asked
-for), then ask it again:
+"question" is set, and "task" null, when the user's reply to a question or action is in review and
+no task is ⌛. Check an answer, then close it, or ask again (once) with what's wrong:
+  gad blockers update <plan>:<number> '{"review": "what you checked"}'
+  gad blockers update <plan>:<number> '{"outcome": null, "review": "…", "updated_at": "<as read>"}'
+One whose outcome starts with "Clarify:" or "Request changes:" was sent back: reply under that
+comment (or on the question, if there's none), change the body only if needed (or make the
+changes), then
   gad blockers update <plan>:<number> '{"outcome": null, "updated_at": "<as read>"}'
 With no <plan>, one pick per active plan of the git repo you're in:
 {"plans": [{"plan_id", "slug", "task", "question", "skipped"}]}, leaving out plans

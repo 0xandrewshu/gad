@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useGet, type SetData } from './api'
-import { BlockersTab, useForgetSent } from './BlockersTab'
+import { BlockersTab } from './BlockersTab'
 import { startOpen } from './Columns'
 import { Html } from './Html'
 import { useLive } from './live'
@@ -69,8 +69,7 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
   const [open, setOpen] = useState(startOpen)
   const head = useStickyHead()
   const live = useLive(page, setPage, hold)
-  useForgetSent(page, drafts, setDrafts)
-  useEffect(() => setUnsaved(Object.values(drafts).some(Boolean)), [drafts])
+  useEffect(() => setUnsaved(Object.values(drafts).some((d) => d && (d.pick !== undefined || d.editing || [d.comment, ...Object.values(d.details ?? {})].some((t) => t !== undefined && t !== '')))), [drafts])
   const blockers = blockersOf(page)
   const onYou = countOnYou(page, blockers)
   const any = blockers.you.length + blockers.later.length + blockers.outside.length > 0

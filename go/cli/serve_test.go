@@ -110,14 +110,14 @@ func TestServeOutsideRepo(t *testing.T) {
 		if err != nil || f.Root != root || len(f.Repos) != 0 {
 			t.Errorf("--dir %q: %+v, %v; want root %q", arg, f, err, root)
 		}
-		a := env.agents(f)
+		a := env.agents(f, "gad.db")
 		if a.Dir != "" || len(a.Repos) != 0 {
 			t.Errorf("--dir %q: agents in %q for %v, want none", arg, a.Dir, a.Repos)
 		}
 		a.Close()
 	}
 	env.Repo = func(string) gitrepo.Repo { return gitrepo.Repo{Name: "github.com/acme/shop", Folder: "shop"} }
-	a := env.agents(api.Files{Root: dir})
+	a := env.agents(api.Files{Root: dir}, "gad.db")
 	defer a.Close()
 	if a.Dir != dir || strings.Join(a.Repos, " ") != "github.com/acme/shop shop" {
 		t.Errorf("in a repo: agents in %q for %v", a.Dir, a.Repos)
@@ -155,7 +155,7 @@ func TestServeAnswerKept(t *testing.T) {
 
 	editFile(t, md, "| 1.2 | Second |", "| 1.2 | Second, edited |")
 	pushOK(t, md, db)
-	if got := getQuestion(t, f.Slug, db); got.Open || got.Outcome == nil || *got.Outcome != "The first" {
+	if got := getQuestion(t, f.Slug, db); !got.Open || got.Status != "ready" || got.Outcome == nil || *got.Outcome != "The first" {
 		t.Errorf("after the push: %+v", got)
 	}
 	changes := mustRun(t, "changes", "list", f.Slug, "--db", db)
@@ -164,7 +164,7 @@ func TestServeAnswerKept(t *testing.T) {
 	}
 }
 
-// TestServeOutcomeLikeCLI: resolving a blocker on the page gives what `gad blockers update` gives.
+// TestServeOutcomeLikeCLI: saying an action is done on the page stores what `gad blockers update` does.
 func TestServeOutcomeLikeCLI(t *testing.T) {
 	t.Parallel()
 	var got [2]string
@@ -185,7 +185,7 @@ func TestServeOutcomeLikeCLI(t *testing.T) {
 		idOrTime := regexp.MustCompile(`"(?:[0-9a-f]{8}-[0-9a-f-]{27}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[^"]*)"`)
 		got[i] = idOrTime.ReplaceAllString(mustRun(t, "plans", "get", "basic", "--db", db), `"-"`)
 	}
-	if got[0] != got[1] || !strings.Contains(got[0], "blocker resolved (user: say yes): Yes") {
+	if got[0] != got[1] || !strings.Contains(got[0], `"outcome": "Yes"`) {
 		t.Errorf("the CLI's:\n%s\nthe page's:\n%s", got[0], got[1])
 	}
 }

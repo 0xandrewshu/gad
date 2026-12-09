@@ -58,7 +58,7 @@ func TestCarryOut(t *testing.T) {
 		change("link", "plan", "demo", "to_plan", "two", "kind", "related"),
 		change("plan_status", "plan", "demo", "status", "completed"),
 	))
-	f.status("1", store.RequestDone)
+	f.status("1", store.StatusDone)
 	d := f.load("demo")
 	if d.Plan.Status != plan.PlanCompleted || taskStatus(d, "1.3") != plan.StatusCompleted || taskStatus(d, "todo-1") != plan.StatusTodo ||
 		!slices.ContainsFunc(d.Notes, func(n plan.Note) bool { return n.Title == "Closing" }) || len(d.Links) != 1 {
@@ -73,14 +73,14 @@ func TestCarryOut(t *testing.T) {
 
 	// Not about the plan, and an error after a change that worked: nothing changes either time.
 	f.runFor("2").reply(proposing(change("task_status", "task", "demo:1.1", "status", "completed")))
-	if r := f.status("2", store.RequestFailed); !strings.Contains(*r.Error, "isn't about plan demo") {
+	if r := f.status("2", "open/failed"); !strings.Contains(*r.Error, "isn't about plan demo") {
 		t.Errorf("another plan: %s", *r.Error)
 	}
 	f.runFor("3").reply(proposing(
 		change("task_status", "task", "three:1.3", "status", "completed"),
 		change("task_status", "task", "three:9.9", "status", "completed"),
 	))
-	if r := f.status("3", store.RequestFailed); !strings.Contains(*r.Error, "change 2 (task_status): no task three:9.9") {
+	if r := f.status("3", "open/failed"); !strings.Contains(*r.Error, "change 2 (task_status): no task three:9.9") {
 		t.Errorf("halfway: %s", *r.Error)
 	}
 	if got := taskStatus(f.load("three"), "1.3"); got != plan.StatusBlocked {
@@ -95,7 +95,7 @@ func TestCarryOut(t *testing.T) {
 		n := f.newRequest(store.NewRequest{Kind: store.RequestClose}, "four").Slug
 		f.checkQueued()
 		f.runFor(n).reply(proposing(bad))
-		if r := f.status(n, store.RequestFailed); f.load("four").Plan.Status != plan.PlanActive {
+		if r := f.status(n, "open/failed"); f.load("four").Plan.Status != plan.PlanActive {
 			t.Errorf("%v changed four: %v", bad, r.Error)
 		}
 	}
@@ -114,14 +114,14 @@ func TestCarryOut(t *testing.T) {
 		return err
 	})
 	first.reply(proposing(change("plan_status", "plan", "four", "status", "completed")))
-	f.status(n, store.RequestQueued)
+	f.status(n, "review/queued")
 	f.checkQueued()
 	second := f.runFor(n)
 	for second == first {
 		second = f.runFor(n)
 	}
 	second.reply(proposing(change("plan_status", "plan", "four", "status", "completed")))
-	f.status(n, store.RequestDone)
+	f.status(n, store.StatusDone)
 
 	// Undo takes back all that request 1 changed.
 	err := f.st.Update(context.Background(), func(tx *store.Tx) error {
@@ -138,7 +138,7 @@ func TestCarryOut(t *testing.T) {
 	if d := f.load("demo"); d.Plan.Status != plan.PlanActive || taskStatus(d, "1.3") != plan.StatusBlocked || len(d.Links) != 0 {
 		t.Errorf("after the undo: %s %s", d.Plan.Status, taskStatus(d, "1.3"))
 	}
-	if r, _ := f.requestNow("1"); r.Status != store.RequestDone {
+	if r, _ := f.requestNow("1"); r.Status != store.StatusDone {
 		t.Errorf("the undone request is %s", r.Status)
 	}
 }
@@ -170,7 +170,7 @@ func TestCarryOutParent(t *testing.T) {
 		change("note", "plan", "demo", "title", "Child Plan: Kid", "body", "It's done."),
 		change("plan_status", "plan", "kid", "status", "completed"),
 	))
-	f.status("1", store.RequestDone)
+	f.status("1", store.StatusDone)
 	if d := f.load("demo"); !slices.ContainsFunc(d.Notes, func(n plan.Note) bool { return n.Title == "Child Plan: Kid" }) {
 		t.Error("no section in the parent")
 	}
@@ -178,7 +178,7 @@ func TestCarryOutParent(t *testing.T) {
 	f.newRequest(store.NewRequest{Kind: store.RequestArchive}, "kid2")
 	f.checkQueued()
 	f.runFor("2").reply(proposing(change("note", "plan", "other", "title", "Child Plan: Kid", "body", "x")))
-	if r := f.status("2", store.RequestFailed); !strings.Contains(*r.Error, "nor about a plan that it's the parent of") {
+	if r := f.status("2", "open/failed"); !strings.Contains(*r.Error, "nor about a plan that it's the parent of") {
 		t.Errorf("another plan: %s", *r.Error)
 	}
 
@@ -198,7 +198,7 @@ func TestCarryOutParent(t *testing.T) {
 		n := f.newRequest(in, c.plans[0]).Slug
 		f.checkQueued()
 		f.runFor(n).reply(proposing(change("note", "plan", "demo", "title", "Child Plan: "+c.plans[0], "body", "x")))
-		if r := f.status(n, store.RequestFailed); !strings.Contains(*r.Error, "nor about a plan that it's the parent of") {
+		if r := f.status(n, "open/failed"); !strings.Contains(*r.Error, "nor about a plan that it's the parent of") {
 			t.Errorf("case %d: %s", i, *r.Error)
 		}
 	}
@@ -240,8 +240,8 @@ func TestCloseArchives(t *testing.T) {
 	f.checkQueued()
 	f.runFor("1").reply(proposing(change("plan_status", "plan", "demo", "status", "archived")))
 	f.runFor("2").reply(proposing(change("plan_status", "plan", "two", "status", "completed")))
-	f.status("1", store.RequestDone)
-	f.status("2", store.RequestDone)
+	f.status("1", store.StatusDone)
+	f.status("2", store.StatusDone)
 	if a, c := f.load("demo").Plan.Status, f.load("two").Plan.Status; a != plan.PlanArchived || c != plan.PlanCompleted {
 		t.Errorf("demo %s, two %s", a, c)
 	}
@@ -259,7 +259,7 @@ func TestReopen(t *testing.T) {
 		change("task_status", "task", "two:1.3", "status", "skipped"),
 		change("plan_status", "plan", "two", "status", "archived"),
 	))
-	f.status("1", store.RequestDone)
+	f.status("1", store.StatusDone)
 
 	if w := f.post("/api/requests", `{"kind": "reopen", "plans": ["demo"]}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "only a completed or archived plan is reopened") {
 		t.Errorf("an active plan: %d %s", w.Code, w.Body)
@@ -282,7 +282,7 @@ func TestReopen(t *testing.T) {
 		change("task_status", "task", "two:1.3", "status", "todo"),
 		change("note", "plan", "two", "title", "Reopened", "body", "The user wants it back."),
 	))
-	f.status(made.Request.Slug, store.RequestDone)
+	f.status(made.Request.Slug, store.StatusDone)
 	if d := f.load("two"); d.Plan.Status != plan.PlanActive || taskStatus(d, "1.3") != plan.StatusBlocked { // 1.3 still waits on 1.1's question
 		t.Errorf("after: %s, 1.3 %s", d.Plan.Status, taskStatus(d, "1.3"))
 	}

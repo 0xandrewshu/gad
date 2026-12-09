@@ -50,7 +50,7 @@ func TestIssues(t *testing.T) {
 	f.checkQueued()
 	first := f.runFor("1")
 	first.reply(map[string]any{"summary": "", "checks": []any{asking("Dependabot"), asking("Stray files")}, "changes": []any{}})
-	f.status("1", store.RequestWaiting)
+	f.status("1", "open/questions")
 	p := f.requestPage("1")
 	if len(p.Issues) != 2 || p.Open != 2 {
 		t.Fatalf("issues: %+v", p)
@@ -92,7 +92,7 @@ func TestIssues(t *testing.T) {
 		t.Errorf("the second check doesn't have the answers:\n%s", second.req.Prompt)
 	}
 	second.reply(map[string]any{"summary": "", "checks": []any{fine, asking("A new branch")}, "changes": []any{}})
-	f.status("1", store.RequestWaiting)
+	f.status("1", "open/questions")
 	if p := f.requestPage("1"); len(p.Issues) != 3 || p.Open != 1 || p.Request.Proposal == nil {
 		t.Errorf("a new issue: %+v", p)
 	}
@@ -102,15 +102,15 @@ func TestIssues(t *testing.T) {
 	f.newRequest(store.NewRequest{Kind: store.RequestClose}, "two")
 	f.checkQueued()
 	f.runFor("2").reply(map[string]any{"summary": "", "checks": []any{asking("Which?")}, "changes": []any{}})
-	f.status("2", store.RequestWaiting)
+	f.status("2", "open/questions")
 	issue := f.requestPage("2").Issues[0].ID
 	if err := f.st.Update(t.Context(), func(tx *store.Tx) error {
-		_, err := tx.SetRequestStatus(t.Context(), "2", store.RequestCancelled, "")
+		_, err := tx.CancelRequest(t.Context(), "2")
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, msg := f.answerIssue("2", issue, `{"option": "A"}`); code != http.StatusConflict || !strings.Contains(msg, "cancelled") {
+	if code, _, msg := f.answerIssue("2", issue, `{"option": "A"}`); code != http.StatusConflict || !strings.Contains(msg, "dropped") {
 		t.Errorf("cancelled, answer: %d %s", code, msg)
 	}
 	if w := f.post("/api/requests/2/submit", `{}`); w.Code != http.StatusConflict {
@@ -159,16 +159,16 @@ func TestRequestsFromThePage(t *testing.T) {
 	var plans struct{ Plans []ListedPlan }
 	_ = json.Unmarshal(request(f.h, "GET", "/api/plans", "localhost").Body.Bytes(), &plans)
 	for _, p := range plans.Plans {
-		if p.Slug == "demo" && (p.Request == nil || p.Request.Slug != "1" || p.Request.Status != store.RequestQueued) {
+		if p.Slug == "demo" && (p.Request == nil || p.Request.Slug != "1" || p.Request.Status != store.StatusReview) {
 			t.Errorf("demo's request: %+v", p.Request)
 		}
 	}
 
 	f.checkQueued()
 	f.runFor("1").fail(agent.Failed)
-	f.status("1", store.RequestFailed)
+	f.status("1", "open/failed")
 	f.runFor("2").reply(map[string]any{"summary": "", "checks": []any{asking("A"), asking("B")}, "changes": []any{}})
-	f.status("2", store.RequestWaiting)
+	f.status("2", "open/questions")
 	var list struct{ Requests []ListedRequest }
 	_ = json.Unmarshal(request(f.h, "GET", "/api/requests", "localhost").Body.Bytes(), &list)
 	if r := list.Requests[1]; r.Slug != "2" || r.Issues != 2 || r.Open != 2 || r.UndoneBy != "" {
@@ -184,10 +184,10 @@ func TestRequestsFromThePage(t *testing.T) {
 	if w := f.post("/api/requests/2/retry", `{}`); w.Code != http.StatusConflict {
 		t.Errorf("retry one that didn't fail: %d", w.Code)
 	}
-	if w := f.post("/api/requests/1/retry", `{}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"queued"`) || !strings.Contains(w.Body.String(), `"error":null`) {
+	if w := f.post("/api/requests/1/retry", `{}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"review","step":"queued"`) || !strings.Contains(w.Body.String(), `"error":null`) {
 		t.Errorf("retry: %d %s", w.Code, w.Body)
 	}
-	if w := f.post("/api/requests/2/cancel", `{}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"cancelled"`) {
+	if w := f.post("/api/requests/2/cancel", `{}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"dropped"`) {
 		t.Errorf("cancel: %d %s", w.Code, w.Body)
 	}
 	if w := f.post("/api/requests/2/cancel", `{}`); w.Code != http.StatusConflict {
@@ -212,7 +212,7 @@ func TestRequestBlockers(t *testing.T) {
 		"summary": "", "checks": []any{asking("Dependabot"), asking("Stray files")},
 		"changes": []any{map[string]any{"op": "plan_status", "plan": "demo", "status": "completed"}},
 	})
-	f.status("1", store.RequestWaiting)
+	f.status("1", "open/questions")
 	page := func(w *httptest.ResponseRecorder) RequestPage {
 		t.Helper()
 		var p RequestPage
@@ -225,15 +225,15 @@ func TestRequestBlockers(t *testing.T) {
 		return p
 	}
 	p := page(f.post("/api/requests/1/blockers/B1/comments", `{"body": "Which alerts?"}`))
-	if b := p.Blockers[0]; b.Slug != "B1" || b.Kind != "user_question" || len(b.Thread) != 1 || b.Thread[0].Body != "Which alerts?" || b.State != store.RequestBlockerOpen {
+	if b := p.Blockers[0]; b.Slug != "B1" || b.Kind != "user_question" || len(b.Thread) != 1 || b.Thread[0].Body != "Which alerts?" || b.Status != store.StatusOpen {
 		t.Errorf("a comment: %+v", b)
 	}
 	p = page(f.post("/api/requests/1/blockers/B2/send_back", `{"comment": "What files?"}`))
-	if b := p.Blockers[1]; b.State != store.RequestBlockerSentBack || b.ResolvedAt != nil {
+	if b := p.Blockers[1]; b.Status != store.StatusReady || b.ResolvedAt != nil {
 		t.Errorf("sent back: %+v", b)
 	}
 	p = page(f.post("/api/requests/1/blockers/B1/answer", `{"option": "A"}`))
-	if b := p.Blockers[0]; b.State != store.RequestBlockerAnswered || b.Outcome == nil || *b.Outcome != "A: Close anyway." {
+	if b := p.Blockers[0]; b.Status != store.StatusReady || b.Outcome == nil || *b.Outcome != "A: Close anyway." {
 		t.Errorf("answered: %+v", b)
 	}
 	for path, want := range map[string]int{
@@ -264,9 +264,9 @@ func TestRequestBlockers(t *testing.T) {
 		t.Fatal(err)
 	}
 	run.reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{map[string]any{"op": "plan_status", "plan": "demo", "status": "completed"}}})
-	f.status("1", store.RequestWaiting)
+	f.status("1", "open/questions")
 	p = f.requestPage("1")
-	if p.Blockers[1].State != store.RequestBlockerAnswered || p.Blockers[2].Slug != "B3" || p.Blockers[2].State != store.RequestBlockerOpen {
+	if p.Blockers[1].Status != store.StatusDone || p.Blockers[2].Slug != "B3" || p.Blockers[2].Status != store.StatusOpen {
 		t.Errorf("after the second check: %+v", p.Blockers)
 	}
 	err = f.st.Update(context.Background(), func(tx *store.Tx) error { _, err := tx.CarryOut(context.Background(), "1"); return err })
@@ -282,7 +282,7 @@ func TestConversation(t *testing.T) {
 	f.newRequest(store.NewRequest{Kind: store.RequestClose, CheckOnly: true}, "demo")
 	f.checkQueued()
 	check := f.runFor("1")
-	f.status("1", store.RequestChecking)
+	f.status("1", "review/checking")
 	if w := f.post("/api/requests/1/comments", `{"body": "Is 1.2 really done?"}`); w.Code != http.StatusCreated {
 		t.Fatalf("comment: %d %s", w.Code, w.Body)
 	}
@@ -294,7 +294,7 @@ func TestConversation(t *testing.T) {
 		t.Errorf("%d runs during the check, want 1", runs)
 	}
 	check.reply(map[string]any{"summary": "Done.", "checks": []any{fine}, "changes": []any{}})
-	f.status("1", store.RequestChecked)
+	f.status("1", "done/unchanged")
 
 	f.checkQueued()
 	var reply *fakeRun
@@ -362,7 +362,7 @@ func TestDrafts(t *testing.T) {
 		f.newRequest(store.NewRequest{Kind: store.RequestUpdate, CheckOnly: true, Body: new("Mark 1.3 done.")}, plan)
 		f.checkQueued()
 		f.runFor(slug).reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{change("task_status", "task", plan+":1.3", "status", "completed")}})
-		if r := f.status(slug, store.RequestChecked); !r.Drafted() {
+		if r := f.status(slug, "open/draft"); !r.Drafted() {
 			t.Fatalf("not a draft: %+v", r)
 		}
 	}
@@ -379,13 +379,13 @@ func TestDrafts(t *testing.T) {
 			}
 		}
 	}
-	if r := f.status("1", store.RequestChecked); !r.Drafted() || taskStatus(f.load("demo"), "1.3") == plan.StatusCompleted {
+	if r := f.status("1", "open/draft"); !r.Drafted() || taskStatus(f.load("demo"), "1.3") == plan.StatusCompleted {
 		t.Fatalf("a refused apply or discard changed something: %+v", r)
 	}
 	if w := f.post("/api/requests/1/apply", seen("1")); w.Code != http.StatusOK {
 		t.Fatalf("apply: %d %s", w.Code, w.Body)
 	}
-	if r := f.status("1", store.RequestDone); r.Drafted() || taskStatus(f.load("demo"), "1.3") != plan.StatusCompleted {
+	if r := f.status("1", store.StatusDone); r.Drafted() || taskStatus(f.load("demo"), "1.3") != plan.StatusCompleted {
 		t.Errorf("after apply: %+v", r)
 	}
 	if w := f.post("/api/requests/1/apply", seen("1")); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no drafts to apply") {
@@ -397,7 +397,7 @@ func TestDrafts(t *testing.T) {
 		t.Fatalf("discard: %d %s", w.Code, w.Body)
 	}
 	r, said := f.requestNow("2")
-	if r.Status != store.RequestDone || r.Proposal != nil || taskStatus(f.load("two"), "1.3") == plan.StatusCompleted ||
+	if r.Status != store.StatusDropped || r.Proposal != nil || taskStatus(f.load("two"), "1.3") == plan.StatusCompleted ||
 		!strings.Contains(strings.Join(said, "\n"), "The drafts were discarded") {
 		t.Errorf("after discard: %+v %q", r, said)
 	}
@@ -420,13 +420,13 @@ func TestDrafts(t *testing.T) {
 	if w := f.post("/api/requests/3/apply", seen("3")); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "check it again") {
 		t.Errorf("apply after a change: %d %s", w.Code, w.Body)
 	}
-	if r := f.status("3", store.RequestChecked); !r.Drafted() || taskStatus(f.load("three"), "1.3") == plan.StatusCompleted {
+	if r := f.status("3", "open/draft"); !r.Drafted() || taskStatus(f.load("three"), "1.3") == plan.StatusCompleted {
 		t.Errorf("a refused apply changed something: %+v", r)
 	}
 	if w := f.post("/api/requests/3/retry", `{}`); w.Code != http.StatusOK {
 		t.Errorf("check again: %d %s", w.Code, w.Body)
 	}
-	f.status("3", store.RequestQueued)
+	f.status("3", "review/queued")
 }
 
 // TestRequestPageSummary: the page has the Summary's counts and lead line, the messages newest first, the blockers by
@@ -443,7 +443,7 @@ func TestRequestPageSummary(t *testing.T) {
 		}, "changes": []any{change("task_status", "task", "demo:1.3", "status", "completed")},
 		"notes": []any{map[string]any{"title": "What changes, plan by plan", "text": "x"}},
 	})
-	f.status("1", store.RequestWaiting)
+	f.status("1", "open/questions")
 	if w := f.post("/api/requests/1/comments", `{"body": "Why?"}`); w.Code != http.StatusCreated {
 		t.Fatalf("comment: %d", w.Code)
 	}
@@ -469,7 +469,7 @@ func TestRequestPageSummary(t *testing.T) {
 		}
 		groups = append(groups, g.Title+" "+strings.Join(bs, ","))
 	}
-	if len(groups) != 2 || groups[0] != "Unanswered B1" || !strings.HasPrefix(groups[1], "Outside this request demo:") {
+	if len(groups) != 2 || groups[0] != "Ready for you B1" || !strings.HasPrefix(groups[1], "Outside this request demo:") {
 		t.Errorf("groups: %q", groups)
 	}
 	if len(p.Artifacts) != 2 || p.Artifacts[0].Label != "Note 1" || p.Artifacts[1].Kind != "plan" || p.Artifacts[1].About != "The request is about it. Draft: 1 change" {
@@ -518,7 +518,7 @@ func TestRequestNote(t *testing.T) {
 		"summary": "", "checks": []any{fine}, "changes": []any{},
 		"notes": []any{map[string]any{"title": "Why", "text": "## demo\n\n```diff\n-old\n+new\n```"}},
 	})
-	f.status("1", store.RequestChecked)
+	f.status("1", "done/unchanged")
 	w := request(f.h, "GET", "/api/requests/1/artifacts/note-1", "localhost")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `\u003ch2\u003edemo`) || !strings.Contains(w.Body.String(), "language-diff") {
 		t.Errorf("note: %d %s", w.Code, w.Body)

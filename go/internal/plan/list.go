@@ -221,6 +221,8 @@ type StoredBlocker struct {
 	Blocker
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	Status    string `json:"status"` // not_ready, open, ready, review, done or dropped: whose turn it is
+	Step      string `json:"step"`   // open: failed; ready and review: clarify or changes for a send-back; else ""
 	Open      bool   `json:"open"`
 	TaskRef   string `json:"task_ref"`
 	// The user kinds, as IDs: the tasks that the blocker holds up, in any plan, and the tasks and blockers it waits on.
@@ -282,7 +284,7 @@ func EncodeLinks(w io.Writer, ls []StoredLink, list bool) error {
 
 // NextTask is the document `gad tasks next` prints (schema/next.v1.json): the task to work on
 // next under the plan's rule, or null when none is ready, and the open tasks it passed over. When there's a
-// question to rework first, which the user sent back, that's in Question and Task is null.
+// reply of the user's to review first, that's in Question and Task is null.
 type NextTask struct {
 	Task     *StoredTask    `json:"task"`
 	Question *StoredBlocker `json:"question"`

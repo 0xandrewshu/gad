@@ -2,17 +2,23 @@ usage: gad blockers update <blocker> [json] [--dry-run]
        gad blockers update [body] [--dry-run]     (several blockers: gad help bulk)
 
 Change the fields given.
-  {"outcome": "approved"}    resolves it, with a Work Log entry for each task it held up. For a
-                             question it's the answer, and only the question has it.
+  {"outcome": "approved"}    a question or action: the user's answer, or that it's done. It stays
+                             open, in review, and its tasks wait until a review closes it.
+                             Any other kind of blocker: resolves it.
+  {"review": "…"}            closes it, saying what you checked. Send it with the outcome to
+                             record, review and close an answer in one call. Each task a user
+                             action held up gets a Work Log entry.
+  {"outcome": null, "review": "…"}
+                             asks the user again, saying what's wrong. Once for a blocker.
+  {"outcome": "Dropped: …"}  closes one that nobody needs answered anymore
   {"resolved_at": null}      opens it again
   {"holds": ["2.1", "2.2"]}  all the tasks that wait on a question or action; waits_on is the same
-A question whose outcome starts with "Clarify:" or "Request changes:" stays open: it's sent back,
-and gad tasks next gives it to an agent. {"outcome": null} asks it again, and needs updated_at.
-An outcome that starts with "Dropped:" is for a question nobody needs answered anymore.
+A question whose outcome starts with "Clarify:" or "Request changes:" is sent back, and
+gad tasks next gives it to an agent. {"outcome": null} asks it again, and needs updated_at.
   --dry-run                  run every check and print the result; save nothing
 id, plan_id and created_at can't change. Prints the blocker as get does.
 
 example:
-  gad blockers update <blocker> '{"outcome": "approved"}'
+  gad blockers update <blocker> '{"outcome": "A", "review": "checked that 2.1 can do A"}'
 
 see also: gad help json-input · session

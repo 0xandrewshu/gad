@@ -63,11 +63,19 @@ func (f agentFixture) requestNow(slug string) (store.Request, []string) {
 }
 
 // status waits for a request to have a status.
+// state is a request's status and step: "review/queued".
+func state(r store.Request) string {
+	if r.Step == nil {
+		return r.Status
+	}
+	return r.Status + "/" + *r.Step
+}
+
 func (f agentFixture) status(slug, want string) store.Request {
 	f.t.Helper()
 	var r store.Request
 	for range 300 {
-		if r, _ = f.requestNow(slug); r.Status == want {
+		if r, _ = f.requestNow(slug); state(r) == want || r.Status == want {
 			return r
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -76,7 +84,7 @@ func (f agentFixture) status(slug, want string) store.Request {
 	if r.Error != nil {
 		why = *r.Error
 	}
-	f.t.Fatalf("request %s is %s (%s), want %s", slug, r.Status, why, want)
+	f.t.Fatalf("request %s is %s (%s), want %s", slug, state(r), why, want)
 	return r
 }
 
@@ -129,8 +137,8 @@ func TestRequestChecks(t *testing.T) {
 	f.newRequest(store.NewRequest{Kind: store.RequestClose}, "three")
 	f.checkQueued()
 	first, second := f.runFor("1"), f.runFor("2")
-	f.status("1", store.RequestChecking)
-	if r, _ := f.requestNow("3"); r.Status != store.RequestQueued {
+	f.status("1", "review/checking")
+	if r, _ := f.requestNow("3"); state(r) != "review/queued" {
 		t.Errorf("a third check started: %s", r.Status)
 	}
 	f.checkQueued() // nothing new: the queued one waits for room
@@ -146,7 +154,7 @@ func TestRequestChecks(t *testing.T) {
 			"why": "They're open.", "options": []any{map[string]any{"key": "A", "text": "Close anyway"}, map[string]any{"key": "B", "text": "Wait"}}, "recommendation": "B",
 		}},
 	}, "changes": []any{map[string]any{"op": "task_status", "task": "demo:1.2", "status": "completed"}}})
-	r := f.status("1", store.RequestWaiting)
+	r := f.status("1", "open/questions")
 	_, said := f.requestNow("1")
 	if strings.Join(said, "\n") != "check fine: **Summary**\ncheck fine: **Tasks**\ncheck fix: **1.2 is done**" || len(f.requestPage("1").Issues) != 1 ||
 		!strings.Contains(string(r.Proposal), `"op":"task_status"`) || r.CheckSession == nil || *r.CheckSession != "run-session" || r.Plans[0].PlanVersion == nil {
@@ -155,7 +163,7 @@ func TestRequestChecks(t *testing.T) {
 
 	third := f.runFor("3") // room again
 	second.reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{}})
-	if r := f.status("2", store.RequestChecked); r.FinishedAt == nil {
+	if r := f.status("2", "done/unchanged"); r.FinishedAt == nil {
 		t.Errorf("check only: %+v", r)
 	}
 	third.reply(map[string]any{"summary": "", "checks": []any{
@@ -164,7 +172,7 @@ func TestRequestChecks(t *testing.T) {
 			"why": "W.", "options": []any{map[string]any{"key": "A", "text": "Keep"}, map[string]any{"key": "B", "text": "Drop"}}, "recommendation": "b: Drop",
 		}},
 	}, "changes": []any{}})
-	f.status("3", store.RequestWaiting) // an ask without options is answered in words
+	f.status("3", "open/questions") // an ask without options is answered in words
 	if p := f.requestPage("3"); len(p.Issues) != 2 || p.Issues[0].Body != "**Which?**\n\nEvidence: x" {
 		t.Errorf("asks: %+v", p.Issues)
 	}
@@ -183,14 +191,14 @@ func TestRequestCheckEnds(t *testing.T) {
 	f.checkQueued()
 	f.runFor("1").fail(agent.UsageLimit)
 	two := f.runFor("2")
-	if r := f.status("1", store.RequestFailed); !strings.Contains(*r.Error, "usage_limit") {
+	if r := f.status("1", "open/failed"); !strings.Contains(*r.Error, "usage_limit") {
 		t.Errorf("failed: %v", *r.Error)
 	}
 
 	// The user cancels 2 while it's checked.
-	f.status("2", store.RequestChecking)
+	f.status("2", "review/checking")
 	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.SetRequestStatus(context.Background(), "2", store.RequestCancelled, "")
+		_, err := tx.CancelRequest(context.Background(), "2")
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -201,7 +209,7 @@ func TestRequestCheckEnds(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the check of a cancelled request goes on")
 	}
-	if r, said := f.requestNow("2"); r.Status != store.RequestCancelled || len(said) != 0 {
+	if r, said := f.requestNow("2"); r.Status != store.StatusDropped || len(said) != 0 {
 		t.Errorf("after the stop: %s %v", r.Status, said)
 	}
 
@@ -209,7 +217,7 @@ func TestRequestCheckEnds(t *testing.T) {
 	f.newRequest(store.NewRequest{Kind: store.RequestClose}, "two")
 	f.checkQueued()
 	cut := f.runFor("3")
-	f.status("3", store.RequestChecking)
+	f.status("3", "review/checking")
 	f.agents.Close()
 	again := NewAgents(f.agents.AgentConfig)
 	t.Cleanup(again.Close)
@@ -220,7 +228,7 @@ func TestRequestCheckEnds(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	f.runFor("3").reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{}})
-	f.status("3", store.RequestDone) // checked, and with nothing in the way carried out
+	f.status("3", store.StatusDone) // checked, and with nothing in the way carried out
 	if _, said := f.requestNow("3"); len(said) != 2 {
 		t.Errorf("after a restart: %v", said)
 	}
@@ -275,13 +283,13 @@ func TestCheckAcrossRepos(t *testing.T) {
 		}
 	}
 	run.reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{}})
-	f.status("2", store.RequestChecked)
-	if r, _ := f.requestNow("1"); r.Status != store.RequestQueued {
+	f.status("2", "done/unchanged")
+	if r, _ := f.requestNow("1"); state(r) != "review/queued" {
 		t.Errorf("the request about web: %s", r.Status)
 	}
 	// One in words about web is checked here, as the page promised when it took it.
 	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
-		if _, err := tx.SetRequestStatus(context.Background(), "1", store.RequestCancelled, ""); err != nil {
+		if _, err := tx.CancelRequest(context.Background(), "1"); err != nil {
 			return err
 		}
 		id, err := tx.PlanIDBySlug(context.Background(), "web")
@@ -325,7 +333,7 @@ func TestRequestsInWordsChecked(t *testing.T) {
 		"notes": []any{map[string]any{"title": "Why 1.5 waits", "text": "Because 1.4 approves it."}, map[string]any{"title": "", "text": "dropped"}},
 		"links": []any{map[string]any{"title": "The PR", "url": "https://github.com/x/y/pull/1"}, map[string]any{"title": "Bad", "url": "notes/x.md"}},
 	})
-	r := f.status(explain, store.RequestDone)
+	r := f.status(explain, store.StatusDone)
 	if r.Title != "Why 1.5 waits on 1.4" || len(r.Artifacts) != 2 || r.Artifacts[0].Label != "Note 1" || r.Artifacts[1].Label != "Link 1" {
 		t.Errorf("explained: %q %+v", r.Title, r.Artifacts)
 	}
@@ -337,7 +345,7 @@ func TestRequestsInWordsChecked(t *testing.T) {
 		map[string]any{"op": "task", "plan": "2026-12-06-cli-follow-ups", "title": "Test it"},
 		map[string]any{"op": "task", "plan": "2026-12-06-cli-follow-ups", "slug": "2.1", "title": "Ship it"},
 	}})
-	r = f.status(made, store.RequestDone)
+	r = f.status(made, store.StatusDone)
 	d := f.load("2026-12-06-cli-follow-ups")
 	var tasks []string
 	for _, x := range d.Tasks {
@@ -354,14 +362,14 @@ func TestRequestsInWordsChecked(t *testing.T) {
 		"summary": "", "checks": []any{fine}, "changes": []any{change("task_status", "task", "demo:1.3", "status", "completed")},
 		"notes": []any{map[string]any{"title": "What changes, plan by plan", "text": "## demo\n\n```diff\n-| 1.3 | Build it | 🚫 Blocked |\n+| 1.3 | Build it | ✅ Done |\n```"}},
 	})
-	if r := f.status(update, store.RequestChecked); !r.Drafted() || len(r.Artifacts) != 1 || r.Artifacts[0].Title != "What changes, plan by plan" {
+	if r := f.status(update, "open/draft"); !r.Drafted() || len(r.Artifacts) != 1 || r.Artifacts[0].Title != "What changes, plan by plan" {
 		t.Errorf("update: %+v", r)
 	}
 
 	archive := f.newRequest(store.NewRequest{Kind: store.RequestGeneral, Body: new("Stop two: it's superseded.")}, "two").Slug
 	f.checkQueued()
 	f.runFor(archive).reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{change("plan_status", "plan", "two", "status", "archived")}})
-	f.status(archive, store.RequestDone)
+	f.status(archive, store.StatusDone)
 	if s := f.load("two").Plan.Status; s != plan.PlanArchived {
 		t.Errorf("two is %s", s)
 	}
@@ -403,7 +411,7 @@ func TestReadDirs(t *testing.T) {
 		t.Errorf("a folder listed twice:\n%s", run.req.Prompt)
 	}
 	run.reply(map[string]any{"summary": "Two.", "checks": []any{fine}, "changes": []any{}})
-	f.status(r.Slug, store.RequestDone)
+	f.status(r.Slug, store.StatusDone)
 
 	// A request's own folders, from the page, besides those of the config; one that isn't there is refused.
 	f.agents.ReadDirs = nil
@@ -453,7 +461,7 @@ func TestRequestAgent(t *testing.T) {
 		t.Errorf("waiting: %+v", a)
 	}
 	first.reply(proposing(change("plan_status", "plan", "demo", "status", "completed")))
-	f.status(slugs[0], store.RequestDone)
+	f.status(slugs[0], store.StatusDone)
 	if a := get(slugs[0]); len(a.Runs) != 0 {
 		t.Errorf("done: %+v", a)
 	}

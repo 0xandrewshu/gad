@@ -158,8 +158,16 @@ when they write one.
 - **Number.** gad gives it, so leave it out of a new entry. Without gad, use the plan's next free B number. Some
   older questions have a task's number (1.2), and keep it.
 - **Answer.** The user's answer goes in its **State**, on one line and in words, not just a letter: `resolved
-  2026-12-04: A: Keep them, as redirects`. In gad that's its `outcome`. Add nothing they didn't say. That frees
-  the tasks it held up. Never answer one yourself, and don't go ahead on a guess, even when it's easy to undo.
+  2026-12-04: A: Keep them, as redirects`. In gad that's its `outcome`. Add nothing they didn't say. Never answer
+  one yourself, and don't go ahead on a guess, even when it's easy to undo.
+- **Review.** A reply doesn't close it: only a review does, and until then what it holds up stays 🚫. When the user
+  answers you in the chat, record, review and close it in one call, with one line on what you checked:
+  `{"outcome": "A: …", "review": "…"}`. One that was answered elsewhere and is in review comes to you from
+  `gad tasks next`, in `question`. Run `gad runs start <plan>:B1`, check it against the code and the plan, then send
+  `{"review": "what you checked", "updated_at": "<as read>"}`, which closes it. If it can't be acted on, send
+  `{"outcome": null, "review": "what's wrong", "updated_at": "<as read>"}`, which asks them again: gad allows that
+  once. If either is refused because it changed, read it again and check the new answer. A reply whose `status` is
+  `ready` isn't sent yet: leave it. Without gad there's no review step: write the `resolved` State once you've checked the answer.
 - **Not needed anymore.** gad refuses to delete one that something waits on. Resolve it with `Dropped: <why>`,
   and only when the plan has changed so that nobody needs the answer.
 - **Sent back.** An outcome that starts with `Clarify:` or `Request changes:` isn't an answer. The user wants
@@ -215,7 +223,7 @@ An action is the same with `kind: "user_action"`. Several go in one call as `{"b
 that one holds up is created first. To answer one, or say that an action is done:
 
 ```sh
-jq -n --arg answer "A: Keep them, as redirects" '{outcome: $answer}' |
+jq -n --arg answer "A: Keep them, as redirects" --arg checked "The router can redirect" '{outcome: $answer, review: $checked}' |
   gad blockers update 2026-12-01-demo:B1
 ```
 

@@ -13,8 +13,9 @@ import (
 	"gad/internal/store"
 )
 
-// An agent's review of an answer that the user saved. It never
-// changes the answer. What it finds becomes new questions for the user.
+// An agent's review of a reply that the user sent. It's the only way into done:
+// it closes the question or action, or asks the user again, once. It never changes the answer's words. What else it
+// finds becomes new questions for the user.
 
 // maxRaised is how many questions one review can file. More than that is a discussion, not a review.
 const maxRaised = 3
@@ -30,9 +31,12 @@ const reviewSchema = `{"type":"object","additionalProperties":false,"required":[
 // reviewPrompt asks what's wrong with an answer, or left open by it.
 func (c Config) reviewPrompt(doc plan.Document, q *plan.Blocker, dir string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `A plan needed an answer from the user, and they answered it. Agents will now do the work that waited for
-it. Check the answer before they go far. You can read the files of this checkout, and nothing else. You can't
-change anything: gad saves what you return.
+	opening := "A plan needed an answer from the user, and they answered it."
+	if q.Kind == plan.BlockerAction {
+		opening = "A plan needed the user to do something themselves, and they replied. Check what you can of it, such as whether it's done."
+	}
+	fmt.Fprintf(&b, `%s The work that waits for
+this starts only once you've checked it. Don't change anything yourself: gad saves what you return.
 
 Look for these, in the plan and in the code the question is about:
 
@@ -46,7 +50,8 @@ What a later task of the plan already covers isn't a concern either.
 
 Return three fields:
 
-- verdict: "fine" when nothing needs the user, or "concern" when something does.
+- verdict: "fine" when nothing needs the user, or "concern" when something does. With "fine" the question is closed and
+  the work starts. With "concern" and no new question, the user is asked this one again, with your reply.
 - reply: what you'd say to the user, in 1 to 4 short sentences that call them "you": what you found, why it matters, and the file or the
   task to look at. Write plain words, and say what a term or a task number stands for.
 - questions: for each thing the user has to decide, a new question. None when the verdict is "fine", and at most %d. Don't
@@ -60,7 +65,7 @@ These are the rules for "design", which they call the body:
 <rules>
 %s</rules>
 
-`, maxRaised, mdplan.QuestionRules)
+`, opening, maxRaised, mdplan.QuestionRules)
 	c.material(&b, doc, q, dir)
 	b.WriteString("What the user answered:\n\n")
 	tagged(&b, "answer", *q.Outcome)
@@ -74,7 +79,7 @@ These are the rules for "design", which they call the body:
 		switch {
 		case o.Dropped():
 			state = *o.Outcome
-		case o.ResolvedAt != nil:
+		case o.ResolvedAt != nil || o.Replied() && !o.SentBack():
 			state = "answered: " + *o.Outcome
 		}
 		fmt.Fprintf(&others, "- Question %s: %s (%s)\n", o.Slug, o.Title, state)
@@ -160,14 +165,26 @@ func (c Config) saveReview(ctx context.Context, tx *store.Tx, doc plan.Document,
 	if len(started) > 0 {
 		out.Reply += fmt.Sprintf("\n\nAn agent had already started on %s, so the new question doesn't stop it. gad doesn't tell that agent.", strings.Join(started, " and "))
 	}
-	if len(raised) > 0 {
-		if _, err := tx.SaveByID(ctx, doc); err != nil {
-			return err
-		}
+	// Only a review closes it. A concern asks the user again, once, unless the questions it filed carry what's left.
+	comments, err := tx.Comments(ctx, doc.Plan.ID)
+	if err != nil {
+		return err
+	}
+	b := &doc.Blockers[slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == reviewed.ID })]
+	again := out.Verdict == plan.VerdictConcern && len(raised) == 0 && !plan.CameBack(comments, b.ID)
+	var closed []string
+	if again {
+		b.Outcome = nil
+	} else {
+		now := tx.Now()
+		b.ResolvedAt, closed = &now, []string{b.ID}
+	}
+	if _, err := tx.SaveResolved(ctx, doc, closed, plan.NewID); err != nil {
+		return err
 	}
 	review := said
 	review.Kind, review.Verdict, review.Body = plan.CommentReview, &out.Verdict, out.Reply
-	review, err := c.Agents.say(ctx, tx, review, reply.Session)
+	review, err = c.Agents.say(ctx, tx, review, reply.Session)
 	if err != nil {
 		return err
 	}

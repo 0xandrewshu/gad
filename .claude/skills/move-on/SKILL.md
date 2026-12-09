@@ -53,8 +53,9 @@ Run `gad tasks next <plan>`.
 
 - **It names a task:** report as below, then start it in the same turn (`gad tasks start <plan>:<task>`). Don't wait for a
   reply. If that's refused, see "Starting and finishing" in `plan-conventions.md`.
-- **`question` is set:** the user sent that question back. Rework it as "Sent back" under "Questions and actions"
-  in `plan-conventions.md` says, then run `gad tasks next` again.
+- **`question` is set:** the user replied. If the outcome starts with `Clarify:` or `Request changes:`, they sent it
+  back: rework it as "Sent back" under "Questions and actions" in `plan-conventions.md` says. Otherwise it's an answer:
+  review it as "Review" there says. Then run `gad tasks next` again.
 - **Both are null:** if it says that other agents have what's left, tell the user. Otherwise report, say which questions everything is waiting on, and stop. Don't poll for
   answers, start work in another plan, or invent work.
 
@@ -69,6 +70,9 @@ Run `gad tasks next <plan>`.
 
 `gad tasks finish` prints the next task, with the user's answers taken into account. A task whose questions are all answered
 shows up there again, in its usual order of priority. Don't drop the current task halfway when an answer arrives.
+
+An answer sent from the page, or recorded and not closed, holds its tasks until it's reviewed. `gad tasks next` then
+gives it to you in `question`: review it as it says, and the tasks are free.
 
 Before you start a task that was blocked, read the question it waited on. Its `outcome` is the answer,
 and its `body` is the question:

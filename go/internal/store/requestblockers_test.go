@@ -53,7 +53,7 @@ func TestAnswerDropsSavedProposal(t *testing.T) {
 		if r, err = tx.SaveCheck(ctx, r.Slug, r.UpdatedAt, Check{Proposal: json.RawMessage(`{"changes": []}`)}); err != nil {
 			return err
 		}
-		if r.Status != RequestChecking || r.Proposal == nil {
+		if r.Status != StatusReview || r.Proposal == nil {
 			t.Fatalf("after the check: %s, proposal %s", r.Status, r.Proposal)
 		}
 		_, err = tx.AnswerRequestBlocker(ctx, r.Slug, "B1", "A: the first, after all.")
@@ -63,7 +63,7 @@ func TestAnswerDropsSavedProposal(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = s.View(ctx, func(tx *Tx) (err error) { r, err = tx.Request(ctx, r.Slug); return err })
-	if err != nil || r.Status != RequestQueued || r.Proposal != nil {
+	if err != nil || r.Status != StatusReview || r.Proposal != nil {
 		t.Errorf("after the new answer: %s, proposal %s, %v", r.Status, r.Proposal, err)
 	}
 	if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.CarryOut(ctx, r.Slug); return err }); err == nil {

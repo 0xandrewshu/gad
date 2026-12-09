@@ -108,6 +108,7 @@ type PageWaitOn struct {
 	TextHTML  string           `json:"text_html"`
 	Href      string           `json:"href"`    // the blocking task; "" for the other kinds
 	Request   *PageRequest     `json:"request"` // what the user asked an agent to do about it; null for a user blocker, and for a task of this plan
+	Replies   []PageComment    `json:"replies"` // what was written on an external blocker; empty for the other kinds
 }
 
 // PageAction is something that only the user can do.
@@ -122,10 +123,14 @@ type PageAction struct {
 	FilesHTML string       `json:"files_html"`
 	Holds     []string     `json:"holds"`    // the numbers of this plan's tasks that wait on it
 	WaitsOn   []PageWaitOn `json:"waits_on"` // what has to happen before it's the user's turn
-	State     string       `json:"state"`    // ActionOpen, ActionDone or ActionDropped
+	State     string       `json:"state"`    // ActionOpen, ActionDone (said done, closed or not) or ActionDropped
+	Status    string       `json:"status"`   // as a stored blocker's
+	Step      string       `json:"step"`     // failed or ""
+	Submit    string       `json:"submit"`   // as a question's: SubmitReview while it waits to be sent or reviewed
 	DoneAt    string       `json:"done_at"`  // when it was done or dropped
 	// OutcomeHTML is how it went, or why nobody needs it anymore.
-	OutcomeHTML string `json:"outcome_html"`
+	OutcomeHTML string        `json:"outcome_html"`
+	Replies     []PageComment `json:"replies"` // what the user and agents wrote on it, oldest first
 }
 
 // The states of a PageAction.
@@ -469,7 +474,7 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 		if !slices.Contains(b.doc.Holds(bl), t.ID) || !strings.HasPrefix(state(bl, b.doc, today()), "open") {
 			continue
 		}
-		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, Kind: bl.Kind, Yours: bl.Kind == plan.BlockerAction, Text: bl.Title, Href: b.blockerHref(bl)}
+		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, Kind: bl.Kind, Yours: bl.Kind == plan.BlockerAction, Text: bl.Title, Href: b.blockerHref(bl), Replies: []PageComment{}}
 		if bl.Kind == plan.BlockerTask {
 			w.Text = waitsOn(bl, b.doc)
 		}
@@ -484,6 +489,11 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 		}
 		if w.TextHTML, err = fieldInline(w.Text, b.pages); err != nil {
 			return pt, err
+		}
+		if bl.Kind == plan.BlockerExternal {
+			if w.Replies, err = b.sameReplies(bl); err != nil {
+				return pt, err
+			}
 		}
 		pt.WaitsOn = append(pt.WaitsOn, w)
 	}
@@ -523,7 +533,7 @@ func (b *pageBuilder) pageQuestion(bl plan.Blocker) (PageTask, error) {
 	switch {
 	case bl.Dropped():
 		q.Status = plan.StatusSkipped
-	case bl.ResolvedAt != nil:
+	case bl.ResolvedAt != nil, bl.Replied() && !bl.SentBack(): // answered; Status and Step say if it's reviewed
 		q.Status = plan.StatusCompleted
 	default:
 		if q.WaitsOn, err = b.waitsOf(bl); err != nil {
@@ -552,9 +562,27 @@ func (b *pageBuilder) waitsOf(bl plan.Blocker) ([]PageWaitOn, error) {
 	return out, nil
 }
 
+// sameReplies is what was written on any external blocker that waits for the same thing as bl, oldest first. The page
+// shows them as one, so a comment stays when the row it was written on is resolved first.
+func (b *pageBuilder) sameReplies(bl plan.Blocker) ([]PageComment, error) {
+	out := []PageComment{}
+	for _, o := range b.doc.Blockers {
+		if o.Kind != plan.BlockerExternal || o.Title != bl.Title {
+			continue
+		}
+		replies, err := b.replies(o.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, replies...)
+	}
+	slices.SortStableFunc(out, func(x, y PageComment) int { return strings.Compare(x.CreatedAt, y.CreatedAt) })
+	return out, nil
+}
+
 // waitOn is a wait on another plan's blocker, or one of an action.
 func (b *pageBuilder) waitOn(wait plan.Wait) (PageWaitOn, error) {
-	w := PageWaitOn{ID: wait.ID, UpdatedAt: b.stamps[wait.ID].UpdatedAt, Kind: plan.BlockerTask, Text: waitName(wait, b.doc)}
+	w := PageWaitOn{ID: wait.ID, UpdatedAt: b.stamps[wait.ID].UpdatedAt, Kind: plan.BlockerTask, Text: waitName(wait, b.doc), Replies: []PageComment{}}
 	if wait.BlockingBlockerID != "" {
 		w.Kind = waitKind(wait)
 	}
@@ -590,11 +618,17 @@ func (b *pageBuilder) actions(p *Page) error {
 				a.Holds = append(a.Holds, t.Slug)
 			}
 		}
-		var errs [5]error
-		if bl.ResolvedAt == nil {
+		var errs [6]error
+		a.Replies, errs[5] = b.replies(bl.ID)
+		a.Status, a.Step, a.Submit = b.stamps[bl.ID].Status, b.stamps[bl.ID].Step, b.submit(bl)
+		if bl.ResolvedAt == nil && !bl.Replied() {
 			a.WaitsOn, errs[3] = b.waitsOf(bl)
 		} else {
-			if a.State, a.DoneAt = ActionDone, *bl.ResolvedAt; bl.Dropped() {
+			a.State, a.DoneAt = ActionDone, b.stamps[bl.ID].UpdatedAt
+			if bl.ResolvedAt != nil {
+				a.DoneAt = *bl.ResolvedAt
+			}
+			if bl.Dropped() {
 				a.State = ActionDropped
 			}
 			if bl.Outcome != nil {

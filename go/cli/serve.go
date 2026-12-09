@@ -140,7 +140,7 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 	postedBy(env, &by, &user)
 
 	env.Logger = serveLog(env)
-	agents := env.agents(files)
+	agents := env.agents(files, dbPath)
 	defer agents.Close() // before the database: a run may be saving its reply
 	agents.WatchRequests(st)
 
@@ -251,7 +251,7 @@ func exists(path string) bool {
 
 // agents are the ones that the page can start. They read the checkout whose files it shows, and only for
 // that repo's plans, also with --dir. When the repo isn't known there are none: no Repos would mean every plan.
-func (env Env) agents(files api.Files) *api.Agents {
+func (env Env) agents(files api.Files, dbPath string) *api.Agents {
 	var repo gitrepo.Repo
 	if files.Root != "" {
 		repo = env.repoAt(files.Root)
@@ -259,7 +259,7 @@ func (env Env) agents(files api.Files) *api.Agents {
 	by := env.userChange()
 	by.Actor, by.Agent, by.Session = "agent", "claude-code", ""
 	by.Cwd, by.Place = tildeHome(files.Root, env.Getenv("HOME")), env.placeAt(files.Root)
-	c := api.AgentConfig{Runner: agent.Claude{}, Change: by, Log: env.Logger, MergedPRs: ghMergedPRs}
+	c := api.AgentConfig{Runner: agent.Claude{Gad: env.exe(), DB: dbPath}, Change: by, Log: env.Logger, MergedPRs: ghMergedPRs}
 	if env.MergedPRs != nil {
 		c.MergedPRs = func(ctx context.Context, _, branch string) ([]gitrepo.PR, error) { return env.MergedPRs(ctx, branch) }
 	}

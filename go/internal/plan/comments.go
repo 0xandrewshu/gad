@@ -89,3 +89,10 @@ func EncodeComments(w io.Writer, cs []Comment, list bool) error {
 	}
 	return encodeJSON(w, CommentList{cs})
 }
+
+// CameBack reports whether a review has asked the user about this blocker again, which it does only once.
+func CameBack(comments []Comment, blockerID string) bool {
+	return slices.ContainsFunc(comments, func(c Comment) bool {
+		return string(c.BlockerID) == blockerID && c.Kind == CommentReview && c.Verdict != nil && *c.Verdict == VerdictConcern
+	})
+}

@@ -41,12 +41,13 @@ type Message struct {
 
 // GroupedBlocker is a blocker in one of the Blockers groups: the request's own, or an open one of a plan it's about.
 type GroupedBlocker struct {
-	ID    string `json:"id"`
-	Plan  string `json:"plan,omitempty"` // the plan's slug, for one outside the request
-	Slug  string `json:"slug"`
-	Title string `json:"title"`
-	Kind  string `json:"kind"`
-	State string `json:"state"`
+	ID     string `json:"id"`
+	Plan   string `json:"plan,omitempty"` // the plan's slug, for one outside the request
+	Slug   string `json:"slug"`
+	Title  string `json:"title"`
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+	Step   string `json:"step,omitempty"` // clarify: sent back
 }
 
 // BlockerGroup is a heading of the Blockers tab, with its blockers; groups with none are left out.
@@ -78,12 +79,12 @@ func fillPage(ctx context.Context, tx *store.Tx, p *RequestPage) error {
 		return err
 	}
 	for _, b := range r.Blockers {
-		if b.State == store.RequestBlockerOpen { // one sent back is with an agent
+		if b.Status == store.StatusOpen {
 			p.Counts.Blockers++
 		}
 	}
 	p.Counts.Messages, p.Counts.Artifacts = len(p.Messages), len(p.Artifacts)
-	if r.Drafted() || r.Status == store.RequestWaiting || r.Status == store.RequestChecking {
+	if r.Status != store.StatusDone && r.Status != store.StatusDropped {
 		p.Counts.DraftPlans = len(draftPlans(r.Proposal))
 	}
 	p.Lead = lead(r, p.Counts)
@@ -116,18 +117,25 @@ func messages(r store.Request, cs []plan.Comment) []Message {
 	return out
 }
 
-// blockerGroups puts the request's blockers in two groups, unanswered and answered (sending one back is an answer: "No
-// decision - please clarify"), with the open questions and actions of the plans it's about last.
+// blockerGroups puts the request's blockers in a group for each state, named as the page names the states, with the
+// open questions and actions of the plans it's about last.
 func blockerGroups(ctx context.Context, tx *store.Tx, r store.Request) ([]BlockerGroup, error) {
 	groups := []BlockerGroup{
-		{Key: "you", Title: "Unanswered"},
-		{Key: "answered", Title: "Answered"},
+		{Key: "you", Title: "Ready for you"},
+		{Key: "ready", Title: "Needs review"},
+		{Key: "review", Title: "In review"},
+		{Key: "done", Title: "Done"},
+		{Key: "dropped", Title: "Dropped"},
 		{Key: "outside", Title: "Outside this request"},
 	}
-	at := map[string]int{store.RequestBlockerOpen: 0, store.RequestBlockerSentBack: 1, store.RequestBlockerAnswered: 1}
+	at := map[string]int{store.StatusOpen: 0, store.StatusReady: 1, store.StatusReview: 2, store.StatusDone: 3, store.StatusDropped: 4}
 	for _, b := range r.Blockers {
-		i := at[b.State]
-		groups[i].Blockers = append(groups[i].Blockers, GroupedBlocker{ID: b.ID, Slug: b.Slug, Title: b.Title, Kind: b.Kind, State: b.State})
+		i := at[b.Status]
+		g := GroupedBlocker{ID: b.ID, Slug: b.Slug, Title: b.Title, Kind: b.Kind, Status: b.Status}
+		if b.Step != nil {
+			g.Step = *b.Step
+		}
+		groups[i].Blockers = append(groups[i].Blockers, g)
 	}
 	for _, rp := range r.Plans {
 		if rp.Role != "source" {
@@ -140,13 +148,13 @@ func blockerGroups(ctx context.Context, tx *store.Tx, r store.Request) ([]Blocke
 		if err != nil {
 			return nil, err
 		}
+		stamps, err := tx.BlockerStamps(ctx, rp.PlanID)
+		if err != nil {
+			return nil, err
+		}
 		for _, b := range doc.Blockers {
 			if b.Kind.OnUser() && b.ResolvedAt == nil {
-				state := store.RequestBlockerOpen
-				if b.SentBack() {
-					state = store.RequestBlockerSentBack
-				}
-				groups[2].Blockers = append(groups[2].Blockers, GroupedBlocker{ID: b.ID, Plan: doc.Plan.Slug, Slug: b.Slug, Title: b.Title, Kind: string(b.Kind), State: state})
+				groups[5].Blockers = append(groups[5].Blockers, GroupedBlocker{ID: b.ID, Plan: doc.Plan.Slug, Slug: b.Slug, Title: b.Title, Kind: string(b.Kind), Status: stamps[b.ID].Status, Step: stamps[b.ID].Step})
 			}
 		}
 	}
@@ -182,7 +190,7 @@ func pageArtifacts(ctx context.Context, tx *store.Tx, r store.Request) ([]PageAr
 		if rp.Role == "new" {
 			about = "The request made it"
 		}
-		if n := changed[rp.PlanSlug]; n > 0 && (r.Drafted() || r.Status == store.RequestWaiting) {
+		if n := changed[rp.PlanSlug]; n > 0 && (r.Status == store.StatusOpen || r.Status == store.StatusReady) {
 			about += fmt.Sprintf(". Draft: %d %s", n, plural(n, "change", "changes"))
 		}
 		out = append(out, PageArtifact{Label: "Plan", Title: title, About: about, Kind: "plan", Target: slug})
@@ -221,27 +229,31 @@ func draftPlans(proposal json.RawMessage) map[string]int {
 // lead is the Summary's line under the cards: what happens next, and whose turn it is.
 func lead(r store.Request, n RequestCounts) string {
 	blockers := fmt.Sprintf("%d %s", n.Blockers, plural(n.Blockers, "blocker", "blockers"))
+	step := ""
+	if r.Step != nil {
+		step = *r.Step
+	}
 	switch {
-	case r.Status == store.RequestQueued:
+	case r.Status == store.StatusReview && step == store.StepQueued:
 		return "Waiting for an agent to check it."
-	case r.Status == store.RequestChecking && r.Proposal != nil:
+	case r.Status == store.StatusReview && step == store.StepApplying:
 		return "Checked: gad is making the changes."
-	case r.Status == store.RequestChecking:
+	case r.Status == store.StatusReview:
 		return "An agent is checking it."
-	case r.Status == store.RequestWaiting && n.Blockers > 0 && r.CheckOnly:
-		return fmt.Sprintf("The drafts are ready. Answer the %s, then apply them.", blockers)
-	case r.Status == store.RequestWaiting && n.Blockers > 0:
-		return fmt.Sprintf("Answer the %s, and gad goes on.", blockers)
-	case r.Status == store.RequestWaiting:
-		return "Every blocker has an answer: submit it for another check."
 	case r.Drafted():
 		return fmt.Sprintf("The drafts are ready: apply them to change %d %s, or discard them.", n.DraftPlans, plural(n.DraftPlans, "plan", "plans"))
-	case r.Status == store.RequestChecked:
+	case step == store.StepFailed:
+		return "The agent failed: try again."
+	case r.Status == store.StatusOpen && n.Blockers > 0 && r.CheckOnly:
+		return fmt.Sprintf("The drafts are ready. Answer the %s, then apply them.", blockers)
+	case r.Status == store.StatusOpen && n.Blockers > 0:
+		return fmt.Sprintf("Answer the %s, and gad goes on.", blockers)
+	case r.Status == store.StatusOpen || r.Status == store.StatusReady:
+		return "Every blocker has an answer: submit it for another check."
+	case r.Status == store.StatusDropped:
+		return "Dropped: nothing changed."
+	case step == store.StepUnchanged && r.CheckOnly:
 		return "Checked: nothing to change."
-	case r.Status == store.RequestFailed:
-		return "The check failed: try again."
-	case r.Status == store.RequestCancelled:
-		return "Cancelled: nothing changed."
 	}
 	return "Done."
 }

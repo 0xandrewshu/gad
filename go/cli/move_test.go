@@ -136,7 +136,7 @@ func TestTasksMoveBlockers(t *testing.T) {
 		return blockerOf(t, mustRun(t, "blockers", "create", body, "--db", db))
 	}
 	open := blocker(`{"holds": ["pa:2B.1"], "kind": "user_action", "title": "approve it"}`)
-	done := blocker(`{"holds": ["pa:2B.1"], "kind": "user_action", "title": "old", "outcome": "done"}`)
+	done := blocker(`{"holds": ["pa:2B.1"], "kind": "user_action", "title": "old", "outcome": "done", "resolved_at": "2026-12-01T00:00:00Z"}`)
 	inSrc := blocker(`{"task_id": "pa:1.2", "kind": "task", "blocking_task_id": "pa:2B.1"}`)
 	inC := blocker(`{"task_id": "pc:2B.1", "kind": "task", "blocking_task_id": "pa:2B.1"}`)
 

@@ -124,6 +124,28 @@ func (f fixture) answer(number, option, note string) *httptest.ResponseRecorder 
 	return f.post("/api/plans/demo/questions/"+number+"/answer", string(body))
 }
 
+// closeIt resolves a replied question or action, as its review would.
+func (f fixture) closeIt(number string) {
+	f.t.Helper()
+	ctx := context.Background()
+	if err := f.st.Update(ctx, func(tx *store.Tx) error {
+		doc, err := tx.Load(ctx, "demo")
+		if err != nil {
+			return err
+		}
+		for i := range doc.Blockers {
+			if b := &doc.Blockers[i]; b.Slug == number && b.Kind.OnUser() {
+				now := tx.Now()
+				b.ResolvedAt = &now
+			}
+		}
+		_, err = tx.SaveByID(ctx, doc)
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func TestAnswer(t *testing.T) {
 	for _, tc := range []struct{ name, number, option, note, want string }{
 		{"an option", "1.1", "A", "", "A: Keep `it` | all"},
@@ -144,19 +166,19 @@ func TestAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, b := range doc.Blockers {
-				if b.Slug == tc.number && (b.ResolvedAt == nil || b.Outcome == nil || *b.Outcome != tc.want) {
+				if b.Slug == tc.number && (b.ResolvedAt != nil || b.Outcome == nil || *b.Outcome != tc.want) {
 					t.Errorf("stored %+v; want %q", b, tc.want)
 				}
 			}
-			if got := findTask(sent, tc.number); got.Status != plan.StatusCompleted || strings.Contains(got.CommentsHTML, "<b>") {
+			if got := findTask(sent, tc.number); got.Status != plan.StatusCompleted || got.Question.Status != "ready" || strings.Contains(got.CommentsHTML, "<b>") {
 				t.Errorf("sent %s, %s", got.Status, got.CommentsHTML)
 			}
 			saved := findTask(sent, tc.number).Question.Answer
 			if note := strings.Join(strings.Fields(tc.note), " "); saved == nil || *saved != (mdplan.PageAnswer{Option: tc.option, Note: note}) {
 				t.Errorf("read back as %+v", saved)
 			}
-			if got, want := findTask(sent, "1.3").Status, map[bool]plan.Status{true: plan.StatusTodo, false: plan.StatusBlocked}[tc.number == "1.1"]; got != want {
-				t.Errorf("1.3 is %s, want %s", got, want)
+			if got := findTask(sent, "1.3").Status; got != plan.StatusBlocked { // until a review closes it
+				t.Errorf("1.3 is %s, want blocked", got)
 			}
 		})
 	}
@@ -221,6 +243,7 @@ func TestAnswerStarted(t *testing.T) {
 	for _, status := range []plan.Status{plan.StatusInProgress, plan.StatusCompleted} {
 		f := newFixture(t)
 		f.answer("1.1", "A", "")
+		f.closeIt("1.1")
 		err := f.st.Update(context.Background(), func(tx *store.Tx) error {
 			doc, err := tx.Load(context.Background(), "demo")
 			if err != nil {
@@ -387,11 +410,8 @@ func TestOutcome(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	task := f.task("1.5")
-	if task.Status != plan.StatusTodo || len(task.WaitsOn) != 0 || len(task.Log) != 1 {
+	if task.Status != plan.StatusBlocked || len(task.Log) != 0 || f.page().Actions[0].Status != "ready" {
 		t.Errorf("%+v", task)
-	}
-	if !strings.Contains(w.Body.String(), "blocker resolved (user: say \\u003ccode\\u003eyes\\u003c/code\\u003e): Yes, ship it") {
-		t.Errorf("no Work Log entry in %s", w.Body)
 	}
 	if all, got := f.comments(); got != "answer: Yes, ship it" || string(all[0].BlockerID) != bl.ID {
 		t.Errorf("comments: %s", got)
@@ -417,7 +437,7 @@ func TestActionTakenBack(t *testing.T) {
 		if w := send(`{"outcome": "Released as ` + "`1.4`" + `"`); w.Code != http.StatusOK {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
-		if a := action(); a.State != mdplan.ActionDone || a.OutcomeHTML != "Released as <code>1.4</code>" || a.DoneAt == "" || len(a.Holds) != 1 || f.task("1.5").Status != plan.StatusTodo {
+		if a := action(); a.State != mdplan.ActionDone || a.OutcomeHTML != "Released as <code>1.4</code>" || a.DoneAt == "" || len(a.Holds) != 1 || a.Status != "ready" || a.Submit != "review" || f.task("1.5").Status != plan.StatusBlocked {
 			t.Fatalf("done: %+v, and 1.5 is %s", a, f.task("1.5").Status)
 		}
 		if w := send(`{"reset": true`); w.Code != http.StatusOK {
@@ -429,6 +449,7 @@ func TestActionTakenBack(t *testing.T) {
 		}
 	}
 	send(`{"outcome": "yes"`)
+	f.closeIt(action().Number)
 	f.edit("1.5", func(t *plan.Task) { t.Status = plan.StatusInProgress })
 	if w := send(`{"reset": true`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Task 1.5 waited for this, and has started") {
 		t.Errorf("after a start: %d %.200s", w.Code, w.Body)
@@ -473,7 +494,7 @@ func TestSendBack(t *testing.T) {
 			if w := f.answer("1.1", "A", ""); w.Code != http.StatusOK {
 				t.Fatalf("%d %s", w.Code, w.Body)
 			}
-			if got := f.task("1.1"); got.Status != plan.StatusCompleted || got.Question.SentBack != "" || f.task("1.3").Status != plan.StatusTodo {
+			if got := f.task("1.1"); got.Status != plan.StatusCompleted || got.Question.SentBack != "" || got.Question.Status != "ready" {
 				t.Errorf("answered: %+v", got)
 			}
 		})
@@ -484,6 +505,7 @@ func TestSendBack(t *testing.T) {
 func TestRequestChanges(t *testing.T) {
 	f := newFixture(t)
 	f.answer("1.1", "A", "")
+	f.closeIt("1.1")
 	err := f.st.Update(context.Background(), func(tx *store.Tx) error {
 		doc, err := tx.Load(context.Background(), "demo")
 		if err != nil {
@@ -798,6 +820,9 @@ func TestSentBackReplyPlace(t *testing.T) {
 	if err := f.st.Update(context.Background(), func(tx *store.Tx) error {
 		doc, err := tx.Load(context.Background(), "demo")
 		if err != nil {
+			return err
+		}
+		if err := tx.SetBlockerState(context.Background(), stored(doc, "1.1").ID, store.StatusReview, ""); err != nil { // sent
 			return err
 		}
 		if _, err := ops.Pick(context.Background(), tx, doc); err != nil {

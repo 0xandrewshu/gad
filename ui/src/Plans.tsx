@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { LABEL, TURN } from './states'
 import { Button } from './components/Button'
 import { CopyIcon } from './components/CopyIcon'
 import { DataTable, type Column as TableColumn } from './components/DataTable'
@@ -313,8 +314,8 @@ function StateTags({ p }: { p: Plan }) {
   const tags: [string, Tone, string?][] = []
   const r = p.request
   const req = r && (
-    <Tag key="request" href={requestPath(r.slug)} tone={r.status === 'waiting' || r.status === 'failed' ? 'you' : 'run'}>
-      {KIND_WORD[r.kind] ?? r.kind}: {REQ_STATUS[r.status] ?? r.status}
+    <Tag key="request" href={requestPath(r.slug)} tone={r.status === 'review' ? 'run' : 'you'}>
+      {KIND_WORD[r.kind] ?? r.kind}: {LABEL[TURN[r.status as keyof typeof TURN]].toLowerCase()}
     </Tag>
   )
   if (onYou(p)) {
@@ -343,8 +344,6 @@ function StateTags({ p }: { p: Plan }) {
 }
 
 const KIND_WORD: Record<string, string> = { close: 'Close', archive: 'Archive', combine: 'Combine', spin_off: 'Spin off', undo: 'Undo' }
-const REQ_STATUS: Record<string, string> = { queued: 'queued', checking: 'checking', waiting: 'waiting for you', failed: 'failed' }
-
 /** A timestamp's day here, written as created_at is (Swedish dates are YYYY-MM-DD). */
 function LocalDay({ time }: { time: string }) {
   const at = new Date(time)

@@ -56,7 +56,7 @@ func TestCombine(t *testing.T) {
 	changes = append(changes, change("note", "plan", "both", "title", "Combined", "body", "From two and three."))
 	f.checkQueued()
 	f.runFor(r.Slug).reply(proposing(changes...))
-	f.status(r.Slug, store.RequestDone)
+	f.status(r.Slug, store.StatusDone)
 
 	d := f.load("both")
 	if d.Plan.Title != "Both" || d.Plan.Objective == nil || *d.Plan.Objective != "Do both." || len(d.Phases) != 1 || len(d.Tasks) != 4 {
@@ -153,7 +153,7 @@ func TestCombine(t *testing.T) {
 	closing := f.newRequest(store.NewRequest{Kind: store.RequestClose}, "two")
 	f.checkQueued()
 	f.runFor(closing.Slug).reply(proposing(change("new_plan", "title", "X", "slug", "x")))
-	f.status(closing.Slug, store.RequestDone)
+	f.status(closing.Slug, store.StatusDone)
 	if f.load("x").Plan.Title != "X" {
 		t.Error("a close didn't make its plan")
 	}

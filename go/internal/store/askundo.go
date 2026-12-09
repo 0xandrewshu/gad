@@ -69,7 +69,7 @@ func (t *Tx) AskUndo(ctx context.Context, ids []string, title string) (Request, 
 	}
 	id := t.newID()
 	in := db.InsertRequestParams{
-		ID: id, Slug: slug, Title: title, Kind: RequestUndo, Status: RequestQueued, Actor: actor,
+		ID: id, Slug: slug, Title: title, Kind: RequestUndo, Status: StatusReview, Step: nullStr(nonEmpty(StepQueued)), Actor: actor,
 		Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
 	}
 	if len(of) == 1 {
@@ -117,7 +117,7 @@ func (t *Tx) UndoAsked(ctx context.Context) (map[string]string, error) {
 	}
 	out := map[string]string{}
 	for _, r := range rs {
-		if r.Kind != RequestUndo || !OpenRequest(r.Status) {
+		if r.Kind != RequestUndo || !r.Holds() {
 			continue
 		}
 		ids, err := t.UndoIDs(ctx, r.ID)
@@ -184,7 +184,7 @@ func (t *Tx) UndoAlone(ctx context.Context, ref string) (Request, error) {
 		}
 	}
 	done := sql.NullString{String: t.now, Valid: true}
-	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: RequestDone, FinishedAt: done, UpdatedAt: t.now, ID: r.ID}); err != nil {
+	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: StatusDone, Step: nullStr(nonEmpty(StepChanged)), FinishedAt: done, UpdatedAt: t.now, ID: r.ID}); err != nil {
 		return r, err
 	}
 	t.request = r.ID

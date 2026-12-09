@@ -23,6 +23,7 @@ func StoredBlockers(ctx context.Context, tx *store.Tx, doc plan.Document) ([]pla
 	for i, b := range doc.Blockers {
 		out[i] = plan.StoredBlocker{
 			Blocker: b, CreatedAt: stamps[b.ID].CreatedAt, UpdatedAt: stamps[b.ID].UpdatedAt,
+			Status: stamps[b.ID].Status, Step: stamps[b.ID].Step,
 			Open: open[b.ID], TaskRef: plan.TaskRef(doc.Plan.Slug, taskSlug(doc, string(b.TaskID))),
 		}
 		if !b.Kind.OnUser() {

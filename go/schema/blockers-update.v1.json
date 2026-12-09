@@ -86,9 +86,14 @@
             "$ref": "plan.v1.json#/$defs/uuidv7"
           }
         },
+        "review": {
+          "type": "string",
+          "minLength": 1,
+          "description": "user_question and user_action: what the agent checked. Closes it, with the outcome sent or the stored one. With outcome null, asks the user again with this as the concern, once for a blocker."
+        },
         "outcome": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/outcome",
-          "description": "How it was resolved. On update, an outcome for a blocker that isn't resolved resolves it now (resolved_at), and adds a Work Log entry for each task it held up, but for a question. One that starts with Clarify: or Request changes: sends a question back, and leaves it open."
+          "description": "How it was resolved. On update, a user_question's or user_action's new outcome is the user's reply: it stays open, in review, until review closes it, unless it starts with Dropped:, which closes it. One that starts with Clarify: or Request changes: sends a question back. For any other kind an outcome resolves it now (resolved_at), and adds a Work Log entry for each task it held up."
         },
         "resolved_at": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/resolved_at",
@@ -110,6 +115,14 @@
         },
         "open": {
           "type": "boolean",
+          "description": "Read-only; ignored."
+        },
+        "status": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        },
+        "step": {
+          "type": "string",
           "description": "Read-only; ignored."
         },
         "task_ref": {

@@ -236,7 +236,10 @@ func (sv *saver) freeBlockerID(ctx context.Context, id string, st docBlocker, r 
 	}
 	moved := sv.newID()
 	b.ID, b.Slug, b.UpdatedAt = moved, tempSlug(moved), sv.now
-	if err := sv.q.InsertBlocker(ctx, db.InsertBlockerParams(b)); err != nil {
+	if err := sv.q.InsertBlocker(ctx, db.InsertBlockerParams{
+		ID: b.ID, PlanID: b.PlanID, RequestID: b.RequestID, WatchedTaskID: b.WatchedTaskID, Slug: b.Slug, Title: b.Title, Kind: b.Kind,
+		Body: b.Body, RelevantFiles: b.RelevantFiles, Outcome: b.Outcome, ResolvedAt: b.ResolvedAt, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
+	}); err != nil {
 		return err
 	}
 	for _, w := range waits {

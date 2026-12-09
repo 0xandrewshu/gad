@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gad.local/schema/next.v1.json",
   "title": "gad tasks next, version 1",
-  "description": "Output of `gad tasks next`: the task to work on next under the plan's rule (the first in-progress task, else the first todo task by priority, in Task List order), or null when none is ready; the question to rework before it, if the user sent one back (task is null then); and the open tasks it passed over, in Task List order, each with its open blockers. The task picked carries its Task Breakdown fields (design, relevant_files, unknowns, verification) when it has them; the tasks passed over leave them out.",
+  "description": "Output of `gad tasks next`: the task to work on next under the plan's rule (the first in-progress task, else the first todo task by priority, in Task List order), or null when none is ready; the user's reply to review before it, if one is in review (task is null then); and the open tasks it passed over, in Task List order, each with its open blockers. The task picked carries its Task Breakdown fields (design, relevant_files, unknowns, verification) when it has them; the tasks passed over leave them out.",
   "type": "object",
   "additionalProperties": false,
   "required": ["task", "question", "skipped"],
@@ -11,7 +11,7 @@
       "oneOf": [{"$ref": "plan.v1.json#/$defs/storedTask"}, {"type": "null"}]
     },
     "question": {
-      "description": "A question that the user sent back: its outcome starts with Clarify: or Request changes:, and says what they want. Rewrite its body or make the changes, then set its outcome to null, which asks it again.",
+      "description": "A question or action with the user's reply in review, to deal with first. An answer: check it, then close it (blockers update with review) or ask again. One whose outcome starts with Clarify: or Request changes: was sent back, and says what they want: rewrite its body or make the changes, then set its outcome to null, which asks it again.",
       "oneOf": [{"$ref": "plan.v1.json#/$defs/storedBlocker"}, {"type": "null"}]
     },
     "skipped": {

@@ -34,9 +34,13 @@ func nameOutside(ctx context.Context, tx *store.Tx, page *mdplan.Page) error {
 					continue
 				}
 				w.TextHTML = mdplan.TitleHTML(t.Title) + " (" + html.EscapeString(w.Text) + ")"
+				stamps, err := tx.BlockerStamps(ctx, docs[slug].Plan.ID)
+				if err != nil {
+					return err
+				}
 				var yours []string
 				for _, b := range docs[slug].Blockers {
-					if b.Kind.OnUser() && b.ResolvedAt == nil && !b.SentBack() && holds(*docs[slug], b, t.ID) {
+					if b.Kind.OnUser() && b.ResolvedAt == nil && stamps[b.ID].Status != store.StatusReview && holds(*docs[slug], b, t.ID) {
 						yours = append(yours, "“"+mdplan.TitleHTML(b.Title)+"”")
 					}
 				}

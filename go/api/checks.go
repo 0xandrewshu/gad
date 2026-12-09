@@ -19,7 +19,7 @@ import (
 	"gad/internal/store"
 )
 
-// Checks of requests. gad serve starts a read-only agent on each queued request, in the same
+// Checks of requests. gad serve starts an agent on each queued request, in the same
 // queue as the questions, so at most maxRuns run at a time. gad gives it what it knows about the plans, and the agent
 // compares that with the code. Its reply lists what it checked, each fine, fix or ask, and the changes to make, which gad
 // checks and makes itself. Nothing changes during a check.
@@ -96,15 +96,15 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 		a.mu.Lock()
 		old := a.runs[key]
 		live := old != nil && old.live()
-		if live && r.Status != store.RequestQueued && r.Status != store.RequestChecking {
+		if live && r.Status != store.StatusReview {
 			a.end(old)
 		}
 		a.mu.Unlock()
-		if !live && r.Status == store.RequestChecking && r.Proposal != nil { // checked, and a gad stopped before it carried it out
+		if !live && r.Status == store.StatusReview && r.Step != nil && *r.Step == store.StepApplying { // checked, and a gad stopped before it carried it out
 			a.carryOut(st, r.ID)
 			continue
 		}
-		due := r.Status == store.RequestQueued || r.Status == store.RequestChecking && r.Proposal == nil // or cut off
+		due := r.Status == store.StatusReview && (r.Step == nil || *r.Step != store.StepApplying) // queued, or cut off
 		if live || !due {
 			continue
 		}
@@ -142,7 +142,7 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 		dirs = append([]string{a.Dir}, slices.Delete(dirs, max(i, 0), max(i+1, 0))...)
 	}
 	read, whole, more := a.opened(r.Folders)
-	reply, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: read, Folders: whole, Prompt: prompt + more, Schema: checkSchema})
+	reply, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: read, Folders: whole, Prompt: prompt + more, Schema: checkSchema, Session: session})
 	if err != nil {
 		var failed *agent.Error
 		if ctx.Err() == nil && (!errors.As(err, &failed) || failed.Problem != agent.Stopped) {
@@ -165,7 +165,7 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 	if errors.Is(err, store.ErrRequestChanged) {
 		return errChanged
 	}
-	if err == nil && saved.Status == store.RequestChecking {
+	if err == nil && saved.Status == store.StatusReview {
 		a.carryOut(st, r.ID)
 	}
 	return err
@@ -231,14 +231,17 @@ func (a *Agents) carryOut(st Store, id string) {
 	switch {
 	case errors.Is(err, store.ErrPlansChanged):
 		err = st.Update(ctx, func(tx *store.Tx) error { return tx.RequeueRequest(ctx, id) })
+		if errors.Is(err, store.ErrRequestChanged) { // cancelled meanwhile: it stays so
+			err = nil
+		}
 	case err != nil:
 		why := "gad couldn't make the changes, so it changed nothing: " + err.Error()
 		err = st.Update(ctx, func(tx *store.Tx) error {
 			r, err := tx.Request(ctx, id)
-			if err != nil || r.Status != store.RequestChecking {
+			if err != nil || r.Status != store.StatusReview || r.Step == nil || *r.Step != store.StepApplying { // answered meanwhile: it's checked again
 				return err
 			}
-			_, err = tx.SetRequestStatus(ctx, id, store.RequestFailed, why)
+			_, err = tx.FailRequest(ctx, id, why)
 			return err
 		})
 	}
@@ -258,10 +261,10 @@ func (a *Agents) change(session string) store.Change {
 func (a *Agents) failCheck(st Store, r store.Request, why string) {
 	err := st.Update(context.Background(), func(tx *store.Tx) error {
 		now, err := tx.Request(context.Background(), r.ID)
-		if err != nil || now.Status != store.RequestChecking || now.UpdatedAt != r.UpdatedAt {
+		if err != nil || now.Status != store.StatusReview || now.UpdatedAt != r.UpdatedAt {
 			return err
 		}
-		_, err = tx.SetRequestStatus(context.Background(), r.ID, store.RequestFailed, why)
+		_, err = tx.FailRequest(context.Background(), r.ID, why)
 		return err
 	})
 	if err != nil {
@@ -411,7 +414,7 @@ func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r stor
 			if x.Body != nil {
 				fmt.Fprintf(&b, "\n%s\n", *x.Body)
 			}
-			if x.State == store.RequestBlockerAnswered && x.Outcome != nil {
+			if x.Status != store.StatusOpen && x.Outcome != nil {
 				fmt.Fprintf(&b, "\nThe user's answer: %s\n", *x.Outcome)
 			}
 			for _, c := range x.Thread {
@@ -484,7 +487,7 @@ func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r stor
 
 // openPlans lists the plans that are still open, for a request in words that may be about any of them.
 func openPlans(b *strings.Builder, listed []plan.StoredPlan) {
-	b.WriteString("\n# The open plans gad keeps\n\nThe ones the request names are in full below; ask the user to name another to read it.\n\n")
+	b.WriteString("\n# The open plans gad keeps\n\nThe ones attached to the request are in full below.\n\n")
 	n := 0
 	for _, p := range listed {
 		if p.Status == plan.PlanCompleted || p.Status == plan.PlanArchived {
@@ -692,7 +695,7 @@ web pages you read that matter.
 `
 
 const checkRules = `
-You can read this checkout and nothing else, and you change nothing: gad makes the changes you propose, after it checks them.
+Don't make the changes yourself: gad makes the ones you propose, after it checks them.
 Compare what gad knows, below, with the code and the git history. For each thing you check, give a verdict:
 - fine: nothing to do. Say what you saw.
 - fix: something to change that you can settle. The change is in your proposal.

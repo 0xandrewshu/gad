@@ -55,7 +55,7 @@ func TestTasksNext(t *testing.T) {
 	}
 
 	// tasks next brings statuses up to date: a 🚫 forced past a resolved blocker unblocks.
-	mustRun(t, "blockers", "update", b.ID, `{"outcome": "approved"}`, "--db", db)
+	mustRun(t, "blockers", "update", b.ID, `{"outcome": "approved", "review": "Checked."}`, "--db", db)
 	mustRun(t, "tasks", "update", task12ID, `{"status": "blocked"}`, "--force", "--db", db)
 	code, out, stderr := runWithIDs("", plan.NewID, "tasks", "next", basicID, "--db", db)
 	if code != ExitOK || !strings.Contains(stderr, "basic:1.2: 🚫 → ⌛: its blockers have closed") || nextSlug(nextOf(t, out)) != "1.2" {
@@ -138,7 +138,7 @@ func TestTasksNextDryRun(t *testing.T) {
 	db := storedDB(t)
 	b := blockerOf(t, mustRun(t, "blockers", "create", `{"holds": ["`+task12ID+`"], "kind": "user_action", "title": "approve"}`, "--db", db))
 	// Resolve it behind gad's back, so 1.2 stays 🚫 until a write or tasks next unblocks it.
-	mustRun(t, "blockers", "update", b.ID, `{"outcome": "approved"}`, "--db", db)
+	mustRun(t, "blockers", "update", b.ID, `{"outcome": "approved", "review": "Checked."}`, "--db", db)
 	mustRun(t, "tasks", "update", task12ID, `{"status": "blocked"}`, "--force", "--db", db)
 	code, out, stderr := runWithIDs("", plan.NewID, "tasks", "next", basicID, "--dry-run", "--db", db)
 	if code != ExitOK || !strings.Contains(stderr, "🚫 → ⌛") || !strings.Contains(stderr, "dry run: nothing saved") || nextSlug(nextOf(t, out)) != "1.2" {

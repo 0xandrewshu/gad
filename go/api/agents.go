@@ -62,6 +62,28 @@ type Agents struct {
 	drained bool // see Drain
 	queue   []*run
 	runs    map[runKey]*run // the last run for each question, until it's done or the question is answered
+	sends   map[runKey]int  // how often each question was sent, so that an older run's failure isn't saved
+}
+
+// send counts that a question is sent, and returns which time it is. It's called in the transaction that sends it.
+func (a *Agents) send(k runKey) int {
+	if a == nil {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sends == nil {
+		a.sends = map[runKey]int{}
+	}
+	a.sends[k]++
+	return a.sends[k]
+}
+
+// sentSince reports whether the question was sent again after the send q is of.
+func (a *Agents) sentSince(q asked) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sends[q.key()] != q.send
 }
 
 type runKey struct{ plan, id string } // their IDs
@@ -211,6 +233,7 @@ func (a *Agents) finish(r *run, err error) {
 				w.state, w.problem, w.detail = r.state, r.problem, r.detail
 				w.cancel()
 				a.logEnd(w)
+				a.gaveUp(w)
 			}
 			a.queue = nil
 		}
@@ -218,6 +241,17 @@ func (a *Agents) finish(r *run, err error) {
 		r.state, r.problem, r.detail = runFailed, agent.Failed, err.Error()
 	}
 	a.logEnd(r)
+	if r.state == runFailed {
+		a.gaveUp(r)
+	}
+}
+
+// gaveUp hands what a failed run was on back to the user, but not when the server is going away (the run didn't
+// fail: gad did) or another agent has it. The caller holds mu.
+func (a *Agents) gaveUp(r *run) {
+	if r.failed != nil && a.ctx.Err() == nil && r.problem != problemTaken {
+		a.wg.Go(r.failed)
+	}
 }
 
 // logEnd logs how a run ended, at error when it failed. One that never started has no duration. The caller holds mu.
@@ -241,9 +275,10 @@ func (a *Agents) logEnd(r *run) {
 
 // halt stops the runs of a plan, or of one of its questions when id isn't "". With forget, nothing is
 // left of them: the user answered, so what a run did before that doesn't matter.
-func (a *Agents) halt(planID, id string, forget bool) {
+// It returns the questions whose run was live.
+func (a *Agents) halt(planID, id string, forget bool) (stopped []string) {
 	if a == nil {
-		return
+		return nil
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -253,11 +288,13 @@ func (a *Agents) halt(planID, id string, forget bool) {
 		}
 		if r.live() {
 			a.end(r)
+			stopped = append(stopped, key.id)
 		}
 		if forget {
 			delete(a.runs, key)
 		}
 	}
+	return stopped
 }
 
 // end stops a run that's live. The caller holds mu.
@@ -436,10 +473,9 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	no := []refused{}
 	var asked []asked
+	off := "" // why no agent starts here; the questions are sent all the same
 	page, err := c.change(r.Context(), slug, func(tx *store.Tx, doc *plan.Document, page mdplan.Page) error {
-		if off, _ := c.Agents.off(origin, c.Agents.checkout(r.Context(), tx, origin)); off != "" {
-			return refuse(http.StatusConflict, "no agent can be started on this plan")
-		}
+		off, _ = c.Agents.off(origin, c.Agents.checkout(r.Context(), tx, origin))
 		if len(in.Questions) == 0 {
 			return refuse(http.StatusBadRequest, "questions is empty")
 		}
@@ -464,9 +500,16 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 			}
 			tasks = append(tasks, asked[i].number)
 		}
+		if c.Agents == nil {
+			return // this server starts none
+		}
 		c.Agents.Log.Info("Blockers submitted", "request_id", requestID(r.Context()), "plan", slug,
 			"blockers", len(in.Questions), "sent", len(asked), "refused", len(no), "tasks", strings.Join(tasks, ","))
 		for _, q := range asked {
+			if off != "" || q.what == mdplan.SubmitChanges {
+				continue
+			}
+			q.failed = func() { c.handBack(q) }
 			c.Agents.start(q, func(ctx context.Context, started string) error { return c.answerAsked(ctx, q, started) })
 		}
 	})
@@ -488,7 +531,9 @@ type asked struct {
 	updatedAt    string // the question's: if it's another one later, the reply isn't used
 	comment      string // the ID of what the user wrote, which the reply is to
 	request      string // the ID of the HTTP request that sent it
+	send         int    // which send of the question it is (Agents.send)
 	takeOver     bool   // start on it though another agent has
+	failed       func() // hands the question back to the user when the run fails; nil for a request's
 }
 
 // session is what the run is called in the log of what agents start on. Claude Code's own session isn't known before it
@@ -505,15 +550,21 @@ func (q asked) attrs() []any {
 
 // ask checks that a question can be sent, and makes sure that what the user wrote on it is a comment.
 func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page mdplan.Page, number, updatedAt string, takeOver bool) (asked, error) {
-	i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number && b.Kind == plan.BlockerQuestion })
+	i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number && b.Kind.OnUser() })
 	if i < 0 {
 		return asked{}, refuse(http.StatusNotFound, "there's no question %s", number)
 	}
-	b, shown := doc.Blockers[i], findTask(page, number)
-	if err := unchanged(shown.Question.UpdatedAt, updatedAt, "question"); err != nil {
+	b := doc.Blockers[i]
+	stored, what := "", ""
+	if q := findTask(page, number).Question; q != nil {
+		stored, what = q.UpdatedAt, q.Submit
+	} else if j := slices.IndexFunc(page.Actions, func(a mdplan.PageAction) bool { return a.ID == b.ID }); j >= 0 {
+		stored, what = page.Actions[j].UpdatedAt, page.Actions[j].Submit
+	}
+	if err := unchanged(stored, updatedAt, "question"); err != nil {
 		return asked{}, err
 	}
-	if shown.Question.Submit == "" {
+	if what == "" {
 		return asked{}, refuse(http.StatusConflict, "there's nothing here for an agent to do")
 	}
 	runs, err := tx.UnfinishedRuns(ctx, doc.Plan.ID)
@@ -530,15 +581,62 @@ func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page 
 	said, ok := plan.AnswerComment(comments, b)
 	if !ok { // saved some other way than on the page, such as by a push
 		said = c.User
-		said.BlockerID, said.Kind, said.Body = plan.NullID(b.ID), plan.CommentSendBack, *b.Outcome
+		said.BlockerID, said.Kind, said.Body = plan.NullID(b.ID), plan.CommentAnswer, *b.Outcome
+		if b.SentBack() {
+			said.Kind = plan.CommentSendBack
+		}
 		if said, err = tx.AddComment(ctx, said); err != nil {
 			return asked{}, err
 		}
 	}
+	// It's the agents' now, whether or not one starts here: with none, gad tasks next offers it.
+	if err := tx.SetBlockerState(ctx, b.ID, store.StatusReview, ""); err != nil {
+		return asked{}, err
+	}
 	return asked{
 		plan: doc.Plan.ID, id: b.ID, slug: doc.Plan.Slug, number: b.Slug,
-		what: shown.Question.Submit, updatedAt: shown.Question.UpdatedAt, comment: said.ID, takeOver: takeOver,
+		what: what, updatedAt: stored, comment: said.ID, takeOver: takeOver, send: c.Agents.send(runKey{doc.Plan.ID, b.ID}),
 	}, nil
+}
+
+// setInReview moves those of the plan's blockers in ids that are still in review.
+func setInReview(ctx context.Context, tx *store.Tx, planID string, ids []string, status, step string) error {
+	stamps, err := tx.BlockerStamps(ctx, planID)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if stamps[id].Status != store.StatusReview {
+			continue
+		}
+		if err := tx.SetBlockerState(ctx, id, status, step); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// handBack gives the user back a question or action whose run failed: open, with the step failed. gad doesn't try again
+// by itself. When this can't be saved it stays in review, where gad tasks next offers it.
+func (c Config) handBack(q asked) {
+	ctx := context.Background()
+	err := c.Store.Update(ctx, func(tx *store.Tx) error {
+		tx.As(c.Agents.Change)
+		if c.Agents.sentSince(q) {
+			return nil // the user sent it again, and that run has it
+		}
+		_, _, err := askedQuestion(ctx, tx, q)
+		if errors.Is(err, errChanged) {
+			return nil // it's another question by now
+		}
+		if err != nil {
+			return err
+		}
+		return setInReview(ctx, tx, q.plan, []string{q.id}, store.StatusOpen, store.StepFailed)
+	})
+	if err != nil {
+		c.Agents.Log.Error("Agent's failure not saved", append(q.attrs(), "error", err.Error())...)
+	}
 }
 
 // stopAgents is DELETE /api/plans/{slug}/agent, for all of the plan's runs, or .../agent/{number} for one
@@ -550,7 +648,7 @@ func (c Config) stopAgents(w http.ResponseWriter, r *http.Request) {
 		err = refuse(http.StatusNotFound, "no plan %q", slug)
 	}
 	id := ""
-	if i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number && b.Kind == plan.BlockerQuestion }); i >= 0 {
+	if i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == number && b.Kind.OnUser() }); i >= 0 {
 		id = doc.Blockers[i].ID
 	} else if err == nil && number != "" {
 		err = refuse(http.StatusNotFound, "plan %s has no question %s", slug, number)
@@ -559,7 +657,15 @@ func (c Config) stopAgents(w http.ResponseWriter, r *http.Request) {
 		writeRefusal(w, err, Page{})
 		return
 	}
-	c.Agents.halt(doc.Plan.ID, id, false)
+	// A run that the user stops isn't an error: what it was on is theirs again, to send when they like.
+	// Halted inside the transaction: nothing can be sent again between the stop and what it saves.
+	err = c.Store.Update(r.Context(), func(tx *store.Tx) error {
+		return setInReview(r.Context(), tx, doc.Plan.ID, c.Agents.halt(doc.Plan.ID, id, false), store.StatusReady, "")
+	})
+	if err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
 	c.getAgents(w, r)
 }
 

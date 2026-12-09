@@ -22,7 +22,7 @@ func TestUndoByAgent(t *testing.T) {
 		change("todo", "plan", "demo", "title", "Update the README"),
 		change("plan_status", "plan", "demo", "status", "completed"),
 	))
-	f.status("1", store.RequestDone)
+	f.status("1", store.StatusDone)
 	ids := f.requestPage("1").Changes
 	f.edit("todo-1", func(t *plan.Task) { t.Title = "Update the README and the docs" }) // later work, in the way of the undo
 
@@ -57,7 +57,7 @@ func TestUndoByAgent(t *testing.T) {
 		t.Errorf("prompt:\n%s", p)
 	}
 	run.reply(proposing(change("undo", "status", "later", "why", "1.3 was skipped since: keep that")))
-	f.status("2", store.RequestDone)
+	f.status("2", store.StatusDone)
 	d := f.load("demo")
 	if d.Plan.Status == plan.PlanCompleted || taskStatus(d, "todo-1") != plan.StatusTodo {
 		t.Errorf("after the undo: %s, todo-1 %q", d.Plan.Status, taskStatus(d, "todo-1"))
@@ -70,7 +70,7 @@ func TestUndoByAgent(t *testing.T) {
 	f.newRequest(store.NewRequest{Kind: store.RequestClose}, "two")
 	f.checkQueued()
 	f.runFor("3").reply(proposing(change("undo", "status", "later")))
-	if r := f.status("3", store.RequestFailed); !strings.Contains(*r.Error, "only a request to undo undoes") {
+	if r := f.status("3", "open/failed"); !strings.Contains(*r.Error, "only a request to undo undoes") {
 		t.Errorf("undo in a close: %s", *r.Error)
 	}
 
@@ -87,7 +87,7 @@ func TestUndoByAgent(t *testing.T) {
 	runs := len(f.runner.runs)
 	f.runner.mu.Unlock()
 	f.checkQueued()
-	r := f.status(ask.Slug, store.RequestDone)
+	r := f.status(ask.Slug, store.StatusDone)
 	f.runner.mu.Lock()
 	defer f.runner.mu.Unlock()
 	if len(f.runner.runs) != runs || r.Title != "Undo: 1 change" {

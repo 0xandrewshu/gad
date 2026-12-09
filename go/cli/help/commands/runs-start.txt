@@ -1,6 +1,6 @@
 usage: gad runs start <task>|<question> [--take-over] [--dry-run]
 
-Say that you start on a task, or on a question that the user sent back, before you work on it.
+Say that you start on a task, or on a question or action in review, before you work on it.
 gad logs your session and workspace, and puts a task in progress. It first looks at the last start
 on the same thing:
   none, or finished              go on; your start is logged

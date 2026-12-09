@@ -472,7 +472,7 @@ func TestUndoRequest(t *testing.T) {
 	c := u.do("bad", "tasks", "update", "p:1.3", `{"design":"bad"}`)
 	res := outputOf[store.UndoResult](t, "undo.v1.json", u.run("undoer", "changes", "undo", c))
 	r := outputOf[struct{ Request store.Request }](t, "request.v1.json", u.run("reader", "requests", "get", res.Request)).Request
-	if r.Kind != store.RequestUndo || r.Status != store.RequestDone || r.FinishedAt == nil || r.UndoOfID != nil ||
+	if r.Kind != store.RequestUndo || r.Status != store.StatusDone || r.FinishedAt == nil || r.UndoOfID != nil ||
 		len(r.Plans) != 1 || r.Plans[0].PlanSlug != "p" {
 		t.Errorf("request %+v", r)
 	}

@@ -84,6 +84,9 @@ func (s *Store) update(ctx context.Context, by Change, fn func(*Tx) error) error
 	if err := fn(t); err != nil {
 		return err
 	}
+	if err := t.syncBlockers(ctx); err != nil {
+		return err
+	}
 	if err := t.tellOthersChanged(ctx, notices); err != nil {
 		return err
 	}
@@ -311,6 +314,7 @@ func (t *Tx) DeletePlans(ctx context.Context, ids []string) ([]plan.Document, er
 type Stamps struct {
 	CreatedAt, UpdatedAt string
 	WorkedIn             *plan.WorkedIn // only a task's: see TaskStamps
+	Status, Step         string         // only a blocker's: see states.go
 }
 
 // ErrStale is a row that changed after the caller read it.

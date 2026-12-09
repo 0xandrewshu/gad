@@ -204,8 +204,12 @@ func startQuestion(ctx context.Context, tx *store.Tx, id string, takeOver bool) 
 		return "", err
 	}
 	b := doc.Blockers[slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == id })]
-	if !b.SentBack() {
-		return "", fmt.Errorf("%s:%s isn't something to start on: an agent works on a question only when the user sent it back", doc.Plan.Slug, b.Slug)
+	stamps, err := tx.BlockerStamps(ctx, planID)
+	if err != nil {
+		return "", err
+	}
+	if !b.Replied() || stamps[id].Status != store.StatusReview {
+		return "", fmt.Errorf("%s:%s isn't something to start on: an agent works on a question only when the user's reply to it is in review", doc.Plan.Slug, b.Slug)
 	}
 	return id, LogStart(ctx, tx, store.RunQuestion, id, doc.Plan, b.Slug, takeOver)
 }

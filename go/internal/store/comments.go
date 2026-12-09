@@ -255,3 +255,30 @@ func (t *Tx) DeleteComments(ctx context.Context, ids []string) ([]plan.Comment, 
 	}
 	return out, nil
 }
+
+// AddReview posts a review of the user's reply to a question or action, under the comment that has the reply, which it
+// adds when the reply was given some other way than on the page. The change being made says who wrote it.
+func (t *Tx) AddReview(ctx context.Context, planID, blockerID, outcome, verdict, body string) error {
+	comments, err := t.Comments(ctx, planID)
+	if err != nil {
+		return err
+	}
+	by := plan.Comment{BlockerID: plan.NullID(blockerID), Actor: t.by.Actor, Agent: nonEmpty(t.by.Agent), Session: nonEmpty(t.by.Session), Host: nonEmpty(t.by.Host), Cwd: nonEmpty(t.by.Cwd)}
+	said := ""
+	for _, c := range comments {
+		if string(c.BlockerID) == blockerID && c.Kind == plan.CommentAnswer && c.Body == outcome {
+			said = c.ID
+		}
+	}
+	if said == "" {
+		answer := by
+		answer.Kind, answer.Body = plan.CommentAnswer, outcome
+		if answer, err = t.AddComment(ctx, answer); err != nil {
+			return err
+		}
+		said = answer.ID
+	}
+	by.ParentID, by.Kind, by.Verdict, by.Body = plan.NullID(said), plan.CommentReview, &verdict, body
+	_, err = t.AddComment(ctx, by)
+	return err
+}

@@ -52,25 +52,6 @@ func KindOfAction(action string) string {
 	return RequestGeneral
 }
 
-// Request statuses. The first three are open.
-const (
-	RequestQueued    = "queued"    // waits for an agent to check it
-	RequestChecking  = "checking"  // an agent is checking it
-	RequestWaiting   = "waiting"   // an issue waits for the user's answer
-	RequestDone      = "done"      // gad made the changes
-	RequestChecked   = "checked"   // done, for a request that only checks
-	RequestFailed    = "failed"    // see its error
-	RequestCancelled = "cancelled" // the user, or an agent, took it back
-)
-
-// RequestStatuses are all of them, open first.
-var RequestStatuses = []string{RequestQueued, RequestChecking, RequestWaiting, RequestDone, RequestChecked, RequestFailed, RequestCancelled}
-
-// OpenRequest reports whether a status is one of a request that isn't finished.
-func OpenRequest(status string) bool {
-	return status == RequestQueued || status == RequestChecking || status == RequestWaiting
-}
-
 // Request is a request, as gad requests prints it (schema/request.v1.json).
 type Request struct {
 	ID           string          `json:"id"`
@@ -78,6 +59,7 @@ type Request struct {
 	Title        string          `json:"title"`
 	Kind         string          `json:"kind"`
 	Status       string          `json:"status"`
+	Step         *string         `json:"step"` // why or how far: see states.go
 	Body         *string         `json:"body"`
 	Action       *string         `json:"action"` // the user's words for what to do: "Update", "New plan"
 	CheckOnly    bool            `json:"check_only"`
@@ -235,7 +217,7 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 	if actor == "" {
 		actor = "unknown"
 	}
-	r := Request{ID: t.newID(), Slug: slug, Title: title, Kind: in.Kind, Status: RequestQueued}
+	r := Request{ID: t.newID(), Slug: slug, Title: title, Kind: in.Kind, Status: StatusReview}
 	var folders sql.NullString
 	for i, f := range in.Folders {
 		if f != "~" && !strings.HasPrefix(f, "~/") && !strings.HasPrefix(f, "/") {
@@ -253,7 +235,7 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 		folders = sql.NullString{String: string(b), Valid: true}
 	}
 	err = t.q.InsertRequest(ctx, db.InsertRequestParams{
-		ID: r.ID, Slug: slug, Title: title, Kind: in.Kind, Status: RequestQueued, Body: nullStr(in.Body), Action: nullStr(in.Action), CheckOnly: boolInt(in.CheckOnly),
+		ID: r.ID, Slug: slug, Title: title, Kind: in.Kind, Status: StatusReview, Step: nullStr(nonEmpty(StepQueued)), Body: nullStr(in.Body), Action: nullStr(in.Action), CheckOnly: boolInt(in.CheckOnly),
 		NewTitle: nullStr(in.NewTitle), Folders: folders, Actor: actor, Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
 	})
 	if err != nil {
@@ -373,7 +355,7 @@ func (t *Tx) Requests(ctx context.Context) ([]Request, error) {
 	out := make([]Request, 0, len(rows))
 	for _, r := range rows {
 		q := Request{
-			ID: r.ID, Slug: r.Slug, Title: r.Title, Kind: r.Kind, Status: r.Status, Body: strPtr(r.Body), Action: strPtr(r.Action), CheckOnly: r.CheckOnly != 0,
+			ID: r.ID, Slug: r.Slug, Title: r.Title, Kind: r.Kind, Status: r.Status, Step: strPtr(r.Step), Body: strPtr(r.Body), Action: strPtr(r.Action), CheckOnly: r.CheckOnly != 0,
 			NewTitle: strPtr(r.NewTitle), UndoOfID: strPtr(r.UndoOfID), Error: strPtr(r.Error), Actor: r.Actor, Session: strPtr(r.Session),
 			CheckSession: strPtr(r.CheckSession), FinishedAt: strPtr(r.FinishedAt), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 			Plans: []RequestPlan{},
@@ -417,28 +399,48 @@ func (t *Tx) Request(ctx context.Context, ref string) (Request, error) {
 	return r, nil
 }
 
-// SetRequestStatus moves a request to a status. A finished one gets its finished_at, and only a failed one keeps an error.
-// A finished request doesn't change any more.
-func (t *Tx) SetRequestStatus(ctx context.Context, ref, status, errText string) (Request, error) {
+// CancelRequest drops a request that isn't finished, and the blockers on it that nobody closed.
+func (t *Tx) CancelRequest(ctx context.Context, ref string) (Request, error) {
 	r, err := t.Request(ctx, ref)
 	if err != nil {
 		return Request{}, err
 	}
-	if !slices.Contains(RequestStatuses, status) {
-		return Request{}, fmt.Errorf("status %q: want %s", status, strings.Join(RequestStatuses, ", "))
+	if err := t.moveRequest(ctx, r, StatusDropped, "", ""); err != nil {
+		return Request{}, err
 	}
-	if !OpenRequest(r.Status) {
-		return Request{}, fmt.Errorf("request %s is %s already, and a finished request doesn't change", r.Slug, r.Status)
+	bs, err := t.RequestBlockers(ctx, r.ID)
+	if err != nil {
+		return Request{}, err
 	}
-	var finished sql.NullString
-	if !OpenRequest(status) {
-		finished = sql.NullString{String: t.now, Valid: true}
+	for _, b := range bs {
+		if !b.Open() {
+			continue
+		}
+		outcome := b.Outcome
+		if outcome == nil {
+			outcome = nonEmpty("Dropped: the request was cancelled.")
+		}
+		if err := t.setRequestBlocker(ctx, b, StatusDropped, "", outcome); err != nil {
+			return Request{}, err
+		}
 	}
-	var e sql.NullString
-	if status == RequestFailed {
-		e = sql.NullString{String: errText, Valid: errText != ""}
+	return t.Request(ctx, r.ID)
+}
+
+// FailRequest hands a request that an agent, or gad, couldn't finish back to the user, with why. What they replied
+// stays, unsent.
+func (t *Tx) FailRequest(ctx context.Context, ref, why string) (Request, error) {
+	r, err := t.Request(ctx, ref)
+	if err != nil {
+		return Request{}, err
 	}
-	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: status, Error: e, FinishedAt: finished, UpdatedAt: t.now, ID: r.ID}); err != nil {
+	if r.Status != StatusReview {
+		return Request{}, fmt.Errorf("request %s is %s: only one in review fails", r.Slug, r.Status)
+	}
+	if err := t.moveRequest(ctx, r, StatusOpen, StepFailed, why); err != nil {
+		return Request{}, err
+	}
+	if err := t.moveRequestBlockers(ctx, r.ID, StatusReview, StatusReady); err != nil {
 		return Request{}, err
 	}
 	return t.Request(ctx, r.ID)
@@ -476,7 +478,7 @@ func (t *Tx) UndoRequest(ctx context.Context, ids []string, resolve UndoResolve,
 	}
 	id := t.newID()
 	in := db.InsertRequestParams{
-		ID: id, Slug: slug, Title: title, Kind: RequestUndo, Status: RequestQueued, Actor: actor,
+		ID: id, Slug: slug, Title: title, Kind: RequestUndo, Status: StatusReview, Step: nullStr(nonEmpty(StepQueued)), Actor: actor,
 		Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
 	}
 	if len(of) == 1 {
@@ -486,7 +488,7 @@ func (t *Tx) UndoRequest(ctx context.Context, ids []string, resolve UndoResolve,
 		return res, Request{}, err
 	}
 	done := sql.NullString{String: t.now, Valid: true}
-	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: RequestDone, FinishedAt: done, UpdatedAt: t.now, ID: id}); err != nil {
+	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: StatusDone, Step: nullStr(nonEmpty(StepChanged)), FinishedAt: done, UpdatedAt: t.now, ID: id}); err != nil {
 		return res, Request{}, err
 	}
 	var plans []string
@@ -551,18 +553,20 @@ func (t *Tx) RequestComments(ctx context.Context, id string) ([]plan.Comment, er
 // ErrRequestChanged is a check whose request was cancelled or checked again while the agent worked: its reply isn't used.
 var ErrRequestChanged = errors.New("the request changed while the agent checked it")
 
-// StartCheck moves a queued request to checking, as an agent starts on it, and returns it as it is then. One that was
-// left checking without a proposal, by a gad that stopped, starts again too.
+// StartCheck gives a queued request to an agent, and returns it as it is then. One that was left checking without a
+// proposal, by a gad that stopped, starts again too.
 func (t *Tx) StartCheck(ctx context.Context, ref string) (Request, error) {
 	r, err := t.Request(ctx, ref)
 	if err != nil {
 		return r, err
 	}
-	if r.Status != RequestQueued && (r.Status != RequestChecking || r.Proposal != nil) {
+	if r.Status != StatusReview || deref(r.Step) != StepQueued && r.Proposal != nil {
 		return r, ErrRequestChanged
 	}
 	// The last check's proposal goes: until this one saves its own, there's none to make.
-	if _, err := t.q.SetRequestCheck(ctx, db.SetRequestCheckParams{CheckSession: nullStr(r.CheckSession), Status: RequestChecking, UpdatedAt: t.now, ID: r.ID}); err != nil {
+	if _, err := t.q.SetRequestCheck(ctx, db.SetRequestCheckParams{
+		CheckSession: nullStr(r.CheckSession), Status: StatusReview, Step: nullStr(nonEmpty(StepChecking)), UpdatedAt: t.now, ID: r.ID,
+	}); err != nil {
 		return r, err
 	}
 	return t.Request(ctx, r.ID)
@@ -588,15 +592,15 @@ type CheckNote struct {
 	Body    string
 }
 
-// SaveCheck saves what a check found, if the request is as it was when the check started (updatedAt). An issue makes it
-// waiting for the user; with none, a request that only checks is checked, and another stays checking until gad makes
-// the changes.
+// SaveCheck saves what a check found, if the request is as it was when the check started (updatedAt). It closes the
+// replies it was given. An issue makes the request the user's; with none, a request that only checks gives them its
+// drafts, or is done with none, and another stays in review until gad makes the changes.
 func (t *Tx) SaveCheck(ctx context.Context, ref, updatedAt string, c Check) (Request, error) {
 	r, err := t.Request(ctx, ref)
 	if err != nil {
 		return r, err
 	}
-	if r.Status != RequestChecking || r.UpdatedAt != updatedAt {
+	if r.Status != StatusReview || deref(r.Step) != StepChecking || r.UpdatedAt != updatedAt {
 		return r, ErrRequestChanged
 	}
 	add := func(kind string, verdict *string, body string) error {
@@ -610,7 +614,7 @@ func (t *Tx) SaveCheck(ctx context.Context, ref, updatedAt string, c Check) (Req
 			return r, err
 		}
 	}
-	if err := t.takeUp(ctx, r.ID); err != nil {
+	if err := t.closeReviewed(ctx, r.ID); err != nil {
 		return r, err
 	}
 	for _, q := range c.Issues {
@@ -637,16 +641,22 @@ func (t *Tx) SaveCheck(ctx context.Context, ref, updatedAt string, c Check) (Req
 	if err != nil {
 		return r, err
 	}
-	status, finished := RequestChecking, sql.NullString{}
+	status, step := StatusReview, StepApplying
 	switch {
 	case len(c.Issues) > 0 || slices.ContainsFunc(bs, RequestBlocker.Open):
-		status = RequestWaiting
+		status, step = StatusOpen, StepQuestions
+	case r.CheckOnly && hasChanges(c.Proposal):
+		status, step = StatusOpen, StepDraft
 	case r.CheckOnly:
-		status, finished = RequestChecked, sql.NullString{String: t.now, Valid: true}
+		status, step = StatusDone, StepUnchanged
+	}
+	if err := checkMove(r, status, step); err != nil {
+		return r, err
 	}
 	proposal := sql.NullString{String: string(c.Proposal), Valid: len(c.Proposal) > 0}
 	if _, err := t.q.SetRequestCheck(ctx, db.SetRequestCheckParams{
-		Proposal: proposal, CheckSession: nullStr(nonEmpty(c.Session)), Status: status, FinishedAt: finished, UpdatedAt: t.now, ID: r.ID,
+		Proposal: proposal, CheckSession: nullStr(nonEmpty(c.Session)), Status: status, Step: nullStr(&step), FinishedAt: t.finishedAt(status),
+		UpdatedAt: t.now, ID: r.ID,
 	}); err != nil {
 		return r, err
 	}
@@ -664,11 +674,11 @@ func (t *Tx) Issues(ctx context.Context, id string) ([]Issue, error) {
 	for _, b := range bs {
 		x := Issue{Comment: plan.Comment{
 			ID: b.ID, BlockerID: plan.NullID(b.ID), Kind: "issue", Body: "**" + b.Title + "**", Actor: "agent", CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
-		}, Slug: b.Slug, State: b.State}
+		}, Slug: b.Slug, Status: b.Status, Step: b.Step}
 		if b.Body != nil {
 			x.Body += "\n\n" + *b.Body
 		}
-		if b.ResolvedAt != nil {
+		if b.Status != StatusOpen && deref(b.Step) != StepClarify && (b.Outcome != nil || b.ResolvedAt != nil) {
 			for i := len(b.Thread) - 1; i >= 0; i-- {
 				if b.Thread[i].Kind == plan.CommentAnswer {
 					a := b.Thread[i]
@@ -676,7 +686,7 @@ func (t *Tx) Issues(ctx context.Context, id string) ([]Issue, error) {
 					break
 				}
 			}
-			if x.Answer == nil && b.Outcome != nil {
+			if x.Answer == nil && b.Outcome != nil && b.ResolvedAt != nil {
 				x.Answer = &plan.Comment{ID: b.ID, Kind: plan.CommentAnswer, Body: *b.Outcome, Actor: "gad", CreatedAt: *b.ResolvedAt, UpdatedAt: *b.ResolvedAt}
 			}
 		}
@@ -688,8 +698,9 @@ func (t *Tx) Issues(ctx context.Context, id string) ([]Issue, error) {
 // Issue is a question that a check asked the user, with their answer: a request blocker, as the page shows it.
 type Issue struct {
 	plan.Comment
-	Slug   string        `json:"slug"`  // B1
-	State  string        `json:"state"` // open, sent_back or answered
+	Slug   string        `json:"slug"`   // B1
+	Status string        `json:"status"` // its blocker's
+	Step   *string       `json:"step"`
 	Answer *plan.Comment `json:"answer"`
 }
 
@@ -700,7 +711,7 @@ func (t *Tx) AnswerIssue(ctx context.Context, ref, issueID, body string) (Issue,
 	if err != nil {
 		return Issue{}, err
 	}
-	if r.Status != RequestWaiting {
+	if !takesAnswers(r) {
 		if _, err := t.RequestBlocker(ctx, r.ID, issueID); err != nil {
 			return Issue{}, fmt.Errorf("request %s has no issue %s: %w", r.Slug, issueID, ErrNotFound)
 		}
@@ -721,14 +732,19 @@ func (t *Tx) AnswerIssue(ctx context.Context, ref, issueID, body string) (Issue,
 	return issues[i], nil
 }
 
-// ResubmitRequest sends a request back to the agent, once every issue has an answer: it's queued for a second check, which
-// gets the answers.
+// takesAnswers reports whether a request waits for the user's replies to its blockers.
+func takesAnswers(r Request) bool {
+	return r.Status == StatusReady || r.Status == StatusOpen && deref(r.Step) == StepQuestions
+}
+
+// ResubmitRequest sends a request back to the agent, once every blocker has a reply: it's queued for a check, which
+// gets them.
 func (t *Tx) ResubmitRequest(ctx context.Context, ref string) (Request, error) {
 	r, err := t.Request(ctx, ref)
 	if err != nil {
 		return r, err
 	}
-	if r.Status != RequestWaiting {
+	if !takesAnswers(r) {
 		return r, fmt.Errorf("request %s is %s: only one that waits for your answers goes back to the agent", r.Slug, r.Status)
 	}
 	bs, err := t.RequestBlockers(ctx, r.ID)
@@ -737,14 +753,17 @@ func (t *Tx) ResubmitRequest(ctx context.Context, ref string) (Request, error) {
 	}
 	var open []string
 	for _, b := range bs {
-		if b.State == RequestBlockerOpen {
+		if b.Status == StatusOpen {
 			open = append(open, b.Slug+" "+b.Title)
 		}
 	}
 	if len(open) > 0 {
 		return r, fmt.Errorf("answer or send back every blocker first; %d %s open: %s", len(open), map[bool]string{true: "is", false: "are"}[len(open) == 1], strings.Join(open, "; "))
 	}
-	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: RequestQueued, UpdatedAt: t.now, ID: r.ID}); err != nil {
+	if err := t.moveRequest(ctx, r, StatusReview, StepQueued, ""); err != nil {
+		return r, err
+	}
+	if err := t.moveRequestBlockers(ctx, r.ID, StatusReady, StatusReview); err != nil {
 		return r, err
 	}
 	return t.Request(ctx, r.ID)

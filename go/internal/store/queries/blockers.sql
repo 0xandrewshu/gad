@@ -108,3 +108,15 @@ SELECT * FROM blockers WHERE request_id = ? ORDER BY created_at, id;
 -- name: ListRequestBlockerComments :many
 -- What was said on a request's blockers, oldest first.
 SELECT c.* FROM comments c JOIN blockers b ON b.id = c.blocker_id WHERE b.request_id = ? ORDER BY c.created_at, c.id;
+
+-- name: ListStaleBlockerStatuses :many
+-- The plan blockers whose status or step is behind the rest of the row, with what they should be.
+SELECT * FROM blockers_stale_status;
+
+-- name: SetBlockerStatus :exec
+-- Not a change of the blocker's contents: updated_at stays, and the history records nothing (migration 00018).
+UPDATE blockers SET status = ?, step = ?, resolved_at = ?, outcome = ? WHERE id = ?;
+
+-- name: SetDerivedBlockerStatus :exec
+-- As SetBlockerStatus, for the columns that follow from the rest.
+UPDATE blockers SET status = ?, step = ? WHERE id = ?;

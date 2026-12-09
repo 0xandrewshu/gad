@@ -112,6 +112,14 @@
           "type": "boolean",
           "description": "Read-only; ignored."
         },
+        "status": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        },
+        "step": {
+          "type": "string",
+          "description": "Read-only; ignored."
+        },
         "task_ref": {
           "type": "string",
           "description": "Read-only; ignored."

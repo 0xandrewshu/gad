@@ -195,8 +195,10 @@ ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.ta
 
 -- name: RestoreBlocker :exec
 -- Makes a blockers row what an item's row says: adds it, or replaces every column of the one with its id.
-INSERT INTO blockers (id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.watched_task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.outcome'), json_extract(r.value, '$.resolved_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+-- History has no status: a reply that comes back with its row isn't sent, and one that is kept stays as it is.
+INSERT INTO blockers (id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.watched_task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.outcome'), json_extract(r.value, '$.resolved_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at'),
+  CASE WHEN json_extract(r.value, '$.request_id') IS NULL AND json_extract(r.value, '$.outcome') IS NOT NULL AND json_extract(r.value, '$.resolved_at') IS NULL THEN 'ready' ELSE 'open' END
 FROM (SELECT CAST(sqlc.arg(row) AS TEXT) AS value) r WHERE true
 ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, request_id = excluded.request_id, watched_task_id = excluded.watched_task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, body = excluded.body, relevant_files = excluded.relevant_files, outcome = excluded.outcome, resolved_at = excluded.resolved_at, created_at = excluded.created_at, updated_at = excluded.updated_at;
 

@@ -23,7 +23,7 @@ import (
 func runListRequests(env Env, args []string) int {
 	fs := newFlagSet(env, "gad requests list")
 	dbPath := dbFlag(env, fs)
-	open := fs.Bool("open", false, "only the requests that aren't finished: queued, checking or waiting")
+	open := fs.Bool("open", false, "only the requests under way: not done or dropped, and not failed or waiting with drafts")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -40,7 +40,7 @@ func runListRequests(env Env, args []string) int {
 		}
 		all, err := tx.Requests(ctx)
 		for _, r := range all {
-			if *open && !store.OpenRequest(r.Status) || len(pos) == 1 && !slices.ContainsFunc(r.Plans, func(p store.RequestPlan) bool { return p.PlanID == pos[0] }) {
+			if *open && !r.Holds() || len(pos) == 1 && !slices.ContainsFunc(r.Plans, func(p store.RequestPlan) bool { return p.PlanID == pos[0] }) {
 				continue
 			}
 			out = append(out, r)
@@ -236,7 +236,7 @@ func runCancelRequest(env Env, args []string) int {
 	}
 	return refsCommand(env, *dbPath, *dryRun, "request", pos[0], "to see it: gad requests get "+pos[0],
 		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
-			r, err := tx.SetRequestStatus(ctx, pos[0], store.RequestCancelled, "")
+			r, err := tx.CancelRequest(ctx, pos[0])
 			if err != nil {
 				return nil, err
 			}

@@ -107,8 +107,9 @@ gad serve    open the page: see what's waiting on you, and answer it
 Each question holds up only the tasks that need the answer. Once you answer,
 they can go ahead.
 
-You can also answer in the browser, in a plan's Blockers tab in `gad serve`. Your answers count at once, and a
-button there has Claude Code rewrite the questions you found unclear, and look for problems with your answers.
+You can also answer in the browser, in a plan's Blockers tab in `gad serve`. A button there sends what you saved to
+Claude Code, which checks your answers and rewrites the questions you found unclear. The tasks that wait on an answer
+start once it's been checked.
 
 ### See where everything stands
 
@@ -153,23 +154,22 @@ In `gad serve`:
 
 ## Security
 
-`gad serve` is for one person. It has no login: it listens only on 127.0.0.1, but anyone with an
-account on that computer can read your plans, answer their questions, close, archive, combine or split
-them, undo changes, and have Claude Code read the checkout you run it in, while it runs. `gad daemon
-start` keeps it running all the time you're logged in, without the part that starts Claude Code. Other
-web sites can't: it refuses what they send. To share it with your other machines, put it behind a
-TLS reverse proxy on a private network, or an SSH tunnel ([One server for several
-machines](docs/cli.md#one-server)): the page still has no login, so anyone who can reach it there can
-do all of the above. Never expose it to the internet. Commands from other machines need a machine's
-token.
+gad is for one person, and it trusts the computer it runs on.
 
-The agents `gad serve` starts can only read: the checkout's files, those of the plans' repos, and the
-folders you open to them (`agents.read_dirs`), but not `.env` files or what git ignores in a
-repo, nor a shell, edits, the web or your MCP servers. A request made with `gad requests create` or
-the API can also name folders, whose git repos its agent reads, so anyone who can reach `gad serve`
-can have an agent read the repos in any folder. They propose changes to plans, and gad makes only those it allows (statuses, notes,
-to-dos, links, blockers and moving tasks), never to code, and each request can be undone. Plans never
-leave this computer: gad commits and pushes nothing.
+The agents `gad serve` starts have a full shell with your permissions, so they can do what an agent in your
+terminal can: read the code and anything around it, run commands, and use `gad`. They don't stop to ask before
+a command. They're told to change nothing you didn't ask for, but that's an instruction rather than a limit,
+and gad can only undo what changed in its database.
+
+The page has no login. It listens only on 127.0.0.1 and refuses what other web sites send, but any account or
+program on your computer can use it, including to have an agent run commands as you. So don't run it on a
+shared computer. To share it with your other machines, put it behind a TLS reverse proxy on a private network, or
+an SSH tunnel ([One server for several machines](docs/cli.md#one-server)): anyone who can reach it there can
+also run commands as you, so share it only with machines and people you'd give a shell. Never expose it to the
+internet. Commands from other machines need a machine's token. `gad daemon start` keeps the page running while
+you're logged in, without the part that starts agents.
+
+gad itself commits and pushes nothing.
 
 ## Development
 

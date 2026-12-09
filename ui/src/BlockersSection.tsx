@@ -1,15 +1,16 @@
 import type { ReactNode } from 'react'
 import { Bits, capital, Html } from './Html'
-import { allTasks, blockerHref, blockersOf, isOpen, list, stateOf, taskLink, type Blocker } from './needs'
+import { allTasks, blockerHref, blockersOf, isOpen, isUnsent, list, storedStatus, taskLink, type Blocker } from './needs'
 import { isDone, type Page } from './plan'
 
 /** What holds the plan up, by who has to act, with the plan's own table folded under it. */
 export function BlockersSection({ page, html }: { page: Page; html: string }) {
   const { you, outside } = blockersOf(page)
   const open = you.filter(isOpen)
-  const back = you.filter((b) => b.kind === 'question' && stateOf(b.task) === 'back')
+  const unsent = you.filter(isUnsent)
+  const back = you.filter((b) => storedStatus(b) === 'review' && !isOpen(b))
   const onAgents = allTasks(page).some((t) => !isDone(t) && t.waits_on.some((w) => w.task))
-  if (open.length + back.length + outside.length === 0 && !onAgents) {
+  if (open.length + unsent.length + back.length + outside.length === 0 && !onAgents) {
     return (
       <>
         <p>Nothing is waiting.</p>
@@ -21,9 +22,16 @@ export function BlockersSection({ page, html }: { page: Page; html: string }) {
     <>
       <h3>You</h3>
       {open.length > 0 ? <Rows blockers={open} /> : <p className="soft">Nothing right now.</p>}
+      {unsent.length > 0 && (
+        <>
+          <h3>Needs review</h3>
+          <p className="soft">You replied and haven’t sent it.</p>
+          <Rows blockers={unsent} />
+        </>
+      )}
       {back.length > 0 && (
         <>
-          <h3>Being clarified</h3>
+          <h3>In review</h3>
           <Rows blockers={back} />
         </>
       )}

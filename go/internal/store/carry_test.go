@@ -24,7 +24,7 @@ func carryOut(t *testing.T, s *Store, d plan.Document, changes ...Proposed) (Req
 		if err != nil {
 			return err
 		}
-		if r, err = tx.SetRequestStatus(ctx, r.Slug, RequestChecking, ""); err != nil {
+		if r, err = tx.StartCheck(ctx, r.Slug); err != nil {
 			return err
 		}
 		v, err := tx.PlanVersion(ctx, d.Plan.ID)
@@ -146,7 +146,7 @@ func TestSpinOffMovesTasksByID(t *testing.T) {
 				if tasks, err = tx.SpinOffTasks(ctx, r); err != nil {
 					return err
 				}
-				if r, err = tx.SetRequestStatus(ctx, r.Slug, RequestChecking, ""); err != nil {
+				if r, err = tx.StartCheck(ctx, r.Slug); err != nil {
 					return err
 				}
 				v, err := tx.PlanVersion(ctx, d.Plan.ID)

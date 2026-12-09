@@ -92,6 +92,7 @@ export type WaitsOn = {
   text_html: string
   href: string
   request: Request | null
+  replies: Comment[] // only an external blocker has any
 }
 
 /** Something only the user can do. While it's open, it's their turn once waits_on is empty. */
@@ -107,12 +108,19 @@ export type Action = {
   holds: string[]
   waits_on: WaitsOn[]
   state: 'open' | 'done' | 'dropped'
+  status: BlockerStatus
+  step: string
+  submit: Submit
   done_at: string // when it was done or dropped
   outcome_html: string // how it went, or why nobody needs it anymore
+  replies: Comment[]
 }
 
 /** The task that asks an agent to do something about a blocker outside the plan. The page makes it. */
 export type Request = { task: string; updated_at: string; status: Status; option: string; note: string }
+
+export type BlockerStatus = 'not_ready' | 'open' | 'ready' | 'review' | 'done' | 'dropped'
+export type Submit = '' | 'clarify' | 'review' | 'changes'
 
 /** A question's text in parts, any of which may be empty. */
 export type Question = {
@@ -121,7 +129,9 @@ export type Question = {
   asked_at: string // when the blocker was filed
   sent_back: '' | 'clarify' | 'changes'
   sent_back_html: string
-  submit: '' | 'clarify' | 'review' // what an agent can be asked to do about it
+  status: BlockerStatus
+  step: string
+  submit: Submit // what Send does with it
   look_html: string // its linked files and web pages, as list items
   answer: { option: string; note: string } | null // null too when it was saved in other words than the page's
   background_html: string
@@ -137,7 +147,7 @@ export type Question = {
   replies: Comment[]
 }
 
-/** What the user or an agent wrote on a question, with the replies to it, oldest first. What the user
+/** What the user or an agent wrote on a blocker, with the replies to it, oldest first. What the user
  * wrote some other way than on the page has no id and no times. */
 export type Comment = {
   id: string

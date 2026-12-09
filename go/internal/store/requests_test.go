@@ -29,15 +29,21 @@ func TestRequests(t *testing.T) {
 	create := func(in NewRequest) (Request, error) {
 		return update(func(tx *Tx) (Request, error) { return tx.CreateRequest(ctx, in) })
 	}
-	status := func(ref, to, e string) (Request, error) {
-		return update(func(tx *Tx) (Request, error) { return tx.SetRequestStatus(ctx, ref, to, e) })
+	cancel := func(ref string) (Request, error) {
+		return update(func(tx *Tx) (Request, error) { return tx.CancelRequest(ctx, ref) })
+	}
+	start := func(ref string) (Request, error) {
+		return update(func(tx *Tx) (Request, error) { return tx.StartCheck(ctx, ref) })
+	}
+	fail := func(ref, why string) (Request, error) {
+		return update(func(tx *Tx) (Request, error) { return tx.FailRequest(ctx, ref, why) })
 	}
 
 	r, err := create(NewRequest{Kind: RequestClose, Plans: []string{d.Plan.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Slug != "1" || r.Title != "Close: "+d.Plan.Title || r.Status != RequestQueued || len(r.Plans) != 1 || r.Plans[0].Role != "source" {
+	if r.Slug != "1" || r.Title != "Close: "+d.Plan.Title || r.Status != StatusReview || len(r.Plans) != 1 || r.Plans[0].Role != "source" {
 		t.Fatalf("created %+v", r)
 	}
 	// One open request for a plan.
@@ -47,28 +53,34 @@ func TestRequests(t *testing.T) {
 	if _, err := create(NewRequest{Kind: RequestCombine, Plans: []string{other.Plan.ID, d.Plan.ID}}); err == nil {
 		t.Error("a combine with a plan that has an open request was stored")
 	}
-	for _, to := range []string{RequestChecking, RequestWaiting, RequestQueued} {
-		if r, err = status("1", to, "ignored"); err != nil || r.Status != to || r.FinishedAt != nil || r.Error != nil {
-			t.Fatalf("to %s: %+v, %v", to, r, err)
-		}
+	if r, err = start("1"); err != nil || r.Status != StatusReview || *r.Step != StepChecking {
+		t.Fatalf("started: %+v, %v", r, err)
 	}
-	if r, err = status("1", RequestFailed, "the plan changed"); err != nil || r.FinishedAt == nil || r.Error == nil || *r.Error != "the plan changed" {
+	if r, err = fail("1", "the plan changed"); err != nil || r.Status != StatusOpen || *r.Step != StepFailed || r.FinishedAt != nil || r.Error == nil || *r.Error != "the plan changed" {
 		t.Fatalf("failed: %+v, %v", r, err)
 	}
-	if _, err := status("1", RequestQueued, ""); err == nil {
-		t.Error("a finished request changed")
+	// A failed one can be cancelled, and then nothing changes it.
+	if r, err = cancel("1"); err != nil || r.Status != StatusDropped || r.FinishedAt == nil || r.Error != nil {
+		t.Fatalf("cancelled: %+v, %v", r, err)
 	}
-	// Each finished status, each on a new request once the last is finished.
-	for i, to := range []string{RequestDone, RequestChecked, RequestCancelled} {
-		r, err := create(NewRequest{Kind: RequestArchive, Plans: []string{d.Plan.ID}, CheckOnly: to == RequestChecked})
+	for name, move := range map[string]func() (Request, error){
+		"cancel": func() (Request, error) { return cancel("1") }, "fail": func() (Request, error) { return fail("1", "x") },
+		"start": func() (Request, error) { return start("1") },
+	} {
+		if _, err := move(); err == nil {
+			t.Errorf("%s changed a finished request", name)
+		}
+	}
+	for i := range 3 {
+		r, err := create(NewRequest{Kind: RequestArchive, Plans: []string{d.Plan.ID}})
 		if err != nil {
-			t.Fatalf("%s: %v", to, err)
+			t.Fatal(err)
 		}
 		if r.Slug != string(rune('2'+i)) {
 			t.Errorf("number %s, want %d", r.Slug, 2+i)
 		}
-		if r, err = status(r.Slug, to, "x"); err != nil || r.FinishedAt == nil || r.Error != nil {
-			t.Fatalf("%s: %+v, %v", to, r, err)
+		if _, err = cancel(r.Slug); err != nil {
+			t.Fatal(err)
 		}
 	}
 	for _, in := range []NewRequest{
@@ -133,7 +145,7 @@ func TestRequestsInWords(t *testing.T) {
 	}
 	cancel := func(r Request) {
 		t.Helper()
-		if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.SetRequestStatus(ctx, r.ID, RequestCancelled, ""); return err }); err != nil {
+		if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.CancelRequest(ctx, r.ID); return err }); err != nil {
 			t.Fatal(err)
 		}
 	}

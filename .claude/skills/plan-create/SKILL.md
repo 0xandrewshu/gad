@@ -131,8 +131,9 @@ Work Log.
 `**Holds up**: 2.1, 2.2`, then the text. Write it there before you ask it, with the background, each option and
 its cost (`- A: <option>. Cost: <cost>`), and your recommendation (`Recommendation: A, because …`), or an action's
 steps. It holds up each task that needs it, including the one you're working on, and no others. gad gives it a
-number (B1); without gad, use the next free one. Don't answer it yourself. When the user answers, its State is
-`resolved 2026-12-01: <the answer>`. One that says `open: Clarify: …` or `open: Request changes: …` was sent
+number (B1); without gad, use the next free one. Don't answer it yourself. When the user answers, check the answer
+and set its State to `resolved 2026-12-01: <the answer>` (with gad, `gad blockers update` with `outcome` and `review`).
+One that says `open: <their reply>` waits for that check (with gad, only once its `status` is `review`: `ready` isn't sent yet). One that says `open: Clarify: …` or `open: Request changes: …` was sent
 back: rework it, then set it to `open` again.
 
 ## Task List

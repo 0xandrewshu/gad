@@ -81,7 +81,7 @@ func TestUndo(t *testing.T) {
 	}
 
 	code, out, _ = f.undo(`{"session": "s2", "plan": "demo", "title": "Undo all 1"}`)
-	if code != http.StatusOK || out.Request == nil || out.Request.Kind != store.RequestUndo || out.Request.Status != store.RequestDone ||
+	if code != http.StatusOK || out.Request == nil || out.Request.Kind != store.RequestUndo || out.Request.Status != store.StatusDone ||
 		out.Request.Title != "Undo all 1" || out.Command != "gad changes undo demo --of-session s2" {
 		t.Fatalf("session: %d %+v", code, out)
 	}

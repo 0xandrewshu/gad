@@ -60,7 +60,7 @@ func (c Config) postRequestComment(w http.ResponseWriter, r *http.Request) {
 // replyDue starts a reply for a request whose last message is the user's, unless one is under way or the request is
 // being checked: the check's end lets it start.
 func (a *Agents) replyDue(ctx context.Context, st Store, r store.Request) error {
-	if r.Status == store.RequestQueued || r.Status == store.RequestChecking {
+	if r.Status == store.StatusReview {
 		return nil
 	}
 	var last *plan.Comment
@@ -99,7 +99,7 @@ func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) er
 		dirs = append([]string{a.Dir}, dirs...)
 	}
 	read, whole, more := a.opened(folders)
-	out, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: read, Folders: whole, Prompt: prompt + more, Schema: replySchema})
+	out, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: read, Folders: whole, Prompt: prompt + more, Schema: replySchema, Session: session})
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func (a *Agents) replyPrompt(ctx context.Context, tx *store.Tx, st Store, id str
 		fmt.Fprintf(&b, "They wrote:\n\n%s\n\n", *r.Body)
 	}
 	b.WriteString("They have written to you on it since. Answer their last message, in a few sentences of markdown, going by the " +
-		"plans and the code, which you can read and not change. If they ask for a change to a plan, say what you'd change: " +
+		"plans and the code, and change nothing. If they ask for a change to a plan, say what you'd change: " +
 		"they can send the request back for another check, which makes it.\n")
 	cs, err := tx.RequestComments(ctx, r.ID)
 	if err != nil {
@@ -150,7 +150,7 @@ func (a *Agents) replyPrompt(ctx context.Context, tx *store.Tx, st Store, id str
 		}
 	}
 	for _, x := range r.Blockers {
-		fmt.Fprintf(&b, "- %s (%s): %s", x.Slug, x.State, x.Title)
+		fmt.Fprintf(&b, "- %s (%s): %s", x.Slug, x.Status, x.Title)
 		if x.Outcome != nil {
 			fmt.Fprintf(&b, ". Answer: %s", *x.Outcome)
 		}

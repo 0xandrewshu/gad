@@ -323,7 +323,7 @@ func TestTwinRefs(t *testing.T) {
 		{`{"comments": [{"id": "` + c2 + `", "body": "Edited reply."}]}`, []string{"comments", "update"}, ExitOK},
 		{"", []string{"comments", "update", c1, `{"kind": "review"}`}, ExitError},
 
-		{"", []string{"blockers", "update", q1, `{"outcome": "The first."}`}, ExitOK},
+		{"", []string{"blockers", "update", q1, `{"outcome": "The first.", "review": "Checked."}`}, ExitOK},
 		{`{"blockers": [{"id": "` + q2 + `", "title": "Waits on 1.4"}]}`, []string{"blockers", "update"}, ExitOK},
 		{"", []string{"blockers", "update", q2, `{"title": "Stale", "updated_at": "2020-01-01T00:00:00Z"}`}, ExitError},
 		{"", []string{"blockers", "update"}, ExitUsage},

@@ -29,7 +29,7 @@ func TestRequestsCommands(t *testing.T) {
 		t.Fatalf("before any: %+v", got)
 	}
 	r := one("requests", "create", `{"kind": "spin_off", "plans": ["p"], "tasks": ["1.3", "p:1.4"], "new_title": "Later", "body": "*Why*"}`)
-	if r.Slug != "1" || r.Status != store.RequestQueued || r.Actor == "" || r.Session == nil || *r.Session != "user" ||
+	if r.Slug != "1" || r.Status != store.StatusReview || r.Actor == "" || r.Session == nil || *r.Session != "user" ||
 		r.Body == nil || !strings.Contains(*r.Body, store.SpinOffLabel+"1.3, 1.4") || r.Title != "Spin off: Later" {
 		t.Errorf("created %+v", r)
 	}
@@ -55,10 +55,10 @@ func TestRequestsCommands(t *testing.T) {
 	if got := one("requests", "get", "2"); got.ID != two.ID {
 		t.Errorf("get 2: %+v", got)
 	}
-	if got := one("requests", "cancel", "1"); got.Status != store.RequestCancelled || got.FinishedAt == nil {
+	if got := one("requests", "cancel", "1"); got.Status != store.StatusDropped || got.FinishedAt == nil {
 		t.Errorf("cancelled: %+v", got)
 	}
-	if code, _, errOut := u.try("user", "requests", "cancel", "1"); code != ExitError || !strings.Contains(errOut, "cancelled already") {
+	if code, _, errOut := u.try("user", "requests", "cancel", "1"); code != ExitError || !strings.Contains(errOut, "dropped already") {
 		t.Errorf("cancel twice: %d %s", code, errOut)
 	}
 	if got := list("--open"); len(got) != 1 || got[0].Slug != "2" {
@@ -128,7 +128,7 @@ func TestRequestBlockerCommands(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		t.Fatal(err)
 	}
-	if bs := r.Request.Blockers; len(bs) != 2 || bs[0].Slug != "B1" || bs[1].Slug != "B2" || bs[1].Kind != "user_action" || bs[0].State != store.RequestBlockerOpen {
+	if bs := r.Request.Blockers; len(bs) != 2 || bs[0].Slug != "B1" || bs[1].Slug != "B2" || bs[1].Kind != "user_action" || bs[0].Status != store.StatusOpen {
 		t.Fatalf("blockers: %+v", bs)
 	}
 	said := mustRun(t, "comments", "create", `{"blocker_id": "`+r.Request.Blockers[0].ID+`", "body": "A, I think."}`, "--db", db)

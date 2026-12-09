@@ -10,8 +10,9 @@ const t = (slug, { waits = 0, status = 'todo', priority = 'medium', updated_at =
   ...more,
 })
 const q = (slug, { sent_back = '', holds = [], asked_at = '2026-12-05T09:00:00Z', ...more } = {}) =>
-  t(slug, { kind: 'question', title: `Keep ${slug}?`, question: { sent_back, holds, asked_at, options: [] }, ...more })
+  t(slug, { kind: 'question', title: `Keep ${slug}?`, question: { sent_back, holds, asked_at, options: [], status: sent_back ? 'review' : 'open', step: '' }, ...more })
 const a = (number, { state = 'open', waits = 0, holds = [], asked_at = '2026-12-05T08:00:00Z' } = {}) => ({
+  status: waits ? 'not_ready' : state === 'open' ? 'open' : state,
   id: `id-${number}`, number, text: `Do ${number} yourself`, state, holds, asked_at, updated_at: asked_at,
   waits_on: Array.from({ length: waits }, () => ({ kind: 'task' })),
 })
@@ -85,4 +86,9 @@ test('the view in the address', () => {
   assert.deepEqual(readView(writeView(v).slice('/inbox'.length)), v, 'round trip')
   assert.deepEqual(readView('?sort=priority').sort, defaultSort('blockers'), "a column the tab hasn't is ignored")
   assert.deepEqual(readView('?tab=nope&group=nope'), readView(''))
+})
+
+test('a reply that is saved and not sent is still your turn', () => {
+  const plan = { slug: 'p', title: 'P', repo: '', summaries: {}, phases: [], questions: [], actions: [{ number: 'B1', id: 'a', text: 'Release', status: 'ready', holds: [] }] }
+  assert.deepEqual(blockerRows([plan]).map(statusLabel), ['Action · Needs review'])
 })

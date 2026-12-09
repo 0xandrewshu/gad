@@ -93,11 +93,10 @@ func state(b plan.Blocker, d plan.Document, today string) string {
 		}
 		return s
 	}
+	if b.Replied() {
+		return "open: " + *b.Outcome
+	}
 	switch b.Kind {
-	case plan.BlockerQuestion:
-		if b.SentBack() {
-			return "open: " + *b.Outcome
-		}
 	case plan.BlockerTask:
 		if t, ok := taskByID(d, string(b.BlockingTaskID)); ok && (t.Status == plan.StatusCompleted || t.Status == plan.StatusSkipped) {
 			return "satisfied"
@@ -634,13 +633,13 @@ const oldUserKind = "user"
 func (p *parser) blockerState(start int, st string, b *plan.Blocker) bool {
 	switch s := strings.ToLower(strings.TrimSpace(st)); {
 	case s == "open" || s == "satisfied":
-	case b.Kind == plan.BlockerQuestion && strings.HasPrefix(s, "open:"):
-		why := strings.TrimSpace(strings.TrimSpace(st)[len("open:"):])
-		if !plan.IsSendBack(why) {
-			p.fail(start, "## Blockers: State %q: an open question has text only when it was sent back, starting with %s or %s", st, plan.MarkClarify, plan.MarkChanges)
+	case b.Kind.OnUser() && strings.HasPrefix(s, "open:"):
+		reply := strings.TrimSpace(strings.TrimSpace(st)[len("open:"):])
+		if reply == "" {
+			p.fail(start, "## Blockers: State %q: want the reply after open:, or open alone", st)
 			return false
 		}
-		b.Outcome = &why
+		b.Outcome = &reply
 	case resolvedRe.MatchString(st):
 		m := resolvedRe.FindStringSubmatch(st)
 		if _, err := time.Parse("2006-01-02", m[1]); err != nil {

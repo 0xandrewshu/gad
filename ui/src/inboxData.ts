@@ -3,6 +3,7 @@
 // (inboxData.test.js). What's open is decided by needs.ts, as on a plan's own page.
 
 import { blockerHref, STATE, stateOf, type State } from './needs.ts'
+import { LABEL } from './states.ts'
 import { taskHref, type Action, type Phase, type Task } from './plan.ts'
 
 /** A plan as GET /api/inbox gives it (InboxPlan in go/api/inbox.go). */
@@ -28,6 +29,7 @@ export type Row = {
   plan: { slug: string; title: string; repo: string | null }
   kind: Kind
   state: State // a task's; 'you' for a blocker
+  unsent?: boolean // a blocker you replied to and haven't sent
   priority: Task['priority'] | null // null for an action
   holds: string[] // the numbers of the tasks a blocker holds up
   at: string // when a blocker was asked, or a task last changed
@@ -37,21 +39,21 @@ export type Row = {
 const planOf = (p: InboxPlan) => ({ slug: p.slug, title: p.title, repo: p.repo })
 const planHref = (p: InboxPlan, hash: string) => `/plans/${encodeURIComponent(p.slug)}${hash}`
 
-/** The questions and actions whose turn it is: not answered, not sent back to an agent, and waiting on nothing else. */
+/** The questions and actions that are your turn: to answer, or to send a reply you saved. */
 export function blockerRows(plans: InboxPlan[]): Row[] {
   return plans.flatMap((p) => [
     ...p.questions
-      .filter((q) => stateOf(q) === 'you')
+      .filter((q) => stateOf(q) === 'you' || q.question?.status === 'ready')
       .map((q): Row => ({
         key: `${p.slug}:${q.slug}`, number: q.slug, title: q.title, href: planHref(p, blockerHref(q.slug)), plan: planOf(p),
-        kind: 'question', state: 'you', priority: q.priority, holds: q.question?.holds ?? [], at: q.question?.asked_at || q.updated_at,
+        kind: 'question', state: 'you', unsent: q.question?.status === 'ready', priority: q.priority, holds: q.question?.holds ?? [], at: q.question?.asked_at || q.updated_at,
         summary: p.summaries[q.slug] ?? '',
       })),
     ...p.actions
-      .filter((a) => a.state === 'open' && a.waits_on.length === 0)
+      .filter((a) => a.status === 'open' || a.status === 'ready')
       .map((a): Row => ({
         key: `${p.slug}:${a.number}`, number: a.number, title: a.text, href: planHref(p, blockerHref(a.id)), plan: planOf(p),
-        kind: 'action', state: 'you', priority: null, holds: a.holds, at: a.asked_at, summary: p.summaries[a.number] ?? '',
+        kind: 'action', state: 'you', unsent: a.status === 'ready', priority: null, holds: a.holds, at: a.asked_at, summary: p.summaries[a.number] ?? '',
       })),
   ])
 }
@@ -70,7 +72,7 @@ export function taskRows(plans: InboxPlan[]): Row[] {
 }
 
 /** A row's status or kind, as the page shows it. */
-export const statusLabel = (r: Row) => (r.kind === 'task' ? `${STATE[r.state].mark} ${STATE[r.state].label}` : r.kind === 'question' ? 'Question' : 'Action')
+export const statusLabel = (r: Row) => (r.kind === 'task' ? `${STATE[r.state].mark} ${STATE[r.state].label}` : `${r.kind === 'question' ? 'Question' : 'Action'}${r.unsent ? ` · ${LABEL.ready}` : ''}`)
 export const priorityLabel = (r: Row) => (r.priority ? r.priority[0].toUpperCase() + r.priority.slice(1) : '')
 
 // Sorting. Each tab has its own columns; the address names one, with a minus for the other way round.

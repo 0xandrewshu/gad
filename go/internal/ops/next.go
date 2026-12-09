@@ -133,29 +133,39 @@ func Pick(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTask, 
 			}
 		}
 	}
-	// Also one that waits on something: only its answer needs that.
-	sentBack := func(b plan.StoredBlocker) bool {
-		if !b.SentBack() {
+	// A reply that's with the agents and that none has started on: a review unblocks tasks, so it comes before a new
+	// one. Also one that waits on something: only its answer needs that.
+	toReview := func(b plan.StoredBlocker) bool {
+		if !b.Replied() || b.Status != store.StatusReview {
 			return false
 		}
 		u := others(b.ID)
 		if u != nil {
 			taken = true
-			tx.Warn("%s %s: the user sent this question back, and another agent started on it at %s, so it's passed over", doc.Plan.Slug, b.Slug, u.StartedAt)
+			tx.Warn("%s %s: the user's reply is to be dealt with, and another agent started on it at %s, so it's passed over", doc.Plan.Slug, b.Slug, u.StartedAt)
 		}
 		return u == nil
 	}
-	if i := slices.IndexFunc(blockers, sentBack); i >= 0 && (pick == nil || pick.Status != plan.StatusInProgress) {
-		out.Question = &blockers[i]
-		reply, err := replyPlace(ctx, tx, blockers[i].Blocker)
+	if i := slices.IndexFunc(blockers, toReview); i >= 0 && (pick == nil || pick.Status != plan.StatusInProgress) {
+		q := blockers[i]
+		out.Question = &q
+		name := doc.Plan.Slug + ":" + q.Slug
+		if !q.SentBack() {
+			tx.Warn("%s %s: review the user's answer (its outcome) before the tasks it holds up go on. First say that you start on it: "+
+				"gad runs start %s. Then check it against the code and the plan, and close it: gad blockers update %s '{\"review\": \"what you checked\"}'. "+
+				"If it can't be acted on, ask again, once: gad blockers update %s '{\"outcome\": null, \"review\": \"what's wrong\", \"updated_at\": \"%s\"}'",
+				doc.Plan.Slug, q.Slug, name, name, name, q.UpdatedAt)
+			return out, nil
+		}
+		reply, err := replyPlace(ctx, tx, q.Blocker)
 		if err != nil {
 			return out, err
 		}
 		tx.Warn("%s %s: the user sent this question back, and its outcome says why. Answer what they asked %s. "+
 			"Change its body only when the question itself has to change, and then only that part; for \"Request changes:\", "+
 			"make the changes. Then set its outcome to null, which asks it again. Don't answer it yourself. First say that you "+
-			"start on it, so that no other agent does: gad runs start %s:%s",
-			doc.Plan.Slug, blockers[i].Slug, reply, doc.Plan.Slug, blockers[i].Slug)
+			"start on it, so that no other agent does: gad runs start %s",
+			doc.Plan.Slug, q.Slug, reply, name)
 		return out, nil
 	}
 	if pick != nil {

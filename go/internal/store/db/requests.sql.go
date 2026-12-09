@@ -12,8 +12,8 @@ import (
 )
 
 const insertRequest = `-- name: InsertRequest :exec
-INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at, step)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertRequestParams struct {
@@ -32,6 +32,7 @@ type InsertRequestParams struct {
 	Session   sql.NullString
 	CreatedAt string
 	UpdatedAt string
+	Step      sql.NullString
 }
 
 func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) error {
@@ -51,6 +52,7 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) er
 		arg.Session,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Step,
 	)
 	return err
 }
@@ -329,7 +331,7 @@ func (q *Queries) ListRequestTasks(ctx context.Context, requestID string) ([]Req
 }
 
 const listRequests = `-- name: ListRequests :many
-SELECT id, undo_of_id, slug, title, kind, status, body, check_only, new_title, proposal, error, actor, session, check_session, finished_at, created_at, updated_at, "action", folders FROM requests ORDER BY CAST(slug AS INTEGER)
+SELECT id, undo_of_id, slug, title, kind, status, body, check_only, new_title, proposal, error, actor, session, check_session, finished_at, created_at, updated_at, "action", folders, step FROM requests ORDER BY CAST(slug AS INTEGER)
 `
 
 // Every request, by number.
@@ -362,6 +364,7 @@ func (q *Queries) ListRequests(ctx context.Context) ([]Request, error) {
 			&i.UpdatedAt,
 			&i.Action,
 			&i.Folders,
+			&i.Step,
 		); err != nil {
 			return nil, err
 		}
@@ -389,10 +392,11 @@ func (q *Queries) NextRequestSlug(ctx context.Context) (string, error) {
 }
 
 const openRequestOfPlan = `-- name: OpenRequestOfPlan :many
-SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL
+SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed'))
 `
 
-// The open requests about a plan: at most one, which Go checks. Uses request_plans_plan_id.
+// The open requests about a plan: at most one, which Go checks. A failed one, or one with drafts, waits on the user and
+// doesn't count, as before 00018. Uses request_plans_plan_id.
 func (q *Queries) OpenRequestOfPlan(ctx context.Context, planID string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, openRequestOfPlan, planID)
 	if err != nil {
@@ -468,13 +472,14 @@ func (q *Queries) RequestUndoneBy(ctx context.Context, requestID sql.NullString)
 }
 
 const setRequestCheck = `-- name: SetRequestCheck :execrows
-UPDATE requests SET proposal = ?, check_session = ?, status = ?, finished_at = ?, updated_at = ? WHERE id = ?
+UPDATE requests SET proposal = ?, check_session = ?, status = ?, step = ?, finished_at = ?, updated_at = ? WHERE id = ?
 `
 
 type SetRequestCheckParams struct {
 	Proposal     sql.NullString
 	CheckSession sql.NullString
 	Status       string
+	Step         sql.NullString
 	FinishedAt   sql.NullString
 	UpdatedAt    string
 	ID           string
@@ -486,6 +491,7 @@ func (q *Queries) SetRequestCheck(ctx context.Context, arg SetRequestCheckParams
 		arg.Proposal,
 		arg.CheckSession,
 		arg.Status,
+		arg.Step,
 		arg.FinishedAt,
 		arg.UpdatedAt,
 		arg.ID,
@@ -519,11 +525,12 @@ func (q *Queries) SetRequestPlanVersion(ctx context.Context, arg SetRequestPlanV
 }
 
 const setRequestStatus = `-- name: SetRequestStatus :execrows
-UPDATE requests SET status = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?
+UPDATE requests SET status = ?, step = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?
 `
 
 type SetRequestStatusParams struct {
 	Status     string
+	Step       sql.NullString
 	Error      sql.NullString
 	FinishedAt sql.NullString
 	UpdatedAt  string
@@ -533,6 +540,7 @@ type SetRequestStatusParams struct {
 func (q *Queries) SetRequestStatus(ctx context.Context, arg SetRequestStatusParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setRequestStatus,
 		arg.Status,
+		arg.Step,
 		arg.Error,
 		arg.FinishedAt,
 		arg.UpdatedAt,

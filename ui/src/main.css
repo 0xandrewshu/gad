@@ -867,14 +867,15 @@ tbody tr:target > td {
 :is(.pick, .turn, .requests-list) .st {
   font-weight: 600;
 }
-:is(.pick, .turn, .requests-list) .st-you {
+:is(.pick, .turn, .requests-list) .st-you,
+:is(.pick, .turn, .requests-list) .st-ready {
   color: var(--you);
 }
 :is(.pick, .turn, .requests-list) .st-review,
 :is(.pick, .turn, .requests-list) .st-agent {
   color: var(--link);
 }
-:is(.pick, .turn, .requests-list) .st-answered {
+:is(.pick, .turn, .requests-list) .st-done {
   color: var(--done);
 }
 .clock {
@@ -980,23 +981,40 @@ tbody tr:target > td {
   border: 0;
 }
 .option {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.option > label {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 0.1rem 0.7rem;
   padding: 0.65rem 0.9rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
   cursor: pointer;
 }
-.option.only {
+.option.only > label {
   grid-template-columns: 0 minmax(0, 1fr);
   column-gap: 0;
   cursor: auto;
 }
-.option > b,
-.option > .what,
-.option > dl {
+.option > label > :is(b, .what, dl) {
   grid-column: 2;
+}
+/* The picked option's text and buttons, in line with its words. */
+.option-answer {
+  padding: 0 0.9rem 0.8rem 2.6rem;
+}
+.option-answer > label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-size: 0.95em;
+  font-weight: 600;
+}
+.option-answer textarea {
+  min-height: 3.5rem;
+}
+.option-answer .actions {
+  align-items: center;
+  margin-top: 0.6rem;
 }
 .option:not(.only):hover {
   border-color: var(--soft);
@@ -1510,9 +1528,8 @@ ins {
   margin: 0 0 0 0.2rem;
   font-size: 0.8em;
 }
-:is(.pick, .turn, .requests-list) .st-submit {
-  color: var(--ink);
-}
+:is(.pick, .turn, .requests-list) .st-later,
+:is(.pick, .turn, .requests-list) .st-dropped,
 :is(.pick, .turn, .requests-list) .st-closed {
   color: var(--soft);
 }

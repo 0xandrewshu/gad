@@ -47,7 +47,7 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 	if err != nil {
 		return r, err
 	}
-	if r.Status != RequestChecking && !r.Drafted() || r.Proposal == nil {
+	if r.Status != StatusReview && !r.Drafted() || r.Proposal == nil {
 		return r, fmt.Errorf("request %s is %s, with nothing to carry out", r.Slug, r.Status)
 	}
 	bs, err := t.RequestBlockers(ctx, r.ID)
@@ -180,7 +180,8 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 			}
 		}
 	}
-	if len(c.steps) == 0 {
+	changes := len(c.steps)
+	if changes == 0 {
 		c.steps = []string{"Nothing to change"}
 	}
 	for _, s := range c.steps {
@@ -192,7 +193,7 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 		}
 	}
 	done := sql.NullString{String: t.now, Valid: true}
-	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: RequestDone, FinishedAt: done, UpdatedAt: t.now, ID: r.ID}); err != nil {
+	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: StatusDone, Step: nullStr(nonEmpty(doneStep(changes))), FinishedAt: done, UpdatedAt: t.now, ID: r.ID}); err != nil {
 		return r, err
 	}
 	t.request = r.ID
@@ -671,14 +672,17 @@ func (t *Tx) RequestChanges(ctx context.Context, ref string) ([]string, error) {
 	return ids, err
 }
 
-// RequeueRequest queues a request for another check, as when its plans changed since the last.
+// RequeueRequest queues a request in review for another check, as when its plans changed since the last.
+// ErrRequestChanged when it isn't in review anymore, such as one cancelled meanwhile.
 func (t *Tx) RequeueRequest(ctx context.Context, ref string) error {
 	r, err := t.Request(ctx, ref)
 	if err != nil {
 		return err
 	}
-	_, err = t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: RequestQueued, UpdatedAt: t.now, ID: r.ID})
-	return err
+	if r.Status != StatusReview {
+		return ErrRequestChanged
+	}
+	return t.moveRequest(ctx, r, StatusReview, StepQueued, "")
 }
 
 // UndoneBy is the number of the request whose undo took back what this one changed, or "".
@@ -690,25 +694,36 @@ func (t *Tx) UndoneBy(ctx context.Context, id string) (string, error) {
 	return slug, err
 }
 
+// alone is the error for a plan of r that another open request holds, before r takes it again.
+func (t *Tx) alone(ctx context.Context, r Request) error {
+	for _, p := range r.Plans {
+		open, err := t.q.OpenRequestOfPlan(ctx, p.PlanID)
+		if err != nil {
+			return err
+		}
+		if open = slices.DeleteFunc(open, func(n string) bool { return n == r.Slug }); len(open) > 0 {
+			return fmt.Errorf("plan %s has another open request, number %s: wait for it, or cancel it", p.PlanSlug, open[0])
+		}
+	}
+	return nil
+}
+
 // RetryRequest queues a request that failed for another check: "Try again".
 func (t *Tx) RetryRequest(ctx context.Context, ref string) (Request, error) {
 	r, err := t.Request(ctx, ref)
 	if err != nil {
 		return r, err
 	}
-	if r.Status != RequestFailed && !r.Drafted() {
+	if r.Status != StatusOpen || deref(r.Step) != StepFailed && !r.Drafted() {
 		return r, fmt.Errorf("request %s is %s: only one that failed, or drafts, are checked again", r.Slug, r.Status)
 	}
-	for _, p := range r.Plans {
-		open, err := t.q.OpenRequestOfPlan(ctx, p.PlanID)
-		if err != nil {
-			return r, err
-		}
-		if len(open) > 0 {
-			return r, fmt.Errorf("plan %s has another open request, number %s: wait for it, or cancel it", p.PlanSlug, open[0])
-		}
+	if err := t.alone(ctx, r); err != nil {
+		return r, err
 	}
-	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: RequestQueued, UpdatedAt: t.now, ID: r.ID}); err != nil {
+	if err := t.moveRequest(ctx, r, StatusReview, StepQueued, ""); err != nil {
+		return r, err
+	}
+	if err := t.moveRequestBlockers(ctx, r.ID, StatusReady, StatusReview); err != nil {
 		return r, err
 	}
 	return t.Request(ctx, r.ID)
@@ -717,17 +732,24 @@ func (t *Tx) RetryRequest(ctx context.Context, ref string) (Request, error) {
 // Drafted reports whether a request is a draft whose changes wait for the user:
 // one that only checks, with a proposal of at least one change. Apply the drafts carries them out (CarryOut), and
 // Discard the drafts drops them (DiscardDrafts).
-func (r Request) Drafted() bool {
-	if r.Status != RequestChecked || len(r.Proposal) == 0 {
-		return false
-	}
+func (r Request) Drafted() bool { return r.Status == StatusOpen && deref(r.Step) == StepDraft }
+
+// hasChanges reports whether a proposal has at least one change.
+func hasChanges(proposal json.RawMessage) bool {
 	var p struct {
 		Changes []json.RawMessage `json:"changes"`
 	}
-	return json.Unmarshal(r.Proposal, &p) == nil && len(p.Changes) > 0
+	return json.Unmarshal(proposal, &p) == nil && len(p.Changes) > 0
 }
 
-// DiscardDrafts drops a draft's proposal and marks the request done, with nothing changed.
+func doneStep(changes int) string {
+	if changes == 0 {
+		return StepUnchanged
+	}
+	return StepChanged
+}
+
+// DiscardDrafts drops a draft's proposal and the request with it: nothing changes.
 func (t *Tx) DiscardDrafts(ctx context.Context, ref string) (Request, error) {
 	r, err := t.Request(ctx, ref)
 	if err != nil {
@@ -738,7 +760,7 @@ func (t *Tx) DiscardDrafts(ctx context.Context, ref string) (Request, error) {
 	}
 	done := sql.NullString{String: t.now, Valid: true}
 	if _, err := t.q.SetRequestCheck(ctx, db.SetRequestCheckParams{
-		Proposal: sql.NullString{}, CheckSession: nullStr(r.CheckSession), Status: RequestDone, FinishedAt: done, UpdatedAt: t.now, ID: r.ID,
+		Proposal: sql.NullString{}, CheckSession: nullStr(r.CheckSession), Status: StatusDropped, FinishedAt: done, UpdatedAt: t.now, ID: r.ID,
 	}); err != nil {
 		return r, err
 	}

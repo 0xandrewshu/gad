@@ -20,7 +20,7 @@ func review(verdict string, questions ...map[string]any) map[string]any {
 	return map[string]any{"verdict": verdict, "reply": "See `a.go`.", "questions": append([]map[string]any{}, questions...)}
 }
 
-// TestReviewFine: the review is under the answer, and nothing else changes.
+// TestReviewFine: the review is under the answer, and closes the question.
 func TestReviewFine(t *testing.T) {
 	f := newAgentFixture(t)
 	f.answer("1.6", "A", "")
@@ -31,7 +31,7 @@ func TestReviewFine(t *testing.T) {
 	}
 	f.send("1.1")
 	r := f.run(0)
-	for _, want := range []string{"<answer>\nB: Really drop it? But keep a copy.\n</answer>", "- Question 1.6: Keep it? (answered: A: Keep it)", "- Question 1.7: Keep it? (open)", "Task 1.3: Build it (todo)"} {
+	for _, want := range []string{"<answer>\nB: Really drop it? But keep a copy.\n</answer>", "- Question 1.6: Keep it? (answered: A: Keep it)", "- Question 1.7: Keep it? (open)", "Task 1.3: Build it (blocked)"} {
 		if !strings.Contains(r.req.Prompt, want) {
 			t.Errorf("the prompt has no %q", want)
 		}
@@ -40,7 +40,7 @@ func TestReviewFine(t *testing.T) {
 	r.reply(review("fine"))
 	f.wait("")
 	got := f.task("1.1")
-	if got.Status != before.Status || got.CommentsHTML != before.CommentsHTML || got.Question.UpdatedAt != before.Question.UpdatedAt || got.Question.Submit != "" || len(f.doc().Blockers) != tasks {
+	if got.Status != before.Status || got.CommentsHTML != before.CommentsHTML || got.Question.Status != "done" || f.task("1.3").Status != plan.StatusTodo || got.Question.Submit != "" || len(f.doc().Blockers) != tasks {
 		t.Errorf("%+v", got)
 	}
 	all, short := f.comments()
@@ -54,6 +54,51 @@ func TestReviewFine(t *testing.T) {
 	f.answer("1.1", "A", "")
 	if got := f.task("1.1").Question; got.Submit != "review" || len(got.Replies) != 2 || len(got.Replies[0].Replies) != 1 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// TestReviewConcern: a concern asks the user again, once; what they answer then is closed with it.
+func TestReviewConcern(t *testing.T) {
+	f := newAgentFixture(t)
+	f.answer("1.1", "B", "")
+	f.send("1.1")
+	f.run(0).reply(review("concern"))
+	f.wait("")
+	if got := f.task("1.1").Question; got.Status != "open" || got.Answer != nil || got.Submit != "" {
+		t.Fatalf("asked again: %+v", got)
+	}
+	f.answer("1.1", "B", "")
+	if got := f.task("1.1").Question; got.Status != "ready" || got.Submit != "review" {
+		t.Fatalf("answered: %+v", got)
+	}
+	f.send("1.1")
+	f.run(1).reply(review("concern"))
+	f.wait("")
+	if got := f.task("1.1").Question; got.Status != "done" {
+		t.Errorf("closed: %+v", got)
+	}
+}
+
+// TestRunFailsOrStops: a failed run hands the question back as failed; one the user stops is theirs to send again.
+func TestRunFailsOrStops(t *testing.T) {
+	f := newAgentFixture(t)
+	f.answer("1.1", "B", "")
+	f.send("1.1")
+	f.run(0).reply(map[string]any{"verdict": "no", "reply": "x", "questions": []any{}})
+	f.wait("1.1 failed bad_reply")
+	f.agents.wg.Wait()
+	if got := f.task("1.1").Question; got.Status != "open" || got.Step != "failed" || got.Submit != "review" {
+		t.Fatalf("failed: %+v", got)
+	}
+	f.send("1.1")
+	f.run(1)
+	if got := f.task("1.1").Question; got.Status != "review" || got.Step != "" {
+		t.Fatalf("sent again: %+v", got)
+	}
+	request(f.h, "DELETE", "/api/plans/demo/agent", "localhost")
+	f.agents.wg.Wait()
+	if got := f.task("1.1").Question; got.Status != "ready" {
+		t.Errorf("stopped: %+v", got)
 	}
 }
 
@@ -93,19 +138,20 @@ func TestReviewRaises(t *testing.T) {
 	if s := strings.Join(numbers, " "); s != "1.3 1.5 1.1 1.2 1.4 1.6 1.7 1.8 1.9 B2 B3" {
 		t.Errorf("order: %s", s)
 	}
-	// Answering the new question frees what it held up.
-	f.answer("B2", "B", "")
-	if got := f.task("1.3"); got.Status != plan.StatusTodo {
-		t.Errorf("1.3 is %s", got.Status)
-	}
 	if err := f.st.View(context.Background(), func(tx *store.Tx) error {
 		changes, _, err := tx.Changes(context.Background(), f.docID())
-		if c := changes[len(changes)-2]; c.Actor != "agent" || *c.Session != "run-session" {
+		if c := changes[len(changes)-1]; c.Actor != "agent" || *c.Session != "run-session" {
 			t.Errorf("the review's change: %+v", c)
 		}
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	// Answering the new question, and its review, free what it held up.
+	f.answer("B2", "B", "")
+	f.closeIt("B2")
+	if got := f.task("1.3"); got.Status != plan.StatusTodo {
+		t.Errorf("1.3 is %s", got.Status)
 	}
 }
 
@@ -113,14 +159,16 @@ func TestReviewRaises(t *testing.T) {
 func TestReviewStarted(t *testing.T) {
 	f := newAgentFixture(t)
 	f.answer("1.1", "B", "")
+	f.closeIt("1.1")
 	f.edit("1.3", func(t *plan.Task) { t.Status = plan.StatusInProgress })
-	f.send("1.1")
+	f.answer("1.2", "", "v2")
+	f.send("1.2")
 	f.run(0).reply(review("concern", question("Which?", raised, "1.3")))
 	f.wait("")
 	if got := f.task("1.3"); got.Status != plan.StatusInProgress || len(got.WaitsOn) != 0 {
 		t.Errorf("%+v", got)
 	}
-	if got := f.task("1.1").Question.Replies[0].Replies[0].BodyHTML; !strings.Contains(got, "already started on Task 1.3 (Build it)") {
+	if got := f.task("1.2").Question.Replies[0].Replies[0].BodyHTML; !strings.Contains(got, "already started on Task 1.3 (Build it)") {
 		t.Errorf("review %s", got)
 	}
 }
@@ -184,17 +232,11 @@ func TestReviewMeanwhile(t *testing.T) {
 	}
 }
 
-// TestNotReviewed: old answers, and ones that nothing needs anymore.
+// TestNotReviewed: what was closed without the page isn't sent to be reviewed.
 func TestNotReviewed(t *testing.T) {
 	f := newAgentFixture(t)
 	f.ask("1.1", func(b *plan.Blocker) { s, at := "B", "2026-12-04T09:00:00Z"; b.ResolvedAt, b.Outcome = &at, &s })
 	if got := f.task("1.1").Question.Submit; got != "" {
 		t.Errorf("saved by a push: %q", got)
-	}
-	f = newAgentFixture(t)
-	f.answer("1.1", "B", "")
-	f.edit("1.3", func(t *plan.Task) { t.Status = plan.StatusCompleted })
-	if got := f.task("1.1").Question.Submit; got != "" {
-		t.Errorf("all done: %q", got)
 	}
 }

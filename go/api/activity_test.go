@@ -50,6 +50,14 @@ func TestActivity(t *testing.T) {
 	if w := f.answer("1.1", "A", "fine"); w.Code != http.StatusOK {
 		t.Fatal(w.Body)
 	}
+	f.as("human", "blockers update", func(d *plan.Document) { // closed, as its review would
+		now := "2026-12-01T12:00:00Z"
+		for i := range d.Blockers {
+			if d.Blockers[i].Slug == "1.1" || d.Blockers[i].Outcome != nil {
+				d.Blockers[i].ResolvedAt = &now
+			}
+		}
+	})
 	f.as("s1", "tasks update", func(d *plan.Document) {
 		for i := range d.Tasks {
 			if d.Tasks[i].Slug == "1.3" {

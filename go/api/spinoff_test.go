@@ -54,7 +54,7 @@ func TestSpinOff(t *testing.T) {
 		change("move_task", "task", "two:1.3", "to_plan", "later-two"),
 		change("move_task", "task", "two:1.5", "to_plan", "later-two"),
 	))
-	f.status(picked.Slug, store.RequestDone)
+	f.status(picked.Slug, store.StatusDone)
 	if n := len(f.load("later-two").Tasks); n != 2 {
 		t.Errorf("a task not picked: later-two has %d tasks, want 2", n)
 	}
@@ -66,7 +66,7 @@ func TestSpinOff(t *testing.T) {
 		change("move_task", "task", "three:1.3", "to_plan", "later"),
 		change("move_task", "task", "three:1.5", "to_plan", "later"),
 	))
-	f.status(r.Slug, store.RequestDone)
+	f.status(r.Slug, store.StatusDone)
 
 	old, d := f.load("three"), f.load("later")
 	if old.Plan.Status != plan.PlanActive || taskStatus(old, "1.3") != plan.StatusSkipped || taskStatus(old, "1.5") != plan.StatusSkipped || len(d.Tasks) != 2 {

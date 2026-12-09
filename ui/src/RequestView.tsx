@@ -7,14 +7,18 @@ import { AskAgent } from './Activity'
 import { Clock, Coded } from './Agents'
 import { get, send, undo, useGet, type SetData } from './api'
 import { Columns, startOpen, type Open } from './Columns'
+import { CommentBox } from './CommentBox'
+import { AnswerBox, OptionCard } from './OptionCard'
 import { Html } from './Html'
 import {
   agentLine,
   blockerStatus,
-  reviewGroups,
   cards,
   changeText,
   drafted,
+  asking,
+  failed,
+  unanswered,
   KIND_DOES,
   lastChecks,
   parseAnswer,
@@ -144,7 +148,7 @@ function RequestTab({ data, set }: { data: RequestPage; set: SetData<RequestPage
       {data.groups.length > 0 && (
         <section>
           <h2 id="blockers">Blockers</h2>
-          {reviewGroups(data).map((g) => (
+          {data.groups.map((g) => (
             <Group key={g.key} data={data} group={g} />
           ))}
         </section>
@@ -168,7 +172,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
   const listed: Listed = { ...r, issues: data.issues.length, open: data.open }
   const [mark, text] = statusOf(listed, data.undone_by)
   const draft = drafted(r)
-  const waitingDraft = r.status === 'waiting' && r.check_only
+  const waitingDraft = asking(r) && r.check_only
   async function act(what: string) {
     setSaid('')
     setBusy(true)
@@ -192,7 +196,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
         </span>
         <span className={`st st-${data.undone_by ? 'closed' : turnOf(listed)}`}>
           {mark} {text}
-          {r.status === 'checking' && !r.proposal && (
+          {r.status === 'review' && r.step === 'checking' && (
             <>
               {' '}
               <Clock since={r.updated_at} />
@@ -209,7 +213,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
         ))}
       </div>
       <p className="lead">{data.lead}</p>
-      {r.status === 'failed' && r.error && <p className="failed">{r.error}. Nothing has changed.</p>}
+      {failed(r) && r.error && <p className="failed">{r.error}. Nothing has changed.</p>}
       {data.undone_by && (
         <p className="saved">
           Undone by <a href={requestPath(data.undone_by)}>request {data.undone_by}</a>. To get it back, undo that one.
@@ -232,13 +236,13 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
             </Button>
           </>
         )}
-        {r.status === 'waiting' && <SubmitButton count={toReview(data)} disabled={busy || data.counts.blockers > 0} onClick={() => act('submit')} />}
-        {(r.status === 'failed' || draft) && (
+        {asking(r) && <SubmitButton count={toReview(data)} disabled={busy || data.counts.blockers > 0} onClick={() => act('submit')} />}
+        {(failed(r) || draft) && (
           <Button disabled={busy} onClick={() => act('retry')}>
-            {r.status === 'failed' ? 'Try again' : 'Check again'}
+            {failed(r) ? 'Try again' : 'Check again'}
           </Button>
         )}
-        {(r.status === 'queued' || r.status === 'checking' || (r.status === 'waiting' && !waitingDraft) || r.status === 'failed') && (
+        {(r.status === 'review' || (asking(r) && !waitingDraft) || failed(r)) && (
           <Button disabled={busy} onClick={() => act('cancel')}>
             Cancel the request
           </Button>
@@ -346,8 +350,8 @@ function Group({ data, group }: { data: RequestPage; group: BlockerGroup }) {
   const holds = (x: BlockerGroup['blockers'][number]) => {
     if (group.key === 'outside') return ''
     const own = data.request.blockers?.find((b) => b.id === x.id)
-    if (own && own.state !== 'open') {
-      const { mark, text } = blockerStatus(data, own)
+    if (own && !unanswered(own)) {
+      const { mark, text } = blockerStatus(own)
       return `${mark} ${text}`
     }
     return draft ? 'Holds up applying the drafts' : 'Holds up the request'
@@ -410,7 +414,7 @@ function Note({ slug, label }: { slug: string; label: string }) {
 /** The Blockers tab: the request's blockers by group on the left, and the one picked in the middle, to answer, send back
  * or comment on, as a plan's Blockers tab has them. The address says which: #B1. */
 function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: SetData<RequestPage>; open: Open; setOpen: (o: Open) => void }) {
-  const groups = reviewGroups(data)
+  const groups = data.groups
   const own = groups.filter((g) => g.key !== 'outside').flatMap((g) => g.blockers.map((b) => b.slug))
   const [at, setAt] = useState(() => (own.includes(location.hash.slice(1)) ? location.hash.slice(1) : own[0]))
   useEffect(() => {
@@ -428,7 +432,7 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
   const inFlight = useRef(new Set<string>())
   const saver = (id: string): Saver => ({
     draft: drafts[id],
-    keep: (d) => setDrafts((all) => ({ ...all, [id]: d })),
+    keep: (change) => setDrafts((all) => ({ ...all, [id]: change(all[id]) })),
     saving: !!saving[id],
     begin: () => {
       if (inFlight.current.has(id)) return false
@@ -456,7 +460,7 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
             const { turn, mark, text: state } = drafts[x.id]?.error
               ? { turn: 'you', mark: '⚠️', text: 'Not saved' }
               : g.key !== 'outside' && mine
-                ? blockerStatus(data, mine)
+                ? blockerStatus(mine)
                 : { turn: 'closed', mark: '', text: `In the plan ${x.plan}` }
             return g.key === 'outside' ? (
               <a key={x.id} className="pick" href={outsideHref(x)}>
@@ -489,7 +493,7 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
           })}
         </section>
       ))}
-      {data.request.status === 'waiting' && <SubmitAgain data={data} set={set} />}
+      {asking(data.request) && <SubmitAgain data={data} set={set} />}
     </>
   )
   return (
@@ -511,25 +515,25 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
   )
 }
 
-/** How many of a request's answers a check hasn't seen. */
-const toReview = (data: RequestPage) => (data.request.blockers ?? []).filter((b) => blockerStatus(data, b).turn === 'review').length
+/** How many of a request's replies are to be sent. */
+const toReview = (data: RequestPage) => (data.request.blockers ?? []).filter((b) => b.status === 'ready').length
 
-/** "Question 1 of 2", "For you to do", or Answered. */
+/** "Question 1 of 2" or "For you to do", or the blocker's kind once it's replied to. */
 function where(data: RequestPage, b: RequestBlocker): string {
-  if (b.state !== 'open') return 'Answered'
-  const open = (data.request.blockers ?? []).filter((x) => x.state === 'open')
+  if (!unanswered(b)) return b.kind === 'user_action' ? 'Action' : 'Question'
+  const open = (data.request.blockers ?? []).filter(unanswered)
   const n = `${open.indexOf(b) + 1} of ${open.length}`
   return b.kind === 'user_action' ? `For you to do, ${n}` : `Question ${n}`
 }
 
 const needsNote = (pick: string) => pick === NEW || pick === WORDS
 
-/** A blocker's answer before it's saved: the pick, the comment, whether an answer is being changed, and why the last save
- * failed. */
-type Draft = { pick: string; note: string; changing?: boolean; error?: string }
+/** What isn't saved yet on a blocker: the pick, the text for each option, the comment, whether an action's answer is
+ * being changed, and why the last save failed. */
+type Draft = { pick?: string; details?: Record<string, string>; comment?: string; changing?: boolean; error?: string }
 
 /** A blocker's draft and its one save at a time, kept by BlockersTab. begin is false while a save is under way. */
-type Saver = { draft?: Draft; keep: (d: Draft | undefined) => void; saving: boolean; begin: () => boolean; end: () => void }
+type Saver = { draft?: Draft; keep: (change: (was?: Draft) => Draft | undefined) => void; saving: boolean; begin: () => boolean; end: () => void }
 
 /** One blocker, laid out as a plan's is (BlockersTab): unanswered, its options and the rejection options, picked with a
  * click and saved at once, with a comment; answered, the answer, until the user changes it. */
@@ -539,43 +543,64 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
   const had = last?.kind === 'send_back' ? { key: CLARIFY, comment: last.body } : last ? parseAnswer(last.body, q.options) : { key: '', comment: '' }
   const savedKey = !last ? '' : had.key || (q.options.length ? NEW : WORDS)
   const saved = { key: savedKey, note: last ? had.comment : '' }
-  const draft: Draft = saver.draft ?? { pick: saved.key, note: saved.note }
-  const { pick, note, changing, error = '' } = draft
-  const edit = (d: Partial<Draft>) => saver.keep({ ...draft, ...d })
-  const setNote = (n: string) => edit({ note: n })
-  const busy = saver.saving
+  const draft: Draft = saver.draft ?? {}
+  const { changing, error = '' } = draft
+  const pick = draft.pick ?? saved.key
   const isAction = b.kind === 'user_action'
-  const open = data.request.status === 'waiting'
+  // An action has the one text, for how it went.
+  const textOf = (key: string) => draft.details?.[key] ?? (key === saved.key && !isAction ? saved.note : '')
+  const note = textOf(isAction ? WORDS : pick)
+  // Each change goes on the draft as it is then: a save ends after the user may have typed more.
+  const edit = (d: Partial<Draft>) => saver.keep((was) => ({ ...was, ...d }))
+  const setNote = (key: string, text: string) => saver.keep((was) => ({ ...was, pick: key, details: { ...was?.details, [key]: text } }))
+  const busy = saver.saving
+  const open = asking(data.request)
   const path = `/api/requests/${data.request.slug}/blockers/${b.slug}`
-  const comments = useId()
   const name = useId()
 
   // The page the answer comes back with remounts this blocker; what's kept is BlockersTab's, so it doesn't matter whether
   // it still shows. Saved, the draft goes; not saved, it stays with the error, also when the user has moved on.
   async function post(what: string, body: object, key: string, n: string) {
     if (!saver.begin()) return
-    const sent = { ...draft, pick: key, note: n }
-    saver.keep({ ...sent, error: '' })
+    saver.keep((was) => ({ ...was, pick: key, details: { ...was?.details, [key]: n }, error: '' }))
     try {
       set(await send<RequestPage>(`${path}/${what}`, body), 'saved')
-      saver.keep(undefined)
+      saver.keep((was) => {
+        const others = Object.entries(was?.details ?? {}).filter(([k]) => k !== key)
+        return others.length || was?.comment ? { details: Object.fromEntries(others), comment: was?.comment } : undefined
+      })
     } catch (err) {
-      saver.keep({ ...sent, error: `Not saved: ${(err as Error).message}` })
+      edit({ error: `Not saved: ${(err as Error).message}` })
     }
     saver.end()
   }
-  function save(key: string, n: string) {
-    const text = n.trim()
-    if (!key || (needsNote(key) && !text) || (key === saved.key && text === saved.note.trim())) return
+  const changed = (key: string) => key !== saved.key || textOf(key).trim() !== saved.note.trim()
+  function save(key: string) {
+    const text = textOf(key).trim()
+    if (!key && !text) return
+    if ((needsNote(key) && !text) || !changed(key)) return
     const [what, body] = answerCall(key, text)
     void post(what, body, key, text)
   }
   const choose = (key: string) => {
     edit({ pick: key })
-    save(key, note)
+    save(key)
   }
 
-  const { turn, mark, text: state } = blockerStatus(data, b)
+  const box = {
+    value: draft.comment ?? '',
+    onChange: (comment: string) => edit({ comment }),
+    post: async (body: string) => {
+      if (!saver.begin()) throw new Error('another save is under way')
+      try {
+        set(await send<RequestPage>(`${path}/comments`, { body }), 'saved')
+      } finally {
+        saver.end()
+      }
+    },
+  }
+
+  const { turn, mark, text: state } = blockerStatus(b)
   const head = (
     <>
       <h2 id="blocker-title" tabIndex={-1}>
@@ -606,8 +631,21 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
     </>
   )
 
-  // Answered: what the user said, until they change it.
-  if (b.state !== 'open' && !changing) {
+  // Dropped with its request before the user answered: there's nothing to answer anymore.
+  if (b.status === 'dropped' && unanswered(b)) {
+    return (
+      <>
+        {head}
+        {about}
+        <p className="soft">Dropped: the request ended before you answered.</p>
+        <CommentBox {...box} />
+        <Said thread={b.thread} />
+      </>
+    )
+  }
+
+  // Answered, where it can't just be picked again: what the user said, until they change it.
+  if (!unanswered(b) && !changing && (isAction || !open)) {
     const picked = q.options.find((o) => o.key === had.key)
     return (
       <>
@@ -615,7 +653,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         <h3>Your answer</h3>
         <div className="saved said">
           <header>
-            <b>{b.state === 'sent_back' ? (isAction ? "You can't do it" : 'No decision - please clarify') : picked ? `${picked.key}. ${picked.text}` : isAction ? 'Done' : 'In your words'}</b>
+            <b>{last?.kind === 'send_back' ? (isAction ? "You can't do it" : 'No decision - please clarify') : picked ? `${picked.key}. ${picked.text}` : isAction ? 'Done' : 'In your words'}</b>
             {last && <span>{when(last.created_at)}</span>}
           </header>
           {had.comment && (
@@ -625,7 +663,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
           )}
         </div>
         <p className="soft">
-          {b.state === 'sent_back'
+          {last?.kind === 'send_back'
             ? 'Submit the request, and the next check takes it up: it rewrites the question or changes the drafts, and asks again if it has to.'
             : 'The next check goes by this.'}
         </p>
@@ -640,6 +678,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
           <summary>{isAction ? 'What it asked you to do' : 'The question'}</summary>
           {about}
         </details>
+        <CommentBox {...box} />
         <Said thread={b.thread.filter((c) => c !== last)} />
       </>
     )
@@ -651,39 +690,23 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
       <>
         {head}
         {about}
-        <h3 id={comments}>Comments</h3>
-        <textarea
-          aria-labelledby={comments}
-          value={note}
-          readOnly={busy}
-          placeholder="Say how it went, or why you can't (required to say you can't)"
-          onChange={(e) => setNote(e.target.value)}
-        />
         {error && <p className="failed">{error}</p>}
-        <div className="actions">
+        <AnswerBox label="How it went" value={note} onChange={(t) => setNote(WORDS, t)} placeholder="Say how it went, or why you can't (required to say you can't)" readOnly={busy}>
           <Button variant="go" disabled={busy} onClick={() => post('answer', { option: '', comment: note.trim() || 'Done.' }, WORDS, note)}>
             {busy ? 'Saving…' : 'It’s done'}
           </Button>
           <Button disabled={busy || !note.trim()} onClick={() => post('send_back', { comment: note.trim() }, CLARIFY, note)}>
             I can't do it
           </Button>
-        </div>
+        </AnswerBox>
+        <CommentBox {...box} />
         <Said thread={b.thread} />
       </>
     )
   }
 
-  const plain = (key: string, title: string, what: string) => (
-    <label className="option">
-      <input type="radio" name={name} checked={pick === key} disabled={busy} onChange={() => choose(key)} />
-      <b>
-        {title}
-        {saved.key === key && pick === key && <em className="ok">Your answer</em>}
-      </b>
-      <span className="what">{what}</span>
-    </label>
-  )
-  const waits = pick !== '' && needsNote(pick) && !note.trim()
+  const unsaved = !last || changed(pick)
+  const waits = unsaved && needsNote(pick) && !note.trim()
   const hint =
     pick === NEW
       ? 'Describe your option (required)'
@@ -692,6 +715,36 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         : pick === CLARIFY
           ? 'Say what’s unclear (optional)'
           : 'Add a condition or anything the agent should know (optional)'
+  const answer = (
+    <AnswerBox
+      value={note}
+      onChange={(t) => setNote(pick, t)}
+      placeholder={hint}
+      readOnly={busy}
+      status={busy ? 'Saving…' : waits ? 'Not saved: this one needs your text.' : unsaved ? 'Not saved yet.' : 'Saved, not submitted to the agent.'}
+    >
+      <Button variant={unsaved && !waits ? 'go' : 'default'} disabled={busy || !unsaved || waits} onClick={() => save(pick)}>
+        Save answer
+      </Button>
+    </AnswerBox>
+  )
+  // A question without options has the one answer, in words, and it starts picked once anything is written.
+  const card = (key: string, body: ReactNode) => (
+    <OptionCard key={key} name={name} checked={draft.pick === key || (!draft.pick && saved.key === key && !!last)} disabled={busy} onPick={() => choose(key)} answer={answer}>
+      {body}
+    </OptionCard>
+  )
+  const plain = (key: string, title: string, what: string) =>
+    card(
+      key,
+      <>
+        <b>
+          {title}
+          {!!last && saved.key === key && <em className="ok">Your answer</em>}
+        </b>
+        <span className="what">{what}</span>
+      </>,
+    )
   return (
     <>
       {head}
@@ -700,42 +753,29 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         <h3>Your options</h3>
         <fieldset className="options" aria-label="Options">
           {q.options.length
-            ? q.options.map((o) => (
-                <label key={o.key} className="option">
-                  <input type="radio" name={name} checked={pick === o.key} disabled={busy} onChange={() => choose(o.key)} />
+            ? q.options.map((o) =>
+                card(
+                  o.key,
                   <b>
                     {o.key}. <Md text={o.text} />
                     {o.key === q.recommended && <em>Agent recommends</em>}
-                    {saved.key === o.key && pick === o.key && <em className="ok">Your answer</em>}
-                  </b>
-                </label>
-              ))
-            : plain(WORDS, 'Answer in words', 'There are no options to pick from. Write your answer in Comments.')}
+                    {saved.key === o.key && <em className="ok">Your answer</em>}
+                  </b>,
+                ),
+              )
+            : plain(WORDS, 'Answer in words', 'There are no options to pick from. Write your answer.')}
         </fieldset>
         <h3>Rejection options</h3>
         <fieldset className="options" aria-label="Rejection options">
-          {q.options.length > 0 && plain(NEW, 'New option', 'None of these. Describe what you want in Comments, and that becomes your answer.')}
+          {q.options.length > 0 && plain(NEW, 'New option', 'None of these. Describe what you want, and that becomes your answer.')}
           {plain(CLARIFY, 'No decision - please clarify', 'The question goes back to the agent at the next check, and the request waits for it.')}
         </fieldset>
-        <h3 id={comments}>Comments</h3>
-        <textarea aria-labelledby={comments} value={note} readOnly={busy} placeholder={hint} onChange={(e) => setNote(e.target.value)} onBlur={() => save(pick, note)} />
         {error && <p className="failed">{error}</p>}
         <div className="state" role="status">
-          <p className="soft">
-            {busy
-              ? 'Saving…'
-              : pick === ''
-                ? note.trim()
-                  ? 'Pick an option to save your comment.'
-                  : 'Clicking an option answers it.'
-                : waits
-                  ? 'Not saved yet: this one needs a comment.'
-                  : pick !== saved.key || note.trim() !== saved.note.trim()
-                    ? 'Your comment is saved when you click outside its box.'
-                    : 'Saved. Submit the request once every blocker has an answer.'}
-          </p>
+          <p className="soft">{!last && draft.pick === undefined ? 'Clicking an option answers it, but does not automatically submit it to the agent.' : !unanswered(b) && !unsaved ? 'Submit the request once every blocker has an answer.' : ''}</p>
         </div>
       </form>
+      <CommentBox {...box} />
       <Said thread={b.thread} />
     </>
   )
@@ -789,14 +829,14 @@ function AgentStatus({ number, status }: { number: string; status: Request['stat
   )
 }
 
-/** A blocker's thread, oldest first. */
+/** A blocker's thread, newest first. */
 function Said({ thread }: { thread: RequestBlocker['thread'] }) {
   const title = (k: string, you: boolean) =>
     you ? (k === 'answer' ? 'You answered' : k === 'send_back' ? 'You sent it back' : 'You wrote') : k === 'answer' ? 'An agent answered' : 'An agent wrote'
   return (
     thread.length > 0 && (
       <section className="thread" aria-label="What you and the agents wrote">
-        {thread.map((c) => {
+        {thread.toReversed().map((c) => {
           const you = c.actor !== 'agent' && c.actor !== 'gad'
           return (
             <div key={c.id} className={`${you ? 'saved said' : 'agent'}${c.parent_id ? ' reply' : ''}`}>
@@ -836,19 +876,19 @@ function SubmitAgain({ data, set }: { data: RequestPage; set: SetData<RequestPag
 function AboutBox({ data }: { data: RequestPage }) {
   const r = data.request
   const changes = r.proposal?.changes ?? []
-  const finished = r.status === 'done' || r.status === 'cancelled'
+  const finished = r.status === 'done' || r.status === 'dropped'
   const heading =
     r.status === 'done'
       ? 'What gad did'
-      : r.status === 'checked'
+      : drafted(r)
         ? 'What gad would do'
-        : data.issues.length && r.status === 'waiting'
+        : data.issues.length && asking(r)
           ? "Once you've answered"
           : 'If there are no issues'
   const lines: ReactNode[] = changes.length ? changes.map(changeText) : KIND_DOES[r.kind]
   return (
     <div className="about">
-      {r.status !== 'cancelled' && (
+      {r.status !== 'dropped' && (
         <section>
           <h3>{heading}</h3>
           <ol>

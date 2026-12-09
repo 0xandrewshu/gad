@@ -1,4 +1,5 @@
 // The Requests page's data, and what it shows of it. No React here, so it's tested with node.
+import { LABEL, MARK, TURN, words, type StateTurn } from './states.ts'
 import type { Run } from './plan'
 
 export type RequestPlan = {
@@ -13,7 +14,8 @@ export type Request = {
   slug: string
   title: string
   kind: 'close' | 'archive' | 'combine' | 'spin_off' | 'update' | 'new_plan' | 'general' | 'reopen' | 'undo'
-  status: 'queued' | 'checking' | 'waiting' | 'checked' | 'done' | 'failed' | 'cancelled'
+  status: 'open' | 'ready' | 'review' | 'done' | 'dropped' // whose turn
+  step: 'questions' | 'draft' | 'failed' | 'answers' | 'queued' | 'checking' | 'applying' | 'changed' | 'unchanged' | null
   body: string | null
   action: string | null
   check_only: boolean
@@ -37,7 +39,8 @@ export type RequestBlocker = {
   body: string | null
   outcome: string | null
   resolved_at: string | null
-  state: 'open' | 'sent_back' | 'answered'
+  status: 'open' | 'ready' | 'review' | 'done' | 'dropped'
+  step: 'clarify' | null // the reply sends it back
   thread: ReqComment[]
   created_at: string
   updated_at: string
@@ -66,7 +69,7 @@ export function agentLine(status: Request['status'], a: RequestAgent): { kind: '
     }
   const failed = a.runs.find((r) => r.state === 'failed' || r.state === 'stopped')
   if (failed) return { kind: 'failed', text: failed.task === 'check' ? 'The agent didn’t finish checking it' : 'The agent didn’t reply to your message', run: failed }
-  if (status === 'queued' || status === 'checking') {
+  if (status === 'review') {
     if (a.off === 'not_installed') return { kind: 'off', text: 'No agent can start: Claude Code isn’t on this machine’s PATH' }
     if (a.off === 'no_checkout') return { kind: 'off', text: 'No agent can start: gad serve runs outside a git checkout' }
     return { kind: 'wait', text: 'Queued: an agent starts on it in a few seconds' }
@@ -137,10 +140,10 @@ export type Message = {
   created_at: string
 }
 
-export type GroupedBlocker = { id: string; plan?: string; slug: string; title: string; kind: string; state: string }
+export type GroupedBlocker = { id: string; plan?: string; slug: string; title: string; kind: string; status: string; step?: string }
 
 export type BlockerGroup = {
-  key: 'you' | 'agent' | 'review' | 'answered' | 'outside'
+  key: Turn | 'outside'
   title: string
   blockers: GroupedBlocker[]
 }
@@ -159,57 +162,42 @@ export function cards(c: Counts): { n: number; text: string; href: string }[] {
 }
 
 /** A draft whose changes wait for the user to apply or discard them. */
-export const drafted = (r: Request) => r.status === 'checked' && (r.proposal?.changes.length ?? 0) > 0
+export const drafted = (r: Pick<Request, 'status' | 'step'>) => r.status === 'open' && r.step === 'draft'
 
-/** Whose turn it is: the user's (an issue, or a failed check), an agent's, or nobody's. */
-export type Turn = 'you' | 'submit' | 'agent' | 'closed'
+/** It waits for replies to its blockers, or for them to be sent. */
+export const asking = (r: Pick<Request, 'status' | 'step'>) => r.status === 'ready' || (r.status === 'open' && r.step === 'questions')
 
-export function turnOf(r: Listed): Turn {
-  if (r.status === 'waiting') return r.open > 0 ? 'you' : 'submit'
-  if (drafted(r)) return 'you'
-  if (r.status === 'failed') return 'submit'
-  if (r.status === 'queued' || r.status === 'checking') return 'agent'
-  return 'closed'
-}
+export const failed = (r: Pick<Request, 'status' | 'step'>) => r.status === 'open' && r.step === 'failed'
 
-export const MARK: Record<Turn, string> = {
-  you: '🚨',
-  submit: '⏳',
-  agent: '⏩',
-  closed: '✅',
-}
+export type Turn = StateTurn
 
-/** The status line under a request: an emoji and words, as the Blockers tab writes them. */
+/** Whose turn it is, from the stored status. */
+export const turnOf = (r: Pick<Request, 'status'>): Turn => TURN[r.status]
+
+/** The status line under a request: a mark and words, as the Blockers tab writes them. */
 export function statusOf(r: Listed, undoneBy = r.undone_by ?? ''): [string, string] {
   if (undoneBy) return ['↩️', `Undone by ${undoneBy}`]
-  switch (r.status) {
-    case 'waiting':
-      if (r.open === 0) return [MARK.submit, 'Waiting to submit']
-      return [
-        MARK.you,
-        `Waiting for you, ${r.open === r.issues ? `${r.issues} ${r.issues === 1 ? 'blocker' : 'blockers'}` : `${r.open} of ${r.issues} left`}`,
-      ]
-    case 'failed':
-      return [MARK.submit, 'Waiting to submit, failed']
-    case 'queued':
-      return [MARK.agent, 'Waiting for agent, queued']
-    case 'checking':
-      return [MARK.agent, r.proposal ? 'Waiting for gad' : 'Waiting for agent, checking']
-    case 'checked':
-      return drafted(r) ? [MARK.you, 'Draft ready'] : ['🔎', 'Checked only']
-    case 'cancelled':
-      return ['✖️', 'Cancelled']
-    default:
-      return [MARK.closed, 'Done']
-  }
+  const turn = turnOf(r)
+  return [MARK[turn], words(turn, more(r))]
+}
+
+/** How far it is, or why it's the user's. */
+function more(r: Listed): string {
+  if (drafted(r)) return 'draft ready'
+  if (failed(r)) return 'agent failed'
+  if (r.status === 'open' && r.issues > 0) return r.open === r.issues ? `${r.issues} ${r.issues === 1 ? 'blocker' : 'blockers'}` : `${r.open} of ${r.issues} left`
+  if (r.status === 'review') return r.step === 'applying' ? 'applying' : r.step === 'queued' ? 'queued' : 'checking'
+  return r.status === 'done' && r.step === 'unchanged' && r.check_only ? 'checked only' : ''
 }
 
 /** The list's headings, in order, each with its requests: oldest first, but the done ones newest first. */
 export function groups(rs: Listed[]): [string, Listed[]][] {
+  const of = (...turns: Turn[]) => rs.filter((r) => turns.includes(turnOf(r))).sort(byNumber)
   const out: [string, Listed[]][] = [
-    ['Waiting on you', rs.filter((r) => turnOf(r) === 'you' || turnOf(r) === 'submit').sort(byNumber)],
-    ['Waiting on agent', rs.filter((r) => turnOf(r) === 'agent').sort(byNumber)],
-    ['Done', rs.filter((r) => turnOf(r) === 'closed').sort((a, b) => byNumber(b, a))],
+    [LABEL.you, of('you')],
+    [LABEL.ready, of('ready')],
+    [LABEL.review, of('review')],
+    ['Done and dropped', of('done', 'dropped').reverse()],
   ]
   return out.filter(([, items]) => items.length > 0)
 }
@@ -217,7 +205,7 @@ export function groups(rs: Listed[]): [string, Listed[]][] {
 const byNumber = (a: Listed, b: Listed) => Number(a.slug) - Number(b.slug)
 
 /** How many requests wait on the user: the count in the bar. */
-export const yours = (rs: Listed[]) => rs.filter((r) => turnOf(r) !== 'agent' && turnOf(r) !== 'closed').length
+export const yours = (rs: Listed[]) => rs.filter((r) => r.status === 'open' || r.status === 'ready').length
 
 /** An issue as readCheck writes it: "**Title**", what it's about, "- A: text" for each option, and "Recommendation: A." */
 export type Parsed = {
@@ -329,8 +317,8 @@ export function kindOfAction(action: string): Request['kind'] {
 
 /** Whether a plan can be picked for a request with this action, as the server checks it: none open on
  * it; closed for Reopen; any for Update or a request in words; open for the rest. */
-export function fitsAction(p: { status: string; request?: unknown }, action: string): boolean {
-  if (p.request) return false
+export function fitsAction(p: { status: string; request?: { holds: boolean } | null }, action: string): boolean {
+  if (p.request?.holds) return false
   const shut = p.status === 'completed' || p.status === 'archived'
   const kind = kindOfAction(action)
   if (kind === 'reopen') return shut
@@ -384,28 +372,12 @@ export function planMatches<P extends { slug: string; title: string }>(plans: P[
     .slice(0, max)
 }
 
-/** How one of a request's blockers stands: an answer is in review until a check has run since it was saved. A request
- * that's done or cancelled has no check to come. */
-export function blockerStatus(data: RequestPage, b: RequestBlocker): { turn: 'you' | 'review' | 'answered'; mark: string; text: string } {
-  if (b.state === 'open') return { turn: 'you', mark: '🚨', text: 'Unanswered' }
-  const said = b.thread.findLast((c) => c.kind === 'answer' || c.kind === 'send_back')
-  const text = b.state === 'sent_back' ? 'Answered: sent back' : 'Answered'
-  const { status } = data.request
-  const checked = said && data.comments.some((c) => c.kind === 'check' && Date.parse(c.created_at) > Date.parse(said.updated_at))
-  if (checked) return { turn: 'answered', mark: '✅', text: `${text}, checked` }
-  if (status === 'done' || status === 'cancelled') return { turn: 'answered', mark: '✅', text }
-  return { turn: 'review', mark: '⌛', text: `${text}, ${status === 'queued' || status === 'checking' ? 'being checked' : 'not checked yet'}` }
-}
+/** The user hasn't replied to it: it's theirs, or it was dropped first. */
+export const unanswered = (b: RequestBlocker) =>
+  b.status === 'open' || (b.status === 'dropped' && !b.thread.some((c) => c.kind === 'answer' || c.kind === 'send_back'))
 
-/** The page's groups of blockers, with the answers no check has seen apart from those one has. */
-export function reviewGroups(data: RequestPage): BlockerGroup[] {
-  return data.groups.flatMap((g): BlockerGroup[] => {
-    if (g.key !== 'answered') return [g]
-    const waits = (x: GroupedBlocker) => data.request.blockers?.some((b) => b.id === x.id && blockerStatus(data, b).turn === 'review')
-    const split: BlockerGroup[] = [
-      { key: 'review', title: 'Waiting for review', blockers: g.blockers.filter(waits) },
-      { ...g, blockers: g.blockers.filter((x) => !waits(x)) },
-    ]
-    return split.filter((x) => x.blockers.length > 0)
-  })
+/** How one of a request's blockers stands. */
+export function blockerStatus(b: Pick<RequestBlocker, 'status' | 'step'>): { turn: Turn; mark: string; text: string } {
+  const turn = TURN[b.status]
+  return { turn, mark: MARK[turn], text: words(turn, b.step === 'clarify' ? 'asked to clarify' : '') }
 }

@@ -15,7 +15,7 @@ export function RequestDrawer({ open, close, opener, children }: { open: boolean
               <div className="drawer-head">
                 <div>
                   <Base.Title>New request</Base.Title>
-                  <Base.Description className="soft">An agent works on it. It can read every plan gad keeps, the code of this checkout and of the plans' repos, and the folders opened to agents. It can't change code.</Base.Description>
+                  <Base.Description className="soft">An agent works on it. It has a full shell, so it can do whatever you can on this computer.</Base.Description>
                 </div>
                 <Button variant="text" aria-label="Close the request form" onClick={close}>
                   Close

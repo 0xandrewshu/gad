@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, reviewGroups } from './requestsData.ts'
+import { agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus } from './requestsData.ts'
 
-const r = (slug, status, more = {}) => ({
+const r = (slug, state, more = {}) => ({
   slug,
-  status,
+  status: state.split('/')[0],
+  step: state.split('/')[1] ?? null,
   issues: 0,
   open: 0,
   proposal: null,
@@ -12,28 +13,31 @@ const r = (slug, status, more = {}) => ({
 })
 
 test('whose turn, and the status line', () => {
-  assert.equal(turnOf(r('1', 'waiting', { issues: 2, open: 2 })), 'you')
-  assert.equal(turnOf(r('1', 'waiting', { issues: 2, open: 0 })), 'submit')
-  assert.equal(turnOf(r('1', 'failed')), 'submit')
-  assert.equal(turnOf(r('1', 'checking')), 'agent')
-  assert.equal(turnOf(r('1', 'checked')), 'closed')
-  assert.deepEqual(statusOf(r('1', 'waiting', { issues: 2, open: 2 })), ['🚨', 'Waiting for you, 2 blockers'])
-  assert.deepEqual(statusOf(r('1', 'waiting', { issues: 2, open: 1 })), ['🚨', 'Waiting for you, 1 of 2 left'])
+  assert.equal(turnOf(r('1', 'open/questions', { issues: 2, open: 2 })), 'you')
+  assert.equal(turnOf(r('1', 'ready/answers', { issues: 2 })), 'ready')
+  assert.equal(turnOf(r('1', 'review/checking')), 'review')
+  assert.equal(turnOf(r('1', 'done/unchanged')), 'done')
+  assert.deepEqual(statusOf(r('1', 'open/questions', { issues: 2, open: 2 })), ['🚨', 'Ready for you · 2 blockers'])
+  assert.deepEqual(statusOf(r('1', 'open/questions', { issues: 2, open: 1 })), ['🚨', 'Ready for you · 1 of 2 left'])
+  assert.deepEqual(statusOf(r('1', 'open/failed')), ['🚨', 'Ready for you · agent failed'])
+  assert.deepEqual(statusOf(r('1', 'ready/answers', { issues: 2 })), ['📨', 'Needs review'])
   assert.deepEqual(statusOf(r('1', 'done'), '14'), ['↩️', 'Undone by 14'])
-  assert.deepEqual(statusOf(r('1', 'checking', { proposal: { changes: [] } })), ['⏩', 'Waiting for gad'])
+  assert.deepEqual(statusOf(r('1', 'review/applying')), ['⌛', 'In review · applying'])
+  assert.deepEqual(statusOf(r('1', 'dropped')), ['✖️', 'Dropped'])
 })
 
-test('groups: the user first, the done ones newest first, and empty ones left out', () => {
-  const g = groups([r('3', 'done'), r('9', 'done'), r('5', 'queued'), r('4', 'failed'), r('2', 'waiting', { issues: 1, open: 1 })])
+test('groups: the user first, the finished ones newest first, and empty ones left out', () => {
+  const g = groups([r('3', 'done'), r('9', 'dropped'), r('5', 'review/queued'), r('6', 'ready/answers'), r('4', 'open/failed'), r('2', 'open/questions', { issues: 1, open: 1 })])
   assert.deepEqual(
     g.map(([t, rs]) => [t, rs.map((x) => x.slug)]),
     [
-      ['Waiting on you', ['2', '4']],
-      ['Waiting on agent', ['5']],
-      ['Done', ['9', '3']],
+      ['Ready for you', ['2', '4']],
+      ['Needs review', ['6']],
+      ['In review', ['5']],
+      ['Done and dropped', ['9', '3']],
     ],
   )
-  assert.equal(yours([r('3', 'done'), r('4', 'failed'), r('2', 'waiting', { issues: 1, open: 1 })]), 2)
+  assert.equal(yours([r('3', 'done'), r('4', 'open/failed'), r('6', 'ready/answers')]), 2)
 })
 
 test('an issue, and an answer to it', () => {
@@ -74,10 +78,9 @@ test('the latest check, and changes in words', () => {
 })
 
 test('a draft is the user\'s turn, and the Summary cards', () => {
-  const d = r('1', 'checked', { proposal: { changes: [{ op: 'task_status' }] } })
+  const d = r('1', 'open/draft')
   assert.equal(turnOf(d), 'you')
-  assert.deepEqual(statusOf(d), ['🚨', 'Draft ready'])
-  assert.equal(turnOf(r('1', 'checked', { proposal: { changes: [] } })), 'closed')
+  assert.deepEqual(statusOf(d), ['🚨', 'Ready for you · draft ready'])
   assert.deepEqual(
     cards({ draft_plans: 1, blockers: 3, messages: 4, artifacts: 0 }).map((c) => `${c.n} ${c.text} ${c.href}`),
     ['1 plan with a draft #artifacts', '3 blockers #blockers', '4 messages #conversation', '0 artifacts #artifacts'],
@@ -112,11 +115,11 @@ test('planMatches: every word in the title or slug, titles that start with it fi
 test('agentLine: the run under way, one waiting, one that failed, or a queued request with none yet', () => {
   const a = (runs, more = {}) => ({ off: '', max: 2, running: 2, runs, ...more })
   const run = (task, state, more = {}) => ({ task, state, started_at: '', problem: '', detail: '', ahead: 0, ...more })
-  assert.deepEqual(agentLine('checking', a([run('check', 'running', { started_at: 't' })])), { kind: 'busy', text: 'An agent is checking this request', since: 't' })
-  assert.equal(agentLine('waiting', a([run('reply', 'waiting', { ahead: 1 })])).text, 'Waiting for an agent to start writing a reply to you: 1 ahead of it, 2 of 2 at work now')
-  assert.equal(agentLine('failed', a([run('check', 'failed', { problem: 'usage_limit' })])).kind, 'failed')
-  assert.equal(agentLine('queued', a([])).text, 'Queued: an agent starts on it in a few seconds')
-  assert.equal(agentLine('queued', a([], { off: 'not_installed' })).kind, 'off')
+  assert.deepEqual(agentLine('review', a([run('check', 'running', { started_at: 't' })])), { kind: 'busy', text: 'An agent is checking this request', since: 't' })
+  assert.equal(agentLine('open', a([run('reply', 'waiting', { ahead: 1 })])).text, 'Waiting for an agent to start writing a reply to you: 1 ahead of it, 2 of 2 at work now')
+  assert.equal(agentLine('open', a([run('check', 'failed', { problem: 'usage_limit' })])).kind, 'failed')
+  assert.equal(agentLine('review', a([])).text, 'Queued: an agent starts on it in a few seconds')
+  assert.equal(agentLine('review', a([], { off: 'not_installed' })).kind, 'off')
   assert.equal(agentLine('done', a([])), null)
 })
 
@@ -132,7 +135,8 @@ test('the plans an action fits, as the server checks them', () => {
   assert.equal(fitsAction(open, 'Archive'), true)
   assert.equal(fitsAction(done, 'Update'), true)
   assert.equal(fitsAction(done, ''), true)
-  assert.equal(fitsAction({ status: 'active', request: { slug: '1' } }, ''), false)
+  assert.equal(fitsAction({ status: 'active', request: { slug: '1', holds: true } }, ''), false)
+  assert.equal(fitsAction({ status: 'active', request: { slug: '1', holds: false } }, ''), true)
   assert.equal(onePerPlan('Close'), true)
   assert.equal(onePerPlan('Archive'), false)
 })
@@ -183,19 +187,14 @@ test('answerCall: an option keyed clarify is an answer; only the built-in one se
   assert.deepEqual(answerCall(NEW, 'mine'), ['answer', { option: '', comment: 'mine' }])
 })
 
-test("a request's answer is in review until a check has run since it was saved", () => {
-  const b = { id: 'b1', state: 'answered', thread: [{ kind: 'answer', created_at: '2026-12-07T10:00:00Z', updated_at: '2026-12-07T10:00:00Z' }] }
-  const data = (status, ...checks) => ({
-    request: { status, blockers: [b] },
-    comments: checks.map((created_at) => ({ kind: 'check', created_at })),
-    groups: [{ key: 'answered', title: 'Answered', blockers: [{ id: 'b1' }] }],
-  })
-  const at = (d) => [blockerStatus(d, b).mark, blockerStatus(d, b).text, reviewGroups(d)[0].title]
-  assert.deepEqual(at(data('waiting', '2026-12-07T09:00:00Z')), ['⌛', 'Answered, not checked yet', 'Waiting for review'])
-  assert.deepEqual(at(data('checking')), ['⌛', 'Answered, being checked', 'Waiting for review'])
-  assert.deepEqual(at(data('waiting', '2026-12-07T11:00:00Z')), ['✅', 'Answered, checked', 'Answered'])
-  assert.deepEqual(at(data('cancelled')), ['✅', 'Answered', 'Answered'])
-  // Changed after the check: that check didn't see it.
-  b.thread[0].updated_at = '2026-12-07T12:00:00Z'
-  assert.deepEqual(at(data('waiting', '2026-12-07T11:00:00Z')), ['⌛', 'Answered, not checked yet', 'Waiting for review'])
+test("a request's blocker reads as its stored state", () => {
+  const at = (status, step = null) => {
+    const { mark, text } = blockerStatus({ status, step })
+    return `${mark} ${text}`
+  }
+  assert.equal(at('open'), '🚨 Ready for you')
+  assert.equal(at('ready', 'clarify'), '📨 Needs review · asked to clarify')
+  assert.equal(at('review'), '⌛ In review')
+  assert.equal(at('done'), '✅ Done')
+  assert.equal(at('dropped'), '✖️ Dropped')
 })

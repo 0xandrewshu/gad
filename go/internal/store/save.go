@@ -489,7 +489,7 @@ func (t *Tx) LoadUpdated(ctx context.Context, slug string) (plan.Document, map[s
 			return d, nil, err
 		}
 		for id, st := range m {
-			updated[id] = plan.Stamp{CreatedAt: st.CreatedAt, UpdatedAt: st.UpdatedAt}
+			updated[id] = plan.Stamp{CreatedAt: st.CreatedAt, UpdatedAt: st.UpdatedAt, Status: st.Status, Step: st.Step}
 		}
 	}
 	return d, updated, nil

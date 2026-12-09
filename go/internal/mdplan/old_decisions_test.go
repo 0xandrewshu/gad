@@ -114,7 +114,7 @@ func TestOldDecisions(t *testing.T) {
 	}
 }
 
-// TestOpenState: what an open question's State can say after "open".
+// TestOpenState: "open:" takes the user's reply after it.
 func TestOpenState(t *testing.T) {
 	md := string(Render(func() plan.Document {
 		doc, _, err := Parse([]byte(oldDecisions), "demo", plan.NewID)
@@ -123,8 +123,8 @@ func TestOpenState(t *testing.T) {
 		}
 		return doc
 	}()))
-	_, _, err := Parse([]byte(strings.Replace(md, "open: Clarify: what?", "open: maybe", 1)), "demo", plan.NewID)
-	if err == nil || !strings.Contains(err.Error(), "only when it was sent back") {
+	_, _, err := Parse([]byte(strings.Replace(md, "open: Clarify: what?", "open: ", 1)), "demo", plan.NewID)
+	if err == nil || !strings.Contains(err.Error(), "want the reply after open:") {
 		t.Errorf("err = %v", err)
 	}
 }

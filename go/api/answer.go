@@ -74,19 +74,21 @@ func (c Config) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		// Saving an open one blocks the tasks it holds up again, but for those that have started.
 		q.Outcome, q.ResolvedAt = nil, nil
 		if in.Option != mdplan.OptionReset {
-			answer, open, err := shown.Question.AnswerLine(in.Option, in.Note)
+			answer, _, err := shown.Question.AnswerLine(in.Option, in.Note)
 			if err != nil {
 				return refuse(http.StatusBadRequest, "%s", err)
 			}
 			q.Outcome = &answer
-			if !open {
-				now := tx.Now()
-				q.ResolvedAt = &now
-			}
 		}
 		after := *q
 		if _, err := tx.SaveByID(r.Context(), *doc); err != nil {
 			return err
+		}
+		// The reply isn't sent yet: nothing works on it until the user sends it.
+		if after.Outcome != nil {
+			if err := tx.SetBlockerState(r.Context(), after.ID, store.StatusReady, ""); err != nil {
+				return err
+			}
 		}
 		if err := tx.RecordAnswer(r.Context(), before, after, c.User); err != nil {
 			return err
@@ -121,6 +123,7 @@ func (c Config) resolveBlocker(w http.ResponseWriter, r *http.Request) {
 		}
 		b := &doc.Blockers[i]
 		if in.Reset {
+			c.Agents.halt(doc.Plan.ID, b.ID, true)
 			return reopenAction(r.Context(), tx, *doc, page, *b)
 		}
 		if b.ResolvedAt != nil {
@@ -130,9 +133,11 @@ func (c Config) resolveBlocker(w http.ResponseWriter, r *http.Request) {
 		if outcome == "" {
 			return refuse(http.StatusBadRequest, "write an answer")
 		}
-		now := tx.Now()
-		b.Outcome, b.ResolvedAt = &outcome, &now
-		if _, err = tx.SaveResolved(r.Context(), *doc, []string{id}, plan.NewID); err != nil {
+		b.Outcome = &outcome
+		if _, err = tx.SaveByID(r.Context(), *doc); err != nil {
+			return err
+		}
+		if err := tx.SetBlockerState(r.Context(), id, store.StatusReady, ""); err != nil {
 			return err
 		}
 		said := c.User
@@ -142,8 +147,61 @@ func (c Config) resolveBlocker(w http.ResponseWriter, r *http.Request) {
 	}, nil)
 }
 
+// commentBlocker is POST /api/plans/{slug}/blockers/{id}/comments: a comment on a question (by its ID or B2), an
+// action or an external blocker. It answers nothing, so it needs no updated_at, and a closed plan takes it too.
+func (c Config) commentBlocker(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Body string `json:"body"`
+	}
+	if err := readBody(w, r, &in); err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
+	slug, id := r.PathValue("slug"), r.PathValue("id")
+	origin, err := c.origin(r.Context(), slug) // not in the transaction, which another read would wait for
+	if errors.Is(err, store.ErrNotFound) {
+		err = refuse(http.StatusNotFound, "no plan %q", slug)
+	}
+	if err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
+	var page Page
+	// The page is built before the comment is committed: a failure there saves nothing, so trying again adds it once.
+	err = c.Store.Update(r.Context(), func(tx *store.Tx) error {
+		doc, _, err := tx.LoadUpdated(r.Context(), slug)
+		if errors.Is(err, store.ErrNotFound) {
+			return refuse(http.StatusNotFound, "no plan %q", slug)
+		}
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool {
+			return b.Kind != plan.BlockerTask && (b.ID == id || b.Kind == plan.BlockerQuestion && b.Slug == id)
+		})
+		if i < 0 {
+			return refuse(http.StatusNotFound, "plan %s has no blocker %s that takes comments", slug, id)
+		}
+		said := c.User
+		said.BlockerID, said.Kind, said.Body = plan.NullID(doc.Blockers[i].ID), plan.CommentPlain, strings.TrimSpace(in.Body)
+		if said.Body == "" {
+			return refuse(http.StatusBadRequest, "write a comment")
+		}
+		if _, err = tx.AddComment(r.Context(), said); err != nil {
+			return err
+		}
+		page, err = c.pageIn(r.Context(), tx, slug, origin)
+		return err
+	})
+	if err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
+	writeValue(w, http.StatusOK, page)
+}
+
 func reopenAction(ctx context.Context, tx *store.Tx, doc plan.Document, page mdplan.Page, b plan.Blocker) error {
-	if b.ResolvedAt == nil || b.Dropped() {
+	if b.Outcome == nil || b.Dropped() {
 		return refuse(http.StatusConflict, "this isn't done, so there's nothing to take back")
 	}
 	a := page.Actions[slices.IndexFunc(page.Actions, func(a mdplan.PageAction) bool { return a.ID == b.ID })]

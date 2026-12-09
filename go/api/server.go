@@ -103,6 +103,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("GET /api/plans/{slug}/artifacts/{artifact}/raw", c.rawArtifact)
 	mux.HandleFunc("POST /api/plans/{slug}/questions/{number}/answer", c.answerQuestion)
 	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/outcome", c.resolveBlocker)
+	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/comments", c.commentBlocker)
 	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/request", c.requestAgent)
 	mux.HandleFunc(agentsPattern, c.getAgents)
 	mux.HandleFunc(requestAgentPattern, c.getRequestAgent)
@@ -226,14 +227,16 @@ type ListedPlan struct {
 	Yours        []ListedYours     `json:"yours"`         // its open questions and actions that wait on the user now
 	AgentWorking bool              `json:"agent_working"` // an agent saved to it in the last 15 minutes
 	AgentAt      *string           `json:"agent_at"`      // when, if so
-	Request      *ListedReq        `json:"request"`       // its open request, if any
+	Request      *ListedReq        `json:"request"`       // its unfinished request, if any
 }
 
-// ListedReq is a plan's open request, for its tag on the Plans page.
+// ListedReq is a plan's unfinished request, for its tag on the Plans page.
 type ListedReq struct {
-	Slug   string `json:"slug"`
-	Kind   string `json:"kind"`
-	Status string `json:"status"`
+	Slug   string  `json:"slug"`
+	Kind   string  `json:"kind"`
+	Status string  `json:"status"`
+	Step   *string `json:"step"`
+	Holds  bool    `json:"holds"` // no new request can be about the plan: a draft or a failed one allows it
 }
 
 // ListedWorkspace is a workspace that worked on a plan.
@@ -268,9 +271,13 @@ func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPl
 		}
 		reqs, err := tx.Requests(ctx)
 		for _, r := range reqs {
-			if store.OpenRequest(r.Status) {
-				for _, p := range r.Plans {
-					open[p.PlanID] = &ListedReq{r.Slug, r.Kind, r.Status}
+			if r.FinishedAt != nil {
+				continue
+			}
+			for _, p := range r.Plans {
+				// The one that holds the plan wins over drafts and failed ones.
+				if was := open[p.PlanID]; was == nil || !was.Holds {
+					open[p.PlanID] = &ListedReq{r.Slug, r.Kind, r.Status, r.Step, r.Holds()}
 				}
 			}
 		}
@@ -302,28 +309,8 @@ func (c Config) getPlan(w http.ResponseWriter, r *http.Request) {
 	origin, err := c.origin(r.Context(), slug)
 	var page Page
 	if err == nil {
-		err = c.Store.View(r.Context(), func(tx *store.Tx) error {
-			var doc plan.Document
-			var p mdplan.Page
-			doc, p, err = c.loadPage(r.Context(), tx, slug, origin)
-			if err != nil {
-				return err
-			}
-			started, err := c.Agents.startedOn(r.Context(), tx, doc)
-			if err != nil {
-				return err
-			}
-			next, err := nextPlan(r.Context(), tx, doc)
-			if err != nil {
-				return err
-			}
-			inserted, updated, err := tx.PlanTimes(r.Context(), doc.Plan.ID)
-			if err != nil {
-				return err
-			}
-			origin.UpdatedAt = updated // at the moment the page is
-			page = newPage(p, c.Agents.page(doc, origin, c.Agents.checkout(r.Context(), tx, origin)), started, next, doc, origin, inserted)
-			page.Workspaces, err = planWorkspaces(r.Context(), tx, c.Now(), doc.Plan.ID)
+		err = c.Store.View(r.Context(), func(tx *store.Tx) (err error) {
+			page, err = c.pageIn(r.Context(), tx, slug, origin)
 			return err
 		})
 	}
@@ -336,6 +323,30 @@ func (c Config) getPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeValue(w, http.StatusOK, page)
+}
+
+// pageIn is the plan's page as tx sees it. origin is read before the transaction.
+func (c Config) pageIn(ctx context.Context, tx *store.Tx, slug string, origin plan.StoredPlan) (Page, error) {
+	doc, p, err := c.loadPage(ctx, tx, slug, origin)
+	if err != nil {
+		return Page{}, err
+	}
+	started, err := c.Agents.startedOn(ctx, tx, doc)
+	if err != nil {
+		return Page{}, err
+	}
+	next, err := nextPlan(ctx, tx, doc)
+	if err != nil {
+		return Page{}, err
+	}
+	inserted, updated, err := tx.PlanTimes(ctx, doc.Plan.ID)
+	if err != nil {
+		return Page{}, err
+	}
+	origin.UpdatedAt = updated // at the moment the page is
+	page := newPage(p, c.Agents.page(doc, origin, c.Agents.checkout(ctx, tx, origin)), started, next, doc, origin, inserted)
+	page.Workspaces, err = planWorkspaces(ctx, tx, c.Now(), doc.Plan.ID)
+	return page, err
 }
 
 // Page is a plan as the web page gets it: the plan, the agents the page has started on it, what other agents have, and

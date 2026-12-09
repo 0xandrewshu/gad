@@ -15,10 +15,21 @@ import (
 // The blockers commands' work on the database.
 
 // blockerFields are the keys a blocker item may have: a stored blocker's fields, as `blockers get`
-// prints them. blocking_task_ref, blocking_task_status, open and task_ref are read-only and ignored.
+// prints them, and review, which closes an answered question or action, or with "outcome": null asks it again.
+// blocking_task_ref, blocking_task_status, status, step, open and task_ref are read-only and ignored.
 var blockerFields = []string{
 	"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "holds", "waits_on",
 	"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status", "created_at", "updated_at", "open", "task_ref",
+	"status", "step", "review",
+}
+
+// reply is a question or action as an item left it, for what's written once its plan is saved: its status, and the
+// review's comment.
+type reply struct {
+	planID, id      string
+	outcome         *string // the user's reply that a review is about; nil with no review
+	verdict, review string  // "" with no review
+	state, step     string  // the status and step to set; "" to leave them to the store
 }
 
 // BlockerBatch applies blocker items to the plans they touch, in one transaction.
@@ -29,6 +40,7 @@ type BlockerBatch struct {
 	claims   []claim
 	resolved []string       // blockers this batch resolved: each gets a Work Log entry
 	removed  []plan.Blocker // blockers this batch deleted
+	replies  []reply        // questions and actions whose outcome this batch changed or reviewed
 	person   bool           // run by the user, not an agent
 }
 
@@ -169,8 +181,28 @@ func (b *BlockerBatch) Create(i int) (string, error) {
 	} else {
 		bl.ID = b.newID()
 	}
+	if _, ok := obj["review"]; ok {
+		return "", errors.New("review is for blockers update: add the blocker first")
+	}
 	if _, err := b.apply(obj, doc, &bl); err != nil {
 		return "", err
+	}
+	// So is where a reply stood: delete output mustn't send one that the user hadn't sent.
+	if bl.Replied() {
+		status, _, err := obj.Str("status")
+		if err != nil {
+			return "", err
+		}
+		step, _, err := obj.Nullable("step")
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case status == store.StatusReady:
+			b.replies = append(b.replies, reply{planID: bl.PlanID, id: bl.ID, state: store.StatusReady})
+		case status == store.StatusOpen && step != nil && *step == store.StepFailed:
+			b.replies = append(b.replies, reply{planID: bl.PlanID, id: bl.ID, state: store.StatusOpen, step: store.StepFailed})
+		}
 	}
 	// A number is kept, so that delete output restores the blocker under the one it had.
 	if slug, _, err := obj.Str("slug"); err != nil {
@@ -220,9 +252,12 @@ func (b *BlockerBatch) Update(i int) error {
 		}
 	}
 	_, read := obj["updated_at"]
-	sentBack := bl.SentBack()
+	sentBack, before := bl.SentBack(), *bl
 	resolved, err := b.apply(obj, doc, bl)
 	if err != nil {
+		return err
+	}
+	if err := b.reply(obj, doc, before, *bl); err != nil {
 		return err
 	}
 	if sentBack && !read && bl.ResolvedAt == nil && !bl.SentBack() && !b.person {
@@ -286,7 +321,7 @@ func (b *BlockerBatch) stamps(planID, id string) (store.Stamps, error) {
 // it now; resolved_at: null opens it again (and drops the outcome). It reports whether bl went
 // from open to resolved.
 func (b *BlockerBatch) apply(obj Object, doc *plan.Document, bl *plan.Blocker) (bool, error) {
-	wasResolved, storedOutcome := bl.ResolvedAt != nil, bl.Outcome
+	wasResolved, storedOutcome, storedResolved := bl.ResolvedAt != nil, bl.Outcome, bl.ResolvedAt
 	if v, ok, err := obj.Nullable("task_id"); err != nil {
 		return false, err
 	} else if ok && v != nil && *v != string(bl.TaskID) {
@@ -332,20 +367,98 @@ func (b *BlockerBatch) apply(obj Object, doc *plan.Document, bl *plan.Blocker) (
 			*f.dst = v
 		}
 	}
-	// An outcome that sends a question back leaves it open. Any other new outcome resolves it now, even beside the "resolved_at": null of list or get output;
-	// resolved_at: null with the outcome unchanged opens it again.
+	// A question's or action's new outcome is the user's reply: it stays open until a review closes it (migration
+	// 00018), unless the resolved_at that's sent with it is new. "Dropped:" closes it, since nobody needs it anymore.
+	// Anything else is resolved by its outcome. resolved_at: null with no new outcome opens it again.
 	_, hasResolved := obj["resolved_at"]
+	_, hasOutcome := obj["outcome"]
 	outcomeChanged := !eqStr(bl.Outcome, storedOutcome)
+	resolveNow := func() {
+		if bl.ResolvedAt == nil {
+			now := b.Tx.Now()
+			bl.ResolvedAt = &now
+		}
+	}
 	switch {
 	case bl.Kind == plan.BlockerQuestion && bl.Outcome != nil && plan.IsSendBack(*bl.Outcome):
 		bl.ResolvedAt = nil
-	case outcomeChanged && bl.Outcome != nil && bl.ResolvedAt == nil:
-		now := b.Tx.Now()
-		bl.ResolvedAt = &now
-	case hasResolved && bl.ResolvedAt == nil:
+	case bl.Kind.OnUser() && outcomeChanged && bl.Outcome != nil:
+		if strings.HasPrefix(*bl.Outcome, plan.MarkDropped) {
+			resolveNow()
+		} else if eqStr(bl.ResolvedAt, storedResolved) {
+			bl.ResolvedAt = nil
+		}
+	case outcomeChanged && bl.Outcome != nil:
+		resolveNow()
+	case hasResolved && bl.ResolvedAt == nil && (wasResolved || !hasOutcome):
 		bl.Outcome = nil
 	}
+	if bl.Kind.OnUser() && outcomeChanged && bl.Outcome != nil && strings.TrimSpace(*bl.Outcome) == "" {
+		return false, errors.New("outcome is blank: give the reply, or null for none")
+	}
+	review, _, err := obj.Str("review")
+	if err != nil {
+		return false, err
+	}
+	switch review = strings.TrimSpace(review); {
+	case review == "":
+		if _, ok := obj["review"]; ok {
+			return false, errors.New("review is empty: say what you checked")
+		}
+	case !bl.Kind.OnUser():
+		return false, fmt.Errorf("a %s blocker has no review: its outcome resolves it", bl.Kind)
+	case wasResolved && !outcomeChanged:
+		return false, errors.New("it's closed already")
+	case bl.Outcome == nil && storedOutcome == nil:
+		return false, errors.New("there's nothing to review: it has no answer")
+	case bl.Outcome == nil && bl.Kind == plan.BlockerQuestion && plan.IsSendBack(*storedOutcome):
+		return false, errors.New("the user sent it back: do what they asked, reply with gad comments create, and send {\"outcome\": null} without a review")
+	case bl.Outcome != nil && bl.Kind == plan.BlockerQuestion && plan.IsSendBack(*bl.Outcome):
+		return false, errors.New("the user sent it back, which isn't an answer to close: do what they asked, then send {\"outcome\": null}")
+	case bl.Outcome != nil:
+		resolveNow()
+	}
 	return !wasResolved && bl.ResolvedAt != nil, nil
+}
+
+// reply notes what Finish writes for a question or action whose outcome an update changed or reviewed.
+func (b *BlockerBatch) reply(obj Object, doc *plan.Document, before, after plan.Blocker) error {
+	if !after.Kind.OnUser() {
+		return nil
+	}
+	review, _, err := obj.Str("review")
+	if err != nil {
+		return err
+	}
+	changed := !eqStr(before.Outcome, after.Outcome)
+	r := reply{planID: doc.Plan.ID, id: after.ID, review: strings.TrimSpace(review)}
+	switch {
+	case after.ResolvedAt != nil:
+	case after.Outcome == nil:
+		r.state = store.StatusOpen
+	case changed:
+		r.state = store.StatusReview
+	}
+	if r.review != "" {
+		r.outcome, r.verdict = after.Outcome, plan.VerdictFine
+		if after.Outcome == nil { // asked again, with what's wrong: once only
+			r.outcome, r.verdict = before.Outcome, plan.VerdictConcern
+			comments, err := b.Tx.Comments(b.Ctx, doc.Plan.ID)
+			if err != nil {
+				return err
+			}
+			if plan.CameBack(comments, after.ID) {
+				return fmt.Errorf("%s came back to the user with a concern once already: close it with {\"review\"}, or file a new question", after.Slug)
+			}
+		}
+	} else if changed && after.ResolvedAt == nil && after.Outcome != nil && !after.SentBack() {
+		b.Tx.Warn("%s %s: recorded. Its tasks wait until it's reviewed: check it, then gad blockers update %s:%s '{\"review\": \"what you checked\"}'",
+			doc.Plan.Slug, after.Slug, doc.Plan.Slug, after.Slug)
+	}
+	if r.state != "" || r.review != "" {
+		b.replies = append(b.replies, r)
+	}
+	return nil
 }
 
 // KindOnUser is --kind for every kind that waits on the user.
@@ -477,6 +590,18 @@ func (b *BlockerBatch) Finish(ids []string) ([]plan.StoredBlocker, error) {
 			return nil, err
 		}
 		*b.Docs[id] = saved
+	}
+	for _, r := range b.replies {
+		if r.state != "" {
+			if err := b.Tx.SetBlockerState(b.Ctx, r.id, r.state, r.step); err != nil {
+				return nil, err
+			}
+		}
+		if r.review != "" {
+			if err := b.Tx.AddReview(b.Ctx, r.planID, r.id, *r.outcome, r.verdict, r.review); err != nil {
+				return nil, err
+			}
+		}
 	}
 	for i, id := range ids {
 		_, body := b.in.Items[i]["body"]

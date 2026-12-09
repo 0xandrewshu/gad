@@ -11,14 +11,16 @@ export const STATE: Record<State, { mark: string; label: string; count: string }
   completed: { mark: '✅', label: 'Completed', count: 'completed' },
   skipped: { mark: '⏩', label: 'Skipped', count: 'skipped' },
   in_progress: { mark: '⌛', label: 'In Progress', count: 'in progress' },
-  you: { mark: '🟡', label: 'Needs you', count: 'need you' },
-  back: { mark: '💬', label: 'Being clarified', count: 'being clarified' },
+  you: { mark: '🟡', label: 'Ready for you', count: 'ready for you' },
+  back: { mark: '💬', label: 'In review', count: 'in review' }, // sent back
   ready: { mark: '⬜', label: 'Can start', count: 'can start' },
   blocked: { mark: '🚫', label: 'Blocked', count: 'blocked' },
   paused: { mark: '⏸️', label: 'Paused', count: 'paused' },
 }
 
 export function stateOf(t: Task): State {
+  // An agent that failed hands the question back, with the reply kept.
+  if (t.question?.status === 'open' && t.question.step === 'failed') return 'you'
   if (isDone(t) || t.status === 'paused') return t.status as State
   if (t.waits_on.length > 0 || t.status === 'blocked') return t.status === 'in_progress' ? 'in_progress' : 'blocked'
   if (t.question) return t.question.sent_back ? 'back' : 'you'
@@ -29,7 +31,7 @@ export function stateOf(t: Task): State {
 export const isWaiting = (t: Task) => ['blocked', 'paused'].includes(stateOf(t))
 
 /** A state's name, for one task. */
-export const labelOf = (t: Task) => (t.question?.sent_back === 'changes' && stateOf(t) === 'back' ? 'Being changed' : STATE[stateOf(t)].label)
+export const labelOf = (t: Task) => (t.question?.status === 'ready' && stateOf(t) === 'back' ? 'Needs review' : STATE[stateOf(t)].label)
 
 /** A line of text with links and formatting in it. */
 export type Bit = string | { text?: string; html?: string; href?: string; title?: string }
@@ -136,28 +138,39 @@ export function blockersOf(page: Page): Blockers {
       // One that waits can still be sent back, and then it's somebody's turn.
       if (isWaiting(t) && !t.question.sent_back) out.later.push(b)
       else out.you.push(b)
-      if (state === 'you' || state === 'back' || (isWaiting(t) && t.question.sent_back)) out.open++
+      if (state === 'you' || state === 'back' || t.question.status === 'ready' || (isWaiting(t) && t.question.sent_back)) out.open++
     }
     if (isDone(t)) continue
     for (const w of t.waits_on) {
       if (!w.task && !w.yours) {
         // Several tasks can wait on one thing. Each has its own row.
         const same = outside.get(w.kind + w.text)
-        if (same) same.holds.push(t)
-        else outside.set(w.kind + w.text, { key: w.id, kind: 'outside', waits: w, holds: [t] })
+        // The comments of every row show on the one blocker, whichever row they were written on.
+        if (same) {
+          same.holds.push(t)
+          const had = new Set(same.waits.replies.map((c) => c.id))
+          const more = w.replies.filter((c) => !had.has(c.id))
+          if (more.length) same.waits = { ...same.waits, replies: [...same.waits.replies, ...more].sort((a, b) => a.created_at.localeCompare(b.created_at)) }
+        } else outside.set(w.kind + w.text, { key: w.id, kind: 'outside', waits: w, holds: [t] })
       }
     }
   }
-  const later = (b: Yours) => b.kind === 'ask' && b.waits.state === 'open' && !isOpen(b)
+  const later = (b: Yours) => b.kind === 'ask' && b.waits.status === 'not_ready'
   out.you.push(...asks.filter((b) => !later(b)))
   out.later.push(...asks.filter(later))
   out.outside.push(...outside.values())
-  out.open += asks.filter(isOpen).length + outside.size
+  out.open += asks.filter((b) => isOpen(b) || isUnsent(b)).length + outside.size
   return out
 }
 
 /** Whether the user can answer b now. */
-export const isOpen = (b: Blocker) => (b.kind === 'ask' && b.waits.state === 'open' && b.waits.waits_on.length === 0) || (b.kind === 'question' && stateOf(b.task) === 'you')
+export const isOpen = (b: Blocker) => (b.kind === 'ask' && b.waits.status === 'open') || (b.kind === 'question' && stateOf(b.task) === 'you')
+
+/** The stored state of a question or an action; undefined for a blocker outside the plan. */
+export const storedStatus = (b: Blocker) => (b.kind === 'question' ? b.task.question?.status : b.kind === 'ask' ? b.waits.status : undefined)
+
+/** Whether the user replied to b and hasn't sent it. */
+export const isUnsent = (b: Blocker) => storedStatus(b) === 'ready'
 
 /** The tasks that come after these ones, however far down the line, without them. */
 export function tasksAfter(page: Page, first: Task[]): Task[] {
@@ -194,9 +207,14 @@ export function headline(page: Page): Bit[] {
   const tasks = allTasks(page)
   const { you } = blockersOf(page)
   const open = you.filter(isOpen)
-  const back = tasks.filter((t) => stateOf(t) === 'back')
+  const back = tasks.filter((t) => stateOf(t) === 'back' && t.question?.status !== 'ready')
+  const unsent = you.filter(isUnsent)
   const backLinks = list(back.map((t) => [{ text: t.slug, href: blockerHref(t.slug) }]))
   if (open.length === 0) {
+    if (unsent.length > 0) {
+      const links = list(unsent.map((b) => [{ text: b.kind === 'ask' ? b.waits.number : b.key, href: blockerHref(b.key) }]))
+      return [`Your ${plural(unsent.length, 'reply', 'replies')} to `, ...links, ` ${plural(unsent.length, 'isn’t', 'aren’t')} sent yet. Send ${plural(unsent.length, 'it', 'them')} in Blockers.`]
+    }
     return back.length === 0 ? [] : ['Nothing needs you right now. An agent has to rework ', ...backLinks, ' before you can answer.']
   }
 
@@ -272,7 +290,8 @@ export const startPrompt = ({ slug }: { slug: string }) => `Work on the plan \`$
 /** What the user has picked and written that isn't saved yet, by blocker. editing is for an answer that
  * a click doesn't change until they ask for it. */
 export type Drafts = Record<string, Draft | undefined>
-export type Draft = { pick?: string; note?: string; editing?: boolean }
+// details is the text that goes with each option, by its key, and comment what's in the comment box.
+export type Draft = { pick?: string; details?: Record<string, string | undefined>; comment?: string; editing?: boolean }
 
 /** The drafts, without the picks for a blocker that changed: a pick is saved later than it's made, and
  * mustn't be saved as the answer to something the user hadn't read. What they wrote stays. */

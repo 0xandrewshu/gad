@@ -5,7 +5,7 @@ import type { Blockers } from './needs'
 import type { Live } from './live'
 import type { Run, Started, Task } from './plan'
 import { SubmitButton } from './SubmitButton'
-import { isLive, problemText, sends, statusOf, statusText, toSubmit } from './status'
+import { isLive, problemText, sends, statusOf, statusText, stored, toSubmit } from './status'
 import { clock, when } from './time'
 
 /** How long an agent has worked, and counting. */
@@ -45,7 +45,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
       // A comment is saved when its box is left, so the click on this button may have started that.
       if (!(await live.saved())) throw new Error('your last change isn’t saved yet. See the question')
       const now = live.latest()
-      const questions = toSubmit(now, blockersOf(now)).map((b) => ({ task: b.key, updated_at: b.task.question!.updated_at }))
+      const questions = toSubmit(now, blockersOf(now)).map((b) => ({ task: stored(b).number, updated_at: stored(b).updated_at }))
       if (questions.length > 0) {
         const done = await submit(page.slug, questions)
         await live.reload().catch(() => live.put(done.page)) // an answer may have been saved since
@@ -79,7 +79,13 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
             </>
           )}
         </p>
-        <small>Your answers count without it. The next agent on this plan picks up what you sent back.</small>
+        <small>What you send waits for the next agent on this plan, which reviews it.</small>
+        <SubmitButton count={toSubmit(page, blockers).length} disabled={sending || toSubmit(page, blockers).length === 0} onClick={send} />
+        {error && (
+          <p className="failed" role="alert">
+            {error}
+          </p>
+        )}
       </>
     )
   } else {
@@ -216,7 +222,7 @@ export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; 
       return box(
         back ? 'An agent is rewriting this question' : 'An agent is checking your answer',
         <>
-          <p>{!back ? 'Your answer already counts. Changing it stops the agent. ' : waiting ? '' : 'Answering it yourself stops the agent. '}You can leave this page, and the agent goes on.</p>
+          <p>{!back ? 'Work waits for this check. Changing your answer stops the agent. ' : waiting ? '' : 'Answering it yourself stops the agent. '}You can leave this page, and the agent goes on.</p>
           {stopButton('Stop')}
         </>,
         { at: <Clock since={r.started_at} /> },
@@ -226,7 +232,7 @@ export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; 
         'Waiting for an agent to be free',
         <>
           <p>
-            {live.page.agent.max === 2 ? 'Two' : live.page.agent.max} work at a time.{!back && ' Your answer already counts.'}
+            {live.page.agent.max === 2 ? 'Two' : live.page.agent.max} work at a time.{!back && ' Work waits for this check.'}
           </p>
           {stopButton('Don’t send this one')}
         </>,

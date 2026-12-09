@@ -2,9 +2,10 @@ import type { ReactNode } from 'react'
 import { Bits, Html } from './Html'
 import { blockerHref, findTask, list, named } from './needs'
 import { isDone, type Comment, type Page, type Task } from './plan'
+import { newestFirst } from './status.ts'
 import { took, when } from './time'
 
-/** What the user and the agents wrote on a question, oldest first, with each reply under what it's about.
+/** What the user and the agents wrote on a blocker, newest first, with each reply under what it's about.
  * run is what an agent is doing about what the user wrote last. */
 export function Thread({ page, comments: all, run }: { page: Page; comments: Comment[]; run?: ReactNode }) {
   const comments = all.filter((c) => c.kind !== 'raised') // From shows it
@@ -12,7 +13,7 @@ export function Thread({ page, comments: all, run }: { page: Page; comments: Com
   return (
     comments.length > 0 && (
       <section className="thread" aria-label="What you and the agents wrote">
-        {comments.map((c, i) => (
+        {newestFirst(comments).map((c, i) => (
           <Said key={c.id || i} page={page} c={c} now={c === last} run={c === last && run} />
         ))}
       </section>
@@ -97,10 +98,10 @@ const Said = ({ page, c, now, run }: { page: Page; c: Comment; now: boolean; run
     )}
     {(c.replies.length > 0 || run) && (
       <div className="reply">
-        {c.replies.map((r) => (
+        {run}
+        {newestFirst(c.replies).map((r) => (
           <Said key={r.id} page={page} c={r} now={now} />
         ))}
-        {run}
       </div>
     )}
   </>

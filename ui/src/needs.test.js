@@ -8,17 +8,17 @@ const t = (slug, { waits = [], ...more } = {}) => ({
   anchor: `task_${slug}`, breakdown: [], log: [], question: null, ...more,
   waits_on: waits.map((w, i) => {
     const [, kind, text] = w.match(/^(user|ext): (.*)/) ?? []
-    const base = { yours: kind === 'user', id: `${slug}-${i}`, updated_at: 'now', task: '', href: '', text: text ?? w, text_html: text ?? w }
+    const base = { yours: kind === 'user', id: `${slug}-${i}`, updated_at: 'now', task: '', href: '', text: text ?? w, text_html: text ?? w, replies: [] }
     if (kind) return { ...base, kind: kind === 'ext' ? 'external' : 'user_action' }
     return w.includes(':') ? { ...base, kind: 'task', href: '/plans/plan-b#task_2.1' } : { ...base, kind: 'task', task: w, href: `#task_${w}` }
   }),
 })
 const q = (slug, { sent_back = '', holds = [], options = [], ...more } = {}) =>
-  t(slug, { kind: 'question', title: `Keep ${slug}?`, question: { sent_back, holds, options }, ...more })
+  t(slug, { kind: 'question', title: `Keep ${slug}?`, question: { sent_back, holds, options, status: sent_back ? 'review' : 'open', step: '' }, ...more })
 // Every action a task waits on is one of the page's, numbered in that order.
 const actionsOf = (tasks) =>
   tasks.filter((x) => x.status !== 'completed')
-    .flatMap((x) => x.waits_on.filter((w) => w.yours).map((w) => ({ ...w, holds: [x.slug], waits_on: [], state: 'open', body_html: '', files_html: '' })))
+    .flatMap((x) => x.waits_on.filter((w) => w.yours).map((w) => ({ ...w, holds: [x.slug], waits_on: [], state: 'open', status: 'open', body_html: '', files_html: '' })))
     .map((a, i) => ({ ...a, number: `B${i + 1}` }))
 const page = (tasks, more) => ({ slug: 'demo', status: 'active', phases: [{ slug: '1', tasks: tasks.filter((x) => !x.question) }], questions: tasks.filter((x) => x.question), actions: actionsOf(tasks), sections: [], ...more })
 const text = (bits) => bits.map((b) => (typeof b === 'string' ? b : (b.text ?? b.html))).join('')
@@ -103,7 +103,7 @@ test('the blockers', () => {
 
 test('actions: one that holds up two tasks, one that holds up none, and one that waits', () => {
   const yours = (id) => ({ id, updated_at: 'now', kind: 'user_action', yours: true, task: '', href: '', text: id, text_html: id })
-  const action = (id, number, more) => ({ ...yours(id), number, state: 'open', holds: [], waits_on: [], body_html: '', files_html: '', ...more })
+  const action = (id, number, more) => ({ ...yours(id), number, state: 'open', status: more?.waits_on?.length ? 'not_ready' : more?.state ?? 'open', holds: [], waits_on: [], body_html: '', files_html: '', ...more })
   const p = page([t('1.1'), t('1.2', { status: 'blocked' }), t('1.3', { status: 'blocked' }), t('1.4', { status: 'blocked' })])
   const [first, two, three, four] = p.phases[0].tasks
   two.waits_on = [yours('merge')]
@@ -154,9 +154,9 @@ test('a pick is dropped when its question changed, and the comment stays', () =>
     Object.assign(task.waits_on[0], { updated_at: ext, request: request && { updated_at: request } })
     return page([q('1.1', { question: { updated_at: one } }), q('1.2', { question: { updated_at: 'a' } }), task])
   }
-  const drafts = { 1.1: { pick: 'A', note: 'if cheap' }, 1.2: { pick: 'new' }, '2.1-0': { pick: 'check' } }
+  const drafts = { 1.1: { pick: 'A', comment: 'if cheap' }, 1.2: { pick: 'new' }, '2.1-0': { pick: 'check' } }
   assert.deepEqual(dropPicks(drafts, at('a', 'a'), at('a', 'a')), drafts)
-  assert.deepEqual(dropPicks(drafts, at('a', 'a'), at('b', 'a')), { ...drafts, 1.1: { pick: undefined, note: 'if cheap' } })
+  assert.deepEqual(dropPicks(drafts, at('a', 'a'), at('b', 'a')), { ...drafts, 1.1: { pick: undefined, comment: 'if cheap' } })
   assert.deepEqual(dropPicks(drafts, at('a', 'a'), at('a', 'a', 'b')), { ...drafts, '2.1-0': { pick: undefined } })
-  assert.deepEqual(dropPicks(drafts, at('a', 'a'), page([])), { 1.1: { pick: undefined, note: 'if cheap' }, 1.2: { pick: undefined }, '2.1-0': { pick: undefined } })
+  assert.deepEqual(dropPicks(drafts, at('a', 'a'), page([])), { 1.1: { pick: undefined, comment: 'if cheap' }, 1.2: { pick: undefined }, '2.1-0': { pick: undefined } })
 })

@@ -42,7 +42,7 @@ SQLite.
 | `gad notes list <plan-id> [--kind k] [--task id]`    | Lists a plan's notes (every section's text), in plan order      |
 | `gad notes get` / `create` / `update` / `delete`     | As for tasks: single or bulk (`{"notes": […]}`), `--dry-run`    |
 | `gad blockers list [<plan-id>] [--kind k] [--open]`  | Lists blockers, every plan's of the repo you're in without an ID (`--all-repos`); `--kind user --open` is what waits on you |
-| `gad blockers get` / `create` / `update` / `delete`  | As for tasks; `update` with an `outcome` resolves a blocker     |
+| `gad blockers get` / `create` / `update` / `delete`  | As for tasks; `update` with an `outcome` records an answer (a question or action) or resolves the blocker; `review` closes it |
 | `gad links list <plan-id> [--kind k] [--task id]`    | Lists a plan's links, and related links to it from other plans  |
 | `gad links get` / `create` / `update` / `delete`     | As for tasks: single or bulk (`{"links": […]}`), `--dry-run`    |
 | `gad artifacts list <plan-id> [--kind k] [--task id]` | Lists a plan's files and web pages, in label order             |
@@ -409,7 +409,15 @@ A **blocker** is something a task waits on: another task (in any plan), the user
 anything else (`external`, with a title). What only you can settle is a blocker of its own: a **question**
 (kind `user_question`), with its options and later your answer, or an **action** (kind `user_action`), with the steps to
 take. Each has a number that never changes (B1, B2), what to look at first, and any number of tasks that wait on it. It can wait on tasks and other blockers itself, and then it isn't your turn
-yet. Both can be in another plan. An open one that something waits on can't be deleted, only resolved (a question's outcome is then `Dropped: <why>`). While a task has an open blocker it's 🚫 Blocked, and
+yet. Both can be in another plan. An open one that something waits on can't be deleted, only resolved (a question's outcome is then `Dropped: <why>`).
+
+A question or action has a `status`: `not_ready` (waits on something), `open` (yours; `step` `failed` if a review
+couldn't finish), `ready` (replied on the page, not sent), `review` (an agent's; `gad tasks next` offers it), `done`
+or `dropped`. Only a review closes it, and its tasks stay blocked until then: `{"outcome": "A: …", "review": "what you
+checked"}` records and closes in one call, `{"outcome": null, "review": "…"}` asks again (once), and
+`{"resolved_at": null}` reopens.
+
+While a task has an open blocker it's 🚫 Blocked, and
 gad keeps that status in step: a write that adds an open blocker moves its ⬜ or ⌛ task to 🚫,
 and when the last one closes (its task ✅ or ⏩, or resolved by hand) the task goes
 back to ⌛ if it has a Work Log entry, else ⬜. Each move is reported on stderr. Setting 🚫 on a
@@ -436,9 +444,9 @@ gad blockers list --kind user --open
 # What to work on next: 2B.1, with 1.2 passed over and its blocker listed.
 gad tasks next 00000000-0000-7000-8000-000000000001
 
-# Resolve it with an outcome: resolved_at is set, 1.2's Work Log gets an entry, and 1.2 is ⬜ again.
+# Record that it's done, review and close it: resolved_at is set, 1.2's Work Log gets an entry, and 1.2 is ⬜ again.
 gad blockers list 00000000-0000-7000-8000-000000000001 --open |
-  sed 's/"outcome": null/"outcome": "approved"/' | gad blockers update
+  sed 's/"outcome": null/"outcome": "approved", "review": "Read the schema."/' | gad blockers update
 
 # A related link to text gad doesn't store.
 gad links create '{"plan_id": "00000000-0000-7000-8000-000000000001", "kind": "related", "to_ref": "PR #12", "title": "the API change"}'
@@ -485,7 +493,8 @@ are drawn from them by `render` and skipped by `convert`:
 State is worked out on render; only `resolved <date>: <outcome>` is read back, so a push with a
 row or an entry changed to `resolved 2026-11-30: approved` resolves that blocker. A new entry needs only a title
 and its **Kind** line: gad numbers it, and adds the ID. A row for a question or an action is only for one in another
-plan, as 4.3 above has. A question that was sent back is `open: Clarify: <what's unclear>`.
+plan, as 4.3 above has. One with a reply that no review has closed is `open: <the reply>`, and a question that was
+sent back `open: Clarify: <what's unclear>`.
 
 Older files have a row of kind `user` for each action, and each question as a `**Decision:**` row of the Task List, with
 its number there. A push reads both and writes them as entries, and a question keeps that number: `### 1.2 — Keep it?`
@@ -660,7 +669,7 @@ finished. Nothing is fetched, and it changes no task. That the code arrived does
 ### Several agents on one plan
 
 An agent says what it starts on before it works: `gad tasks start <plan>:1.2` for a task, or `gad runs start <plan>:B1`
-for a question that you sent back. gad keeps a log of that, with the session and the workspace, and looks
+for a question or action whose reply is in review. gad keeps a log of that, with the session and the workspace, and looks
 at the last start on the same thing first:
 
 | The last start                                            | What happens                                                     |
@@ -729,11 +738,16 @@ close of a plan whose work was never done can ask, then archive it). Archive and
 this machine; new_plan and general about any plans, or none. A request in words is called by its first words until the
 first check names it. `check_only` stops after the check. `folders` are more folders for its agent to read, each a folder on
 this machine (stored with the home directory as `~`); see "What an agent reads" below. A plan with an open request is refused, whatever the kind; `reopen` refuses an
-active plan, `update` and `general` take a plan of any status, and the other kinds refuse one that isn't active. A request is `queued`,
-`checking` or `waiting` (an issue waits for the user) while it's open, then `done`, `checked`, `failed` or `cancelled`. It
+active plan, `update` and `general` take a plan of any status, and the other kinds refuse one that isn't active. A request's `status`
+says whose turn it is, and `step` why or how far: `review` (an agent's: `queued`, `checking`, `applying`), `open` (yours:
+`questions`, `draft`, `failed`), `ready` (you replied and haven't sent it), then `done` (`changed`, `unchanged`) or
+`dropped`. It
 keeps the slugs its plans had, outlives them, and has no history of its own: `gad schema request` lists its fields.
 
-**What an agent reads.** Its Claude Code has Read, Grep and Glob, and no shell, so it can't run `ls`. It reads the checkout
+**What an agent can do.** Its Claude Code has a full shell, as you, and Read, Grep and Glob. It can do whatever you
+can on this computer (README, "Security"). Its `gad` is the server's own, with the server's database. The limits below
+are on Read, Grep and Glob, and on whose `AGENTS.md` it's given: the shell reads past them.
+It reads the checkout
 `gad serve` runs in, the checkouts of the request's plans' repos (and takes in their `AGENTS.md`), and the folders that
 `agents.read_dirs` (such as `["~/code"]`: in the global config, or a trusted repo's, which replaces it; relative to the
 repo root there) and the request's `folders` name. A `read_dirs` folder is read whole, so the agent can list it, but in
@@ -746,7 +760,7 @@ levels down, at most 50. Its prompt lists each folder and the repos found in it.
 closed.
 
 `gad serve` checks each queued request about its repo's plans, in the same queue as the questions, so two agents work at a
-time. The agent can only read: gad gives it the plan, what points at it, its copies, agents working on it, where its tasks
+time. gad gives the agent the plan, what points at it, its copies, agents working on it, where its tasks
 were finished and whether that code reached main (asking GitHub with `gh` itself), and where code and docs mention it. Its
 reply is saved on the request: each thing it checked, `fine` or `fix`, as a comment, and each question for the user as
 one of the request's blockers, numbered B1, B2 within it, with options and a recommendation. An agent can file a question
@@ -757,8 +771,8 @@ request with the role `new`), or closes or archives one; when it proposes change
 by plan", with a `diff` block per plan. The agent's notes and the pages it links to are the request's artifacts (a second
 check gives a note of the same title its new text):
 `gad artifacts create '{"request_id": "16", "kind": "note", "title": "…", "text": "…"}'`, read back with
-`gad artifacts get r16:note-1 --text`. Both print the request, so a batch of them is for one request. With an open blocker the request is `waiting`; with none, one that only checks is `checked`, and another keeps the changes
-the agent proposed, for gad to make. A request that's cancelled stops its check, and a check that a stopped gad had started starts again.
+`gad artifacts get r16:note-1 --text`. Both print the request, so a batch of them is for one request. With an open blocker the request is `open` (`questions`); with none, one that only checks is `open` (`draft`) when it
+proposes changes, and another keeps them for gad to make. A request that's cancelled stops its check, and a check that a stopped gad had started starts again.
 
 The user answers each blocker on the page, as in the Blockers tab: `POST /api/requests/<number>/blockers/<B1>/answer` with
 an `option` and a `comment` saves "B: Wait. <comment>" as its outcome, and answering again changes it.
@@ -766,16 +780,16 @@ an `option` and a `comment` saves "B: Wait. <comment>" as its outcome, and answe
 `body` comments on it. Once each blocker is answered or sent back, `POST /api/requests/<number>/submit` queues the request
 for another check, which gets the answers, takes up what was sent back, and asks only about what's new.
 
-A request that only checks (`check_only`) is a draft: when its check proposes changes, it's `checked` and keeps them,
+A request that only checks (`check_only`) is a draft: when its check proposes changes, it's a `draft` and keeps them,
 and gad makes none until the user applies them with `POST /api/requests/<number>/apply`, or drops them with
-`…/discard`, which marks it done with nothing changed. Both take the request's `updated_at` as the page showed it, and
+`…/discard`, which drops it. Both take the request's `updated_at` as the page showed it, and
 change nothing when another check has replaced the drafts since. When a plan changed since the check, apply changes nothing and
 says to check it again: `…/retry` queues another check. Any other request is carried out automatically once no blocker
 is open.
 
 `GET /api/requests/<number>` gives the page what its Request tab shows: `counts` for the Summary's cards (plans with a
 draft, open blockers, messages, artifacts), the `lead` line, the `messages` newest first, the blockers in `groups`
-(Waiting on you, With an agent, Answered, and Outside this request: the open questions and actions of the plans it's
+(Ready for you, Needs review, In review, Done, Dropped, and Outside this request: the open questions and actions of the plans it's
 about), and the `artifacts`, its notes and links and then its plans.
 
 The user can write on a request too, also once it's done: `POST /api/requests/<number>/comments` with a `body`. An agent
@@ -794,7 +808,7 @@ What a close or an archive checks is the same text as `/plan-complete` has (`go/
 close writes a `Child Plan: <title>` section in the parent plan, or in the plan itself when it has none. A question that
 an agent asks without options is still an issue, for the user to answer in words.
 
-**On the page.** The Plans page has a check box on each plan that isn't closed and has no open request. With plans
+**On the page.** The Plans page has a check box on each plan that isn't closed and has no open request (drafts and failed ones aside). With plans
 picked, its bar offers Close, Archive, Combine (plans of one repo) and Spin off tasks (one plan, with a phase's box picking
 its tasks). The dialog makes one request for each plan to close or archive, and one to combine or spin off, and can ask
 only for a check. A request is titled by its action and target: "Close: Plan files and URLs", "Combine: 2 plans". The
@@ -1241,40 +1255,39 @@ time: why it's asked, the files and web pages that are linked to it, the options
 wait on you now, without those for later, with an agent or outside the plan. `#blockers-1.3` at the end of the
 address opens one. It's the only part of the page that changes the plan:
 
-- **Clicking an option answers it.** The answer counts at once, and the page says which tasks can start. It's the question's outcome (`A: Contents and path. <your comment>`, or
-  `New option: <your comment>`), as `gad blockers update` would. A comment is saved when you
-  leave its box. An answer that a task has already started on needs "Change the answer" first.
+- **Clicking an option saves your answer,** not yet sent, as the question's outcome (`A: Contents and path. <your
+  details>`, or `New option: <your details>`). The picked option has a box for the details, saved with **Save
+  answer**. An answer that a task has started on needs "Change the answer" first, and changing one that an agent has
+  stops it.
 - **No decision - please clarify** leaves the question open, and the tasks it holds up blocked. Its outcome
   then starts with `Clarify:`, or with `Request changes:` for an approval, and `gad tasks next` offers the
   question to an agent, to rework.
 - **A question that waits on another task** shows its options, and only "please clarify" can be picked. It keeps
   waiting, and is reworked meanwhile.
-- **Submit to agent**, under the list, is optional. It's brightly coloured while there's something to send, and starts
-  agents, one for each question and two at a time ([what it runs](#agents-in-gad-serve)):
-  - A question sent back with `Clarify:` gets a reply under what you wrote. The question itself changes only when it
-    has to, such as an option that was missing or wrong, and the reply says what changed. It's yours to answer again.
-    Without the button, the next agent on the plan replies.
-  - An answer is checked: does it conflict with the code, the plan or an earlier answer, or leave something open? The
-    tasks it freed don't wait for that. Answers saved some other way than on the page aren't checked, and neither are those
-    whose tasks are all done.
-- **The list is by whose turn it is:** 🚨 waiting for you, ⏩ with an agent, ⌛ waiting for review (answered, and no agent
-  has checked it), and ✅ answered: checked, or with nothing left to check, with the actions you did and what an agent
-  dropped because nobody needs it anymore.
+- **Submit to agent**, under the list, sends what you saved into review, and starts agents, two at a time
+  ([what it runs](#agents-in-gad-serve)). Where none can start, or for `Request changes:`, it waits for the next agent.
+  - A `Clarify:` gets a reply under what you wrote, and the question is yours again. It changes only when it has to.
+  - An answer or finished action is checked against the code, the plan and earlier answers. Fine closes it. A concern
+    asks you again, once, or closes it and files new questions for what's left.
+  - A failed run hands it back with the error, with no retry by itself. One you stop is unsent again.
+- **The list is by whose turn it is:** 🚨 waiting for you, ⏩ with an agent, ⌛ waiting for review (answered, not
+  closed), and ✅ answered or dropped.
 - **Previous and Next**, under the comments, go through the blockers in the order of the list. Answering a
-  question stays on it, so that you can add a comment.
-- **What was written on a question** is under its Comments box, oldest first, with each reply under what it's
-  about. What you save there is also a comment (`gad comments list`), by `user`. It changes along with your
+  question stays on it, so that you can add details or a comment.
+- **Comments** are apart from answers: **Add comment** writes one at any time, and it answers nothing. What was
+  written on a question is under that box, newest first, with each reply under what it's about. Your answer is listed
+  there too, as a comment (`gad comments list`) by `user`. It changes along with your
   answer, or goes when you reset it, until someone replies to it. After that it stays, and your next answer is
   a new one. An answer that was saved some other way, such as by a push, shows too, and has no comment.
-- **Reset answer** takes back what was saved: the question is open again, and the tasks it holds up that
+- **Reset** takes back what was saved: the question is open again, and the tasks it holds up that
   haven't started are blocked again.
 - **An action** (B1) shows the steps to take and what to look at first. It has nothing to pick, so it has an
-  "It's done" button, which resolves it with your comment as its outcome. "Take it back" opens it again, until a task that
-  waited for it has started. One that waits
+  "How it went" box and an "It's done" button, which saves that as its outcome, to send for review like an answer.
+  "Take it back" opens it again, until a task that waited for it has started. One that waits
   on something is under Later until that's done.
 - **Something outside the plan** isn't yours to settle, so Clarify, New option and Check now ask an agent.
-  Each adds a High task to the plan, such as `Check now: the release is out`, with your comment in it. Picking
-  another changes that task, and Reset answer deletes it, until an agent starts on it.
+  Each adds a High task to the plan, such as `Check now: the release is out`, with your details in it. Picking
+  another changes that task, and Reset deletes it, until an agent starts on it.
 - **Copy prompt** is for a blocker that isn't a question, so the button doesn't send it. It copies a request to explain
   it, to paste into any agent, and saves nothing.
 
@@ -1342,9 +1355,8 @@ first, and a build error shows in the page while the last gad that built keeps a
 The button under the list of blockers runs Claude Code (`claude -p`) on this machine, with your login, so it uses your Claude plan's
 limits.
 
-- **It can only read:** it has the tools to read and search files in the checkout you run `gad serve` in, and not
-  its shell, edits, the web or your MCP servers. Files that often hold secrets, such as `.env`, are closed to it.
-  gad saves what it replies, after checking it.
+- **It has a full shell,** as you, and not your MCP servers or hooks (README, "Security"). gad saves what it replies,
+  after checking it.
 - **Your answer wins:** answering a question, or changing it some other way, while an agent works on it means that
   the agent's reply isn't used.
 - **A check never changes your answer.** It says what it found, and files at most three new questions, numbered after

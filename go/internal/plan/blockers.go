@@ -25,7 +25,7 @@ type Blocker struct {
 	Kind           BlockerKind `json:"kind"`
 	Body           *string     `json:"body,omitempty"`           // the user kinds: the question with its options, or the steps to take, as markdown
 	RelevantFiles  *string     `json:"relevant_files,omitempty"` // the user kinds: what to look at first, as markdown
-	Outcome        *string     `json:"outcome"`                  // how it was resolved: a question's answer. On an open question, why the user sent it back
+	Outcome        *string     `json:"outcome"`                  // how it was resolved: a question's answer. On an open question or action, the user's reply, until a review closes it
 	ResolvedAt     *string     `json:"resolved_at"`              // when someone resolved it (RFC 3339, UTC)
 
 	// BlockingTaskRef is "<plan-slug>:<task-slug>" for a blocking task in another plan. gad
@@ -83,9 +83,15 @@ func (b Blocker) Dropped() bool {
 	return b.ResolvedAt != nil && b.Outcome != nil && strings.HasPrefix(*b.Outcome, MarkDropped)
 }
 
-// UserWrote reports whether b is a question whose outcome is the user's words: an answer, or why they sent it back.
+// UserWrote reports whether b is a question or action whose outcome is the user's words: an answer, how an action
+// went, or why they sent it back.
 func (b Blocker) UserWrote() bool {
-	return b.SentBack() || (b.Kind == BlockerQuestion && b.ResolvedAt != nil && b.Outcome != nil && !b.Dropped())
+	return b.Kind.OnUser() && b.Outcome != nil && !b.Dropped()
+}
+
+// Replied reports whether b is a question or action that has the user's reply, and still waits for its review.
+func (b Blocker) Replied() bool {
+	return b.Kind.OnUser() && b.ResolvedAt == nil && b.Outcome != nil
 }
 
 // Wait says that a task or a blocker waits on another one, where at least one of the two is a blocker of a user
@@ -302,7 +308,7 @@ func (d Document) refs(add func(string, ...any), checkID func(where, id string),
 		if b.Kind == BlockerQuestion && b.ResolvedAt != nil && strings.TrimSpace(deref(b.Outcome)) == "" {
 			add("%s: a resolved question needs its answer in outcome", where)
 		}
-		if b.Outcome != nil && b.ResolvedAt == nil && !b.SentBack() {
+		if b.Outcome != nil && b.ResolvedAt == nil && !b.Kind.OnUser() {
 			add("%s: outcome is set but resolved_at isn't; an outcome says how it was resolved", where)
 		}
 	}

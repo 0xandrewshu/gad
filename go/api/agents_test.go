@@ -549,7 +549,7 @@ func TestWholeBatchFails(t *testing.T) {
 	}
 }
 
-// TestAgentsOff: where no agent can be started, the page says why, and a batch is refused.
+// TestAgentsOff: where no agent can be started, the page says why, and what's sent waits in review for one.
 func TestAgentsOff(t *testing.T) {
 	f := newAgentFixture(t)
 	f.clarify("1.1")
@@ -559,7 +559,7 @@ func TestAgentsOff(t *testing.T) {
 		if err := json.Unmarshal(request(f.h, "GET", "/api/plans/demo", "localhost").Body.Bytes(), &p); err != nil || p.Agent.Off != why || p.Agent.Where != where {
 			t.Errorf("off %q %q, %v; want %q %q", p.Agent.Off, p.Agent.Where, err, why, where)
 		}
-		if w := f.send("1.1"); why != "" && (w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no agent can be started")) {
+		if w := f.send("1.1"); why != "" && (w.Code != http.StatusOK || f.task("1.1").Question.Status != "review") {
 			t.Errorf("%s: %d %s", why, w.Code, w.Body)
 		}
 	}
@@ -613,9 +613,9 @@ func TestAgentRefusals(t *testing.T) {
 	if f.states() != "" {
 		t.Errorf("runs: %s", f.states())
 	}
-	// An approval that needs changes is for an agent that can make them.
+	// An approval that needs changes is for an agent that can make them: sending it starts none here.
 	f.ask("1.1", func(b *plan.Blocker) { s := plan.MarkChanges + " Bigger"; b.Outcome = &s })
-	if got := f.task("1.1").Question.Submit; got != "" {
+	if got := f.task("1.1").Question.Submit; got != "changes" {
 		t.Errorf("changes: submit %q", got)
 	}
 }

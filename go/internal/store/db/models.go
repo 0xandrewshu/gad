@@ -44,6 +44,8 @@ type Blocker struct {
 	ResolvedAt    sql.NullString
 	CreatedAt     string
 	UpdatedAt     string
+	Status        string
+	Step          sql.NullString
 }
 
 type BlockerWait struct {
@@ -54,6 +56,12 @@ type BlockerWait struct {
 	BlockerID        string
 	CreatedAt        string
 	UpdatedAt        string
+}
+
+type BlockersStaleStatus struct {
+	ID     string
+	Status string
+	Step   string
 }
 
 type Change struct {
@@ -176,6 +184,8 @@ type OpenBlocker struct {
 	Kind          string
 	Body          sql.NullString
 	RelevantFiles sql.NullString
+	Status        string
+	Step          sql.NullString
 	Outcome       sql.NullString
 	ResolvedAt    sql.NullString
 	CreatedAt     string
@@ -229,6 +239,7 @@ type Request struct {
 	UpdatedAt    string
 	Action       sql.NullString
 	Folders      sql.NullString
+	Step         sql.NullString
 }
 
 type RequestPlan struct {

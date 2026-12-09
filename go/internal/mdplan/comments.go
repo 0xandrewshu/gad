@@ -6,7 +6,7 @@ import (
 	"gad/internal/plan"
 )
 
-// PageComment is a comment on a question, with the replies to it, oldest first. Missing values are "".
+// PageComment is a comment on a blocker, with the replies to it, oldest first. Missing values are "".
 // What the user wrote before gad kept comments, or not on the page, has no ID and no times.
 type PageComment struct {
 	ID        string           `json:"id"`
@@ -23,12 +23,26 @@ type PageComment struct {
 	Replies   []PageComment `json:"replies"`
 }
 
-// thread is the comments on a question, each under the one it replies to, and what the user wrote on it
-// last, also when no comment has that. One that replies to a comment on another question starts a thread here.
+// thread is the comments on a question, and what the user wrote on it last, also when no comment has that.
 func (b *pageBuilder) thread(q plan.Blocker) ([]PageComment, error) {
+	out, err := b.replies(q.ID)
+	if _, has := plan.AnswerComment(b.comments, q); err != nil || has || !q.UserWrote() {
+		return out, err
+	}
+	now := plan.Comment{Kind: plan.CommentAnswer, Body: *q.Outcome}
+	if q.SentBack() {
+		now.Kind = plan.CommentSendBack
+	}
+	body, err := b.commentHTML(now)
+	return append(out, PageComment{Kind: now.Kind, Actor: "user", BodyHTML: body, Questions: []string{}, Replies: []PageComment{}}), err
+}
+
+// replies is the comments on a blocker, each under the one it replies to. One that replies to a comment on
+// another blocker starts a thread here.
+func (b *pageBuilder) replies(id string) ([]PageComment, error) {
 	here := map[string]bool{}
 	for _, c := range b.comments {
-		if string(c.BlockerID) == q.ID {
+		if string(c.BlockerID) == id {
 			here[c.ID] = true
 		}
 	}
@@ -65,16 +79,7 @@ func (b *pageBuilder) thread(q plan.Blocker) ([]PageComment, error) {
 		}
 		return out, nil
 	}
-	out, err := build("")
-	if _, has := plan.AnswerComment(b.comments, q); err != nil || has || !q.UserWrote() {
-		return out, err
-	}
-	now := plan.Comment{Kind: plan.CommentAnswer, Body: *q.Outcome}
-	if q.SentBack() {
-		now.Kind = plan.CommentSendBack
-	}
-	body, err := b.commentHTML(now)
-	return append(out, PageComment{Kind: now.Kind, Actor: "user", BodyHTML: body, Questions: []string{}, Replies: []PageComment{}}), err
+	return build("")
 }
 
 // reviewLinks is PageComment.Questions.

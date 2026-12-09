@@ -41,7 +41,7 @@ func (q *Queries) DeleteUnwaitedBlockers(ctx context.Context, planID string) err
 }
 
 const getBlockerByID = `-- name: GetBlockerByID :one
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at FROM blockers WHERE id = ?
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step FROM blockers WHERE id = ?
 `
 
 func (q *Queries) GetBlockerByID(ctx context.Context, id string) (Blocker, error) {
@@ -61,12 +61,14 @@ func (q *Queries) GetBlockerByID(ctx context.Context, id string) (Blocker, error
 		&i.ResolvedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Status,
+		&i.Step,
 	)
 	return i, err
 }
 
 const getBlockerBySlug = `-- name: GetBlockerBySlug :one
-SELECT b.id, b.plan_id, b.request_id, b.watched_task_id, b.slug, b.title, b.kind, b.body, b.relevant_files, b.outcome, b.resolved_at, b.created_at, b.updated_at FROM blockers b JOIN plans p ON p.id = b.plan_id
+SELECT b.id, b.plan_id, b.request_id, b.watched_task_id, b.slug, b.title, b.kind, b.body, b.relevant_files, b.outcome, b.resolved_at, b.created_at, b.updated_at, b.status, b.step FROM blockers b JOIN plans p ON p.id = b.plan_id
 WHERE p.slug = ?1 AND b.slug = ?2
 `
 
@@ -93,6 +95,8 @@ func (q *Queries) GetBlockerBySlug(ctx context.Context, arg GetBlockerBySlugPara
 		&i.ResolvedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Status,
+		&i.Step,
 	)
 	return i, err
 }
@@ -117,7 +121,7 @@ func (q *Queries) GetBlockerWaitByID(ctx context.Context, id string) (BlockerWai
 }
 
 const getWatchedBlocker = `-- name: GetWatchedBlocker :one
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at FROM blockers WHERE watched_task_id = CAST(?1 AS TEXT) AND plan_id = CAST(?2 AS TEXT)
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step FROM blockers WHERE watched_task_id = CAST(?1 AS TEXT) AND plan_id = CAST(?2 AS TEXT)
 `
 
 type GetWatchedBlockerParams struct {
@@ -143,6 +147,8 @@ func (q *Queries) GetWatchedBlocker(ctx context.Context, arg GetWatchedBlockerPa
 		&i.ResolvedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Status,
+		&i.Step,
 	)
 	return i, err
 }
@@ -287,7 +293,7 @@ func (q *Queries) ListBlockerWaitsByPlan(ctx context.Context, planID string) ([]
 }
 
 const listBlockersByPlan = `-- name: ListBlockersByPlan :many
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at FROM blockers WHERE plan_id = CAST(?1 AS TEXT) ORDER BY created_at, id
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step FROM blockers WHERE plan_id = CAST(?1 AS TEXT) ORDER BY created_at, id
 `
 
 // A plan's blockers, oldest first (slug order would sort blocker-10 before blocker-2).
@@ -314,6 +320,8 @@ func (q *Queries) ListBlockersByPlan(ctx context.Context, planID string) ([]Bloc
 			&i.ResolvedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Status,
+			&i.Step,
 		); err != nil {
 			return nil, err
 		}
@@ -329,7 +337,7 @@ func (q *Queries) ListBlockersByPlan(ctx context.Context, planID string) ([]Bloc
 }
 
 const listBlockersByRequest = `-- name: ListBlockersByRequest :many
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at FROM blockers WHERE request_id = ? ORDER BY created_at, id
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step FROM blockers WHERE request_id = ? ORDER BY created_at, id
 `
 
 // A request's questions and actions, oldest first. The UNIQUE (request_id, slug) index finds them.
@@ -356,6 +364,8 @@ func (q *Queries) ListBlockersByRequest(ctx context.Context, requestID sql.NullS
 			&i.ResolvedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Status,
+			&i.Step,
 		); err != nil {
 			return nil, err
 		}
@@ -371,7 +381,7 @@ func (q *Queries) ListBlockersByRequest(ctx context.Context, requestID sql.NullS
 }
 
 const listBlockersByTask = `-- name: ListBlockersByTask :many
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at FROM blockers b
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step FROM blockers b
 WHERE b.id IN (SELECT w.blocker_id FROM blocker_waits w WHERE w.task_id = CAST(?1 AS TEXT))
 ORDER BY b.created_at, b.id
 `
@@ -400,6 +410,8 @@ func (q *Queries) ListBlockersByTask(ctx context.Context, taskID string) ([]Bloc
 			&i.ResolvedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Status,
+			&i.Step,
 		); err != nil {
 			return nil, err
 		}
@@ -415,7 +427,7 @@ func (q *Queries) ListBlockersByTask(ctx context.Context, taskID string) ([]Bloc
 }
 
 const listBlockersByWatchedTask = `-- name: ListBlockersByWatchedTask :many
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at FROM blockers WHERE watched_task_id = CAST(?1 AS TEXT) ORDER BY created_at, id
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step FROM blockers WHERE watched_task_id = CAST(?1 AS TEXT) ORDER BY created_at, id
 `
 
 // The task blockers of a task, one in each plan that has something waiting on it: what finishing it unblocks.
@@ -442,6 +454,8 @@ func (q *Queries) ListBlockersByWatchedTask(ctx context.Context, watchedTaskID s
 			&i.ResolvedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Status,
+			&i.Step,
 		); err != nil {
 			return nil, err
 		}
@@ -457,7 +471,7 @@ func (q *Queries) ListBlockersByWatchedTask(ctx context.Context, watchedTaskID s
 }
 
 const listOpenBlockersByKind = `-- name: ListOpenBlockersByKind :many
-SELECT id, plan_id, request_id, task_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at FROM open_blockers WHERE kind = ? ORDER BY created_at, id
+SELECT id, plan_id, request_id, task_id, watched_task_id, slug, title, kind, body, relevant_files, status, step, outcome, resolved_at, created_at, updated_at FROM open_blockers WHERE kind = ? ORDER BY created_at, id
 `
 
 // Open blockers of one kind across every plan, with a row for each task that one holds up.
@@ -481,6 +495,8 @@ func (q *Queries) ListOpenBlockersByKind(ctx context.Context, kind string) ([]Op
 			&i.Kind,
 			&i.Body,
 			&i.RelevantFiles,
+			&i.Status,
+			&i.Step,
 			&i.Outcome,
 			&i.ResolvedAt,
 			&i.CreatedAt,
@@ -500,7 +516,7 @@ func (q *Queries) ListOpenBlockersByKind(ctx context.Context, kind string) ([]Op
 }
 
 const listOpenBlockersByPlan = `-- name: ListOpenBlockersByPlan :many
-SELECT id, plan_id, request_id, task_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at FROM open_blockers WHERE plan_id = CAST(?1 AS TEXT) ORDER BY created_at, id
+SELECT id, plan_id, request_id, task_id, watched_task_id, slug, title, kind, body, relevant_files, status, step, outcome, resolved_at, created_at, updated_at FROM open_blockers WHERE plan_id = CAST(?1 AS TEXT) ORDER BY created_at, id
 `
 
 // A plan's open blockers, by the rule in the open_blockers view.
@@ -524,6 +540,8 @@ func (q *Queries) ListOpenBlockersByPlan(ctx context.Context, planID string) ([]
 			&i.Kind,
 			&i.Body,
 			&i.RelevantFiles,
+			&i.Status,
+			&i.Step,
 			&i.Outcome,
 			&i.ResolvedAt,
 			&i.CreatedAt,
@@ -543,7 +561,7 @@ func (q *Queries) ListOpenBlockersByPlan(ctx context.Context, planID string) ([]
 }
 
 const listOpenBlockersOfTasks = `-- name: ListOpenBlockersOfTasks :many
-SELECT o.id, o.plan_id, o.request_id, o.task_id, o.watched_task_id, o.slug, o.title, o.kind, o.body, o.relevant_files, o.outcome, o.resolved_at, o.created_at, o.updated_at FROM open_blockers o JOIN tasks t ON t.id = o.task_id WHERE t.plan_id = ? ORDER BY o.created_at, o.id, o.task_id
+SELECT o.id, o.plan_id, o.request_id, o.task_id, o.watched_task_id, o.slug, o.title, o.kind, o.body, o.relevant_files, o.status, o.step, o.outcome, o.resolved_at, o.created_at, o.updated_at FROM open_blockers o JOIN tasks t ON t.id = o.task_id WHERE t.plan_id = ? ORDER BY o.created_at, o.id, o.task_id
 `
 
 // What holds up a plan's tasks: its own open blockers, and questions and actions in other plans.
@@ -567,6 +585,8 @@ func (q *Queries) ListOpenBlockersOfTasks(ctx context.Context, planID string) ([
 			&i.Kind,
 			&i.Body,
 			&i.RelevantFiles,
+			&i.Status,
+			&i.Step,
 			&i.Outcome,
 			&i.ResolvedAt,
 			&i.CreatedAt,
@@ -619,6 +639,34 @@ func (q *Queries) ListRequestBlockerComments(ctx context.Context, requestID sql.
 			&i.UpdatedAt,
 			&i.MachineID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStaleBlockerStatuses = `-- name: ListStaleBlockerStatuses :many
+SELECT id, status, step FROM blockers_stale_status
+`
+
+// The plan blockers whose status or step is behind the rest of the row, with what they should be.
+func (q *Queries) ListStaleBlockerStatuses(ctx context.Context) ([]BlockersStaleStatus, error) {
+	rows, err := q.db.QueryContext(ctx, listStaleBlockerStatuses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BlockersStaleStatus{}
+	for rows.Next() {
+		var i BlockersStaleStatus
+		if err := rows.Scan(&i.ID, &i.Status, &i.Step); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -789,6 +837,46 @@ type SetBlockerSlugParams struct {
 // change, so updated_at stays.
 func (q *Queries) SetBlockerSlug(ctx context.Context, arg SetBlockerSlugParams) error {
 	_, err := q.db.ExecContext(ctx, setBlockerSlug, arg.Slug, arg.ID)
+	return err
+}
+
+const setBlockerStatus = `-- name: SetBlockerStatus :exec
+UPDATE blockers SET status = ?, step = ?, resolved_at = ?, outcome = ? WHERE id = ?
+`
+
+type SetBlockerStatusParams struct {
+	Status     string
+	Step       sql.NullString
+	ResolvedAt sql.NullString
+	Outcome    sql.NullString
+	ID         string
+}
+
+// Not a change of the blocker's contents: updated_at stays, and the history records nothing (migration 00018).
+func (q *Queries) SetBlockerStatus(ctx context.Context, arg SetBlockerStatusParams) error {
+	_, err := q.db.ExecContext(ctx, setBlockerStatus,
+		arg.Status,
+		arg.Step,
+		arg.ResolvedAt,
+		arg.Outcome,
+		arg.ID,
+	)
+	return err
+}
+
+const setDerivedBlockerStatus = `-- name: SetDerivedBlockerStatus :exec
+UPDATE blockers SET status = ?, step = ? WHERE id = ?
+`
+
+type SetDerivedBlockerStatusParams struct {
+	Status string
+	Step   sql.NullString
+	ID     string
+}
+
+// As SetBlockerStatus, for the columns that follow from the rest.
+func (q *Queries) SetDerivedBlockerStatus(ctx context.Context, arg SetDerivedBlockerStatusParams) error {
+	_, err := q.db.ExecContext(ctx, setDerivedBlockerStatus, arg.Status, arg.Step, arg.ID)
 	return err
 }
 

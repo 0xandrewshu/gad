@@ -129,7 +129,7 @@ echo '`+good+"'\n")
 	}
 	settingsFile, instructionsFile := args[11], args[13]
 	want := []string{
-		"-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools", "Read,Grep,Glob",
+		"-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools", "Read,Grep,Glob,Bash",
 		"--permission-mode", "dontAsk", "--permission-prompts", "none", "--settings", settingsFile, "--append-system-prompt-file", instructionsFile,
 		"--output-format", "json", "--json-schema", `{"type":"object"}`, "--no-session-persistence",
 	}
@@ -141,7 +141,7 @@ echo '`+good+"'\n")
 			t.Errorf("%s is still there", f)
 		}
 	}
-	if got := read("stdin"); got != prompt {
+	if got := read("stdin"); got != prompt+shellPrompt {
 		t.Errorf("stdin %q", got)
 	}
 	if got := strings.TrimSpace(read("pwd")); got != dir {
@@ -160,10 +160,13 @@ echo '`+good+"'\n")
 		t.Errorf("env %q", env)
 	}
 	var s struct {
-		Permissions struct{ Deny []string }
+		Permissions struct{ Allow, Deny []string }
 	}
 	if err := json.Unmarshal([]byte(read("settings")), &s); err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(s.Permissions.Allow, []string{"Bash"}) {
+		t.Errorf("allow %q", s.Permissions.Allow)
 	}
 	d := literal(dir)
 	if want := []string{

@@ -42,7 +42,7 @@ func TestQuestions(t *testing.T) {
 	if code != ExitError || !strings.Contains(stderr, "needs its answer in outcome") {
 		t.Errorf("resolved with no answer: exit %d, %s", code, stderr)
 	}
-	run("blockers", "update", q.ID, `{"outcome": "Keep them, as redirects"}`)
+	run("blockers", "update", q.ID, `{"outcome": "Keep them, as redirects", "review": "Read the routes."}`)
 	for _, id := range []string{made.ID, task2B1ID} {
 		if got := decodeTask(t, run("tasks", "get", id)); got.Status != plan.StatusTodo {
 			t.Errorf("%s is %s after the answer", got.Slug, got.Status)

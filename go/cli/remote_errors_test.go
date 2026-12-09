@@ -293,7 +293,7 @@ func TestBlockerBatchKeepsUnblock(t *testing.T) {
 	tw := newTwin(t, twoPlanSeed)
 	const q = "01980000-0000-7000-8000-00000000b001"
 	tw.same("", "blockers", "create", `{"id": "`+q+`", "plan_id": "basic", "kind": "user_question", "title": "Which?", "holds": ["other:2B.1"]}`)
-	if code, _, stderr := tw.same("", "blockers", "update", `{"blockers": [{"id": "`+q+`", "outcome": "A", "holds": ["other:2B.1"]}]}`); code != ExitOK {
+	if code, _, stderr := tw.same("", "blockers", "update", `{"blockers": [{"id": "`+q+`", "outcome": "A", "review": "Checked.", "holds": ["other:2B.1"]}]}`); code != ExitOK {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	if _, out, _ := tw.same("", "tasks", "get", "other:2B.1"); !strings.Contains(out, `"status": "todo"`) {

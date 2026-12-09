@@ -1,5 +1,7 @@
 // Package agent runs one coding agent in the background and returns its reply.
-// The agent can read the checkout and nothing else.
+// The agent has a full shell, so it can do whatever the user
+// running gad can (README, "Security"). The flags only keep it from the hooks, MCP servers, plugins
+// and skills of the user or the project.
 package agent
 
 import (
@@ -31,6 +33,7 @@ type Request struct {
 	Folders []string
 	Prompt  string
 	Schema  string // the JSON schema of the reply
+	Session string // recorded on what the agent changes with gad
 }
 
 // Reply is what it answered.
@@ -44,7 +47,7 @@ type Problem string
 
 const (
 	NotInstalled Problem = "not_installed"
-	Outdated     Problem = "outdated" // it lacks a flag that keeps it read-only
+	Outdated     Problem = "outdated" // it lacks a flag that gad gives it
 	NotLoggedIn  Problem = "not_logged_in"
 	UsageLimit   Problem = "usage_limit"
 	TooSlow      Problem = "too_slow"
@@ -69,6 +72,9 @@ func (e *Error) Error() string {
 // Claude runs Claude Code. The zero value is ready to use.
 type Claude struct {
 	Timeout time.Duration // 0 means DefaultTimeout
+	// Gad is the gad program that the agent's `gad` runs, on the database at DB. With either empty, it's whatever
+	// its PATH finds.
+	Gad, DB string
 }
 
 const (
@@ -164,6 +170,13 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 	for i, names := range around {
 		closed[checkouts+i] = append(closed[checkouts+i], names...)
 	}
+	var env []string // more of the agent's environment
+	if c.Gad != "" && c.DB != "" {
+		if env, err = c.gadOnPath(tmp, r.Session); err != nil {
+			return Reply{}, failed(err)
+		}
+	}
+	r.Prompt += shellPrompt
 	settings, err := settings(dirs, closed)
 	if err != nil {
 		return Reply{}, failed(err)
@@ -181,7 +194,7 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 	}
 
 	cmd := exec.CommandContext(ctx, bin, args(settingsFile, instructionsFile, r.Schema, dirs[1:])...) //nolint:gosec // claude on the user's PATH, with fixed flags; the prompt is on stdin
-	cmd.Dir, cmd.Env = dir, environ(os.Environ(), dir)
+	cmd.Dir, cmd.Env = dir, append(environ(os.Environ(), dir), env...)
 	cmd.Stdin = strings.NewReader(r.Prompt)
 	stdout, stderr := &capped{max: maxOutput, full: cancel}, &capped{max: maxErrors}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -221,12 +234,12 @@ func stopOr(ctx context.Context, err error) error {
 	return &Error{Stopped, ""}
 }
 
-// args are the flags that keep the agent read-only, inside the checkout, and without the hooks, MCP
+// args are the flags that give the agent a shell and the tools to read files, without the hooks, MCP
 // servers, plugins and skills of the user or the project. An older Claude Code that doesn't know one of them refuses to start.
 func args(settingsFile, instructionsFile, schema string, addDirs []string) []string {
 	a := []string{
 		"-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands",
-		"--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+		"--tools", "Read,Grep,Glob,Bash", "--permission-mode", "dontAsk", "--permission-prompts", "none",
 		"--settings", settingsFile,
 	}
 	if instructionsFile != "" {
@@ -327,7 +340,8 @@ func settings(dirs []string, closed [][]string) ([]byte, error) {
 			deny = append(deny, rule(dir, name))
 		}
 	}
-	return json.Marshal(map[string]any{"permissions": map[string]any{"deny": deny}})
+	// Every command is allowed. The deny rules hold the file tools only: a shell reads past them.
+	return json.Marshal(map[string]any{"permissions": map[string]any{"allow": []string{"Bash"}, "deny": deny}})
 }
 
 // rule denies a file, or a folder and all in it when name ends with a slash. The path has to be absolute

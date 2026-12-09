@@ -28,6 +28,9 @@ var noHistory = map[string]string{
 	"goose_db_version": "goose's list of migrations",
 }
 
+// derivedColumns follow from the rest of their row, so the history doesn't record them (migration 00018).
+var derivedColumns = map[string][]string{"blockers": {"status", "step"}}
+
 const addHistory = "(docs/guidelines/schema.md, Log tables)"
 
 // TestHistoryHasEveryColumn writes a row to every table, with a value in every column, and checks that the
@@ -160,7 +163,9 @@ func historyGaps(t *testing.T, s *Store) []string {
 
 	columnsOf, stored := map[string][]string{}, map[string]map[string]string{}
 	for _, table := range tables {
-		columns := strs("SELECT name FROM pragma_table_info(?) ORDER BY cid", table)
+		columns := slices.DeleteFunc(strs("SELECT name FROM pragma_table_info(?) ORDER BY cid", table), func(c string) bool {
+			return slices.Contains(derivedColumns[table], c)
+		})
 		row := map[string]string{}
 		var marks []string
 		var values []any

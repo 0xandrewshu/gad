@@ -52,19 +52,19 @@ func (c Config) listRequests(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, x := range rs {
 			l := ListedRequest{Request: x}
-			if x.Status == store.RequestDone {
+			if x.Status == store.StatusDone {
 				if l.UndoneBy, err = tx.UndoneBy(r.Context(), x.ID); err != nil {
 					return err
 				}
 			}
-			if x.Status == store.RequestWaiting {
+			if x.Status == store.StatusOpen || x.Status == store.StatusReady {
 				issues, err := tx.Issues(r.Context(), x.ID)
 				if err != nil {
 					return err
 				}
 				l.Issues = len(issues)
 				for _, i := range issues {
-					if i.State == store.RequestBlockerOpen { // not one sent back: that's with an agent
+					if i.Status == store.StatusOpen { // not one sent back: that's with an agent
 						l.Open++
 					}
 				}
@@ -192,7 +192,7 @@ func (c Config) requestAction(do func(*store.Tx, *http.Request, requestIn) error
 }
 
 func cancelRequest(tx *store.Tx, r *http.Request, _ requestIn) error {
-	_, err := tx.SetRequestStatus(r.Context(), r.PathValue("number"), store.RequestCancelled, "")
+	_, err := tx.CancelRequest(r.Context(), r.PathValue("number"))
 	return err
 }
 
@@ -268,7 +268,7 @@ func requestPage(r *http.Request, tx *store.Tx) (RequestPage, error) {
 		p.Issues = []store.Issue{}
 	}
 	for _, x := range p.Issues {
-		if x.State == store.RequestBlockerOpen {
+		if x.Status == store.StatusOpen {
 			p.Open++
 		}
 	}

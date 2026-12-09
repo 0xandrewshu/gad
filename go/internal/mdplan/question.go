@@ -23,9 +23,11 @@ type PageQuestion struct {
 	TitleHTML          string        `json:"title_html"`          //
 	UpdatedAt          string        `json:"updated_at"`          // the blocker's; an answer sends it back
 	AskedAt            string        `json:"asked_at"`            // when the blocker was filed
+	Status             string        `json:"status"`              // as a stored blocker's: open, ready (not sent), review, done, ...
+	Step               string        `json:"step"`                // failed, clarify, changes or ""
 	SentBack           string        `json:"sent_back"`           // OptionClarify or "changes", when the user sent it back instead of answering
 	SentBackHTML       string        `json:"sent_back_html"`      // what they wrote
-	Submit             string        `json:"submit"`              // what an agent can be asked to do about it: SubmitClarify, SubmitReview, or "" for nothing
+	Submit             string        `json:"submit"`              // what Send does with it: SubmitClarify, SubmitReview, SubmitChanges, or "" for nothing
 	LookHTML           string        `json:"look_html"`           // the artifacts among its relevant files, as list items
 	Answer             *PageAnswer   `json:"answer"`              // what the user picked, or null: see savedAnswer
 	BackgroundHTML     string        `json:"background_html"`     // the whole body, if it has no options
@@ -44,38 +46,22 @@ type PageQuestion struct {
 // What an agent can be asked about a question.
 const (
 	SubmitClarify = "clarify" // answer what the user asked about it, in its thread; change it only if it has to
-	SubmitReview  = "review"  // look for what's wrong with the user's answer, or left open by it
+	SubmitReview  = "review"
+	SubmitChanges = "changes" // sent to the next agent on the plan: the page starts none  // look for what's wrong with the user's answer, or left open by it
 )
 
-// submit is what an agent that can only read has to do about a question. Changes to what an approval is about
-// need one that can write, so that waits for the next agent that looks for work.
+// submit is what Send does with a question or action: one with a reply that no review has closed goes to the agents.
 func (b *pageBuilder) submit(q plan.Blocker) string {
-	if s := b.doc.Plan.Status; s != "" && s != plan.PlanActive {
+	if s := b.doc.Plan.Status; s != "" && s != plan.PlanActive || !q.Replied() {
 		return ""
 	}
-	if q.SentBack() && strings.HasPrefix(*q.Outcome, plan.MarkClarify) {
+	if !q.SentBack() {
+		return SubmitReview
+	}
+	if strings.HasPrefix(*q.Outcome, plan.MarkClarify) {
 		return SubmitClarify
 	}
-	// An answer that was saved some other way than on the page has no comment. The old ones of a plan are
-	// like that, and a batch shouldn't send them all.
-	said, ok := plan.AnswerComment(b.comments, q)
-	if !ok || said.Kind != plan.CommentAnswer || b.reviewed(said.ID) || b.tooLate(q) {
-		return ""
-	}
-	return SubmitReview
-}
-
-func (b *pageBuilder) reviewed(id string) bool {
-	return slices.ContainsFunc(b.comments, func(c plan.Comment) bool { return string(c.ParentID) == id && c.Kind == plan.CommentReview })
-}
-
-// tooLate reports whether everything that needed the answer is done.
-func (b *pageBuilder) tooLate(q plan.Blocker) bool {
-	held := b.doc.Holds(q)
-	return len(held) > 0 && !slices.ContainsFunc(held, func(id string) bool {
-		t, _ := taskByID(b.doc, id)
-		return !t.Status.Done()
-	})
+	return SubmitChanges
 }
 
 // PageAnswer is a saved answer as the page sent it: what AnswerLine was given.
@@ -315,7 +301,7 @@ var QuestionRules string
 // QuestionProblems says what's hard to answer about how an open question is written; nil for any other
 // blocker.
 func QuestionProblems(b plan.Blocker) []string {
-	if b.Kind != plan.BlockerQuestion || b.ResolvedAt != nil {
+	if b.Kind != plan.BlockerQuestion || b.ResolvedAt != nil || b.Replied() && !b.SentBack() {
 		return nil
 	}
 	if b.Body == nil {
@@ -342,7 +328,7 @@ func QuestionProblems(b plan.Blocker) []string {
 // NothingToApprove is what's wrong with an open approval that the user can answer now, and that names
 // nothing to look at: no file or link. "" for any other blocker.
 func NothingToApprove(doc plan.Document, b plan.Blocker) string {
-	if b.Kind != plan.BlockerQuestion || b.ResolvedAt != nil || b.SentBack() ||
+	if b.Kind != plan.BlockerQuestion || b.ResolvedAt != nil || b.Replied() ||
 		b.Body == nil || b.RelevantFiles != nil || strings.Contains(*b.Body, "](") || strings.Contains(*b.Body, "://") ||
 		slices.ContainsFunc(doc.Waits, func(w plan.Wait) bool { return string(w.BlockerID) == b.ID && waitOpen(w, doc) }) {
 		return ""
@@ -688,6 +674,7 @@ func (b *pageBuilder) question(bl plan.Blocker, title string) (*PageQuestion, er
 	}
 	p.Answer = p.savedAnswer(bl)
 	p.Submit = b.submit(bl)
+	p.Status, p.Step = b.stamps[bl.ID].Status, b.stamps[bl.ID].Step
 	var files *string
 	p.LookHTML, files = b.lookAt(bl)
 	if bl.SentBack() {

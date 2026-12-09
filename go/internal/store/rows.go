@@ -17,16 +17,21 @@ import (
 
 // BlockerStamps returns the timestamps of every blocker and wait of a plan, by ID.
 func (t *Tx) BlockerStamps(ctx context.Context, planID string) (map[string]Stamps, error) {
+	if err := t.syncBlockers(ctx); err != nil { // what this write changed so far counts
+		return nil, err
+	}
 	rows, waits, err := loadDocRows(ctx, t.q, planID)
 	if err != nil {
 		return nil, err
 	}
 	m := make(map[string]Stamps, len(rows)+len(waits))
 	for _, r := range rows {
-		m[r.ID] = Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		m[r.ID] = Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Status: r.Status, Step: r.Step.String}
 	}
 	for _, w := range waits {
-		m[w.ID] = Stamps{CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt}
+		s := m[w.ID] // a task's wait on a task is also a row above, with its status
+		s.CreatedAt, s.UpdatedAt = w.CreatedAt, w.UpdatedAt
+		m[w.ID] = s
 	}
 	return m, nil
 }
@@ -271,11 +276,14 @@ func resolvedLine(bl plan.Blocker, slugOf func(id string) string) string {
 // with it, a task that nobody has worked on would count as started the next time it's unblocked.
 func (t *Tx) ReopenAction(ctx context.Context, doc plan.Document, id string) error {
 	i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.ID == id && b.Kind == plan.BlockerAction })
-	if i < 0 || doc.Blockers[i].ResolvedAt == nil {
+	if i < 0 || doc.Blockers[i].Outcome == nil {
 		return ErrNotFound
 	}
 	b := &doc.Blockers[i]
-	line, held := resolvedLine(*b, nil), doc.Holds(*b)
+	line, held := "", doc.Holds(*b)
+	if b.ResolvedAt != nil {
+		line = resolvedLine(*b, nil)
+	}
 	doc.Notes = slices.DeleteFunc(doc.Notes, func(n plan.Note) bool { // the whole entry, when it has nothing else
 		return n.Kind == plan.NoteLog && slices.Contains(held, string(n.TaskID)) && strings.TrimSpace(n.Body) == line
 	})

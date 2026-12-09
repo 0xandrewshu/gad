@@ -16,7 +16,7 @@ import (
 	"gad/internal/store"
 )
 
-// What an agent is asked about a question, and how its reply is saved. The agent can only read, so gad writes the prompt and saves the result.
+// What an agent is asked about a question, and how its reply is saved. gad writes the prompt and saves the result.
 
 // problemTaken is why a run didn't start: another agent started on the question after it was sent.
 const problemTaken agent.Problem = "taken"
@@ -29,9 +29,9 @@ func (c Config) answerAsked(ctx context.Context, q asked, started string) error 
 	if err != nil {
 		return err
 	}
-	r := agent.Request{Schema: clarifySchema}
+	r := agent.Request{Schema: clarifySchema, Session: q.session()}
 	by := c.Agents.Change
-	by.Session = q.session()
+	by.Session = r.Session
 	err = c.Store.Update(ctx, func(tx *store.Tx) error {
 		doc, b, err := askedQuestion(ctx, tx, q)
 		if err != nil {
@@ -202,8 +202,8 @@ const clarifySchema = `{"type":"object","additionalProperties":false,"required":
 func (c Config) clarifyPrompt(doc plan.Document, q *plan.Blocker, dir string, thread []plan.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `A plan needs an answer from the user. They read the question, found something unclear, and sent it back
-with what they want to know. Answer them, for someone who hasn't seen the code or the plan. You can read the files of
-this checkout, and nothing else. You can't change anything: gad saves what you return.
+with what they want to know. Answer them, for someone who hasn't seen the code or the plan. Don't change
+anything yourself: gad saves what you return.
 
 Return two fields:
 

@@ -814,4 +814,4 @@ func (d *Document) AddBreakdownHeadings(newID IDGen) {
 }
 
 // Stamp is when a stored row was created and last updated.
-type Stamp struct{ CreatedAt, UpdatedAt string }
+type Stamp struct{ CreatedAt, UpdatedAt, Status, Step string } // Status and Step are a blocker's

@@ -54,7 +54,7 @@ ORDER BY plan_id, last_at DESC;
 -- Each open question and action for the user whose turn it is: it doesn't wait on a task or another blocker that's
 -- still open. By plan, then number.
 SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title FROM open_blockers b
-WHERE b.kind IN ('user_question', 'user_action')
+WHERE b.kind IN ('user_question', 'user_action') AND b.status IN ('open', 'ready')
   AND NOT EXISTS (
     SELECT 1 FROM blocker_waits w WHERE w.waiting_blocker_id = b.id AND w.blocker_id IN (SELECT o.id FROM open_blockers o))
 ORDER BY b.plan_id, b.slug;
