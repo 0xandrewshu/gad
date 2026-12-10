@@ -307,6 +307,56 @@ func TestCheckAcrossRepos(t *testing.T) {
 	}
 }
 
+// TestRequestsWithoutACheckout: the background server checks requests in the checkouts of the plans' repos, and one
+// about no plan in whichever it finds; with none anywhere, the check fails and says so.
+func TestRequestsWithoutACheckout(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t)
+	shop := t.TempDir()
+	if err := f.st.Update(ctx, func(tx *store.Tx) error {
+		doc, err := tx.Load(ctx, "demo")
+		if err != nil {
+			return err
+		}
+		return tx.SetPlanOrigin(ctx, doc.Plan.ID, "github.com/acme/shop", "main", "")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.agents.Dir, f.agents.Anywhere = "", true
+	f.agents.Checkout = func(_ context.Context, _ *store.Tx, p plan.StoredPlan) string {
+		if p.Repo != nil {
+			return shop
+		}
+		return ""
+	}
+	words := func() {
+		t.Helper()
+		if err := f.st.Update(ctx, func(tx *store.Tx) error {
+			_, err := tx.CreateRequest(ctx, store.NewRequest{Kind: store.RequestGeneral, Body: new("What's open?")})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.checkQueued()
+	}
+	f.newRequest(store.NewRequest{Kind: store.RequestUpdate, Body: new("Add a task.")}, "demo")
+	f.checkQueued()
+	if run := f.runFor("1"); run.req.Dir != shop || len(run.req.AddDirs) != 0 {
+		t.Errorf("about a plan: %q %q", run.req.Dir, run.req.AddDirs)
+	}
+	words()
+	if run := f.runFor("2"); run.req.Dir != shop || !strings.Contains(run.req.Prompt, "# The code") {
+		t.Errorf("about no plan: %q\n%s", run.req.Dir, run.req.Prompt)
+	}
+	f.runFor("1").fail(agent.UsageLimit) // room for the next
+	f.status("1", "open/failed")
+	f.agents.Checkout = func(context.Context, *store.Tx, plan.StoredPlan) string { return "" }
+	words()
+	if r := f.status("3", "open/failed"); !strings.Contains(*r.Error, errNoCheckout) {
+		t.Errorf("with no checkout: %v", *r.Error)
+	}
+}
+
 // TestRequestsInWordsChecked: a request in words is checked with the steps for words and the open plans; its agent's
 // notes and links are kept on it, and it can explain, make a plan with tasks, change a plan (as drafts) or archive one.
 func TestRequestsInWordsChecked(t *testing.T) {

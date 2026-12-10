@@ -15,8 +15,8 @@ proposes the changes, which gad makes. Give a JSON object, inline or on stdin:
   check_only  true for a draft: the changes wait for you to apply or discard them on its page
   new_title   combine, spin_off or new_plan: the new plan's title (default: the agent names it)
   folders     more folders for the agent to read, absolute or under ~/: the git repos in each
-Refused for a plan that has an open request already, or isn't active (reopen: is; update and
-general: any).
+Refused for a plan that has an open request already (update and general requests may be open side
+by side), or isn't active (reopen: is; update and general: any).
   --dry-run   run every check and print the result; save nothing
 Prints {"request": {…}}.
 

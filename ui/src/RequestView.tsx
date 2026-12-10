@@ -35,6 +35,7 @@ import {
   type BlockerGroup,
   type Listed,
   type PageArtifact,
+  type RequestPlan,
   type Request,
   type RequestAgent,
   type RequestBlocker,
@@ -105,7 +106,7 @@ export function RequestView({ number, tab }: { number: string; tab: 'request' | 
           setOpen={setOpen}
           className="request-tab"
           left={{ label: 'Contents', content: <Contents data={data} /> }}
-          right={{ label: 'About this request', content: <AboutBox data={data} /> }}
+          right={{ label: 'About this request', content: <AboutBox data={data} set={set} /> }}
         >
           <RequestTab data={data} set={set} />
         </Columns>
@@ -499,7 +500,7 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
     </>
   )
   return (
-    <Columns open={open} setOpen={setOpen} className="blockers-tab request-blockers" left={{ label: 'Blockers', content: left }} right={{ label: 'About this request', content: <AboutBox data={data} /> }}>
+    <Columns open={open} setOpen={setOpen} className="blockers-tab request-blockers" left={{ label: 'Blockers', content: left }} right={{ label: 'About this request', content: <AboutBox data={data} set={set} /> }}>
       {b ? (
         <OneBlocker key={b.id + b.updated_at} data={data} b={b} set={set} where={where(data, b)} saver={saver(b.id)} />
       ) : (
@@ -875,7 +876,7 @@ function SubmitAgain({ data, set }: { data: RequestPage; set: SetData<RequestPag
 }
 
 /** The right sidebar: what the request does, and its plans. */
-function AboutBox({ data }: { data: RequestPage }) {
+function AboutBox({ data, set }: { data: RequestPage; set: SetData<RequestPage> }) {
   const r = data.request
   const changes = r.proposal?.changes ?? []
   const finished = r.status === 'done' || r.status === 'dropped'
@@ -918,15 +919,47 @@ function AboutBox({ data }: { data: RequestPage }) {
           <p className="soft">Its agent reads the git repos in {r.folders.length > 1 ? 'them' : 'it'} as well.</p>
         </section>
       ) : null}
-      <section>
-        <h3>{r.plans.length > 1 ? 'Plans' : 'Plan'}</h3>
-        {r.plans.map((p) => (
-          <p key={p.plan_id}>
-            <a href={`/plans/${encodeURIComponent(p.plan_slug)}`}>{p.plan_slug}</a>
-          </p>
-        ))}
-      </section>
+      <AboutPlans data={data} set={set} />
     </div>
+  )
+}
+
+/** The request's plans, each with a Remove that takes it off the request. A plan it made stays. */
+function AboutPlans({ data, set }: { data: RequestPage; set: SetData<RequestPage> }) {
+  const r = data.request
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState<{ ok: boolean; text: string }>()
+  async function remove(p: RequestPlan) {
+    setBusy(true)
+    setSaid(undefined)
+    try {
+      set(await send<RequestPage>(`/api/requests/${r.slug}/plans/${p.plan_id}/remove`, {}), 'saved')
+      setSaid({ ok: true, text: `Removed ${p.plan_slug}. Changes already made stay.` })
+    } catch (err) {
+      setSaid({ ok: false, text: (err as Error).message })
+    }
+    setBusy(false)
+  }
+  return (
+    <section>
+      <h3>{r.plans.length > 1 ? 'Plans' : 'Plan'}</h3>
+      {r.plans.map((p) => (
+        <p key={p.plan_id} className="about-plan">
+          <a href={`/plans/${encodeURIComponent(p.plan_slug)}`}>{p.plan_slug}</a>
+          {p.role !== 'new' && (
+            <Button variant="text" disabled={busy} aria-label={`Remove ${p.plan_slug}`} onClick={() => void remove(p)}>
+              Remove
+            </Button>
+          )}
+        </p>
+      ))}
+      {r.plans.length === 0 && <p className="soft">None</p>}
+      {said && (
+        <p role={said.ok ? 'status' : 'alert'} className={said.ok ? 'soft' : 'failed'}>
+          {said.text}
+        </p>
+      )}
+    </section>
   )
 }
 

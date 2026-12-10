@@ -1,25 +1,29 @@
 name: Check
 
-# Every check the git hooks run (utils/git_hooks/), on the whole codebase, on every PR to main and
-# every push to main: the backstop for `git commit/push --no-verify`. Plus the checks the hooks
-# lack: go mod verify, govulncheck, gad plans validate on every plan, the web page's build, and a
-# cross-compile.
+# Every check the git hooks run (utils/git_hooks/), on the whole codebase, on every PR to main: the
+# backstop for `git commit/push --no-verify`. Plus the checks the hooks lack: go mod verify,
+# govulncheck, gad plans validate on every plan, the web page's build, and a cross-compile.
 # utils/git_hooks/README.md ("CI") maps each step to its hook check and local command.
 #
-# No path filter: a path-filtered check stays pending on PRs that skip it, so it can never be a
-# required check.
+# To keep runs short:
+# - go test -race runs only weekly and by hand: the race detector makes the tests about 10x slower.
+#   `make ci` runs it locally.
+# - A push to main runs nothing, since only a PR makes one (the "Main - PR Only" ruleset), unless it
+#   changes the dependencies or this file: then it saves the Go cache that PRs restore.
 #
-# Jobs, run in parallel: static (every check but the tests), test (go test -race in shards, one
-# job each, from utils/checks/test-race.sh), and check, which passes only when both did: it's the one
-# status to look at or require. The
-# shards use more runner time in total than one job did, for a run that ends about three times sooner (the
-# tests alone took 14 of a 19-minute run on one runner).
+# No path filter on pull_request: a path-filtered check stays pending on PRs that skip it, so it can
+# never be a required check.
+#
+# Jobs, run in parallel: static (every check but the tests), test (go test in shards, one job each,
+# from utils/checks/test-shard.sh), and check, which passes only when both did: it's the one status
+# to look at or require. The shards use more runner time in total than one job would, for a
+# run that ends sooner.
 #
 # Reproduce a failure locally (repo root, after `make tools`):
 #   make ci-static                            format, lint, tidy, verify, vet, sql-check, sqlc,
 #                                             migrations
-#   utils/checks/test-race.sh <shard>              one test job (utils/checks/test-race.sh --list)
-#   make ci                                   both, with every test package at once
+#   utils/checks/test-shard.sh <shard>             one test job (utils/checks/test-shard.sh --list)
+#   make ci                                   both, with every test package at once and -race
 #   utils/checks/size-check.sh main HEAD           the size check
 #   gitleaks git --config .gitleaks.toml --log-opts="main..HEAD" .
 #   go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
@@ -36,12 +40,19 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'go/go.mod'
+      - 'go/go.sum'
+      - '.github/workflows/check.yml'
+  schedule:
+    - cron: '0 9 * * 1' # Mondays 09:00 UTC: the race tests
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 # A newer push to a PR cancels its stale run. A push to main has no PR number, so its group is
-# its commit SHA: each one runs to the end, and every commit on main gets a full result. (A
+# its commit SHA: each one runs to the end. (A
 # shared group, such as the ref, would still drop all but the newest of several queued runs.)
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
@@ -115,6 +126,7 @@ jobs:
       # range-based steps then skip.
       - name: Find the commit range
         id: range
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -161,14 +173,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: make ci-static
 
-      # The test job's matrix must name every shard utils/checks/test-race.sh has, or a shard's tests
+      # The test job's matrix must name every shard utils/checks/test-shard.sh has, or a shard's tests
       # would never run in CI. yq is preinstalled on the runner.
       - name: Test shards match
         if: ${{ !cancelled() }}
         run: |
-          diff <(utils/checks/test-race.sh --list) \
+          diff <(utils/checks/test-shard.sh --list) \
             <(yq '.jobs.test.strategy.matrix.shard[]' .github/workflows/check.yml) \
-            || { echo "The test job's matrix and utils/checks/test-race.sh --list differ"; exit 1; }
+            || { echo "The test job's matrix and utils/checks/test-shard.sh --list differ"; exit 1; }
 
       # Every top-level dated plan must convert, store and round-trip with this commit's gad, so
       # a plan edit gad can't read (or a parser change that breaks a plan) fails the PR. In
@@ -247,17 +259,17 @@ jobs:
             exit 1
           fi
 
-      # The one cache every job restores, saved only on pushes to main: a PR restores main's (a
-      # PR can read its base branch's caches), and doesn't save its own, since each is ~1.8 GB
-      # against the repo's 10 GB and PR copies pushed main's out. It holds the test jobs'
-      # builds too: compiling every test with -race here (running none) puts them in it.
-      # On failure too, so the run after a failing one starts warm; not when cancelled.
-      - name: Build the race tests
-        if: ${{ !cancelled() && github.event_name == 'push' }}
-        run: go -C go test -race -run '^$' ./...
+      # The one cache every job restores, saved by every run but a PR's: a PR restores main's (a
+      # PR can read its base branch's caches), and doesn't save its own, since each is large
+      # against the repo's 10 GB and PR copies pushed main's out. It holds the test jobs' builds
+      # too: compiling every test here (running none) puts them in it. On failure too, so the run
+      # after a failing one starts warm; not when cancelled.
+      - name: Build the tests
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        run: go -C go test -run '^$' ./...
 
       - name: Save Go caches
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -266,7 +278,7 @@ jobs:
             ~/.cache/golangci-lint
           key: go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # go test -race, one job per shard (utils/checks/test-race.sh), in parallel. The static job's
+  # go test, one job per shard (utils/checks/test-shard.sh), in parallel. The static job's
   # "Test shards match" step keeps this list and the script's in step.
   test:
     name: test (${{ matrix.shard }})
@@ -303,11 +315,13 @@ jobs:
             go-${{ runner.os }}-${{ hashFiles('go/go.sum') }}-
             go-${{ runner.os }}-
 
-      # Also writes this shard's coverage profile, which the check job merges into one summary.
-      - name: go test -race
+      # With -race on the weekly run and by hand only (see the top). Also writes this shard's
+      # coverage profile, which the check job merges into one summary.
+      - name: go test
         env:
           SHARD: ${{ matrix.shard }}
-        run: utils/checks/test-race.sh "$SHARD" -coverprofile="$RUNNER_TEMP/cover.out"
+          RACE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '-race' || '' }}
+        run: utils/checks/test-shard.sh "$SHARD" ${RACE:+"$RACE"} -coverprofile="$RUNNER_TEMP/cover.out"
 
       - name: Upload the coverage profile
         if: ${{ !cancelled() }}

@@ -2000,3 +2000,38 @@ pre.diff .del {
 .fold-toggle:focus-visible {
   color: inherit;
 }
+
+/* A plan's header: its status, and + New request (PlanRequests.tsx). */
+.plan-head .head-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem 1.5rem;
+}
+.requests-list.plan-requests th.c-updated {
+  width: 6.5rem;
+}
+.requests-list.plan-requests th.c-link {
+  width: 10rem;
+}
+.about-plan {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+.about-plan a {
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .requests-list.plan-requests .c-number {
+    display: none;
+  }
+  .requests-list.plan-requests th.c-status {
+    width: 34%;
+  }
+  .requests-list.plan-requests th.c-link {
+    width: 5.5rem;
+  }
+}

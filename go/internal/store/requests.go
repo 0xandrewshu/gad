@@ -73,13 +73,16 @@ type Request struct {
 	CreatedAt    string          `json:"created_at"`
 	UpdatedAt    string          `json:"updated_at"`
 	Plans        []RequestPlan   `json:"plans"`
+	// Removed are the plans taken off it (RemoveRequestPlan). It isn't about them anymore, so nothing else reads them.
+	Removed []RequestPlan `json:"-"`
 	// Blockers are its questions and actions: Request fills them in, Requests doesn't.
 	Blockers []RequestBlocker `json:"blockers,omitempty"`
 	// Artifacts are its notes and links: Request fills them in, Requests doesn't.
 	Artifacts []RequestArtifact `json:"artifacts,omitempty"`
 }
 
-// RequestPlan is a plan that a request is about (role source), or that it made (new).
+// RequestPlan is a plan that a request is about (role source), or that it made (new). The table also has the ones the
+// user took off it (removed), which are in Request.Removed.
 type RequestPlan struct {
 	PlanID      string  `json:"plan_id"`
 	PlanSlug    string  `json:"plan_slug"` // what it was called when the request was made
@@ -111,7 +114,7 @@ type NewRequest struct {
 var severalPlans = []string{RequestCombine, RequestArchive, RequestUpdate, RequestNewPlan, RequestGeneral, RequestReopen}
 
 // CreateRequest stores a request, queued, as made by this transaction's actor and session. A plan has at most one open
-// request.
+// request, but for requests in words (InWords).
 func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) {
 	if in.Action != nil && strings.TrimSpace(*in.Action) == "" {
 		in.Action = nil
@@ -166,12 +169,12 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 		if len(plans) > 0 && p.Repo != plans[0].Repo && in.Kind == RequestCombine { // spin_off has one plan
 			return Request{}, fmt.Errorf("plans %s and %s are of different repos, so they can't be combined", plans[0].Slug, p.Slug)
 		}
-		open, err := t.q.OpenRequestOfPlan(ctx, p.ID)
+		open, err := t.inTheWay(ctx, p.ID, in.Kind, "")
 		if err != nil {
 			return Request{}, err
 		}
-		if len(open) > 0 {
-			return Request{}, fmt.Errorf("plan %s has an open request already, number %s: wait for it, or cancel it (gad requests cancel %s)", p.Slug, open[0], open[0])
+		if open != "" {
+			return Request{}, fmt.Errorf("plan %s has an open request already, number %s: wait for it, or cancel it (gad requests cancel %s)", p.Slug, open, open)
 		}
 		plans = append(plans, p)
 	}
@@ -367,8 +370,14 @@ func (t *Tx) Requests(ctx context.Context) ([]Request, error) {
 			q.Proposal = json.RawMessage(r.Proposal.String)
 		}
 		for _, p := range plans {
-			if p.RequestID == r.ID {
-				q.Plans = append(q.Plans, RequestPlan{PlanID: p.PlanID, PlanSlug: p.PlanSlug, Role: p.Role, PlanVersion: strPtr(p.PlanVersion)})
+			if p.RequestID != r.ID {
+				continue
+			}
+			rp := RequestPlan{PlanID: p.PlanID, PlanSlug: p.PlanSlug, Role: p.Role, PlanVersion: strPtr(p.PlanVersion)}
+			if p.Role == RoleRemoved {
+				q.Removed = append(q.Removed, rp)
+			} else {
+				q.Plans = append(q.Plans, rp)
 			}
 		}
 		out = append(out, q)

@@ -4,5 +4,6 @@ requests (ask an agent about plans, in words or to close, archive, combine or sp
   create <json>                     ask; queued for an agent to check
   cancel <number>                   take back one that isn't finished
 gad serve has an agent check each one for issues and propose the changes, and gad makes them.
-A plan has at most one open request. Requests outlive their plans, and have no history of their own.
+A plan has at most one open request, but update and general requests may be open side by side.
+Requests outlive their plans, and have no history of their own.
 details: gad requests <verb> --help

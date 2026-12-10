@@ -56,6 +56,26 @@ func (r Request) Holds() bool {
 	return OpenRequest(r.Status) && !waits
 }
 
+// InWords reports whether a request of this kind changes plans as the user's words say (general or update). Several may
+// be open on a plan: each is checked again when the plan changed since its check. The other kinds, which end or
+// reshape a plan, need it to themselves.
+func InWords(kind string) bool { return kind == RequestGeneral || kind == RequestUpdate }
+
+// inTheWay is the number of an open request that keeps a plan from taking one of this kind, or "". except is the
+// number of the request that asks, when it's made already.
+func (t *Tx) inTheWay(ctx context.Context, planID, kind, except string) (string, error) {
+	open, err := t.q.OpenRequestOfPlan(ctx, planID)
+	if err != nil {
+		return "", err
+	}
+	for _, o := range open {
+		if o.Slug != except && (!InWords(kind) || !InWords(o.Kind)) {
+			return o.Slug, nil
+		}
+	}
+	return "", nil
+}
+
 // mayMove reports whether a request in from may move to a status and step.
 func mayMove(from Request, status, step string) bool {
 	was := deref(from.Step)

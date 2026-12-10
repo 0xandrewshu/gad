@@ -43,12 +43,12 @@ func (t *Tx) AskUndo(ctx context.Context, ids []string, title string) (Request, 
 		if err != nil {
 			return Request{}, err
 		}
-		open, err := t.q.OpenRequestOfPlan(ctx, p.ID)
+		open, err := t.inTheWay(ctx, p.ID, RequestUndo, "")
 		if err != nil {
 			return Request{}, err
 		}
-		if len(open) > 0 {
-			return Request{}, fmt.Errorf("plan %s has an open request already, number %s: wait for it, or cancel it", p.Slug, open[0])
+		if open != "" {
+			return Request{}, fmt.Errorf("plan %s has an open request already, number %s: wait for it, or cancel it", p.Slug, open)
 		}
 		plans = append(plans, p)
 	}

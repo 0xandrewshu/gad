@@ -549,3 +549,40 @@ func TestRequestNote(t *testing.T) {
 		t.Errorf("prompt:\n%s", r.req.Prompt)
 	}
 }
+
+// TestRemoveRequestPlan: the page takes a plan off a request, and then neither the request's page nor the Plans page has
+// the link.
+func TestRemoveRequestPlan(t *testing.T) {
+	f := newAgentFixture(t)
+	f.addPlan("two")
+	if w := f.post("/api/requests", `{"kind": "update", "plans": ["demo", "two"], "body": "Tidy up."}`); w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if w := f.post("/api/requests/1/plans/demo/remove", `{}`); w.Code != http.StatusOK {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	p := f.requestPage("1")
+	if len(p.Request.Plans) != 1 || p.Request.Plans[0].PlanSlug != "two" {
+		t.Errorf("the request's plans: %+v", p.Request.Plans)
+	}
+	for _, a := range p.Artifacts {
+		if a.Kind == "plan" && a.Target == "demo" {
+			t.Errorf("the page still lists demo: %+v", a)
+		}
+	}
+	var plans struct{ Plans []ListedPlan }
+	_ = json.Unmarshal(request(f.h, "GET", "/api/plans", "localhost").Body.Bytes(), &plans)
+	for _, x := range plans.Plans {
+		if x.Slug == "demo" && x.Request != nil {
+			t.Errorf("demo still has a request: %+v", x.Request)
+		}
+	}
+	for path, want := range map[string]int{
+		"/api/requests/1/plans/demo/remove": http.StatusConflict,
+		"/api/requests/9/plans/two/remove":  http.StatusNotFound,
+	} {
+		if w := f.post(path, `{}`); w.Code != want {
+			t.Errorf("%s: %d, want %d: %s", path, w.Code, want, w.Body)
+		}
+	}
+}

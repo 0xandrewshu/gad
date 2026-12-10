@@ -96,6 +96,8 @@ export type Change = {
   to_plan?: string
   kind?: string
   waits_on?: string
+  old?: string
+  new?: string
   why?: string
 }
 
@@ -272,6 +274,10 @@ export function parseAnswer(body: string, options: Parsed['options']): { key: st
   return { key: '', comment: body }
 }
 
+/** The requests that are about a plan, or made it, newest first. */
+export const requestsOfPlan = <R extends Pick<Request, 'slug' | 'plans'>>(rs: R[], planID: string) =>
+  rs.filter((r) => r.plans.some((p) => p.plan_id === planID)).sort((a, b) => Number(b.slug) - Number(a.slug))
+
 /** A check's notes: those of the latest check, which saves them all at once. */
 export function lastChecks(cs: ReqComment[]): ReqComment[] {
   const checks = cs.filter((c) => c.kind === 'check')
@@ -288,6 +294,10 @@ export function changeText(c: Change): string {
       return `Mark ${c.task} ${c.status}`
     case 'note':
       return `Add the section “${c.title}” to ${c.plan}`
+    case 'task':
+      return `Add the task “${c.title}” to ${c.plan}`
+    case 'edit':
+      return c.new ? `In ${c.task || c.plan}, change “${c.old}” to “${c.new}”` : `In ${c.task || c.plan}, remove “${c.old}”`
     case 'todo':
       return `Add the to-do “${c.title}” to ${c.plan}`
     case 'link':
@@ -328,13 +338,15 @@ export function kindOfAction(action: string): Request['kind'] {
 }
 
 /** Whether a plan can be picked for a request with this action, as the server checks it: none open on
- * it; closed for Reopen; any for Update or a request in words; open for the rest. */
-export function fitsAction(p: { status: string; request?: { holds: boolean } | null }, action: string): boolean {
-  if (p.request?.holds) return false
+ * it, though Update and a request in words may join others of those two; closed for Reopen; any for those two; open for
+ * the rest. */
+export function fitsAction(p: { status: string; request?: { holds: boolean; in_words?: boolean } | null }, action: string): boolean {
   const shut = p.status === 'completed' || p.status === 'archived'
   const kind = kindOfAction(action)
+  const words = kind === 'update' || kind === 'general' // several of these may be open on a plan
+  if (p.request?.holds && !(words && p.request.in_words)) return false
   if (kind === 'reopen') return shut
-  return kind === 'update' || kind === 'general' || !shut
+  return words || !shut
 }
 
 /** eachPlan makes a request for each plan in turn, so they're numbered in order. One that fails doesn't stop the rest:

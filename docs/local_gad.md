@@ -273,6 +273,22 @@ gad config init                  # write ~/.config/gad/config.example.toml (and 
 gad config init --repo           # start a .config/gad/config.toml in another repo
 ```
 
+## Trying requests with real agents
+
+Agents run as you, with a full shell and your Claude plan's limits, so ask before starting them. Use made-up repos and a
+database file of their own, and run the server as the background one runs: outside any repo, with `GAD_DAEMON=1`.
+
+```sh
+T=$(mktemp -d) && mkdir "$T/home" "$T/out" && git init -q "$T/shop"    # commit a file or two in shop
+GAD=$PWD/bin/gad
+export GAD_HOME=$T/home GAD_DB=$T/e2e.db GAD_DELEGATED=1
+(cd "$T/shop" && "$GAD" plans create < plan.md)    # run in the repo, so gad knows where its code is
+(cd "$T/out" && GAD_DAEMON=1 "$GAD" serve --port <a port from bin/wt ports>)
+```
+
+Run it in a shell of its own, which keeps the `export` off your other commands. `plan.md` needs the sections of a plan
+file, `## Task List` among them.
+
 ## Code generation and checks
 
 ```sh
@@ -281,7 +297,7 @@ make generate   # regenerate go/internal/store/db from the SQL (keep queries/*.s
                 # expands t.* by byte offset, and a multi-byte character in a comment breaks it)
 make check      # before a commit: format, lint, vet, sql-check, sqlc diff, go test ./...
 make ci         # before a push: make check's checks plus migrations, go mod tidy and verify,
-                # and the tests with -race; it's what CI's make ci step runs. CI and how to
+                # and the tests with -race, which CI runs only weekly. CI and how to
                 # reproduce each step locally: utils/git_hooks/README.md, "CI"
 utils/checks/corpus-check.sh <plans-dir>   # draft appendices, then gad plans validate every plan
 go -C go run ./internal/withdraft ../plans/x.md # print a plan with its drafted appendices added

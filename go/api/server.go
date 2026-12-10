@@ -93,6 +93,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/requests/{number}/retry", c.requestAction(retryRequest))
 	mux.HandleFunc("POST /api/requests/{number}/apply", c.requestAction(applyDrafts))
 	mux.HandleFunc("POST /api/requests/{number}/discard", c.requestAction(discardDrafts))
+	mux.HandleFunc("POST /api/requests/{number}/plans/{plan}/remove", c.requestAction(removeRequestPlan))
 	mux.HandleFunc("POST /api/requests/{number}/issues/{id}/answer", c.answerIssue)
 	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/answer", c.answerIssue)
 	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/send_back", c.sendBackRequestBlocker)
@@ -241,7 +242,9 @@ type ListedReq struct {
 	Kind   string  `json:"kind"`
 	Status string  `json:"status"`
 	Step   *string `json:"step"`
-	Holds  bool    `json:"holds"` // no new request can be about the plan: a draft or a failed one allows it
+	Holds  bool    `json:"holds"` // it keeps the plan from other requests: a draft or a failed one doesn't
+	// InWords: every request that holds the plan is in words, so another in words may be made.
+	InWords bool `json:"in_words"`
 }
 
 // ListedWorkspace is a workspace that worked on a plan.
@@ -280,9 +283,11 @@ func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPl
 				continue
 			}
 			for _, p := range r.Plans {
-				// The one that holds the plan wins over drafts and failed ones.
-				if was := open[p.PlanID]; was == nil || !was.Holds {
-					open[p.PlanID] = &ListedReq{r.Slug, r.Kind, r.Status, r.Step, r.Holds()}
+				// The one that holds the plan wins over drafts and failed ones, and one that needs the plan to itself over
+				// one in words.
+				words := r.Holds() && store.InWords(r.Kind)
+				if was := open[p.PlanID]; was == nil || !was.Holds || was.InWords && r.Holds() && !words {
+					open[p.PlanID] = &ListedReq{r.Slug, r.Kind, r.Status, r.Step, r.Holds(), words}
 				}
 			}
 		}

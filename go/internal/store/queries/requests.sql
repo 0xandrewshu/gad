@@ -18,9 +18,9 @@ SELECT * FROM requests ORDER BY CAST(slug AS INTEGER);
 SELECT * FROM request_plans ORDER BY request_id, role DESC, id;
 
 -- name: OpenRequestOfPlan :many
--- The open requests about a plan: at most one, which Go checks. A failed one, or one with drafts, waits on the user and
--- doesn't count, as before 00018. Uses request_plans_plan_id.
-SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed', 'reopened'));
+-- The open requests about a plan, which Go checks: several in words, or one other. A failed one, or one with drafts,
+-- waits on the user and doesn't count, as before 00018. Uses request_plans_plan_id.
+SELECT r.slug, r.kind FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND p.role <> 'removed' AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed', 'reopened'));
 
 -- name: SetRequestStatus :execrows
 UPDATE requests SET status = ?, step = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?;
@@ -88,3 +88,7 @@ INSERT INTO request_tasks (id, request_id, task_id, task_slug, created_at, updat
 -- name: ListRequestTasks :many
 -- A spin-off's tasks, in the order they were given. Uses the UNIQUE (request_id, task_id) index.
 SELECT * FROM request_tasks WHERE request_id = ? ORDER BY created_at, id;
+
+-- name: SetRequestPlanRole :exec
+-- A plan taken off a request keeps its row, with role removed, so a check can't link it again.
+UPDATE request_plans SET role = ?, updated_at = ? WHERE request_id = ? AND plan_id = ?;

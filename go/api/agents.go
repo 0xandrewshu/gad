@@ -45,8 +45,8 @@ type AgentConfig struct {
 	// Checkout finds a checkout on this machine of a plan of another repo than Dir's, for an agent to read: "" when
 	// there's none. Nil finds none, and then agents only read plans of Dir's repo.
 	Checkout func(ctx context.Context, tx *store.Tx, origin plan.StoredPlan) string
-	// Anywhere: with no Dir, as the background daemon has none, run a blocker's agent in whatever checkout Checkout
-	// finds on this machine, when no client machine is assigned it.
+	// Anywhere: with no Dir, as the background daemon has none, run a blocker's agent, when no client machine is
+	// assigned it, and a request's, in whatever checkouts Checkout finds on this machine.
 	Anywhere bool
 	// Off: the user turned this server's agents off (serve.agents), so Runner starts none.
 	Off bool
@@ -784,7 +784,7 @@ func (a *Agents) request(id string) RequestAgent {
 	case a == nil || !a.Runner.Installed():
 		p.Off = "not_installed"
 		return p
-	case a.Dir == "":
+	case !a.reads():
 		p.Off = "no_checkout"
 	}
 	a.mu.Lock()

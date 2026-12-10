@@ -83,23 +83,29 @@ func (a *Agents) replyDue(ctx context.Context, st Store, r store.Request) error 
 // reply asks an agent to answer the user's message to, and saves its answer as a reply to it.
 func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) error {
 	var prompt string
-	var dirs, folders []string
+	var dirs, others, folders []string
 	err := st.View(ctx, func(tx *store.Tx) (err error) {
 		if prompt, err = a.replyPrompt(ctx, tx, st, id, &dirs); err != nil {
 			return err
 		}
 		r, err := tx.Request(ctx, id)
+		if err != nil {
+			return err
+		}
 		folders = r.Folders
+		var more string
+		dirs, others, more, err = a.dirsFor(ctx, tx, st, dirs)
+		prompt += more
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	if len(dirs) == 0 || dirs[0] != a.Dir {
-		dirs = append([]string{a.Dir}, dirs...)
+	if len(dirs) == 0 {
+		return &agent.Error{Problem: agent.Failed, Detail: errNoCheckout}
 	}
 	read, whole, more := a.opened(folders)
-	out, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: read, Folders: whole, Prompt: prompt + more, Schema: replySchema, Session: session})
+	out, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: append(others, read...), Folders: whole, Prompt: prompt + more, Schema: replySchema, Session: session})
 	if err != nil {
 		return err
 	}

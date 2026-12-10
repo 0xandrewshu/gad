@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -323,5 +326,93 @@ func TestEditedBlockerCommentMovesRequest(t *testing.T) {
 	}
 	if after := get(); after == before {
 		t.Errorf("updated_at stayed %s", after)
+	}
+}
+
+// TestSeveralRequestsInWords: requests in words don't count against each other, the second to apply is checked again,
+// and a request that ends or reshapes a plan still needs it to itself.
+func TestSeveralRequestsInWords(t *testing.T) {
+	ctx := context.Background()
+	s, d, _ := blockedFixture(t)
+	body := "Add a task."
+	var one, two Request
+	check := func(tx *Tx, r *Request, title string) (err error) {
+		if *r, err = tx.StartCheck(ctx, r.Slug); err != nil {
+			return err
+		}
+		v, err := tx.PlanVersion(ctx, d.Plan.ID)
+		if err != nil {
+			return err
+		}
+		proposal, err := json.Marshal(map[string]any{"changes": []Proposed{{Op: "task", Plan: "plan-b", Title: title}}})
+		if err != nil {
+			return err
+		}
+		*r, err = tx.SaveCheck(ctx, r.Slug, r.UpdatedAt, Check{Proposal: proposal, Versions: map[string]string{d.Plan.ID: v}})
+		return err
+	}
+	update := func(f func(tx *Tx) error) {
+		t.Helper()
+		if err := s.Update(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(func(tx *Tx) (err error) {
+		if one, err = tx.CreateRequest(ctx, NewRequest{Kind: RequestUpdate, Body: &body, Plans: []string{d.Plan.ID}}); err != nil {
+			return err
+		}
+		two, err = tx.CreateRequest(ctx, NewRequest{Kind: RequestGeneral, Body: &body, Plans: []string{d.Plan.ID}})
+		return err
+	})
+	for _, kind := range []string{RequestClose, RequestArchive} {
+		err := s.Update(ctx, func(tx *Tx) error {
+			_, err := tx.CreateRequest(ctx, NewRequest{Kind: kind, Plans: []string{d.Plan.ID}})
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "open request") {
+			t.Errorf("%s beside requests in words: %v", kind, err)
+		}
+	}
+	update(func(tx *Tx) error {
+		if err := check(tx, &one, "First"); err != nil {
+			return err
+		}
+		return check(tx, &two, "Second")
+	})
+	tick := fakeClock(s) // restarts at the fixture's time: tick, so the first change moves the plan's version
+	tick()
+	update(func(tx *Tx) error { _, err := tx.CarryOut(ctx, one.Slug); return err })
+	err := s.Update(ctx, func(tx *Tx) error { _, err := tx.CarryOut(ctx, two.Slug); return err })
+	if !errors.Is(err, ErrPlansChanged) {
+		t.Fatalf("carrying out the second: %v, want ErrPlansChanged", err)
+	}
+	update(func(tx *Tx) error {
+		if err := tx.RequeueRequest(ctx, two.Slug); err != nil {
+			return err
+		}
+		if err := check(tx, &two, "Second"); err != nil {
+			return err
+		}
+		_, err := tx.CarryOut(ctx, two.Slug)
+		return err
+	})
+	var titles []string
+	for _, tk := range load(t, s, "plan-b").Tasks {
+		titles = append(titles, tk.Title)
+	}
+	if !slices.Contains(titles, "First") || !slices.Contains(titles, "Second") {
+		t.Errorf("tasks are %q, want both new ones", titles)
+	}
+	// One that needs the plan to itself keeps requests in words out too.
+	update(func(tx *Tx) error {
+		_, err := tx.CreateRequest(ctx, NewRequest{Kind: RequestClose, Plans: []string{d.Plan.ID}})
+		return err
+	})
+	err = s.Update(ctx, func(tx *Tx) error {
+		_, err := tx.CreateRequest(ctx, NewRequest{Kind: RequestUpdate, Body: &body, Plans: []string{d.Plan.ID}})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "open request") {
+		t.Errorf("update beside a close: %v", err)
 	}
 }

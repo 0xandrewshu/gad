@@ -148,6 +148,8 @@ In `gad serve`:
   draft for you to apply.
 - **Requests page:** + New request asks for anything in words, such as explaining something. Each
   request has its own page: the conversation with its agent, its questions to answer, and its notes.
+- **A plan's page:** + New request says what should change in that plan, and its Requests tab lists the
+  plan's requests. The agent also links other plans your text is about; Remove takes a link off.
 - **Activity page:** what every agent did, by session. Undo takes back one change or a whole session,
   and keeps later work; when later work is in the way, an agent can do the undo. `gad changes undo`
   does the same from a shell.
@@ -167,7 +169,7 @@ shared computer. To share it with your other machines, put it behind a TLS rever
 an SSH tunnel ([One server for several machines](docs/servers.md)): anyone who can reach it there can
 also run commands as you, so share it only with machines and people you'd give a shell. Never expose it to the
 internet. Commands from other machines need a machine's token. `gad daemon start` keeps the page running while
-you're logged in, without the part that starts agents.
+you're logged in, agents included: they read the checkouts this machine has used ([docs/cli.md](docs/cli.md)).
 
 gad itself commits and pushes nothing.
 

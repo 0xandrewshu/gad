@@ -86,7 +86,7 @@ sql-check:
 	utils/checks/sql-check.sh
 
 # Before a commit: every check in ci except the slow or rarely failing ones (migrations, go mod
-# tidy and verify, and -race), which ci, the pre-push hook and CI still run.
+# tidy and verify, and -race). ci runs them all, and the pre-push hook and CI most (CI's -race is weekly).
 check:
 	@echo "== format"; out=$$(golangci-lint fmt --diff go) || { echo "$$out"; echo "Fix: golangci-lint fmt go"; exit 1; }
 	@echo "== lint"; $(MAKE) --no-print-directory lint
@@ -95,7 +95,7 @@ check:
 	@echo "== sqlc diff"; $(MAKE) --no-print-directory check-generated
 	@echo "== go test"; go -C go test ./...
 
-# Every check CI runs on the whole codebase (not just the changed lines, as the hooks do), fast
+# Every check CI runs on the whole codebase (not just the changed lines, as the hooks do), with -race, fast
 # ones first. Needs `make tools`. CI runs gitleaks, the size check and govulncheck as separate
 # steps: they need the PR's commit range or the allowlist (.github/workflows/check.yml).
 # GO_TEST_FLAGS adds flags to go test, such as -coverprofile.
@@ -103,7 +103,7 @@ ci: ci-static
 	@echo "== go test -race"; go -C go test -race $(GO_TEST_FLAGS) -timeout 25m ./... # on one CI runner gad/cli alone took 10 minutes
 
 # Every check in ci but the tests: CI's static job. Its test jobs run the tests in shards
-# (utils/checks/test-race.sh).
+# (utils/checks/test-shard.sh).
 ci-static:
 	@echo "== format"; out=$$(golangci-lint fmt --diff go) || { echo "$$out"; echo "Fix: golangci-lint fmt go"; exit 1; }
 	@echo "== lint"; $(MAKE) --no-print-directory lint

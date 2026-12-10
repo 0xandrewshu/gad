@@ -1,5 +1,5 @@
 import { Combobox } from '@base-ui/react/combobox'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from './components/Button'
 import { send } from './api'
 import type { Plan } from './planOrder'
@@ -34,14 +34,15 @@ export function RequestForm({
   // request was made, holds nothing.
   const changed = text.trim() !== '' || action !== action0 || picked.join() !== picked0.join()
   const alive = useRef(true)
-  useEffect(() => setUnsaved(changed), [changed])
+  const part = useId()
+  useEffect(() => setUnsaved(part, changed), [part, changed])
   useEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
-      setUnsaved(false)
+      setUnsaved(part, false)
     }
-  }, [])
+  }, [part])
   async function go(draft: boolean) {
     setBusy(draft ? 'draft' : 'send')
     setError('')
@@ -79,7 +80,7 @@ export function RequestForm({
     }
     // Not from a form that was closed meanwhile: another may be open, with its own unsaved text.
     if (!alive.current) return
-    setUnsaved(false)
+    setUnsaved(part, false)
     made(first)
   }
   return (
@@ -130,7 +131,7 @@ export function RequestForm({
           </div>
         </div>
       </div>
-      <p className="soft">Add each plan that should change: the agent changes only those, and the plans it makes. A question needs none.</p>
+      <p className="soft">The agent changes the plans you add. For an update or a request in your own words, also any other plan your text is about: you can remove a link later. A question needs none.</p>
       {done.length > 0 && (
         <p role="status">
           Made {done.length === 1 ? 'a request' : 'requests'} for{' '}

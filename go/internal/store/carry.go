@@ -36,6 +36,8 @@ type Proposed struct {
 	ToPlan  string `json:"to_plan"`
 	Kind    string `json:"kind"`
 	WaitsOn string `json:"waits_on"`
+	Old     string `json:"old"`
+	New     string `json:"new"`
 	Why     string `json:"why"`
 }
 
@@ -374,6 +376,8 @@ func (c *carry) make(p Proposed) (string, error) {
 		return fmt.Sprintf("%s: added the section %s", d.Plan.Slug, p.Title), nil
 	case "task":
 		return c.addTask(p)
+	case "edit":
+		return c.edit(p)
 	case "todo":
 		d, err := c.doc(p.Plan, true)
 		if err != nil {
@@ -697,12 +701,12 @@ func (t *Tx) UndoneBy(ctx context.Context, id string) (string, error) {
 // alone is the error for a plan of r that another open request holds, before r takes it again.
 func (t *Tx) alone(ctx context.Context, r Request) error {
 	for _, p := range r.Plans {
-		open, err := t.q.OpenRequestOfPlan(ctx, p.PlanID)
+		open, err := t.inTheWay(ctx, p.PlanID, r.Kind, r.Slug)
 		if err != nil {
 			return err
 		}
-		if open = slices.DeleteFunc(open, func(n string) bool { return n == r.Slug }); len(open) > 0 {
-			return fmt.Errorf("plan %s has another open request, number %s: wait for it, or cancel it", p.PlanSlug, open[0])
+		if open != "" {
+			return fmt.Errorf("plan %s has another open request, number %s: wait for it, or cancel it", p.PlanSlug, open)
 		}
 	}
 	return nil

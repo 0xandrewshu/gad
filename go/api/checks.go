@@ -54,7 +54,7 @@ func (a *Agents) WatchRequests(st Store) {
 
 // checkQueued queues a check for each request that needs one, and stops those of requests that aren't checking any more.
 func (a *Agents) checkQueued(ctx context.Context, st Store) error {
-	if !a.Runner.Installed() || a.Dir == "" {
+	if !a.Runner.Installed() || !a.reads() {
 		return nil
 	}
 	var all []store.Request
@@ -72,7 +72,10 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 	err = st.View(ctx, func(tx *store.Tx) error {
 		dirs := map[string]string{} // plan ID
 		for _, p := range listed {
-			dirs[p.ID] = a.checkout(ctx, tx, p)
+			// A plan with no repo has no code to look for.
+			if d := a.checkout(ctx, tx, p); d != "" || p.Repo != nil {
+				dirs[p.ID] = d
+			}
 		}
 		for _, r := range all {
 			if r.Kind != store.RequestUpdate && r.Kind != store.RequestArchive {
@@ -118,7 +121,7 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 func (a *Agents) check(ctx context.Context, st Store, id, session string) error {
 	var r store.Request
 	var prompt string
-	var dirs []string
+	var dirs, others []string
 	versions := map[string]string{}
 	undone, undo, err := a.undoFirst(ctx, st, id)
 	if err != nil || undone {
@@ -129,7 +132,13 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 			return err
 		}
 		prompt, err = a.checkPrompt(ctx, tx, st, r, versions, &dirs)
+		if err != nil {
+			return err
+		}
 		prompt += undo
+		var more string
+		dirs, others, more, err = a.dirsFor(ctx, tx, st, dirs)
+		prompt += more
 		return err
 	})
 	if errors.Is(err, store.ErrRequestChanged) {
@@ -138,11 +147,12 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 	if err != nil {
 		return err
 	}
-	if i := slices.Index(dirs, a.Dir); i != 0 { // this server's checkout first, also for a request about no plan
-		dirs = append([]string{a.Dir}, slices.Delete(dirs, max(i, 0), max(i+1, 0))...)
+	if len(dirs) == 0 {
+		a.failCheck(st, r, errNoCheckout)
+		return &agent.Error{Problem: agent.Failed, Detail: errNoCheckout}
 	}
 	read, whole, more := a.opened(r.Folders)
-	reply, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: read, Folders: whole, Prompt: prompt + more, Schema: checkSchema, Session: session})
+	reply, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: append(others, read...), Folders: whole, Prompt: prompt + more, Schema: checkSchema, Session: session})
 	if err != nil {
 		var failed *agent.Error
 		if ctx.Err() == nil && (!errors.As(err, &failed) || failed.Problem != agent.Stopped) {
@@ -150,12 +160,15 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 		}
 		return err
 	}
-	c, err := readCheck(reply)
+	c, names, err := readCheck(reply)
 	if err != nil {
 		a.failCheck(st, r, err.Error())
 		return &agent.Error{Problem: agent.BadReply, Detail: err.Error()}
 	}
 	c.Versions, c.Agent = versions, a.Change.Agent
+	if linked, err := a.link(ctx, st, r, session, names); linked || err != nil {
+		return err
+	}
 	var saved store.Request
 	err = st.Update(ctx, func(tx *store.Tx) (err error) {
 		tx.As(a.change(session))
@@ -169,6 +182,95 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 		a.carryOut(st, r.ID)
 	}
 	return err
+}
+
+// link adds the plans the agent says the request's words are about (store.LinkRequestPlans), and reports whether the
+// check is done with: the request is queued again, or failed because a plan can't be linked.
+func (a *Agents) link(ctx context.Context, st Store, r store.Request, session string, names []string) (bool, error) {
+	if len(names) == 0 {
+		return false, nil
+	}
+	// An update waits for a server that has its plans' code (checkQueued): linking one whose code isn't here would leave
+	// it queued for good, so it fails instead, and says why.
+	var unread string
+	if r.Kind == store.RequestUpdate {
+		listed, err := st.List(ctx)
+		if err != nil {
+			return false, err
+		}
+		err = st.View(ctx, func(tx *store.Tx) error {
+			// A request gets links once: names in a later check are ignored, whether or not their code is here.
+			if linked, err := tx.Linked(ctx, r.ID); err != nil || linked {
+				return err
+			}
+			for _, p := range listed {
+				known := slices.ContainsFunc(slices.Concat(r.Plans, r.Removed), func(rp store.RequestPlan) bool { return rp.PlanID == p.ID })
+				if !known && slices.Contains(names, p.Slug) && p.Repo != nil && a.checkout(ctx, tx, p) == "" {
+					unread = p.Slug
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return false, err
+		}
+	}
+	var n int
+	var why error
+	if unread != "" {
+		why = fmt.Errorf("it's about plan %s, whose repo has no checkout on this machine: make the request where it has one", unread)
+	} else {
+		why = st.Update(ctx, func(tx *store.Tx) (err error) {
+			tx.As(a.change(session))
+			n, err = tx.LinkRequestPlans(ctx, r.ID, r.UpdatedAt, names)
+			return err
+		})
+	}
+	switch {
+	case errors.Is(why, store.ErrRequestChanged):
+		return true, errChanged
+	case why != nil:
+		a.failCheck(st, r, why.Error())
+		return true, nil
+	}
+	return n > 0, nil
+}
+
+// errNoCheckout is why a request's agent can't start on the background server, which has no checkout of its own.
+const errNoCheckout = "no checkout of any plan's repo is on this machine"
+
+// reads reports whether this server has code for a request's agent to read: its own checkout, or, for the background
+// server, those of the plans' repos.
+func (a *Agents) reads() bool { return a.Dir != "" || a.Anywhere && a.Checkout != nil }
+
+// dirsFor are the checkouts a request's agent reads, given those of its plans: dirs, whose instructions it gets, with
+// this server's first, also for a request about no plan. The background server has none of its own, so when the plans
+// give none either, it runs in the first checkout any plan has, reads the others (others), and is told so (prompt).
+// No dirs means there's no checkout at all.
+func (a *Agents) dirsFor(ctx context.Context, tx *store.Tx, st Store, planDirs []string) (dirs, others []string, prompt string, err error) {
+	if a.Dir != "" {
+		rest := slices.DeleteFunc(slices.Clone(planDirs), func(d string) bool { return d == a.Dir })
+		return append([]string{a.Dir}, rest...), nil, "", nil
+	}
+	if len(planDirs) > 0 {
+		return planDirs, nil, "", nil
+	}
+	listed, err := st.List(ctx)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	var all []string
+	for _, p := range listed {
+		if d := a.checkout(ctx, tx, p); d != "" && !slices.Contains(all, d) {
+			all = append(all, d)
+		}
+	}
+	if len(all) == 0 {
+		return nil, nil, "", nil
+	}
+	prompt = "\n# The code\n\nNo plan of this request has a checkout, so these are the checkouts on this machine, of any plan's " +
+		"repo. Read the ones the request is about: " + strings.Join(all, ", ") + "\n"
+	return all[:1], all[1:], prompt, nil
 }
 
 // undoFirst handles a request of kind undo before any agent: when nothing is in the way anymore, gad undoes it alone
@@ -287,6 +389,7 @@ type checkReply struct {
 		} `json:"question"`
 	} `json:"checks"`
 	Changes []json.RawMessage `json:"changes"`
+	Plans   []string          `json:"plans"`
 	Notes   []struct {
 		Title string `json:"title"`
 		Text  string `json:"text"`
@@ -299,13 +402,13 @@ type checkReply struct {
 
 // readCheck turns a reply into what's saved. An ask is an issue: with its options and the one recommended when the agent
 // gave them, and otherwise for the user to answer in words.
-func readCheck(reply agent.Reply) (store.Check, error) {
+func readCheck(reply agent.Reply) (c store.Check, plans []string, err error) {
 	var r checkReply
 	dec := json.NewDecoder(bytes.NewReader(reply.Output))
 	if err := dec.Decode(&r); err != nil {
-		return store.Check{}, fmt.Errorf("the agent's reply isn't what gad asked for: %w", err)
+		return store.Check{}, nil, fmt.Errorf("the agent's reply isn't what gad asked for: %w", err)
 	}
-	c := store.Check{Title: r.Title, Session: reply.Session, Checked: []store.CheckNote{}}
+	c = store.Check{Title: r.Title, Session: reply.Session, Checked: []store.CheckNote{}}
 	// One that gad can't keep is left out, rather than lose the check.
 	for _, n := range r.Notes {
 		text := n.Text
@@ -349,7 +452,7 @@ func readCheck(reply agent.Reply) (store.Check, error) {
 			}
 			c.Issues = append(c.Issues, b.String())
 		default:
-			return c, fmt.Errorf("the agent's verdict %q on %q isn't fine, fix or ask", x.Verdict, title)
+			return c, nil, fmt.Errorf("the agent's verdict %q on %q isn't fine, fix or ask", x.Verdict, title)
 		}
 	}
 	changes := r.Changes
@@ -358,7 +461,7 @@ func readCheck(reply agent.Reply) (store.Check, error) {
 	}
 	proposal, err := json.Marshal(map[string]any{"changes": changes})
 	c.Proposal = proposal
-	return c, err
+	return c, r.Plans, err
 }
 
 // checkPrompt is what the agent is told: the request, how to check it, and the plans with what gad knows about them.
@@ -450,6 +553,20 @@ func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r stor
 	if checkSteps[r.Kind] == wordsSteps {
 		openPlans(&b, listed)
 	}
+	if store.InWords(r.Kind) {
+		linked, err := tx.Linked(ctx, r.ID)
+		if err != nil {
+			return "", err
+		}
+		if linked {
+			b.WriteString("\ngad has linked the plans their words are about, and they're below. Name no more in plans.\n")
+		} else {
+			b.WriteString(linkSteps)
+		}
+	}
+	for _, p := range r.Removed {
+		fmt.Fprintf(&b, "\nThe user took the plan %s off this request: don't change it, or name it in plans.\n", p.PlanSlug)
+	}
 	for _, p := range r.Plans {
 		doc, err := tx.LoadByID(ctx, p.PlanID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -497,12 +614,23 @@ func openPlans(b *strings.Builder, listed []plan.StoredPlan) {
 			b.WriteString("- and more\n")
 			break
 		}
-		fmt.Fprintf(b, "- %s: %s (%s)\n", p.Slug, p.Title, p.Status)
+		repo := ""
+		if p.Repo != nil {
+			repo = " in " + *p.Repo
+		}
+		fmt.Fprintf(b, "- %s: %s (%s)%s\n", p.Slug, p.Title, p.Status, repo)
 	}
 	if n == 0 {
 		b.WriteString("- none\n")
 	}
 }
+
+// linkSteps ask for the plans a request in words is about that the user didn't attach.
+const linkSteps = `
+When their words are about a plan that isn't in full below, name its slug in plans, and propose no changes yet: gad links
+it to the request and asks you again, with it in full. Name only plans they mean, by name or by what they describe, not
+ones that are merely related.
+`
 
 // maxOpenPlans keeps the list of open plans to a size.
 const maxOpenPlans = 100
@@ -693,7 +821,8 @@ changed since it was closed.
 const wordsSteps = `
 Work out what they ask, from their words and the plans, and do it:
 - To explain something: answer in a note (notes, below), with the files, lines and commits it rests on. Change nothing.
-- To change plans: propose the changes (task_status, task, todo, note, link, blocker, move_task, plan_status).
+- To change plans: propose the changes (task_status, task, edit, todo, note, link, blocker, move_task, plan_status).
+  To reword what a plan or task already says, use edit, not a new task or note that corrects it.
 - To make a plan: one new_plan (its title is the user's, when they gave one), then a task for each of its tasks, with
   plan set to the new plan's slug. Give it phases by the tasks' numbers (1.1, 1.2, 2.1).
 - To close or archive a plan: plan_status completed or archived, with the steps below.
@@ -757,9 +886,9 @@ const checkSchema = `{
         "additionalProperties": false,
         "required": ["op"],
         "properties": {
-          "op": {"enum": ["undo", "plan_status", "task_status", "note", "todo", "task", "new_plan", "move_task", "link", "blocker"]},
+          "op": {"enum": ["undo", "plan_status", "task_status", "note", "todo", "task", "edit", "new_plan", "move_task", "link", "blocker"]},
           "plan": {"type": "string", "description": "The plan's slug."},
-          "task": {"type": "string", "description": "task_status, move_task, blocker: a task, as <plan>:<number>."},
+          "task": {"type": "string", "description": "task_status, move_task, blocker: a task, as <plan>:<number>. edit: the task whose text changes; leave it out to change the plan's own text."},
           "status": {"type": "string", "description": "plan_status: completed, archived, or active to reopen a closed plan. task_status: completed, skipped, or todo to take it up again (blocked while a blocker is open). undo: later keeps the later edits, old puts the old text back over them."},
           "title": {"type": "string", "description": "note, todo, task, new_plan: its title."},
           "body": {"type": "string", "description": "note, todo: its text, as markdown. todo: what to do, with the files and lines. task: its design, as markdown. new_plan: its objective."},
@@ -767,9 +896,16 @@ const checkSchema = `{
           "to_plan": {"type": "string", "description": "move_task, link: the other plan's slug."},
           "kind": {"type": "string", "description": "link: origin or related."},
           "waits_on": {"type": "string", "description": "blocker: the task that task waits on, as <plan>:<number>."},
+          "old": {"type": "string", "description": "edit: the text there is, copied exactly, with enough around it to be there only once. It's within one field: a title, an objective, a section's body, or a task's brief comments, design, relevant files, unknowns or verification, without the markdown's label (**Design**:), heading or table marks. A status, a blocker or a link isn't text to edit."},
+          "new": {"type": "string", "description": "edit: the text to put in old's place; empty takes old out."},
           "why": {"type": "string", "description": "Why gad should make it."}
         }
       }
+    },
+    "plans": {
+      "type": "array",
+      "description": "The slugs of plans the user's words are about that aren't attached to the request. gad links them and asks you again.",
+      "items": {"type": "string"}
     },
     "notes": {
       "type": "array",

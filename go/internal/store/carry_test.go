@@ -187,3 +187,65 @@ func renumberB(d plan.Document) plan.Document {
 	task(d, "1.1").Slug, task(d, "1.2").Slug = "1.2", "1.1"
 	return d
 }
+
+// TestCarryOutEdit: an edit rewords one place in a task's or a plan's text, and refuses text that isn't there once.
+func TestCarryOutEdit(t *testing.T) {
+	s, d, _ := blockedFixture(t)
+	d = clone(d)
+	design, objective := "Load the rows, then save the rows.", "Ship it soon."
+	task(d, "1.1").Design, d.Plan.Objective = &design, &objective
+	d = save(t, s, d).Doc
+
+	_, err := carryOut(t, s, d,
+		Proposed{Op: "edit", Task: "plan-b:1.1", Old: "then save the rows", New: "then check them"},
+		Proposed{Op: "edit", Task: "plan-b:1.1", Old: "Upstream", New: "Source"},
+		Proposed{Op: "edit", Plan: "plan-b", Old: "soon", New: "today"},
+	)
+	if err != nil {
+		t.Fatalf("carry out: %v", err)
+	}
+	d = load(t, s, "plan-b")
+	if got := task(d, "1.1"); got.Title != "Source" || deref(got.Design) != "Load the rows, then check them." {
+		t.Errorf("1.1 is %q, %q", got.Title, deref(got.Design))
+	}
+	if got := deref(d.Plan.Objective); got != "Ship it today." {
+		t.Errorf("objective is %q", got)
+	}
+
+	for _, tc := range []struct {
+		change Proposed
+		want   string
+	}{
+		{Proposed{Op: "edit", Task: "plan-b:1.1", Old: "save the rows", New: "x"}, "doesn't have the text"},
+		{Proposed{Op: "edit", Task: "plan-b:1.1", Old: "the", New: "a"}, "3 times"},
+		{Proposed{Op: "edit", Task: "plan-b:1.1", Old: "Source", New: ""}, "can't be empty"},
+		{Proposed{Op: "edit", Task: "plan-b:1.1", Old: "Source", New: "A\nB"}, "one line"},
+		{Proposed{Op: "edit", Plan: "plan-b", Old: "", New: "x"}, "needs old"},
+		{Proposed{Op: "edit", Task: "plan-b:1.1", Old: "them.", New: "them.\n**Verification**: Run it."}, "bold label"},
+	} {
+		// The change before it is undone with it: nothing of a refused request is made.
+		r, err := carryOut(t, s, d, Proposed{Op: "edit", Plan: "plan-b", Old: "today", New: "later"}, tc.change)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%+v: %v, want %q", tc.change, err, tc.want)
+		}
+		if got := deref(load(t, s, "plan-b").Plan.Objective); got != "Ship it today." {
+			t.Fatalf("a refused request changed the objective to %q", got)
+		}
+		// It's still open, and holds the plan until it's cancelled.
+		if err := s.Update(context.Background(), func(tx *Tx) error { _, err := tx.CancelRequest(context.Background(), r.ID); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Taking out all that a field says clears it, though a line break is left.
+	d = clone(load(t, s, "plan-b"))
+	last := "Run it.\n"
+	task(d, "1.1").Verification = &last
+	d = save(t, s, d).Doc
+	if _, err := carryOut(t, s, d, Proposed{Op: "edit", Task: "plan-b:1.1", Old: "Run it.", New: ""}); err != nil {
+		t.Fatalf("emptying a field: %v", err)
+	}
+	if got := task(load(t, s, "plan-b"), "1.1").Verification; got != nil {
+		t.Errorf("verification is %q", *got)
+	}
+}

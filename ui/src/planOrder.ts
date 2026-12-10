@@ -16,7 +16,7 @@ export type Plan = {
   workspaces: Workspace[]
   yours: { number: string; kind: 'user_question' | 'user_action'; title: string }[]
   agent_working: boolean
-  request?: { slug: string; kind: string; status: string; step?: string | null; holds: boolean } | null // its unfinished request
+  request?: { slug: string; kind: string; status: string; step?: string | null; holds: boolean; in_words?: boolean } | null // its unfinished request
 }
 
 /** Where agents worked on a plan, the latest first. */

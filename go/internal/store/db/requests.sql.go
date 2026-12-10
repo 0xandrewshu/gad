@@ -402,24 +402,29 @@ func (q *Queries) NextRequestSlug(ctx context.Context) (string, error) {
 }
 
 const openRequestOfPlan = `-- name: OpenRequestOfPlan :many
-SELECT r.slug FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed', 'reopened'))
+SELECT r.slug, r.kind FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND p.role <> 'removed' AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed', 'reopened'))
 `
 
-// The open requests about a plan: at most one, which Go checks. A failed one, or one with drafts, waits on the user and
-// doesn't count, as before 00018. Uses request_plans_plan_id.
-func (q *Queries) OpenRequestOfPlan(ctx context.Context, planID string) ([]string, error) {
+type OpenRequestOfPlanRow struct {
+	Slug string
+	Kind string
+}
+
+// The open requests about a plan, which Go checks: several in words, or one other. A failed one, or one with drafts,
+// waits on the user and doesn't count, as before 00018. Uses request_plans_plan_id.
+func (q *Queries) OpenRequestOfPlan(ctx context.Context, planID string) ([]OpenRequestOfPlanRow, error) {
 	rows, err := q.db.QueryContext(ctx, openRequestOfPlan, planID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []OpenRequestOfPlanRow{}
 	for rows.Next() {
-		var slug string
-		if err := rows.Scan(&slug); err != nil {
+		var i OpenRequestOfPlanRow
+		if err := rows.Scan(&i.Slug, &i.Kind); err != nil {
 			return nil, err
 		}
-		items = append(items, slug)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -510,6 +515,28 @@ func (q *Queries) SetRequestCheck(ctx context.Context, arg SetRequestCheckParams
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setRequestPlanRole = `-- name: SetRequestPlanRole :exec
+UPDATE request_plans SET role = ?, updated_at = ? WHERE request_id = ? AND plan_id = ?
+`
+
+type SetRequestPlanRoleParams struct {
+	Role      string
+	UpdatedAt string
+	RequestID string
+	PlanID    string
+}
+
+// A plan taken off a request keeps its row, with role removed, so a check can't link it again.
+func (q *Queries) SetRequestPlanRole(ctx context.Context, arg SetRequestPlanRoleParams) error {
+	_, err := q.db.ExecContext(ctx, setRequestPlanRole,
+		arg.Role,
+		arg.UpdatedAt,
+		arg.RequestID,
+		arg.PlanID,
+	)
+	return err
 }
 
 const setRequestPlanVersion = `-- name: SetRequestPlanVersion :exec

@@ -161,7 +161,7 @@ type requestIn struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-// requestAction is POST /api/requests/{number}/cancel, /reopen, /retry ("Try again"), /apply or /discard.
+// requestAction is POST /api/requests/{number}/cancel, /reopen, /retry ("Try again"), /apply, /discard or /plans/{plan}/remove.
 func (c Config) requestAction(do func(*store.Tx, *http.Request, requestIn) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in requestIn
@@ -198,6 +198,16 @@ func reopenRequest(tx *store.Tx, r *http.Request, _ requestIn) error {
 
 func cancelRequest(tx *store.Tx, r *http.Request, _ requestIn) error {
 	_, err := tx.CancelRequest(r.Context(), r.PathValue("number"))
+	return err
+}
+
+// removeRequestPlan takes a plan off a request.
+func removeRequestPlan(tx *store.Tx, r *http.Request, _ requestIn) error {
+	// A request that isn't there is a 404; a plan it isn't about is not.
+	if _, err := tx.Request(r.Context(), r.PathValue("number")); err != nil {
+		return err
+	}
+	_, err := tx.RemoveRequestPlan(r.Context(), r.PathValue("number"), r.PathValue("plan"))
 	return err
 }
 
@@ -421,14 +431,14 @@ func (c Config) submitRequest(w http.ResponseWriter, r *http.Request) {
 // readable refuses an update or an archive of a plan whose repo has no checkout on this machine: no agent here could
 // check it. A request in words goes ahead, and the agent says what it can't read.
 func (c Config) readable(ctx context.Context, tx *store.Tx, kind, planID string) error {
-	if kind != store.RequestUpdate && kind != store.RequestArchive || c.Agents == nil || c.Agents.Dir == "" {
+	if kind != store.RequestUpdate && kind != store.RequestArchive || c.Agents == nil || !c.Agents.reads() {
 		return nil
 	}
 	origin, err := tx.PlanOrigin(ctx, planID)
 	if err != nil {
 		return err
 	}
-	if c.Agents.checkout(ctx, tx, origin) == "" {
+	if origin.Repo != nil && c.Agents.checkout(ctx, tx, origin) == "" {
 		return refuse(http.StatusConflict, "plan %s is of %s, which has no checkout on this machine: check it out, or run gad serve where it is", origin.Slug, *origin.Repo)
 	}
 	return nil

@@ -3,11 +3,13 @@ import { get } from './api'
 
 const EVERY = 5000
 
-let unsaved = false
+const unsaved = new Set<string>()
 
-/** Notes whether the page has something that loading it again would lose. */
-export const setUnsaved = (u: boolean) => {
-  unsaved = u
+/** Notes whether a part of the page has something that loading it again would lose. Each part says so under its own
+ * name, so one that has nothing doesn't speak for another. */
+export const setUnsaved = (part: string, has: boolean) => {
+  if (has) unsaved.add(part)
+  else unsaved.delete(part)
 }
 
 /** Keeps an open page in step with gad serve, which restarts by itself after an update: loads the page again,
@@ -25,7 +27,7 @@ export function Updated() {
           const { version } = await get<{ version: string }>('/api/version', abort.signal)
           first ??= version
           if (version !== first) {
-            if (!unsaved) return location.reload()
+            if (!unsaved.size) return location.reload()
             setTo(version)
           }
         }

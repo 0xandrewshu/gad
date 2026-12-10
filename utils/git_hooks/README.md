@@ -47,14 +47,15 @@ hook warns when there are any. Each failure prints how to fix it.
 ## CI: every check, on every PR
 
 GitHub Actions runs what the hooks run, on the whole codebase rather than the changed lines, on
-every PR to `main` and every push to `main`. It's the backstop for `--no-verify` and for clones
+every PR to `main`. It's the backstop for `--no-verify` and for clones
 without the hooks installed, and adds checks the hooks don't have. The workflows follow
 `.github/agents.md`.
 
-`.github/workflows/check.yml`, no path filter. Three jobs: `static` runs every row below but the
-tests; `test` runs the tests in six parallel jobs, one per shard of `utils/checks/test-race.sh`; and
-`check` passes only when both did, so it's the one status to look at. In each job a step that
-fails doesn't stop the others, so one run reports every failure.
+`.github/workflows/check.yml`, no path filter on PRs. Three jobs: `static` runs every row below but
+the tests; `test` runs the tests in six parallel jobs, one per shard of `utils/checks/test-shard.sh`;
+and `check` passes only when both did, so it's the one status to look at. In each job a step that
+fails doesn't stop the others, so one run reports every failure. The tests run with `-race` only
+weekly, by hand (`gh workflow run check.yml --ref <branch>`) and in `make ci`.
 
 | Step                 | Hook check it mirrors                         | Reproduce locally (repo root, after `make tools`)                              |
 |----------------------|-----------------------------------------------|---------------------------------------------------------------------------------|
@@ -68,7 +69,7 @@ fails doesn't stop the others, so one run reports every failure.
 | `make ci-static`: sql-check | pre-push `sql-check`                          | `utils/checks/sql-check.sh`                                                          |
 | `make ci-static`: sqlc | pre-push `sqlc-diff`                          | `make check-generated`                                                          |
 | `make ci-static`: migrations | pre-push `migrations`                         | `utils/checks/migration-check.sh`                                                    |
-| test (`<shard>`)     | CI and `make ci` only (pre-push has no `-race`)                       | `utils/checks/test-race.sh <shard>` (`--list` names them); all at once: `go -C go test -race ./...` |
+| test (`<shard>`)     | pre-push `go-test`                            | `utils/checks/test-shard.sh <shard>` (`--list` names them), `-race` to add it; all at once: `make test` |
 | gad daemon under systemd | none                                    | `GAD_TEST_DAEMON=1 go -C go test -count=1 -run TestDaemonService .` (adds and removes a service; launchd on a Mac) |
 | govulncheck          | none                                          | `go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...`                        |
 | gad plans validate   | none                                          | `make gad && bin/gad plans validate plans/[0-9]*-*.md`                                     |
@@ -93,7 +94,7 @@ docker run --rm -v "$PWD":/repo:ro -w /repo rhysd/actionlint:1.7.12 -color
 doesn't bump the Makefile's tool pins, the `toolchain` line, govulncheck's version or the image
 digests; those are bumped by hand.
 
-CI only reports: a red `check` doesn't block a merge.
+The "Main - PR Only" ruleset requires `check` to pass before a PR merges.
 
 ## Secrets
 

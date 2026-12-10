@@ -738,7 +738,8 @@ check may propose any change gad knows, to the plans the request is about, their
 close of a plan whose work was never done can ask, then archive it). Archive and update can be about plans of several repos, but only of a repo with a checkout on
 this machine; new_plan and general about any plans, or none. A request in words is called by its first words until the
 first check names it. `check_only` stops after the check. `folders` are more folders for its agent to read, each a folder on
-this machine (stored with the home directory as `~`); see "What an agent reads" below. A plan with an open request is refused, whatever the kind; `reopen` refuses an
+this machine (stored with the home directory as `~`); see "What an agent reads" below. A plan with an open request is refused, except that `update` and `general` requests may be open on it side by side (the
+second to apply is checked again); `reopen` refuses an
 active plan, `update` and `general` take a plan of any status, and the other kinds refuse one that isn't active. A request's `status`
 says whose turn it is, and `step` why or how far: `review` (an agent's: `queued`, `checking`, `applying`), `open` (yours:
 `questions`, `draft`, `failed`), `ready` (you replied and haven't sent it), then `done` (`changed`, `unchanged`) or
@@ -767,7 +768,8 @@ reply is saved on the request: each thing it checked, `fine` or `fix`, as a comm
 one of the request's blockers, numbered B1, B2 within it, with options and a recommendation. An agent can file a question
 or an action on a request itself too: `gad blockers create '{"request_id": "16", "kind": "user_action", "title": "…"}'`.
 A request in words (update, new_plan, general) is checked with the open plans listed: its agent explains in a note,
-proposes changes to plans (adding tasks with the `task` change), makes a plan (`new_plan` and its tasks, recorded on the
+proposes changes to plans (adding tasks with the `task` change, and rewording what a plan or task already says with
+`edit`, which reaches titles, objectives, sections and a task's text, never a status, blocker or link), makes a plan (`new_plan` and its tasks, recorded on the
 request with the role `new`), or closes or archives one; when it proposes changes it writes the note "What changes, plan
 by plan", with a `diff` block per plan. The agent's notes and the pages it links to are the request's artifacts (a second
 check gives a note of the same title its new text):
@@ -795,6 +797,15 @@ about), and the `artifacts`, its notes and links and then its plans.
 
 The user can write on a request too, also once it's done: `POST /api/requests/<number>/comments` with a `body`. An agent
 answers each message, as a reply to it, with the request, its plans, what its checks found and the conversation so far.
+The agent that checks an `update` or `general` request may also name plans its words are about that you didn't attach.
+gad links them and checks it again with them in full, once per request, and from then they're like the ones you
+attached: the request may change them. A request fails, with why, when such a plan is held by a close or another that
+needs it to itself.
+
+`POST /api/requests/<number>/plans/<plan>/remove` takes a plan off a request: the request isn't about it anymore, and no
+check links it again, but what the request changed stays. An open request is checked again without it, and one that
+can't do without it (a spin-off or undo, a combine of two, or the only plan of a close, archive or reopen) refuses.
+
 A message that comes during a check waits for the check to end. `GET /api/requests` lists the requests, and `GET /api/requests/<number>` has one with its comments and
 issues.
 
@@ -817,6 +828,10 @@ Requests page (`/requests`) lists the requests in tables by whose turn it is, wi
 drawer. Each request in the tables has a check box: picking some offers Close (cancel, for those that can be) and Reopen (for done or dropped ones, for when an agent closed one too soon). Both are calls to the API, not agents: Reopen only sets the request back to `open`, step `reopened`, clears its finish time, and adds a `reopened` line to the runs log (`gad runs list`); its blockers and comments stay as they were, and nothing is queued until Try again. A request's own page has the issues with their options, what the agent checked, what gad did, and Cancel, Undo and
 "Submit to agent", which sends the answered ones and tries the failed ones again. The bar's count is what waits on the user. The API: `POST /api/requests`, and `POST
 /api/requests/<number>/cancel`, `/reopen` and `/retry`. `GET /api/plans` gives each plan its open `request`.
+
+A plan's page has "+ New request" too, which opens the form with that plan added and stays on the plan once sent, and a
+Requests tab (`#requests`) with the plan's open and finished requests. Remove, there or beside a plan on a request's page,
+takes the link off.
 
 **Undo by an agent.** When later work is in the way of an undo, the Undo dialog on the Activity and Requests pages offers
 "Ask an agent to undo" (`POST /api/undo/ask` with the changes). That makes a request of kind undo, checked like the others:
@@ -1260,9 +1275,9 @@ crash. It answers on 127.0.0.1 only.
 
 - **It shows the database that repos share,** `~/.config/gad/gad.db`, whatever folder you start it from. For a repo
   with a database of its own, run `gad serve` there.
-- **It has no checkout,** so it shows no plan's files and starts no agents. You can read plans and answer questions, and
-  an agent picks up your answers when it next looks for work. For files and "Submit to agent", run `gad serve` in the
-  plan's repo. While the daemon has the default port, that one takes the next free port and says which.
+- **It has no checkout of its own,** so it shows no plan's files. Its agents, for "Submit to agent" and for requests,
+  read the checkouts of the plans' repos that this machine has used, whichever repos those are. A request about no plan
+  can read all of them. For files, run `gad serve` in the plan's repo. While the daemon has the default port, that one takes the next free port and says which.
 - **The port** is `--port`, else `serve.port` in the global config, else 8989. Run `gad daemon start` again to change
   it. `gad daemon restart` restarts it on the port it has, unless you give `--port`. If the port is taken, `start` fails and changes nothing.
 - **It has to be an installed release,** and restarts after an update like any `gad serve`. It doesn't look for updates

@@ -15,7 +15,7 @@
 #   Go files, go.mod    golangci-lint (lint + gofumpt/goimports) on changed lines only,
 #                       go mod tidy -diff, go vet, utils/checks/sql-check.sh, go test (every
 #                       package). Not go test -race: the race detector makes SQLite ~25x slower
-#                       (6+ minutes), so only CI and make ci run it.
+#                       (6+ minutes), so only make ci and CI's weekly run do.
 #   SQL, sqlc.yaml      sqlc diff (.config/sqlc/sqlc.yaml)
 #   ui/                 make ui-check: the web page's type check (needs Node)
 #   migrations          utils/checks/migration-check.sh: goose up, reset, up on a throwaway database

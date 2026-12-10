@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -285,5 +286,83 @@ func TestReopen(t *testing.T) {
 	f.status(made.Request.Slug, store.StatusDone)
 	if d := f.load("two"); d.Plan.Status != plan.PlanActive || taskStatus(d, "1.3") != plan.StatusBlocked { // 1.3 still waits on 1.1's question
 		t.Errorf("after: %s, 1.3 %s", d.Plan.Status, taskStatus(d, "1.3"))
+	}
+}
+
+// TestCheckLinksPlans: the agent of a request in words names a plan the words are about; gad links it, checks again with
+// it in full, and the request may then change it. It links once, and never a plan that the user took off.
+func TestCheckLinksPlans(t *testing.T) {
+	f := newAgentFixture(t)
+	for _, p := range []string{"two", "three"} {
+		f.addPlan(p)
+	}
+	naming := func(reply map[string]any, plans ...string) map[string]any {
+		reply["plans"] = plans
+		return reply
+	}
+	plansOf := func(n string) []string {
+		var out []string
+		for _, p := range f.requestPage(n).Request.Plans {
+			out = append(out, p.PlanSlug)
+		}
+		return out
+	}
+	ask := "Mark 1.3 of two done."
+	f.newRequest(store.NewRequest{Kind: store.RequestGeneral, Body: &ask}, "demo")
+	f.checkQueued()
+	if p := f.runFor("1").req.Prompt; !strings.Contains(p, "name its slug in plans") || !strings.Contains(p, "- two: ") {
+		t.Errorf("the first prompt: %s", p)
+	}
+	first := f.runFor("1")
+	first.reply(naming(proposing(), "two", "nope", "demo"))
+	f.status("1", "review/queued")
+	if got := plansOf("1"); !slices.Equal(got, []string{"demo", "two"}) {
+		t.Fatalf("plans: %q", got)
+	}
+	// The first run may still be ending, so look until the second has started.
+	for i := 0; f.runFor("1") == first; i++ {
+		if i == 300 {
+			t.Fatal("no second check")
+		}
+		f.checkQueued()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p := f.runFor("1").req.Prompt; !strings.Contains(p, "# Plan two") || !strings.Contains(p, "Name no more in plans") {
+		t.Errorf("the second prompt: %s", p)
+	}
+	// A second pass links nothing more, and its changes are made.
+	f.runFor("1").reply(naming(proposing(change("task_status", "task", "two:1.3", "status", "completed")), "three"))
+	f.status("1", store.StatusDone)
+	if got := taskStatus(f.load("two"), "1.3"); got != plan.StatusCompleted {
+		t.Errorf("two:1.3 is %s", got)
+	}
+	if got := plansOf("1"); !slices.Equal(got, []string{"demo", "two"}) {
+		t.Errorf("plans after the second pass: %q", got)
+	}
+
+	// One the user took off isn't linked again: the check is saved as it is.
+	if w := f.post("/api/requests", `{"kind": "update", "plans": ["demo", "three"], "body": "Tidy up."}`); w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if w := f.post("/api/requests/2/plans/three/remove", `{}`); w.Code != http.StatusOK {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	f.checkQueued()
+	if p := f.runFor("2").req.Prompt; !strings.Contains(p, "took the plan three off") {
+		t.Errorf("the prompt after a removal: %s", p)
+	}
+	f.runFor("2").reply(naming(proposing(), "three"))
+	f.status("2", store.StatusDone)
+	if got := plansOf("2"); !slices.Equal(got, []string{"demo"}) {
+		t.Errorf("plans: %q", got)
+	}
+
+	// A plan that a close has to itself can't be linked: the request fails, and says why.
+	f.newRequest(store.NewRequest{Kind: store.RequestClose}, "three")
+	f.newRequest(store.NewRequest{Kind: store.RequestGeneral, Body: &ask}, "demo")
+	f.checkQueued()
+	f.runFor("4").reply(naming(proposing(), "three"))
+	if r := f.status("4", "open/failed"); !strings.Contains(*r.Error, "plan three, which request 3 has to itself") {
+		t.Errorf("held: %s", *r.Error)
 	}
 }
