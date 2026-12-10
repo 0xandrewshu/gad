@@ -82,7 +82,8 @@ func TestPausedStaysPaused(t *testing.T) {
 
 func TestBlockerAcrossPlansUnblocks(t *testing.T) {
 	s, _, warns := blockedFixture(t)
-	save(t, s, refsFixture(t)) // blockers-links:1.3 (🚫) waits on plan-b:1.1, among others
+	s.SetChange(Change{Session: "human"}) // as the user, who may delete or drop what was asked
+	save(t, s, refsFixture(t))            // blockers-links:1.3 (🚫) waits on plan-b:1.1, among others
 	a := load(t, s, "blockers-links")
 	a.Waits = nil
 	a = save(t, s, a).Doc

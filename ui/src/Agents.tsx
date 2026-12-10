@@ -18,6 +18,16 @@ export function Clock({ since }: { since: string }) {
   return <span className="clock">{clock(Math.max(0, (Date.now() - Date.parse(since)) / 1000))}</span>
 }
 
+/** The time now, again every so often: for what changes as time passes. */
+export function useNow(every = 15_000) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), every)
+    return () => clearInterval(timer)
+  }, [every])
+  return now
+}
+
 /** Text with `code` in it. */
 export const Coded = ({ text }: { text: string }) => text.split('`').map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s))
 
@@ -264,7 +274,7 @@ export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; 
   switch (r.state) {
     case 'running':
       return box(
-        back ? 'An agent is rewriting this question' : 'An agent is checking your answer',
+        back ? 'An agent is replying to you' : 'An agent is checking your answer',
         <>
           <p>{!back ? 'Work waits for this check. Changing your answer stops the agent. ' : waiting ? '' : 'Answering it yourself stops the agent. '}You can leave this page, and the agent goes on.</p>
           {stopButton('Stop')}
@@ -291,7 +301,7 @@ export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; 
       )
     case 'failed':
       return box(
-        back ? 'The question wasn’t rewritten' : 'Your answer wasn’t checked',
+        back ? 'The agent didn’t reply' : 'Your answer wasn’t checked',
         <>
           <p>
             <Coded text={problemText(r)} />

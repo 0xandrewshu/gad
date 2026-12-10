@@ -125,6 +125,11 @@ func (sv *saver) saveWaits(ctx context.Context, planID string, waits []plan.Wait
 	for _, w := range r.waits {
 		x := row{id: w.ID, task: w.TaskID.String, waiting: w.BlockerID.String, on: w.blockerID}
 		if have[key(x)] = true; !want[key(x)] {
+			if x.task != "" && r.keptTasks[x.task] {
+				if err := sv.tx.keepWaits(ctx, x.on); err != nil {
+					return err
+				}
+			}
 			if err := sv.q.DeleteBlockerWait(ctx, w.ID); err != nil {
 				return err
 			}

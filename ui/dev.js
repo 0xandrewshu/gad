@@ -1,6 +1,6 @@
 // `gad serve` by a gad built in this checkout: the web page and gad from this checkout, both kept up to date while it runs. Vite
 // serves the page and reloads it when ui/ changes. When go/ changes, this rebuilds bin/gad, restarts
-// `gad serve`, which answers /api/ behind Vite, and reloads the page.
+// `gad serve`, which is only the API here, and reloads the page.
 
 import { execFileSync, spawn } from 'node:child_process'
 import path from 'node:path'
@@ -11,13 +11,15 @@ import { createLogger, createServer } from 'vite'
 const ui = import.meta.dirname
 const root = path.dirname(ui)
 const goDir = path.join(root, 'go') + path.sep
-const usage = `usage: bin/gad serve [--port N] [--dir plans] [--db path|repo]
-Ports: this worktree's own, from .config/gad/env (./bin/wt ports); $GAD_UI_PORT, or --port, and $GAD_API_PORT override them.`
+const usage = `usage: bin/gad serve [--port N] [--api-port N] [--dir plans] [--db path|repo]
+Ports: this worktree's own, from .config/gad/env (./bin/wt ports). $GAD_UI_PORT, or --port, is the page's, and
+$GAD_API_PORT, or --api-port, is the API's.`
 
 let args
 try {
-  args = parseArgs({ options: { port: { type: 'string' }, db: { type: 'string' }, dir: { type: 'string' }, help: { type: 'boolean', short: 'h' } } }).values
+  args = parseArgs({ options: { port: { type: 'string' }, 'api-port': { type: 'string' }, db: { type: 'string' }, dir: { type: 'string' }, help: { type: 'boolean', short: 'h' } } }).values
   if (args.port !== undefined) checkPort('--port', args.port)
+  if (args['api-port'] !== undefined) checkPort('--api-port', args['api-port'])
 } catch (err) {
   console.error(`${err.message}\n${usage}`)
   process.exit(2)
@@ -27,12 +29,12 @@ if (args.help) {
   process.exit()
 }
 
-// Both ports are fixed, so a worktree's addresses never change.
-let uiPort, gadPort
+// The ports are fixed, so a worktree's addresses never change.
+let uiPort, apiPort
 try {
   const mine = parseEnv(execFileSync('./bin/wt', ['ports'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }))
   uiPort = checkPort('GAD_UI_PORT', args.port ?? (process.env.GAD_UI_PORT || mine.GAD_UI_PORT))
-  gadPort = checkPort('GAD_API_PORT', process.env.GAD_API_PORT || mine.GAD_API_PORT)
+  apiPort = checkPort('GAD_API_PORT', args['api-port'] ?? (process.env.GAD_API_PORT || mine.GAD_API_PORT))
 } catch (err) {
   console.error(err.message)
   process.exit(1)
@@ -48,7 +50,7 @@ const builds = new Set() // the makes running
 let failure // why the last build or start failed, as Vite's error overlay takes it
 
 // Everything in go/ can end up in the binary (SQL, schemas, help text), except tests and the built page.
-const inBinary = (file) => file.startsWith(goDir) && !/^api[/\\]dist[/\\]|_test\.go$|(^|[/\\])testdata[/\\]/.test(file.slice(goDir.length))
+const inBinary = (file) => file.startsWith(goDir) && !/^web[/\\]dist[/\\]|_test\.go$|(^|[/\\])testdata[/\\]/.test(file.slice(goDir.length))
 let timer
 let updating = false
 let again = false
@@ -67,11 +69,14 @@ const withGad = {
     })
     // A page opened or reloaded while the build is broken shows why.
     s.ws.on('connection', () => failure && s.ws.send(failure))
-    // While gad is down, another program could have its port: don't pass that one's answers on.
-    s.middlewares.use('/api', (_req, res, next) => {
-      if (serving) return next()
-      res.writeHead(503, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: "gad isn't running: see the output of gad serve" }))
+    // As gad's page port does (go/web/web.go): where the page finds the API, and no API here.
+    s.middlewares.use('/config.json', (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify({ api_port: apiPort }))
+    })
+    s.middlewares.use('/api', (_req, res) => {
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: `the API is on port ${apiPort}` }))
     })
   },
 }
@@ -84,10 +89,8 @@ const vite = await createServer({
     host: '127.0.0.1',
     port: uiPort,
     strictPort: true,
-    // As in gad's own policy (go/api/static.go): a plan's images can't call other sites.
-    headers: { 'Content-Security-Policy': "img-src 'self' data:" },
-    // gad refuses any Host but its own: changeOrigin sends that one.
-    proxy: { '/api': { target: `http://127.0.0.1:${gadPort}`, changeOrigin: true } },
+    // As in gad's own policy (go/web/web.go): a plan's images can't call other sites.
+    headers: { 'Content-Security-Policy': `img-src 'self' data: http://127.0.0.1:${apiPort} http://localhost:${apiPort}` },
   },
 })
 // Exits once gad and any build have stopped, so the ports and files are free for the next run. Ctrl-C can
@@ -149,10 +152,8 @@ async function update() {
   updating = false
 }
 
-/** Builds bin/gad, and first the page it embeds, if that's missing or out of date. */
+/** Builds bin/gad. It embeds the page as `make ui` last built it, which dev mode doesn't use. */
 async function build() {
-  await unlessStopping()
-  await buildPage()
   await unlessStopping()
   await buildGad()
   await unlessStopping()
@@ -167,26 +168,6 @@ function track(make) {
   builds.add(make)
   make.on('close', () => builds.delete(make))
   return make
-}
-
-/**
- * The page gad shows on its own port. The one Vite serves doesn't need it, so a failure is only
- * reported, and gad embeds the last one that built, if any.
- */
-function buildPage() {
-  return new Promise((resolve) => {
-    // Vite's dev server set NODE_ENV to development here, which would build React's development version.
-    const env = { ...process.env, NODE_ENV: 'production' }
-    const make = track(spawn('make', ['-s', 'go/api/dist/index.html'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] }))
-    createInterface({ input: make.stdout }).on('line', page.log)
-    createInterface({ input: make.stderr }).on('line', page.error)
-    const failed = (why) => {
-      page.error(`The page for port ${gadPort} didn't build (${why}); the live one on port ${uiPort} doesn't need it`)
-      resolve()
-    }
-    make.on('error', (err) => failed(err.message))
-    make.on('close', (code) => (code === 0 ? resolve() : failed('see above')))
-  })
 }
 
 function buildGad() {
@@ -205,20 +186,19 @@ function start() {
   return new Promise((resolve, reject) => {
     const given = ['db', 'dir'].flatMap((name) => (args[name] === undefined ? [] : [`--${name}`, args[name]]))
     // In the directory this was run in, so relative paths mean the same. GAD_SERVE_PLAIN: no dev server of its own.
-    const child = spawn(path.join(root, 'bin/gad'), ['serve', '--port', String(gadPort), ...given], {
-      env: { ...process.env, GAD_SERVE_PLAIN: '1' },
+    const child = spawn(path.join(root, 'bin/gad'), ['serve', '--api-port', String(apiPort), ...given], {
+      env: { ...process.env, GAD_SERVE_PLAIN: '1', GAD_SERVE_DEV_PAGE_PORT: String(uiPort) },
       stdio: ['ignore', 'ignore', 'pipe'],
     })
     gad = child
     let out = ''
     createInterface({ input: child.stderr }).on('line', (line) => {
-      if (line.startsWith('[ui ] Open ')) return // gad's own port: the page to open is Vite's
       if (serving) return api.error(line.replace(/^\[api\] /, '')) // api adds the tag, in color
       out += line + '\n'
       const m = line.match(/^\[api\] Serving (.*) on port \d+$/)
       if (!m) return
       serving = true
-      api.log(`Serving ${m[1]} on port ${gadPort}`)
+      api.log(`Serving ${m[1]} on port ${apiPort}`)
       resolve()
     })
     child.on('error', reject)
@@ -228,7 +208,7 @@ function start() {
       if (gad === child) gad = undefined
       // Does nothing once it was serving.
       reject(new Error(out.includes('is in use')
-        ? `Port ${gadPort}, the API's, is in use: stop what has it, such as another gad serve, or set GAD_API_PORT`
+        ? `Port ${apiPort} is in use: stop what has it, such as another gad serve. ${out.trim()}`
         : `gad serve stopped:\n${out.trim()}`))
     })
   })

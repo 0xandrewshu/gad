@@ -13,16 +13,18 @@ export function RequestForm({
   plans,
   action: action0 = '',
   picked: picked0 = [],
+  text: text0 = '',
   made,
   autoFocus,
 }: {
   plans: Plan[] // every plan: the picker offers the ones the action fits
   action?: string
   picked?: string[] // plan slugs
+  text?: string // a template's, to edit before it's sent
   made: (r: Request) => void
   autoFocus?: boolean
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(text0)
   const [action, setAction] = useState(action0)
   const [picked, setPicked] = useState<string[]>(picked0)
   const [busy, setBusy] = useState<'' | 'send' | 'draft'>('') // while it's sent, nothing can change what's sent
@@ -32,7 +34,7 @@ export function RequestForm({
   const empty = !text.trim() && !action.trim()
   // What's typed here isn't lost to a reload when gad serve is updated; a form that's closed, or whose
   // request was made, holds nothing.
-  const changed = text.trim() !== '' || action !== action0 || picked.join() !== picked0.join()
+  const changed = text !== text0 || action !== action0 || picked.join() !== picked0.join()
   const alive = useRef(true)
   const part = useId()
   useEffect(() => setUnsaved(part, changed), [part, changed])
@@ -94,7 +96,7 @@ export function RequestForm({
       <label htmlFor="rf-what" className="head">
         What should happen?
       </label>
-      <textarea id="rf-what" rows={8} value={text} autoFocus={autoFocus} readOnly={!!busy} onChange={(e) => setText(e.target.value)} />
+      <textarea id="rf-what" rows={text0 ? 14 : 8} value={text} autoFocus={autoFocus} readOnly={!!busy} onChange={(e) => setText(e.target.value)} />
       <div className="two">
         <div>
           <label htmlFor="rf-action" className="head">

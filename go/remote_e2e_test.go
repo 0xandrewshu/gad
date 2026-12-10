@@ -31,13 +31,20 @@ func TestTwoMachines(t *testing.T) {
 	runIn(t, bin, srvEnv, basic, "plans", "create", "--db", srvDB)
 	runIn(t, bin, srvEnv, []byte(`{"phase_id": "00000000-0000-7000-8000-000000000002", "title": "Third"}`), "tasks", "create", "--db", srvDB) // 1.3
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var ports [2]int // the page's and the API's
+	var held []net.Listener
+	for i := range ports {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ports[i] = ln.Addr().(*net.TCPAddr).Port
+		held = append(held, ln) // so the second can't be the first
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close() //nolint:errcheck // only to find a free port, which gad serve takes next
-	serve := exec.Command(bin, "serve", "--port", fmt.Sprint(port), "--db", srvDB)
+	for _, ln := range held {
+		ln.Close() //nolint:errcheck // only to find free ports, which gad serve takes next
+	}
+	serve := exec.Command(bin, "serve", "--port", fmt.Sprint(ports[0]), "--api-port", fmt.Sprint(ports[1]), "--db", srvDB)
 	serve.Dir, serve.Env = t.TempDir(), srvEnv
 	var serveLog bytes.Buffer
 	serve.Stdout, serve.Stderr = &serveLog, &serveLog
@@ -51,7 +58,7 @@ func TestTwoMachines(t *testing.T) {
 			t.Logf("gad serve said:\n%s", serveLog.String())
 		}
 	})
-	url := fmt.Sprintf("http://127.0.0.1:%d", port)
+	url := fmt.Sprintf("http://127.0.0.1:%d", ports[1]) // what the other machines are given
 	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
 		if resp, err := http.Get(url + "/api/version"); err == nil { //nolint:noctx // a test's poll
 			resp.Body.Close() //nolint:errcheck // only the status matters

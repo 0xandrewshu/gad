@@ -281,7 +281,7 @@ Say so if something isn't written down, or if it no longer matches the code. Don
  * gad has to talk to it, or it would read and write a different copy of the plan. */
 const whereIsIt = (server: string) =>
   server
-    ? `The plan is in the gad server at ${server}, which may be on another machine: it isn't a file in the repo. Check that your \`gad\` talks to that server (\`gad config show\` prints \`runtime.server_url\`; a tunnel or another name for the same server is fine). On the machine that runs that server, \`runtime.server_url\` is blank and the shared database is the same one: that's fine too. If it uses another database or another server instead, stop and tell me, rather than work on a different copy of the plan.`
+    ? `The plan is in the gad server at ${server}, which may be on another machine: it isn't a file in the repo. Check that your \`gad\` talks to that server (\`gad config show\` prints \`runtime.server_url\`; that address is the server's API, so its port isn't the page's, and a tunnel or another name for the same server is fine). On the machine that runs that server, \`runtime.server_url\` is blank and the shared database is the same one: that's fine too. If it uses another database or another server instead, stop and tell me, rather than work on a different copy of the plan.`
     : 'The plan is in the gad database, not a file in the repo.'
 
 /** What "Copy prompt" in the Summary, and the play icon on the Plans page, copy: it starts an agent on the plan. server is

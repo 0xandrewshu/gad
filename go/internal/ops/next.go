@@ -152,8 +152,9 @@ func Pick(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTask, 
 		name := doc.Plan.Slug + ":" + q.Slug
 		if !q.SentBack() {
 			tx.Warn("%s %s: review the user's answer (its outcome) before the tasks it holds up go on. First say that you start on it: "+
-				"gad runs start %s. Then check it against the code and the plan, and close it: gad blockers update %s '{\"review\": \"what you checked\"}'. "+
-				"If it can't be acted on, ask again, once: gad blockers update %s '{\"outcome\": null, \"review\": \"what's wrong\", \"updated_at\": \"%s\"}'",
+				"gad runs start %s. Then check it against the code and the plan, and close it only if what it was raised for is now met "+
+				"(a decision made, or every step of an action done; answering what they asked isn't enough): gad blockers update %s '{\"review\": \"what you checked\"}'. "+
+				"If not, ask again: gad blockers update %s '{\"outcome\": null, \"review\": \"what's wrong\", \"updated_at\": \"%s\"}'",
 				doc.Plan.Slug, q.Slug, name, name, name, q.UpdatedAt)
 			return out, nil
 		}
@@ -162,8 +163,9 @@ func Pick(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTask, 
 			return out, err
 		}
 		tx.Warn("%s %s: the user sent this question back, and its outcome says why. Answer what they asked %s. "+
-			"Change its body only when the question itself has to change, and then only that part; for \"Request changes:\", "+
-			"make the changes. Then set its outcome to null, which asks it again. Don't answer it yourself. First say that you "+
+			"Its title and body stay as filed. For \"Request changes:\", make the changes to what it's about; when the question itself "+
+			"has to change, replace it (gad blockers create, with replaces and why). For \"Clarify:\", if the question is no longer right, "+
+			"ask them in your reply whether to replace it. Unless you replaced it, set its outcome to null, which asks it again. Don't answer it yourself. First say that you "+
 			"start on it, so that no other agent does: gad runs start %s",
 			doc.Plan.Slug, q.Slug, reply, name)
 		return out, nil

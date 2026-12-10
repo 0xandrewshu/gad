@@ -1,9 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -49,10 +53,10 @@ func TestFolderClosedStops(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := folderClosed(ctx, co); !errors.Is(err, context.Canceled) {
+	if _, _, err := folderClosed(ctx, co); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v, want context.Canceled", err)
 	}
-	if closed, err := folderClosed(context.Background(), co); err != nil || closed != nil {
+	if closed, _, err := folderClosed(context.Background(), co); err != nil || closed != nil {
 		t.Errorf("not cancelled: got %v %v", closed, err)
 	}
 }
@@ -67,7 +71,7 @@ func TestEnclosingClosed(t *testing.T) {
 	})
 	// docs/x.key is ignored, not docs/x.keyring, which starts with its name
 	docs, weird := filepath.Join(repo, "docs"), filepath.Join(repo, "we*rd")
-	got, err := enclosingClosed(context.Background(), []string{docs, repo, weird, filepath.Join(docs, "x.keyring")}, "")
+	got, _, err := enclosingClosed(context.Background(), []string{docs, repo, weird, filepath.Join(docs, "x.keyring")}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,25 +81,95 @@ func TestEnclosingClosed(t *testing.T) {
 	}
 
 	// git ignores the folder, or one around it
-	if _, err := enclosingClosed(context.Background(), []string{filepath.Join(repo, "build", "inner")}, ""); err == nil ||
-		!strings.Contains(err.Error(), "agents.read_dirs") || !strings.Contains(err.Error(), filepath.Join(repo, "build", "inner")) {
-		t.Errorf("an ignored folder: got %v, want an error naming it and agents.read_dirs", err)
+	_, refused, err := enclosingClosed(context.Background(), []string{filepath.Join(repo, "build", "inner")}, "")
+	if err != nil || refused[0] == nil || !strings.Contains(refused[0].Error(), "agents.read_dirs") ||
+		!strings.Contains(refused[0].Error(), filepath.Join(repo, "build", "inner")) {
+		t.Errorf("an ignored folder: got %v, %v, want it refused, naming it and agents.read_dirs", refused, err)
 	}
 
 	// home is the repo, or below it: the repo doesn't count
 	for _, home := range []string{repo, docs} {
-		if got, err := enclosingClosed(context.Background(), []string{filepath.Join(repo, "docs", "sub")}, home); err != nil || got[0] != nil {
+		if got, _, err := enclosingClosed(context.Background(), []string{filepath.Join(repo, "docs", "sub")}, home); err != nil || got[0] != nil {
 			t.Errorf("home %s: got %q %v, want nothing", home, got, err)
 		}
 	}
-	if got, err := enclosingClosed(context.Background(), []string{filepath.Join(repo, "docs", "sub")}, filepath.Dir(repo)); err != nil ||
+	if got, _, err := enclosingClosed(context.Background(), []string{filepath.Join(repo, "docs", "sub")}, filepath.Dir(repo)); err != nil ||
 		!reflect.DeepEqual(got, [][]string{{"out/"}}) { // git ignores all in it, not it
 		t.Errorf("home above the repo: got %q %v", got, err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := enclosingClosed(ctx, []string{docs}, ""); !errors.Is(err, context.Canceled) {
+	if _, _, err := enclosingClosed(ctx, []string{docs}, ""); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: got %v", err)
+	}
+}
+
+// A repo gad can't check, in a folder or given to read, doesn't fail the run: it's closed, logged and told to the agent.
+func TestSkippedRepos(t *testing.T) {
+	saw := t.TempDir()
+	dir := fake(t, `cat > "$SAW/prompt"; cp "${12}" "$SAW/settings"; echo '`+good+"'\n")
+	t.Setenv("SAW", saw)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One left with only its hooks, and one with an index git can't read.
+	hooks, corrupt, given := filepath.Join(folder, "old", "hooks"), filepath.Join(folder, "corrupt"), checkout(t)
+	if err := os.MkdirAll(filepath.Join(hooks, ".git", "hooks"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "-q", corrupt).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	write(t, corrupt, map[string]string{".git/index": "junk"})
+	write(t, given, map[string]string{".git/index": "junk"})
+	var log bytes.Buffer
+	c := Claude{Log: slog.New(slog.NewTextHandler(&log, nil))}
+	if _, err := c.Run(context.Background(), Request{Dir: dir, ReadDirs: []string{given}, Folders: []string{folder}, Schema: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := os.ReadFile(filepath.Join(saw, "settings"))
+	prompt, _ := os.ReadFile(filepath.Join(saw, "prompt"))
+	for _, d := range []string{hooks, corrupt, given} {
+		if want := "Read(/" + literal(d) + "/**)"; !strings.Contains(string(settings), want) {
+			t.Errorf("settings lack %s: %s", want, settings)
+		}
+		if !strings.Contains(string(prompt), "- "+d+": ") || !strings.Contains(log.String(), d) {
+			t.Errorf("%s isn't named in the prompt and the log:\n%s\n%s", d, prompt, log.String())
+		}
+	}
+	// The checkout it works in still has to be checked.
+	if _, err := c.Run(context.Background(), Request{Dir: given, Schema: "{}"}); err == nil {
+		t.Error("a checkout it works in that git can't read: want the run refused")
+	}
+}
+
+// Repos past the cap are closed without asking git, and the run goes on.
+func TestFolderClosedCap(t *testing.T) {
+	folder := t.TempDir()
+	for i := range maxFolderRepos + 2 {
+		if err := os.MkdirAll(filepath.Join(folder, fmt.Sprintf("r%04d", i), ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed, skipped, err := folderClosed(context.Background(), folder)
+	if err != nil || len(closed) != maxFolderRepos+2 || len(skipped) != maxFolderRepos+1 {
+		t.Fatalf("closed %d, skipped %d, %v", len(closed), len(skipped), err)
+	}
+}
+
+// A leftover .git around the checkout the agent works in doesn't close that checkout.
+func TestFolderClosedKeepsCheckout(t *testing.T) {
+	folder := t.TempDir()
+	own := filepath.Join(folder, "experiments", "own")
+	for _, d := range []string{filepath.Join(folder, "experiments", ".git", "hooks"), filepath.Join(own, ".git")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed, skipped, err := folderClosed(context.Background(), folder, own)
+	if err != nil || closed != nil || skipped != nil {
+		t.Fatalf("closed %q, skipped %v, %v", closed, skipped, err)
 	}
 }

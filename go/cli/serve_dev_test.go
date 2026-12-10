@@ -106,3 +106,21 @@ func TestServeDev(t *testing.T) {
 		})
 	}
 }
+
+// TestDevPagePort: only a gad serve that ui/dev.js runs leaves the page to Vite.
+func TestDevPagePort(t *testing.T) {
+	for _, tc := range []struct {
+		vars map[string]string
+		want int
+	}{
+		{map[string]string{envServePlain: "1", envDevPagePort: "8000"}, 8000},
+		{map[string]string{envDevPagePort: "8000"}, 0},
+		{map[string]string{envServePlain: "1", envDevPagePort: "x"}, 0},
+		{map[string]string{envServePlain: "1", envDevPagePort: "70000"}, 0},
+		{map[string]string{envServePlain: "1"}, 0},
+	} {
+		if got := devEnv("/usr/bin/gad", tc.vars, &bytes.Buffer{}).devPagePort(); got != tc.want {
+			t.Errorf("%v: %d, want %d", tc.vars, got, tc.want)
+		}
+	}
+}

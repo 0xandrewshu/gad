@@ -108,7 +108,7 @@ func newAgentFixture(t *testing.T) agentFixture {
 		Change: store.Change{Actor: "agent", Agent: name, Command: "serve"}, By: plan.Comment{Actor: "agent", Agent: &name},
 	})
 	t.Cleanup(a.Close)
-	return agentFixture{fixture{t, st, New(Config{Store: st, UI: builtUI, Agents: a})}, f, a}
+	return agentFixture{fixture{t, st, New(Config{Store: st, Agents: a})}, f, a}
 }
 
 func (f agentFixture) send(numbers ...string) *httptest.ResponseRecorder {
@@ -209,7 +209,7 @@ func TestClarifyReadsFolders(t *testing.T) {
 	if !slices.Equal(r.req.Folders, []string{folder}) || !strings.Contains(r.req.Prompt, "# More folders you can read") {
 		t.Errorf("Folders %v, prompt:\n%s", r.req.Folders, r.req.Prompt)
 	}
-	r.reply(map[string]any{"design": rewritten, "reply": "It's **the thing**."})
+	r.reply(map[string]any{"reply": "It's **the thing**."})
 	f.wait("")
 }
 
@@ -241,7 +241,7 @@ func TestMaterialChecksTheRunsCheckout(t *testing.T) {
 	}
 }
 
-// TestClarify: the question is rewritten, stays the user's, and has the reply under what they wrote.
+// TestClarify: the question stays as it was asked, stays the user's, and has the reply under what they wrote.
 func TestClarify(t *testing.T) {
 	f := newAgentFixture(t)
 	f.clarify("1.1")
@@ -253,7 +253,7 @@ func TestClarify(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	r := f.run(0)
-	for _, want := range []string{"What's it?", "Title: Keep it?", "- A: Keep `it` | all.", "Task 1.3: Build it (blocked)", "isn't in this checkout as a file", "Can it be undone: <"} {
+	for _, want := range []string{"What's it?", "Title: Keep it?", "- A: Keep `it` | all.", "Task 1.3: Build it (blocked)", "isn't in this checkout as a file", "you can't change it"} {
 		if !strings.Contains(r.req.Prompt, want) {
 			t.Errorf("the prompt has no %q", want)
 		}
@@ -261,18 +261,18 @@ func TestClarify(t *testing.T) {
 	if r.req.Dir != f.agents.Dir || !json.Valid([]byte(r.req.Schema)) {
 		t.Errorf("dir %s, schema %s", r.req.Dir, r.req.Schema)
 	}
-	r.reply(map[string]any{"design": rewritten, "reply": "It's **the thing**."})
+	r.reply(map[string]any{"reply": "It's **the thing**."})
 	f.wait("")
 
 	got := f.task("1.1")
-	if got.Status != plan.StatusTodo || got.CommentsHTML != "" || got.Question.SentBack != "" || got.Question.Submit != "" || got.Question.BackgroundHTML != "<p>More background.</p>" {
+	if got.Status != plan.StatusTodo || got.CommentsHTML != "" || got.Question.SentBack != "" || got.Question.Submit != "" || got.Question.BackgroundHTML != "<p>Why.</p>" {
 		t.Errorf("%s %+v", got.Status, got.Question)
 	}
 	if held := f.task("1.3"); held.Status != plan.StatusBlocked {
 		t.Errorf("1.3 is %s", held.Status)
 	}
 	all, short := f.comments()
-	if short != "send_back: Clarify: What's it?\n> rewrite: It's **the thing**." {
+	if short != "send_back: Clarify: What's it?\n> comment: It's **the thing**." {
 		t.Fatalf("comments:\n%s", short)
 	}
 	if c := all[1]; c.Actor != "agent" || c.Agent == nil || *c.Agent != "claude-code" || c.Session == nil || *c.Session != "run-session" || c.StartedAt == nil || *c.StartedAt > c.CreatedAt {
@@ -294,14 +294,13 @@ func TestClarify(t *testing.T) {
 	}
 }
 
-// TestClarifyReplyOnly: an agent that leaves design empty answers in the thread, and the question stays as it was.
-// Sent back again, the next agent sees that reply.
-func TestClarifyReplyOnly(t *testing.T) {
+// TestClarifyAgain: sent back again, the next agent sees the first one's reply.
+func TestClarifyAgain(t *testing.T) {
 	f := newAgentFixture(t)
 	f.clarify("1.1")
 	f.send("1.1")
 	r := f.run(0)
-	for _, want := range []string{"leave it empty", "posted under their comment"} {
+	for _, want := range []string{"ask them whether to replace", "posted under their comment"} {
 		if !strings.Contains(r.req.Prompt, want) {
 			t.Errorf("the prompt has no %q", want)
 		}
@@ -309,7 +308,7 @@ func TestClarifyReplyOnly(t *testing.T) {
 	if strings.Contains(r.req.Prompt, "<thread>") {
 		t.Error("a first send-back has no thread before it")
 	}
-	r.reply(map[string]any{"design": "", "reply": "It's **the thing**."})
+	r.reply(map[string]any{"reply": "It's **the thing**."})
 	f.wait("")
 
 	got := f.task("1.1")
@@ -330,32 +329,18 @@ func TestClarifyReplyOnly(t *testing.T) {
 	}
 }
 
-// TestBadReply: a rewrite that the page couldn't show isn't saved.
+// TestBadReply: an agent that gives no reply changes nothing.
 func TestBadReply(t *testing.T) {
-	for _, tc := range []struct{ name, design, reply, detail string }{
-		{"no reply", rewritten, " ", "it has no reply"},
-		{"a heading", "Why.\n\n## Options\n\n" + rewritten, "x", "line 3 is a heading"},
-		{"a bold label", "Why.\n**Options**: none\n" + rewritten, "x", "line 2 starts with a bold label"},
-		{"no background", strings.TrimPrefix(rewritten, "More background.\n\n"), "x", "has no background"},
-		{"no options", "Just say what you think.", "x", "has no options anymore"},
-		{"no recommendation", strings.Split(rewritten, "\n\nRecommendation")[0], "x", "no recommendation"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newAgentFixture(t)
-			f.clarify("1.1")
-			f.send("1.1")
-			f.run(0).reply(map[string]any{"design": tc.design, "reply": tc.reply})
-			f.wait("1.1 failed bad_reply")
-			if d := f.agents.page(f.doc(), plan.StoredPlan{}, f.agents.Dir).Runs[0].Detail; !strings.Contains(d, tc.detail) {
-				t.Errorf("detail %q", d)
-			}
-			if got := f.task("1.1").Question; got.SentBack != "clarify" || got.BackgroundHTML != "<p>Why.</p>" || got.Submit != "clarify" {
-				t.Errorf("%+v", got)
-			}
-			if _, short := f.comments(); short != "send_back: Clarify: What's it?" {
-				t.Errorf("comments: %s", short)
-			}
-		})
+	f := newAgentFixture(t)
+	f.clarify("1.1")
+	f.send("1.1")
+	f.run(0).reply(map[string]any{"reply": " "})
+	f.wait("1.1 failed bad_reply")
+	if d := f.agents.page(f.doc(), plan.StoredPlan{}, f.agents.Dir).Runs[0].Detail; !strings.Contains(d, "it has no reply") {
+		t.Errorf("detail %q", d)
+	}
+	if got := f.task("1.1").Question; got.SentBack != "clarify" || got.Submit != "clarify" {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -424,16 +409,15 @@ func TestChangedMeanwhile(t *testing.T) {
 			t.Errorf("comments: %s", short)
 		}
 	})
-	t.Run("rewritten by another agent", func(t *testing.T) {
+	t.Run("put back by another agent", func(t *testing.T) {
 		f := newAgentFixture(t)
 		f.clarify("1.1")
 		f.send("1.1")
 		r := f.run(0)
-		other := strings.Replace(rewritten, "More", "Other", 1)
-		f.ask("1.1", func(b *plan.Blocker) { b.Body, b.Outcome = &other, nil })
-		r.reply(map[string]any{"design": rewritten, "reply": "x"})
+		f.ask("1.1", func(b *plan.Blocker) { b.Outcome = nil })
+		r.reply(map[string]any{"reply": "x"})
 		f.wait("1.1 changed")
-		if got := f.task("1.1").Question; got.BackgroundHTML != "<p>Other background.</p>" || len(got.Replies) != 1 {
+		if got := f.task("1.1").Question; got.BackgroundHTML != "<p>Why.</p>" || len(got.Replies) != 1 {
 			t.Errorf("%+v", got)
 		}
 	})
@@ -582,7 +566,7 @@ func TestAgentsOff(t *testing.T) {
 	if f.states() != "1.1 failed machine" {
 		t.Errorf("runs: %s", f.states())
 	}
-	f.h = New(Config{Store: f.st, UI: builtUI})
+	f.h = New(Config{Store: f.st})
 	off("not_installed", "")
 }
 
@@ -628,9 +612,9 @@ func TestClarifyOtherwise(t *testing.T) {
 	if w := f.send("1.1"); w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	f.run(0).reply(map[string]any{"design": rewritten, "reply": "So."})
+	f.run(0).reply(map[string]any{"reply": "So."})
 	f.wait("")
-	if _, short := f.comments(); short != "send_back: Clarify: Why?\n> rewrite: So." {
+	if _, short := f.comments(); short != "send_back: Clarify: Why?\n> comment: So." {
 		t.Errorf("comments:\n%s", short)
 	}
 }
@@ -650,7 +634,7 @@ func TestClose(t *testing.T) {
 	}
 }
 
-// TestClarifyWaiting: a question that can't be answered yet can be sent back, and is rewritten while it waits.
+// TestClarifyWaiting: a question that can't be answered yet can be sent back, and is answered while it waits.
 func TestClarifyWaiting(t *testing.T) {
 	f := newAgentFixture(t)
 	if w := f.answer("1.4", "reset", ""); w.Code != http.StatusConflict {
@@ -670,9 +654,9 @@ func TestClarifyWaiting(t *testing.T) {
 	}
 	f.clarify("1.4")
 	f.send("1.4")
-	f.run(0).reply(map[string]any{"design": "Look at it, please.\n\n- Approve: it ships.\n- Request changes: say what.", "reply": "So."})
+	f.run(0).reply(map[string]any{"reply": "So."})
 	f.wait("")
-	if got := f.task("1.4"); got.Status != plan.StatusBlocked || got.CommentsHTML != "" || got.Question.BackgroundHTML != "<p>Look at it, please.</p>" || len(got.WaitsOn) != 1 {
+	if got := f.task("1.4"); got.Status != plan.StatusBlocked || got.CommentsHTML != "" || got.Question.BackgroundHTML != "<p>Look at it.</p>" || len(got.WaitsOn) != 1 {
 		t.Errorf("%s %+v", got.Status, got.Question)
 	}
 }
@@ -684,7 +668,7 @@ func TestAgentLog(t *testing.T) {
 	var buf bytes.Buffer // slog writes one line at a time, and it's read only after Close
 	log := slog.New(slog.NewJSONHandler(&buf, nil))
 	f.agents.Log = log
-	f.h = New(Config{Store: f.st, UI: builtUI, Agents: f.agents, Log: log})
+	f.h = New(Config{Store: f.st, Agents: f.agents, Log: log})
 	f.clarify("1.1", "1.6", "1.7", "1.8")
 	ids := map[string]string{}
 	sent := func(name string, w *httptest.ResponseRecorder) {
@@ -698,7 +682,7 @@ func TestAgentLog(t *testing.T) {
 	ok, bad := f.runOf("1.1"), f.runOf("1.6")
 	sent("second", f.send("1.1"))
 	request(f.h, "DELETE", "/api/plans/demo/agent/1.8", "localhost") // it never started
-	ok.reply(map[string]any{"design": rewritten, "reply": "So."})
+	ok.reply(map[string]any{"reply": "So."})
 	f.wait("1.6 running, 1.7 running, 1.8 stopped")
 	bad.fail(agent.TooSlow)
 	f.wait("1.6 failed too_slow, 1.7 running, 1.8 stopped")

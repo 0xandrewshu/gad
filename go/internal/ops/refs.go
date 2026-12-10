@@ -27,7 +27,7 @@ var (
 		"phases":   {},
 		"tasks":    {{"phase_id", "phase"}},
 		"notes":    {{"task_id", "task"}},
-		"blockers": {{"task_id", "task"}, {"blocking_task_id", "task"}},
+		"blockers": {{"task_id", "task"}, {"blocking_task_id", "task"}, {"replaces", "blocker"}},
 		"comments": {{"task_id", "task"}, {"blocker_id", "blocker"}},
 		"links":    {{"from_task_id", "task"}, {"to_task_id", "task"}, {"to_plan_id", "plan"}},
 	}

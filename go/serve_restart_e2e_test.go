@@ -31,11 +31,15 @@ func TestServeRestarts(t *testing.T) {
 	defer cmd.Process.Kill() //nolint:errcheck // already stopped, unless the test failed
 	defer time.AfterFunc(60*time.Second, func() { _ = cmd.Process.Kill() }).Stop()
 	lines := bufio.NewScanner(stderr)
+	var apiPorts []string // as each start says it
 	opened := func() string {
 		t.Helper()
 		var all []string
 		for lines.Scan() {
 			all = append(all, lines.Text())
+			if m := regexp.MustCompile(`Serving .* on port (\d+)`).FindStringSubmatch(lines.Text()); m != nil {
+				apiPorts = append(apiPorts, m[1])
+			}
 			if url := regexp.MustCompile(`http://127\.0\.0\.1:\d+`).FindString(lines.Text()); url != "" {
 				return url
 			}
@@ -43,9 +47,9 @@ func TestServeRestarts(t *testing.T) {
 		t.Fatalf("no address in %q", all)
 		return ""
 	}
-	version := func(url string) string {
+	version := func() string {
 		t.Helper()
-		resp, err := http.Get(url + "/api/version") //nolint:gosec // the server this test started
+		resp, err := http.Get("http://127.0.0.1:" + apiPorts[len(apiPorts)-1] + "/api/version") //nolint:gosec // the server this test started
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,14 +62,17 @@ func TestServeRestarts(t *testing.T) {
 	}
 
 	url := opened()
-	if v := version(url); v != "v0.2.0" {
+	if v := version(); v != "v0.2.0" {
 		t.Fatalf("serves %s", v)
 	}
 	m.update(updateOutput{From: "v0.2.0", To: "v0.3.0", Updated: true}, "restarts by itself as v0.3.0 within 5 minutes")
 	if again := opened(); again != url {
 		t.Errorf("now at %s, was at %s", again, url)
 	}
-	if v := version(url); v != "v0.3.0" {
+	if len(apiPorts) != 2 || apiPorts[0] != apiPorts[1] {
+		t.Errorf("the API's port before and after: %v", apiPorts)
+	}
+	if v := version(); v != "v0.3.0" {
 		t.Errorf("serves %s after the update", v)
 	}
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {

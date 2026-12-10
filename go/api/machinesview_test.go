@@ -67,7 +67,7 @@ func TestMachinesOnThePage(t *testing.T) {
 		return store.RunQuestion, doc.Blockers[0].ID
 	})
 
-	h := New(Config{Store: st, UI: builtUI, Machine: func() string { return studio }})
+	h := New(Config{Store: st, Machine: func() string { return studio }})
 	get := func(target string, v any) {
 		t.Helper()
 		w := request(h, "GET", target, "localhost")

@@ -10,9 +10,9 @@
 /go/gad
 /gad
 
-# The web page's build output (make ui), embedded by go/api/static.go
-/go/api/dist/*
-!/go/api/dist/.gitkeep
+# The web page's build output (make ui), embedded by go/web/web.go
+/go/web/dist/*
+!/go/web/dist/.gitkeep
 node_modules/
 
 # Test binary, built with `go test -c`

@@ -19,8 +19,8 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 cd "$(dirname "$0")/../../../go"
 
-if [[ ! -f api/dist/index.html ]]; then
-  echo "release-build: the web page isn't built (go/api/dist/index.html): run make ui" >&2
+if [[ ! -f web/dist/index.html ]]; then
+  echo "release-build: the web page isn't built (go/web/dist/index.html): run make ui" >&2
   exit 1
 fi
 

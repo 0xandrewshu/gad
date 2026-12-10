@@ -197,13 +197,13 @@ func (c Config) claim(ctx context.Context, tx *store.Tx, j store.SentJob, listed
 		return Work{}, false, err
 	}
 	// "" for the checkout: the server reads none of the daemon's files, so the plan goes in whole.
+	thread, err := tx.Comments(ctx, doc.Plan.ID)
+	if err != nil {
+		return Work{}, false, err
+	}
 	if j.Kind == mdplan.SubmitReview {
-		work.Prompt, work.Schema = c.reviewPrompt(doc, b, ""), reviewSchema
+		work.Prompt, work.Schema = c.reviewPrompt(doc, b, "", thread), reviewSchema
 	} else {
-		thread, err := tx.Comments(ctx, doc.Plan.ID)
-		if err != nil {
-			return Work{}, false, err
-		}
 		work.Prompt, work.Schema = c.clarifyPrompt(doc, b, "", thread), clarifySchema
 	}
 	return work, true, tx.ClaimJob(ctx, j.ID)

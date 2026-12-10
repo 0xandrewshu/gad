@@ -1,5 +1,5 @@
 // The Requests page's data, and what it shows of it. No React here, so it's tested with node.
-import { LABEL, MARK, TURN, words, type StateTurn } from './states.ts'
+import { closedWords, LABEL, lastClosedFirst, MARK, TURN, words, type StateTurn } from './states.ts'
 import type { Run } from './plan'
 
 export type RequestPlan = {
@@ -337,6 +337,20 @@ export function kindOfAction(action: string): Request['kind'] {
   return 'general'
 }
 
+/** "Review plan", beside a plan's "+ New request": a request already written, to edit before it's sent. "Review" is no
+ * kind of the server's, so its agent goes by the words (kindOfAction: general). */
+export const REVIEW = {
+  label: 'Review plan',
+  hint: 'Find inconsistencies, and plans that need an update',
+  action: 'Review',
+  text: `Review this plan, and check whether any plan needs to be updated.
+
+- Inconsistencies in this plan: task statuses, descriptions, notes, links and questions that contradict each other, or that no longer match the code and git history.
+- Other plans: ones that overlap with this one, contradict it or depend on it, and are now out of date.
+
+Propose a fix for each thing you find, in whichever plan it's in. Ask me where only I can settle it. If nothing is wrong, say what you checked.`,
+}
+
 /** Whether a plan can be picked for a request with this action, as the server checks it: none open on
  * it, though Update and a request in words may join others of those two; closed for Reopen; any for those two; open for
  * the rest. */
@@ -400,8 +414,20 @@ export function planMatches<P extends { slug: string; title: string }>(plans: P[
 export const unanswered = (b: RequestBlocker) =>
   b.status === 'open' || (b.status === 'dropped' && !b.thread.some((c) => c.kind === 'answer' || c.kind === 'send_back'))
 
+/** When a done or dropped one was closed; "" for the rest. */
+const closedAt = (b: Pick<RequestBlocker, 'status' | 'resolved_at'>) =>
+  TURN[b.status] === 'done' || TURN[b.status] === 'dropped' ? (b.resolved_at ?? '') : ''
+
 /** How one of a request's blockers stands. */
-export function blockerStatus(b: Pick<RequestBlocker, 'status' | 'step'>): { turn: Turn; mark: string; text: string } {
+export function blockerStatus(b: Pick<RequestBlocker, 'status' | 'step' | 'resolved_at'>): { turn: Turn; mark: string; text: string; closed: string } {
   const turn = TURN[b.status]
-  return { turn, mark: MARK[turn], text: words(turn, b.step === 'clarify' ? 'asked to clarify' : '') }
+  const closed = closedAt(b)
+  const more = b.step === 'clarify' ? 'asked to clarify' : ''
+  return { turn, mark: MARK[turn], text: closed ? closedWords(turn, closed, more) : words(turn, more), closed }
+}
+
+/** A group's blockers as the sidebar lists them: the last closed first, and the open ones as they came. */
+export function sidebarOrder<G extends { id: string }>(group: G[], own: Pick<RequestBlocker, 'id' | 'status' | 'resolved_at'>[]): G[] {
+  const at = new Map(own.map((o) => [o.id, closedAt(o)]))
+  return [...group].sort((a, b) => lastClosedFirst(at.get(a.id) ?? '', at.get(b.id) ?? ''))
 }

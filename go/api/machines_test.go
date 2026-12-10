@@ -17,7 +17,7 @@ import (
 
 // TestServeHosts: a name in serve.hosts is answered, whatever its case, port or trailing dot; others still aren't
 func TestServeHosts(t *testing.T) {
-	h := New(Config{Store: newStore(t), UI: builtUI, Hosts: []string{"box.example.com"}})
+	h := New(Config{Store: newStore(t), Hosts: []string{"box.example.com"}})
 	for host, want := range map[string]int{
 		"box.example.com":      http.StatusOK,
 		"BOX.example.com:443":  http.StatusOK,
@@ -64,7 +64,7 @@ func join(t *testing.T, st *store.Store, id, host string) string {
 func TestMachineToken(t *testing.T) {
 	st := newStore(t)
 	var logged bytes.Buffer
-	h := New(Config{Store: st, UI: builtUI, Hosts: []string{"box.example.com"}, Log: slog.New(slog.NewJSONHandler(&logged, nil))})
+	h := New(Config{Store: st, Hosts: []string{"box.example.com"}, Log: slog.New(slog.NewJSONHandler(&logged, nil))})
 	const id = "01a24ead-0000-7000-8000-00000000000a"
 	old := join(t, st, id, "laptop.local")
 	token := join(t, st, id, "laptop.local") // lost the first: joined again
@@ -140,7 +140,7 @@ func TestCheckProtocol(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
-	w := request(New(Config{Store: newStore(t), UI: builtUI}), "GET", "/api/version", "localhost")
+	w := request(New(Config{Store: newStore(t)}), "GET", "/api/version", "localhost")
 	if !strings.Contains(w.Body.String(), `"protocols":[1]`) || !strings.Contains(w.Body.String(), `"protocol":1`) {
 		t.Errorf("/api/version: %s", w.Body)
 	}

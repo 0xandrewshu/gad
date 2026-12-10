@@ -472,7 +472,7 @@ echo '`+good+"'\n")
 }
 
 // TestFoldersInCheckout: a folder read whole inside a checkout has what that checkout ignores in it closed, and one
-// that git ignores stops the run.
+// that git ignores is left out of the run.
 func TestFoldersInCheckout(t *testing.T) {
 	saw := t.TempDir()
 	dir := fake(t, `cp "${12}" "$SAW/settings"; echo '`+good+"'\n")
@@ -491,9 +491,12 @@ func TestFoldersInCheckout(t *testing.T) {
 		t.Errorf("a file git doesn't ignore is closed: %s", b)
 	}
 
-	_, err := (Claude{}).Run(context.Background(), Request{Dir: dir, Folders: []string{filepath.Join(repo, "build", "docs")}, Schema: "{}"})
-	var e *Error
-	if !errors.As(err, &e) || e.Problem != Failed || !strings.Contains(e.Detail, "agents.read_dirs") {
-		t.Errorf("an ignored folder: got %v, want it refused", err)
+	ignoredDir := filepath.Join(repo, "build", "docs")
+	if _, err := (Claude{}).Run(context.Background(), Request{Dir: dir, Folders: []string{ignoredDir}, Schema: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(filepath.Join(saw, "settings"))
+	if want := "Read(/" + literal(ignoredDir) + "/**)"; !strings.Contains(string(b), want) {
+		t.Errorf("an ignored folder: settings lack %s: %s", want, b)
 	}
 }

@@ -1,16 +1,20 @@
 usage: gad blockers update <blocker> [json] [--dry-run]
        gad blockers update [body] [--dry-run]     (several blockers: gad help bulk)
 
-Change the fields given.
+Change the fields given. A question or an action keeps the title, body and kind it was filed with:
+answer in its thread (gad comments create), or replace it (gad blockers create --help).
   {"outcome": "approved"}    a question or action: the user's answer, or that it's done. It stays
                              open, in review, and its tasks wait until a review closes it.
                              Any other kind of blocker: resolves it.
-  {"review": "…"}            closes it, saying what you checked. Send it with the outcome to
-                             record, review and close an answer in one call. Each task a user
-                             action held up gets a Work Log entry.
+  {"review": "…"}            closes it, saying what you checked. Only once what it was raised for
+                             is met, not just because you answered theirs. Send it with the
+                             outcome to record, review and close an answer in one call. Each task
+                             a user action held up gets a Work Log entry.
   {"outcome": null, "review": "…"}
-                             asks the user again, saying what's wrong. Once for a blocker.
-  {"outcome": "Dropped: …"}  closes one that nobody needs answered anymore
+                             asks the user again, saying what's wrong or still missing.
+  {"outcome": "Dropped: …"}  closes one that nobody needs answered anymore. Once the user has
+                             replied or commented on it, only with "user_asked": their words;
+                             the same for taking a task out of holds.
   {"resolved_at": null}      opens it again
   {"holds": ["2.1", "2.2"]}  all the tasks that wait on a question or action; waits_on is the same
 A question whose outcome starts with "Clarify:" or "Request changes:" is sent back, and

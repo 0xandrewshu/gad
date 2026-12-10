@@ -104,6 +104,7 @@ func (tx *Tx) MoveTask(ctx context.Context, newID func() string, id, phaseID, sl
 			return false
 		}
 		dst.Waits = append(dst.Waits, plan.Wait{ID: plan.WaitID(cp.ID, w.On()), PlanID: dst.Plan.ID, TaskID: plan.NullID(cp.ID), BlockingBlockerID: w.BlockingBlockerID})
+		tx.AllowBlockerChange(w.On()) // the copy waits on it instead, so nothing is let go
 		carried++
 		return true
 	})
@@ -209,6 +210,7 @@ func (tx *Tx) MoveQuestion(ctx context.Context, from, id, to string) (string, er
 	case b.ResolvedAt != nil:
 		return "", fmt.Errorf("%s:%s is resolved: only open ones move", src.Plan.Slug, b.Slug)
 	}
+	tx.AllowBlockerChange(id) // it moves as it is, so nothing is let go
 	cp := plan.Blocker{
 		ID: tx.newID(), PlanID: dst.Plan.ID, Title: b.Title, Kind: b.Kind, Body: b.Body, RelevantFiles: b.RelevantFiles,
 		Outcome: b.Outcome,
@@ -258,7 +260,33 @@ func (tx *Tx) MoveQuestion(ctx context.Context, from, id, to string) (string, er
 			return "", fmt.Errorf("%s: %w", docs.docs[pid].Plan.Slug, err)
 		}
 	}
+	if err := tx.copyThread(ctx, src.Plan.ID, id, cp.ID); err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("moved the question %s:%s %s to %s", src.Plan.Slug, was, cp.Title, dst.Plan.Slug), nil
+}
+
+// copyThread writes what was said on question from, of plan planID, on its copy to as well: the copy is as protected
+// as the original was (frozen.go).
+func (tx *Tx) copyThread(ctx context.Context, planID, from, to string) error {
+	cs, err := tx.Comments(ctx, planID)
+	if err != nil {
+		return err
+	}
+	ids := map[string]string{}
+	for _, c := range cs { // oldest first, so a reply comes after what it replies to
+		if string(c.BlockerID) != from {
+			continue
+		}
+		was := c.ID
+		c.ID, c.PlanID, c.BlockerID, c.ParentID = "", "", plan.NullID(to), plan.NullID(ids[string(c.ParentID)])
+		added, err := tx.AddComment(ctx, c)
+		if err != nil {
+			return err
+		}
+		ids[was] = added.ID
+	}
+	return nil
 }
 
 // moveSource loads the plan holding the task with the given ID, and the task's index in it.

@@ -15,6 +15,9 @@ A question or an action can have:
   body             an action's steps, or the question: its background first, then a line
                    "- A: <option>. Cost: <cost>" for each option, then "Recommendation: A, …"
   relevant_files   what to look at first, as markdown
+  replaces, why    the open one this takes the place of, and why that one is no longer right. It
+                   takes over what that one holds up and waits on, and that one is dropped. Ask
+                   the user first; once they've written on it, send user_asked: their words
 gad numbers both B1, B2 and so on, for good. The others' slugs are derived (task_2.1_1.1).
 Prints the blocker as get does.
 

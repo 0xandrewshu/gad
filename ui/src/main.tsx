@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Activity } from './Activity'
+import { loadConfig } from './api'
 import { ArtifactPage } from './ArtifactPage'
 import { Inbox } from './Inbox'
 import { Machines } from './Machines'
@@ -36,6 +37,7 @@ const page =
     <Plans />
   )
 
+await loadConfig()
 openRowsOnClick()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

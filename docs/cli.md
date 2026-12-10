@@ -35,7 +35,7 @@ SQLite.
 | `gad sync push --all [dir]`                          | Pushes every plan file in the directory (default `plans`), all or none |
 | `gad sync pull <plan-id> [--dir plans]`              | Writes the plan's markdown file from SQLite                     |
 | `gad sync pull --all [dir]`                          | Writes the file of every active plan of the repo you're in, all or none |
-| `gad serve [--port N]`                               | Shows the plans in a web page, at http://127.0.0.1:8989, until Ctrl-C |
+| `gad serve [--port N] [--api-port N]`                | Shows the plans in a web page, at http://127.0.0.1:8989, until Ctrl-C |
 | `gad daemon start` / `restart` / `stop` / `status`   | Keeps `gad serve` running in the background, also after a login ("Running it in the background", below) |
 | `gad phases list <plan-id>`                          | Lists a plan's phases, in Task List order                       |
 | `gad phases get` / `create` / `update` / `delete`    | As for tasks; a new slug renumbers the phase's tasks; `delete --force` takes its tasks too |
@@ -410,7 +410,7 @@ A **blocker** is something a task waits on: another task (in any plan), the user
 anything else (`external`, with a title). What only you can settle is a blocker of its own: a **question**
 (kind `user_question`), with its options and later your answer, or an **action** (kind `user_action`), with the steps to
 take. Each has a number that never changes (B1, B2), what to look at first, and any number of tasks that wait on it. It can wait on tasks and other blockers itself, and then it isn't your turn
-yet. Both can be in another plan. An open one that something waits on can't be deleted, only resolved (a question's outcome is then `Dropped: <why>`).
+yet. Both can be in another plan. A question or action keeps the title, body and kind it was filed with. One that's no longer right is replaced (`gad blockers create` with `replaces` and `why`), and one that isn't needed is resolved as `Dropped: <why>`. Once the user has replied or commented on it, an agent does either only with `user_asked`, their words, or after `Request changes:`. Only the user can delete one.
 
 A question or action has a `status`: `not_ready` (waits on something), `open` (yours; `step` `failed` if a review
 couldn't finish), `ready` (replied on the page, not sent), `review` (an agent's; `gad tasks next` offers it), `done`
@@ -663,7 +663,8 @@ copy, has no branch or commit: they'd be the store's, not the work's.
 `this_branch`, `other_branch` or `unknown`, with what it looked at. PRs here are squashed, so git is asked whether `main` has a
 commit with the changes of the task's branch up to its commit, or up to a later commit of that branch, and then whether
 `main`'s files have its changes. Then GitHub (`gh`, unless `--no-github`) for a PR of the branch that merged after the task was
-finished. Nothing is fetched, and it changes no task. That the code arrived doesn't mean that it works.
+finished. Nothing is fetched, and it changes no task. That the
+code arrived doesn't mean that it works.
 
 `gad config init --repo` prints the lines for another repo's `AGENTS.md` that tell agents to work this way.
 
@@ -754,9 +755,14 @@ It reads the checkout
 `agents.read_dirs` (such as `["~/code"]`: in the global config, or a trusted repo's, which replaces it; relative to the
 repo root there) and the request's `folders` name. A `read_dirs` folder is read whole, so the agent can list it, but in
 every git repo inside it, at any depth (not through links), `.git` and what git ignores stay closed: gad
-asks git about each repo before every run, and refuses a folder with more than 500. A folder inside a checkout (below
-the home folder), such as `~/code/gad/docs`, also has what that checkout ignores in it closed, and one that checkout
-ignores stops the run. A request's `folders` (from
+asks git about each repo before every run, up to 500 in a folder. A folder inside a checkout (below
+the home folder), such as `~/code/gad/docs`, also has what that checkout ignores in it closed.
+
+A read folder or repo never stops a run. One gad can't check is left out: git fails there (such as a `.git` that isn't a
+repo), it's past the 500, or the checkout around it ignores it. gad's log says which and why, and so does the agent's
+prompt. A checkout the agent works in (the server's, or a plan's repo) that can't be checked still stops the run.
+
+A request's `folders` (from
 `gad requests create` or the API; the page has no field for them) are read only as the checkouts in them, up to three
 levels down, at most 50. Its prompt lists each folder and the repos found in it. Everywhere, `.git` and `.env` files stay
 closed.
@@ -829,7 +835,9 @@ drawer. Each request in the tables has a check box: picking some offers Close (c
 "Submit to agent", which sends the answered ones and tries the failed ones again. The bar's count is what waits on the user. The API: `POST /api/requests`, and `POST
 /api/requests/<number>/cancel`, `/reopen` and `/retry`. `GET /api/plans` gives each plan its open `request`.
 
-A plan's page has "+ New request" too, which opens the form with that plan added and stays on the plan once sent, and a
+A plan's page has "+ New request" too, which opens the form with that plan added. The arrow beside it has "Review
+plan", which also fills in the action (Review) and a text to edit, asking for inconsistencies in the plan and for plans
+that need an update. Either stays on the plan once sent. The page also has a
 Requests tab (`#requests`) with the plan's open and finished requests. Remove, there or beside a plan on a request's page,
 takes the link off.
 
@@ -938,7 +946,7 @@ any key it leaves out comes from the global layer.
 | Repo   | `<repo>/.config/gad/`, the nearest one above the working directory (below `~`)  | `config.toml` (committed), and optionally `gad.db` and `logs/` (gitignored) |
 
 Precedence, highest first: a flag (`--db`, `--actor`), an env var (`GAD_DB`, `GAD_SERVER`, `GAD_ACTOR`,
-`GAD_LOG_LEVEL`, `GAD_API_PORT`), the repo layer, the global layer, the built-in default. A relative
+`GAD_LOG_LEVEL`, `GAD_UI_PORT`, `GAD_API_PORT`), the repo layer, the global layer, the built-in default. A relative
 path resolves against its own layer's root: the global dir, or the repo root.
 
 ```sh
@@ -948,10 +956,11 @@ gad config show          # settings (each value and its source), and runtime (pa
 ```
 
 The keys: `db.path`, `server.name` (with `[servers.<name>] url`, global only: "The database", below), `log.level`, `log.max_size_mb`, `log.max_backups`, `log.rotate_hours`, `log.poll_rotate_hours`, `log.poll_max_backups`, `identity.actor`,
-`plans.stale_after_days` (when `gad plans list` calls a plan stale; default 14), `serve.port` (what
-`gad serve` listens on; default 8989; a trusted repo's gitignored `.config/gad/env` can also set it,
-as `GAD_API_PORT=<port>`, for one checkout alone), `serve.hosts` (global only: the names `gad serve` answers to
-besides localhost, such as the one a TLS proxy in front of it passes on), `delegation.trusted_dirs` (global only), `agents.read_dirs` (the folders every request's agent reads, "What an agent
+`plans.stale_after_days` (when `gad plans list` calls a plan stale; default 14), `serve.port` (where
+`gad serve` shows the page; default 8989) and `serve.api_port` (where its API is, for the page and gad on other
+machines; default 8990; [servers](servers.md)) (a trusted repo's gitignored `.config/gad/env` can also set them, as
+`GAD_UI_PORT=<port>` and `GAD_API_PORT=<port>`, for one checkout alone), `serve.hosts` (global only: the names
+`gad serve` answers to besides localhost, such as the one a TLS proxy in front of it passes on), `delegation.trusted_dirs` (global only), `agents.read_dirs` (the folders every request's agent reads, "What an agent
 reads" above; a trusted repo's replaces the global one; its old name, `delegation.read_dirs`, still works, with a warning) and
 `binary.path` (repo only), and `update.auto` and `update.check_hours` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
 `go/internal/config/config.example.toml`, which a test keeps in step) and
@@ -1095,7 +1104,7 @@ string), `proto`, `host`, `remote_addr`, `status`, `bytes` (of the response body
 its agents (`GET /api/plans/<slug>/agent`) at `debug`, and the rest at `info`, so `log.level = "warn"` leaves out all but the failures. A running server rotates the log too, and
 follows along when another command does.
 
-Each time you ask agents for checks and rewrites, gad writes these lines too, all with the `request_id` of the request that sent it. Every blocker
+Each time you ask agents for checks and replies, gad writes these lines too, all with the `request_id` of the request that sent it. Every blocker
 gets a `claude -p` of its own, so `request_id` and `task` together name one run:
 
 | `msg`               | When                                     | Fields, besides `request_id` and `plan`                              |
@@ -1109,8 +1118,8 @@ gets a `claude -p` of its own, so `request_id` and `task` together name one run:
 | `Agent response not used` | the question changed meanwhile     | the same (`changed`)                                                 |
 
 The terminal that `gad serve` runs in shows these lines at `info` and above, whatever
-`log.level` is, each starting with its `msg` and without the longest fields. In dev mode, Vite serves the page itself, so only its API calls show, and
-`remote_addr` is Vite's. It's always 127.0.0.1 anyway, as gad takes no other connections.
+`log.level` is, each starting with its `msg` and without the longest fields. In dev mode, Vite serves the page itself, so only its API calls show.
+`remote_addr` is always 127.0.0.1, as gad takes no other connections.
 
 ```sh
 gad config logs -n 20 --json | jq -c '{time, msg, cmd, exit}'
@@ -1178,7 +1187,14 @@ look. Outside a git repo, it shows no files unless you give `--dir`, and starts 
 of stored plans, nothing outside that repo. An HTML mock's scripts run, but cut off from gad, as if the mock were on
 another site: they can't read the plans, and the mock loads nothing from the internet.
 
-`--port` picks another port, and `serve.port` in the config another default. `GET /api/plans` on the same address is the JSON `gad plans list`
+**Two ports.** `gad serve` opens one for the page, 8989 (`--port`, `serve.port`), and one for its API, 8990
+(`--api-port`, `serve.api_port`). The page's port has only the page's files and `/config.json`, which says where the API
+is: every `/api` path there is not found. The API's port has every `/api` route and no page: the page's calls, which
+come from the page's address and need no token, and `/api/v1` for gad on other machines, which needs the machine's token
+([servers](servers.md)). A browser's call from any other address is refused. So a browser has to reach both ports, and
+whoever reaches the API's can act as you.
+
+`GET /api/plans` on the API's address is the JSON `gad plans list`
 prints, with what the Plans page shows besides: each plan's `workspaces` (where agents started or finished its tasks), `yours`
 (its questions and actions that wait on the user now), and `agent_working` (an agent saved to it in the last 15 minutes).
 `GET /api/plans/<slug>` is made for the page and can change with it, so a script should use `gad plans get`.
@@ -1219,14 +1235,15 @@ address opens one. It's the only part of the page that changes the plan:
   stops it.
 - **No decision - please clarify** leaves the question open, and the tasks it holds up blocked. Its outcome
   then starts with `Clarify:`, or with `Request changes:` for an approval, and `gad tasks next` offers the
-  question to an agent, to rework.
+  question to an agent.
 - **A question that waits on another task** shows its options, and only "please clarify" can be picked. It keeps
-  waiting, and is reworked meanwhile.
+  waiting, and an agent replies meanwhile.
 - **Submit to agent**, under the list, sends what you saved into review, and starts agents, two at a time
   ([what it runs](#agents-in-gad-serve)). Where none can start, or for `Request changes:`, it waits for the next agent.
-  - A `Clarify:` gets a reply under what you wrote, and the question is yours again. It changes only when it has to.
-  - An answer or finished action is checked against the code, the plan and earlier answers. Fine closes it. A concern
-    asks you again, once, or closes it and files new questions for what's left.
+  - A `Clarify:` gets a reply under what you wrote, and the question is yours again, as it was asked. When it's no
+    longer right, the reply asks whether to replace it.
+  - An answer or finished action is checked against the code, the plan, earlier answers and what was said on it. It
+    closes only once what it was asked for is met; until then you're asked again. It can also file new questions.
   - A failed run hands it back with the error, with no retry by itself. One you stop is unsent again.
 - **The list is by whose turn it is:** 🚨 waiting for you, ⏩ with an agent, ⌛ waiting for review (answered, not
   closed), and ✅ answered or dropped.
@@ -1277,15 +1294,17 @@ crash. It answers on 127.0.0.1 only.
   with a database of its own, run `gad serve` there.
 - **It has no checkout of its own,** so it shows no plan's files. Its agents, for "Submit to agent" and for requests,
   read the checkouts of the plans' repos that this machine has used, whichever repos those are. A request about no plan
-  can read all of them. For files, run `gad serve` in the plan's repo. While the daemon has the default port, that one takes the next free port and says which.
-- **The port** is `--port`, else `serve.port` in the global config, else 8989. Run `gad daemon start` again to change
-  it. `gad daemon restart` restarts it on the port it has, unless you give `--port`. If the port is taken, `start` fails and changes nothing.
+  can read all of them. For files, run `gad serve` in the plan's repo. While the daemon has the default ports, that one takes the next free ones and says which.
+- **The ports** are the page's (`--port`, else `serve.port` in the global config, else 8989) and the API's
+  (`--api-port`, else `serve.api_port`, else 8990). Run `gad daemon start` again to change them. `gad daemon restart`
+  keeps the ones it has, unless you give a flag. If a port is taken, `start` fails and changes nothing. A gad from before
+  the API port doesn't know `--api-port`: after going back to one, run `gad daemon start` to rewrite the service.
 - **It has to be an installed release,** and restarts after an update like any `gad serve`. It doesn't look for updates
   itself: your other gad commands do that.
 - **Its log** is `~/.config/gad/logs/gad.log`. What it prints before that's open is in `daemon.err` beside it on a Mac,
   and in `journalctl --user -u gad` on Linux.
-- **Its status** is `up` when its page answers, `down` when it isn't installed (after `gad daemon stop`), and `error`
-  when it's installed but its page doesn't answer: it's starting, it keeps crashing (see its log), or another
+- **Its status** is `up` when its API answers, `down` when it isn't installed (after `gad daemon stop`), and `error`
+  when it's installed but doesn't answer: it's starting, it keeps crashing (see its log), or another
   `gad serve` has its port. `Started` is when the `gad serve` that answers started; it's empty unless the status is up.
 - **On Linux it stops when you log out,** unless you run `loginctl enable-linger`.
 - **In WSL** it needs systemd, which `/etc/wsl.conf` turns on (`[boot]`, `systemd=true`). it's the same unit as on any
@@ -1296,7 +1315,7 @@ crash. It answers on 127.0.0.1 only.
 A gad built from source has the page only if it was built first, which needs Node 22.12 or later:
 
 ```sh
-make ui gad            # build the page (ui/ → go/api/dist), then the gad that embeds it
+make ui gad            # build the page (ui/ → go/web/dist), then the gad that embeds it
 gad serve          # serve it in dev mode, which keeps up with the checkout's code
 ```
 
@@ -1329,8 +1348,6 @@ limits.
 
 What the agent did is in `gad changes list` (actor `agent`, command `serve`) and its replies are in
 `gad comments list`.
-The API's port shows the page too, without live reload: dev mode builds that copy (`make ui`) when
-it starts or rebuilds gad, if it's missing or older than `ui/`.
 
 ## Formats and rules
 

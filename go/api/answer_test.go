@@ -78,7 +78,7 @@ func newFixture(t *testing.T) fixture {
 	if _, err := st.Save(context.Background(), doc); err != nil {
 		t.Fatal(err)
 	}
-	return fixture{t, st, New(Config{Store: st, UI: builtUI})}
+	return fixture{t, st, New(Config{Store: st})}
 }
 
 func (f fixture) page() mdplan.Page {

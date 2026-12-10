@@ -94,6 +94,9 @@ func (sv *saver) matchRefs(ctx context.Context, planID string, doc plan.Document
 func (sv *saver) deleteDroppedRefs(ctx context.Context, r refRows, keptTasks map[string]bool) error {
 	for id, b := range r.blockers {
 		if !r.blockerMatch.claimed[id] {
+			if err := sv.keepAsked(b); err != nil {
+				return err
+			}
 			if onUser(b.Kind) && !b.ResolvedAt.Valid {
 				if err := sv.refuseHeld(ctx, b, r, keptTasks); err != nil {
 					return err
@@ -169,6 +172,9 @@ func (sv *saver) saveBlockers(ctx context.Context, planID string, blockers []pla
 		if ok && st.Kind != string(kind) && (!onUser(st.Kind) || !kind.OnUser()) {
 			// Another kind is another row: a wait, or a blockers row. An open question or action that something
 			// else still waits on isn't deleted this way either.
+			if err := sv.keepAsked(st); err != nil {
+				return err
+			}
 			if onUser(st.Kind) && !st.ResolvedAt.Valid {
 				if err := sv.refuseHeld(ctx, st, r, r.keptTasks); err != nil {
 					return err
@@ -357,6 +363,27 @@ func (sv *saver) saveUserBlocker(ctx context.Context, planID, id, title string, 
 		var err error
 		if slug, err = sv.nextNumber(ctx, planID, blockers); err != nil {
 			return err
+		}
+	}
+	if ok && onUser(st.Kind) {
+		words, text, err := frozenAs(st, title, kind, b)
+		if err != nil {
+			return err
+		}
+		title, body = words, nullStr(text)
+		if outcome != st.Outcome && !st.ResolvedAt.Valid {
+			if err := sv.tx.keepReply(ctx, planID, id, st.Outcome.String); err != nil {
+				return err
+			}
+		}
+		if outcome != st.Outcome && strings.HasPrefix(outcome.String, plan.MarkDropped) {
+			may, err := sv.tx.mayLetGo(ctx, planID, id, st.Outcome.String)
+			if err != nil {
+				return err
+			}
+			if !may {
+				return fmt.Errorf("it can't be dropped: %s", theirsToDecide)
+			}
 		}
 	}
 	var err error
@@ -639,3 +666,11 @@ func (sv *saver) refTarget(ctx context.Context, ref string) (planID, taskID stri
 // refSlug is the plan slug a link's text names: the last element of a path, without backticks
 // and ".md" ("`../archive/plans/x.md`" → "x").
 func refSlug(s string) string { return strings.TrimSuffix(path.Base(strings.Trim(s, "`")), ".md") }
+
+// keepAsked refuses to delete a question or an action, which only the user may.
+func (sv *saver) keepAsked(b docBlocker) error {
+	if !onUser(b.Kind) || sv.tx.forUser() {
+		return nil
+	}
+	return fmt.Errorf("blocker %s can't be deleted: it was asked of the user. Close it with the outcome \"Dropped: why\", or replace it", b.Slug)
+}

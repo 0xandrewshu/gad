@@ -212,8 +212,14 @@ var imageTypes = map[string]string{
 // rawPolicy keeps a file that's a web page of its own away from gad. Its own scripts
 // run, since mocks often draw themselves, but it counts as another site even when it's opened by
 // itself, so they can't read gad's pages or API, and it loads nothing from anywhere. Never add
-// allow-same-origin: that would undo it. Only gad's page can put it in a frame.
+// allow-same-origin: that would undo it. Only gad's page can put it in a frame: from this port, or from its own
+// (Config.PageOrigins).
 const rawPolicy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+
+// rawPolicyFor is rawPolicy, with the page's addresses added to who may frame the file: frame-ancestors ends it.
+func rawPolicyFor(page []string) string {
+	return strings.Join(append([]string{rawPolicy}, page...), " ")
+}
 
 // rawArtifact is GET /api/plans/{slug}/artifacts/{artifact}/raw: an HTML file or an image as it is, for
 // a frame or an <img>. Anything else is sent as text.
@@ -241,6 +247,6 @@ func (c Config) rawArtifact(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", typ)
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", rawPolicy)
+	h.Set("Content-Security-Policy", rawPolicyFor(c.PageOrigins))
 	_, _ = w.Write(src) //nolint:gosec // the policy above keeps the file's own scripts away from gad
 }

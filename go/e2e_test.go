@@ -47,7 +47,7 @@ func runGad(t *testing.T, bin string, stdin []byte, args ...string) []byte {
 func gadEnv(t *testing.T) []string {
 	t.Helper()
 	dir := t.TempDir()
-	return append(os.Environ(), "GAD_DB="+filepath.Join(dir, "unused.db"), "GAD_SESSION=human", "GAD_ACTOR=", "GAD_LOG_LEVEL=", "GAD_API_PORT=",
+	return append(os.Environ(), "GAD_DB="+filepath.Join(dir, "unused.db"), "GAD_SESSION=human", "GAD_ACTOR=", "GAD_LOG_LEVEL=", "GAD_API_PORT=", "GAD_UI_PORT=",
 		"GAD_HOME="+filepath.Join(dir, "home"), "XDG_CONFIG_HOME=", "GAD_DELEGATED=1")
 }
 

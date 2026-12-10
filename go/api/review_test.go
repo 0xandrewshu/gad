@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -17,7 +18,7 @@ func question(title, design string, tasks ...string) map[string]any {
 }
 
 func review(verdict string, questions ...map[string]any) map[string]any {
-	return map[string]any{"verdict": verdict, "reply": "See `a.go`.", "questions": append([]map[string]any{}, questions...)}
+	return map[string]any{"verdict": verdict, "settled": true, "reply": "See `a.go`.", "questions": append([]map[string]any{}, questions...)}
 }
 
 // TestReviewFine: the review is under the answer, and closes the question.
@@ -57,7 +58,7 @@ func TestReviewFine(t *testing.T) {
 	}
 }
 
-// TestReviewConcern: a concern asks the user again, once; what they answer then is closed with it.
+// TestReviewConcern: a concern asks the user again, every time, with the thread; it closes once a review is fine.
 func TestReviewConcern(t *testing.T) {
 	f := newAgentFixture(t)
 	f.answer("1.1", "B", "")
@@ -72,10 +73,38 @@ func TestReviewConcern(t *testing.T) {
 		t.Fatalf("answered: %+v", got)
 	}
 	f.send("1.1")
-	f.run(1).reply(review("concern"))
+	r := f.run(1)
+	if !strings.Contains(r.req.Prompt, "agent (review):\nSee `a.go`.") {
+		t.Errorf("the prompt has no earlier review:\n%s", r.req.Prompt)
+	}
+	r.reply(review("concern"))
+	f.wait("")
+	if got := f.task("1.1").Question; got.Status != "open" || got.Answer != nil {
+		t.Fatalf("asked a second time: %+v", got)
+	}
+	f.answer("1.1", "B", "")
+	f.send("1.1")
+	f.run(2).reply(review("fine"))
 	f.wait("")
 	if got := f.task("1.1").Question; got.Status != "done" {
 		t.Errorf("closed: %+v", got)
+	}
+}
+
+// TestReviewUnsettled: what isn't settled stays open, even when the review files questions or calls it fine.
+func TestReviewUnsettled(t *testing.T) {
+	f := newAgentFixture(t)
+	f.answer("1.1", "B", "")
+	f.send("1.1")
+	out := review("fine", question("And when?", raised))
+	out["settled"] = false
+	f.run(0).reply(out)
+	f.wait("")
+	if got := f.task("1.1").Question; got.Status != "open" || got.Answer != nil {
+		t.Errorf("%+v", got)
+	}
+	if got := f.task("B2"); got.Title != "And when?" {
+		t.Errorf("%+v", got)
 	}
 }
 
@@ -238,5 +267,31 @@ func TestNotReviewed(t *testing.T) {
 	f.ask("1.1", func(b *plan.Blocker) { s, at := "B", "2026-12-04T09:00:00Z"; b.ResolvedAt, b.Outcome = &at, &s })
 	if got := f.task("1.1").Question.Submit; got != "" {
 		t.Errorf("saved by a push: %q", got)
+	}
+}
+
+// TestReviewOvertaken: what the user writes while an answer is being checked wasn't judged, so nothing is closed.
+func TestReviewOvertaken(t *testing.T) {
+	f := newAgentFixture(t)
+	f.answer("1.1", "B", "")
+	f.send("1.1")
+	r := f.run(0)
+	time.Sleep(2 * time.Millisecond) // later than the run's start, whatever the clock's step
+	ctx := context.Background()
+	if err := f.st.Update(ctx, func(tx *store.Tx) error {
+		doc, err := tx.Load(ctx, "demo")
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Slug == "1.1" })
+		_, err = tx.AddComment(ctx, plan.Comment{BlockerID: plan.NullID(doc.Blockers[i].ID), Kind: plan.CommentPlain, Body: "Wait, not that.", Actor: "user"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.reply(review("fine"))
+	f.wait("1.1 failed failed")
+	if got := f.task("1.1").Question; got.Status == "done" {
+		t.Errorf("closed: %+v", got)
 	}
 }

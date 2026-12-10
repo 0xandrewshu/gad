@@ -213,9 +213,14 @@ func TestQuestionSentBack(t *testing.T) {
 		if got := getQuestion(t, f.Slug, db); got.Outcome == nil || *got.Outcome != mark || !got.Open {
 			t.Errorf("after a pull and a push: %+v", got)
 		}
+		// Sent back with blockers update, which makes no send_back comment, so the reply goes on the question. The user's
+		// own "Request changes:" is the exception: it's kept as a comment, to show who asked.
+		where := `with no comment to reply under: gad comments create '{"blocker_id": "`
+		if strings.HasPrefix(mark, plan.MarkChanges) {
+			where = `gad comments create '{"parent_id": "`
+		}
 		if q, stderr := state(); q != "1.3" || !strings.Contains(stderr, "1.3: the user sent this question back") ||
-			!strings.Contains(stderr, `with no comment to reply under: gad comments create '{"blocker_id": "`) {
-			// Sent back with blockers update, which makes no send_back comment: the reply goes on the question.
+			!strings.Contains(stderr, where) {
 			t.Errorf("sent back: %s, %s", q, stderr)
 		}
 		// A started task still comes first.
@@ -259,14 +264,11 @@ func TestQuestionWarnings(t *testing.T) {
 		}
 	}
 
-	// On an update only when the question changes, and never once it's answered.
+	// What was asked stays as filed.
 	q, _ := ask("- A: Yes")
-	for _, tc := range []struct {
-		body string
-		warn bool
-	}{{`{"title": "Q2?"}`, false}, {`{"body": "- A: Maybe"}`, true}, {`{"outcome": "A", "body": "- A: No"}`, false}} {
-		if code, _, stderr := runWithIDs("", plan.NewID, "blockers", "update", q.ID, tc.body, "--db", db); code != ExitOK || strings.Contains(stderr, "the question has") != tc.warn {
-			t.Errorf("update %s: exit %d, %q", tc.body, code, stderr)
+	for _, body := range []string{`{"title": "Q2?"}`, `{"body": "- A: Maybe"}`, `{"outcome": "A", "body": "- A: No"}`} {
+		if code, _, stderr := runWithIDs("", plan.NewID, "blockers", "update", q.ID, body, "--db", db); code != ExitError || !strings.Contains(stderr, "stay as filed") {
+			t.Errorf("update %s: exit %d, %q", body, code, stderr)
 		}
 	}
 }

@@ -24,8 +24,8 @@ func logLine(t *testing.T, buf *bytes.Buffer) map[string]any {
 func TestLogRequests(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, nil))
-	ok := New(Config{Store: newStore(t), UI: builtUI, Log: log})
-	broken := New(Config{Store: brokenStore{}, UI: builtUI, Log: log})
+	ok := New(Config{Store: newStore(t), Log: log})
+	broken := New(Config{Store: brokenStore{}, Log: log})
 	for _, tc := range []struct {
 		name         string
 		h            http.Handler
@@ -34,10 +34,9 @@ func TestLogRequests(t *testing.T) {
 		status       int
 		sentBodyText string
 	}{
-		{name: "page", h: ok, method: "GET", url: "/", host: "localhost", level: "INFO", status: 200},
 		{name: "query", h: ok, method: "GET", url: "/api/plans?a=b%20c", host: "localhost", level: "INFO", status: 200},
 		{name: "not found", h: ok, method: "GET", url: "/api/nope", host: "localhost", level: "INFO", status: 404},
-		{name: "refused host", h: ok, method: "GET", url: "/", host: "evil.example", level: "INFO", status: 403},
+		{name: "refused host", h: ok, method: "GET", url: "/api/plans", host: "evil.example", level: "INFO", status: 403},
 		{name: "failed", h: broken, method: "GET", url: "/api/plans", host: "localhost", level: "ERROR", status: 500},
 		{name: "body", h: ok, method: "POST", url: "/api/plans/p/questions/D1/answer", host: "localhost", level: "INFO", status: 400, sentBodyText: "hunter2"},
 	} {
@@ -80,10 +79,10 @@ func TestLogRequests(t *testing.T) {
 func TestLogRequestsVersion(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&buf, nil))
-	if w := request(New(Config{Store: newStore(t), UI: builtUI, Log: log}), "GET", "/api/version", "localhost"); w.Code != http.StatusOK || buf.Len() > 0 {
+	if w := request(New(Config{Store: newStore(t), Log: log}), "GET", "/api/version", "localhost"); w.Code != http.StatusOK || buf.Len() > 0 {
 		t.Errorf("%d, logged %q", w.Code, &buf)
 	}
-	request(New(Config{Store: brokenStore{}, UI: builtUI, Log: log}), "GET", "/api/version", "localhost")
+	request(New(Config{Store: brokenStore{}, Log: log}), "GET", "/api/version", "localhost")
 	if line := logLine(t, &buf); line["status"] != float64(http.StatusInternalServerError) {
 		t.Errorf("a failed check: %v", line)
 	}
@@ -93,7 +92,7 @@ func TestLogRequestsVersion(t *testing.T) {
 func TestLogRequestsAgents(t *testing.T) {
 	f := newAgentFixture(t)
 	var buf bytes.Buffer
-	h := New(Config{Store: f.st, UI: builtUI, Agents: f.agents, Log: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	h := New(Config{Store: f.st, Agents: f.agents, Log: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	for _, tc := range []struct{ method, plan, level string }{
 		{"GET", "demo", "DEBUG"}, {"GET", "nope", "INFO"}, {"DELETE", "demo", "INFO"},
 	} {
@@ -125,7 +124,7 @@ func TestLogRequestsPanic(t *testing.T) {
 
 func TestLogRequestsClips(t *testing.T) {
 	var buf bytes.Buffer
-	h := New(Config{Store: newStore(t), UI: builtUI, Log: slog.New(slog.NewJSONHandler(&buf, nil))})
+	h := New(Config{Store: newStore(t), Log: slog.New(slog.NewJSONHandler(&buf, nil))})
 	request(h, "GET", "/?"+strings.Repeat("x", 10*maxLogged), "localhost")
 	if url, _ := logLine(t, &buf)["url"].(string); len(url) != maxLogged+len("…") {
 		t.Errorf("logged a URL of %d bytes", len(url))
@@ -138,7 +137,7 @@ func TestLogRequestsPoll(t *testing.T) {
 	f := newAgentFixture(t)
 	for _, withPoll := range []bool{true, false} {
 		var main, polls bytes.Buffer
-		c := Config{Store: f.st, UI: builtUI, Agents: f.agents, Log: slog.New(slog.NewJSONHandler(&main, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		c := Config{Store: f.st, Agents: f.agents, Log: slog.New(slog.NewJSONHandler(&main, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 		if withPoll {
 			c.PollLog = slog.New(slog.NewJSONHandler(&polls, nil))
 		}

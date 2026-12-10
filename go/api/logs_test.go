@@ -27,7 +27,7 @@ func TestLogs(t *testing.T) {
 		{filepath.Join(t.TempDir(), "none.log"), "", http.StatusOK, []string{}},
 		{"", "", http.StatusOK, []string{}},
 	} {
-		h := New(Config{Store: newStore(t), UI: builtUI, About: About{LogFile: tc.file}})
+		h := New(Config{Store: newStore(t), About: About{LogFile: tc.file}})
 		w := request(h, "GET", "/api/server/logs"+tc.query, "localhost")
 		if w.Code != tc.code {
 			t.Errorf("%s%s: %d, want %d: %s", tc.file, tc.query, w.Code, tc.code, w.Body)

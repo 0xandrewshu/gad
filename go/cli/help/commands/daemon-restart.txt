@@ -1,11 +1,13 @@
-usage: gad daemon restart [--port 8989] [--json]
+usage: gad daemon restart [--port 8989] [--api-port 8990] [--json]
 
-Stop the daemon and start it again, then print what gad daemon status does. It keeps its port
-unless --port gives another. With no daemon, it starts one, as gad daemon start does.
-  --port   the port to listen on, on 127.0.0.1 only (default: the daemon's own port; with no
-           daemon, serve.port in the global config, else 8989)
-  --json   print the status as JSON, as gad daemon status --json does
-If the port is taken, it exits 1 and changes nothing. If the page doesn't answer within 30
+Stop the daemon and start it again, then print what gad daemon status does. It keeps its ports
+unless --port or --api-port gives another. With no daemon, it starts one, as gad daemon start does.
+  --port       the page's port, on 127.0.0.1 only (default: the daemon's own; with no daemon,
+               serve.port in the global config, else 8989)
+  --api-port   the API's port, on 127.0.0.1 only (default: the daemon's own; with none,
+               serve.api_port in the global config, else 8990)
+  --json       print the status as JSON, as gad daemon status --json does
+If a port is taken, it exits 1 and changes nothing. If the page doesn't answer within 30
 seconds, it exits 1 and leaves no daemon.
 
 example:

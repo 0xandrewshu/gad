@@ -85,7 +85,7 @@ func TestListedPlans(t *testing.T) {
 
 	list := func(now time.Time) map[string]ListedPlan {
 		t.Helper()
-		h := New(Config{Store: st, UI: builtUI, Now: func() time.Time { return now }})
+		h := New(Config{Store: st, Now: func() time.Time { return now }})
 		w := request(h, "GET", "/api/plans", "localhost")
 		var got struct{ Plans []ListedPlan }
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {

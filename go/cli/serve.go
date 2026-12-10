@@ -28,6 +28,7 @@ import (
 	"gad/internal/plan"
 	"gad/internal/service"
 	"gad/internal/store"
+	"gad/web"
 )
 
 // runServe is `gad serve`: the API and the web page, on this machine only, until interrupted.
@@ -39,11 +40,12 @@ func runServe(env Env, args []string) int {
 	}
 	fs := newFlagSet(env, "gad serve")
 	dbPath := dbFlag(env, fs)
-	defaultPort, days := config.DefaultServePort, config.DefaultStaleDays
+	defaultPort, defaultAPI, days := config.DefaultServePort, config.DefaultAPIPort, config.DefaultStaleDays
 	if env.Config != nil {
-		defaultPort, days = env.Config.ServePort, env.Config.StaleDays
+		defaultPort, defaultAPI, days = env.Config.ServePort, env.Config.ServeAPIPort, env.Config.StaleDays
 	}
-	port := fs.Int("port", defaultPort, "the port to listen on (default: serve.port from the config, else 8989)")
+	port := fs.Int("port", defaultPort, "the port to show the page on (default: serve.port from the config, else 8989)")
+	apiFlag := fs.Int("api-port", defaultAPI, "the API's port, for the page and gad on other machines (default: serve.api_port from the config, else 8990; after a --port that isn't serve.port, the next free one)")
 	dir := fs.String("dir", "", "the plans directory, whose files the page shows (default: plans/ in the git repo you're in)")
 	pos, code, done := parseFlags(fs, args)
 	if done {
@@ -54,6 +56,9 @@ func runServe(env Env, args []string) int {
 	}
 	if *port < 0 || *port > 65535 {
 		return usageError(env, "serve: --port %d: want 0 to 65535 (0 picks a free one)", *port)
+	}
+	if *apiFlag < 0 || *apiFlag > 65535 {
+		return usageError(env, "serve: --api-port %d: want 0 to 65535 (0 picks a free one)", *apiFlag)
 	}
 
 	root, err := devRoot(env)
@@ -72,23 +77,44 @@ func runServe(env Env, args []string) int {
 		return fail(env, "serve: %v", err)
 	}
 
-	// Before the database, so a second `gad serve` fails without touching it.
-	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
-	if errors.Is(err, syscall.EADDRINUSE) && !flagSet(fs, "port") && env.daemonHas(*port) {
-		if beside := listenAfter(*port); beside != nil {
-			ln, err = beside, nil
-			tagged(env, tagAPI, "The gad daemon has port %d, so this one is on %d", *port, ln.Addr().(*net.TCPAddr).Port)
+	// Behind ui/dev.js the page is Vite's, so there's only the API to listen for.
+	var ln, apiLn net.Listener
+	var page int
+	if env.devPagePort() != 0 {
+		apiLn, err = listenAPI(*apiFlag, 0, false, false)
+	} else {
+		// Before the database, so a second `gad serve` fails without touching it.
+		ln, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
+		if errors.Is(err, syscall.EADDRINUSE) && !flagSet(fs, "port") && env.daemonHas(*port) {
+			if beside := listenAfter(*port); beside != nil {
+				ln, err = beside, nil
+				tagged(env, tagAPI, "The gad daemon has port %d, so this one is on %d", *port, ln.Addr().(*net.TCPAddr).Port)
+			}
 		}
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return fail(env, "serve: port %d is in use; give another with --port", *port)
+		}
+		if err != nil {
+			return fail(env, "serve: %v", err)
+		}
+		defer ln.Close() //nolint:errcheck // Serve closes it; this is for the returns before that
+		page = ln.Addr().(*net.TCPAddr).Port
+		// A gad serve that isn't on serve.port, for example beside the daemon, doesn't take the config's API port either. The
+		// daemon does: a service written before there were two ports names no API port, and gad daemon status asks the
+		// config's. A page that's on the API's own port moves the API, daemon or not.
+		daemon := env.Getenv(service.EnvDaemon) != ""
+		moved := !flagSet(fs, "api-port") && (page == *apiFlag || page != defaultPort && !daemon)
+		apiLn, err = listenAPI(*apiFlag, page, *port == 0, moved)
 	}
 	if errors.Is(err, syscall.EADDRINUSE) {
-		return fail(env, "serve: port %d is in use; give another with --port", *port)
+		// Copied to the log as an error, which is where to look when a daemon's page stops answering after an update.
+		return fail(env, "serve: port %d, for the API, is in use, so neither the page nor the API started; free it, or give another with --api-port", *apiFlag)
 	}
 	if err != nil {
-		return fail(env, "serve: %v", err)
+		return fail(env, "serve: the API port: %v", err)
 	}
-	defer ln.Close() //nolint:errcheck // Serve closes it; this is for the returns before that
-	addr := ln.Addr().(*net.TCPAddr)
-	code, restart := env.serve(ln, files, *dbPath, days)
+	defer apiLn.Close() //nolint:errcheck // Serve closes it; this is for the returns before that
+	code, restart := env.serve(ln, apiLn, files, *dbPath, days)
 	if restart == "" {
 		return code
 	}
@@ -96,7 +122,7 @@ func runServe(env Env, args []string) int {
 	if env.Logger != nil {
 		env.Logger.Info("restarting", "exe", restart)
 	}
-	return fail(env, "serve: can't restart: %v", become(restart, os.Args, addr.Port))
+	return fail(env, "serve: can't restart: %v", become(restart, os.Args, page, apiLn.Addr().(*net.TCPAddr).Port))
 }
 
 // daemonHas reports whether the gad daemon runs on port. Its page sends people to a gad serve in a plan's repo, so
@@ -114,6 +140,20 @@ func (env Env) daemonHas(port int) bool {
 	return pid == s.PID
 }
 
+// listenAPI opens the API's port: port itself, or, for a gad serve that moved off serve.port, the first free one after
+// the page's. With --port 0 and no --api-port it's any free one.
+func listenAPI(port, page int, anyPage, moved bool) (net.Listener, error) {
+	if moved && anyPage {
+		port = 0
+	} else if moved {
+		if ln := listenAfter(page); ln != nil {
+			return ln, nil
+		}
+		return nil, fmt.Errorf("none of the 10 ports after %d is free; give one with --api-port", page)
+	}
+	return net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+}
+
 // listenAfter takes the first free port of the 10 after port, or returns nil.
 func listenAfter(port int) net.Listener {
 	for p := port + 1; p <= min(port+10, 65535); p++ {
@@ -124,8 +164,10 @@ func listenAfter(port int) net.Listener {
 	return nil
 }
 
-// serve answers on ln until interrupted. When gad was updated meanwhile, it returns the gad to restart as.
-func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) (code int, restart string) {
+// serve shows the page on ln and answers the API, for the page and gad on other machines, on apiLn, until interrupted.
+// ln is nil behind ui/dev.js, where Vite shows the page. When gad was updated
+// meanwhile, it returns the gad to restart as.
+func (env Env) serve(ln, apiLn net.Listener, files api.Files, dbPath string, days int) (code int, restart string) {
 	st, err := openStore(env, dbPath)
 	if err != nil {
 		return fail(env, "serve: %v", err), ""
@@ -160,14 +202,29 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 	defer watching.Wait() // before the database closes
 	watch, unwatch := context.WithCancel(ctx)
 	defer unwatch()
-	watching.Go(func() { served.WatchJobs(watch) })
-	srv := &http.Server{
-		Handler:           api.New(served),
-		ReadHeaderTimeout: 10 * time.Second,
-		// A whole request, body included, as a client's call may take (callTimeout): a client that sends a body slowly,
-		// or never finishes it, can't hold a connection and its memory open for long.
-		ReadTimeout: 2 * time.Minute,
+	server := func(h http.Handler) *http.Server {
+		return &http.Server{
+			Handler:           h,
+			ReadHeaderTimeout: 10 * time.Second,
+			// A whole request, body included, as a client's call may take (callTimeout): a client that sends a body slowly,
+			// or never finishes it, can't hold a connection and its memory open for long.
+			ReadTimeout: 2 * time.Minute,
+		}
 	}
+	served.APIPort = apiLn.Addr().(*net.TCPAddr).Port
+	listeners, servers := []net.Listener{apiLn}, []*http.Server{nil}
+	if ln != nil {
+		served.PageOrigins = api.PageOrigins(ln.Addr().(*net.TCPAddr).Port, hosts)
+		pageSide := web.New(web.Config{APIPort: served.APIPort, Hosts: hosts})
+		if env.Logger != nil {
+			pageSide = api.LogRequests(env.Logger, pageSide)
+		}
+		listeners, servers = append(listeners, ln), append(servers, server(pageSide))
+	} else {
+		served.PageOrigins = api.PageOrigins(env.devPagePort(), nil)
+	}
+	servers[0] = server(api.New(served))
+	watching.Go(func() { served.WatchJobs(watch) }) // last: it copies served
 	updated := make(chan string, 1)
 	if _, exe, err := env.installed(); err == nil && env.started != nil {
 		f := follow{
@@ -181,11 +238,15 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 			}
 		}()
 	}
-	failed := make(chan error, 1)
-	go func() { failed <- srv.Serve(ln) }()
+	failed := make(chan error, len(listeners))
+	for i, l := range listeners {
+		go func() { failed <- servers[i].Serve(l) }()
+	}
 	// ui/dev.js reads the first line, to know that gad is up.
-	tagged(env, tagAPI, "Serving %s on port %d", dbPath, ln.Addr().(*net.TCPAddr).Port)
-	tagged(env, tagUI, "Open http://%s (Ctrl-C to stop)", ln.Addr())
+	tagged(env, tagAPI, "Serving %s on port %d", dbPath, served.APIPort)
+	if ln != nil {
+		tagged(env, tagUI, "Open http://%s (Ctrl-C to stop)", ln.Addr())
+	}
 
 	select {
 	case err := <-failed:
@@ -197,10 +258,24 @@ func (env Env) serve(ln net.Listener, files api.Files, dbPath string, days int) 
 	// Requests take milliseconds; anything still open after this is an idle browser connection.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		_ = srv.Close() // gave up waiting; exiting closes the connections anyway
+	for _, s := range servers {
+		if err := s.Shutdown(ctx); err != nil {
+			_ = s.Close() // gave up waiting; exiting closes the connections anyway
+		}
 	}
 	return ExitOK, restart
+}
+
+// devPagePort is the port Vite serves the page on, for a gad serve that ui/dev.js runs; else 0.
+func (env Env) devPagePort() int {
+	if env.Getenv(envServePlain) == "" {
+		return 0
+	}
+	port, err := strconv.Atoi(env.Getenv(envDevPagePort))
+	if err != nil || port < 1 || port > 65535 {
+		return 0
+	}
+	return port
 }
 
 // about is what the Server page shows about this gad serve, which serves the database at dbPath.
@@ -267,7 +342,7 @@ func (env Env) agents(files api.Files, dbPath string) *api.Agents {
 	by := env.userChange()
 	by.Actor, by.Agent, by.Session = "agent", "claude-code", ""
 	by.Cwd, by.Place = tildeHome(files.Root, env.Getenv("HOME")), env.placeAt(files.Root)
-	c := api.AgentConfig{Runner: agent.Claude{Gad: env.exe(), DB: dbPath}, Change: by, Log: env.Logger, MergedPRs: ghMergedPRs}
+	c := api.AgentConfig{Runner: agent.Claude{Gad: env.exe(), DB: dbPath, Log: env.Logger}, Change: by, Log: env.Logger, MergedPRs: ghMergedPRs}
 	if env.MergedPRs != nil {
 		c.MergedPRs = func(ctx context.Context, _, branch string) ([]gitrepo.PR, error) { return env.MergedPRs(ctx, branch) }
 	}

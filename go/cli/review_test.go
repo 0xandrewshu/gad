@@ -32,10 +32,11 @@ func TestReplyAndReview(t *testing.T) {
 		t.Fatalf("asked again: %+v", b)
 	}
 	answer()
-	code, _, stderr := runWithIDs("", plan.NewID, "blockers", "update", q.ID, `{"outcome": null, "review": "Still."}`, "--db", db)
-	if code != ExitError || !strings.Contains(stderr, "once already") {
-		t.Fatalf("second concern: exit %d, %s", code, stderr)
+	run("blockers", "update", q.ID, `{"outcome": null, "review": "Still.", "updated_at": "`+get().UpdatedAt+`"}`)
+	if b := get(); b.Status != "open" || b.Outcome != nil {
+		t.Fatalf("asked a second time: %+v", b)
 	}
+	answer()
 	run("blockers", "update", q.ID, `{"review": "1.2 can keep it."}`)
 	if b := get(); b.Status != "done" || b.ResolvedAt == nil || b.Open {
 		t.Fatalf("closed: %+v", b)
@@ -85,7 +86,7 @@ func TestUndoDeletedReply(t *testing.T) {
 	u := newUndoDB(t)
 	q := blockerOf(t, u.run("setup", "blockers", "create", `{"kind": "user_question", "plan_id": "p", "title": "Keep it?"}`))
 	u.run("setup", "blockers", "update", q.ID, `{"outcome": "Yes"}`)
-	u.undo(u.do("bad", "blockers", "delete", q.ID))
+	u.undo(u.do("human", "blockers", "delete", q.ID))
 	if b := blockerOf(t, u.run("setup", "blockers", "get", q.ID)); b.Status != "ready" {
 		t.Fatalf("restored: %s", b.Status)
 	}

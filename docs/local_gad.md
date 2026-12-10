@@ -144,7 +144,7 @@ trusted_dirs = ["~/code/apps"]
 - **To try the client daemon,** run `bin/gad daemon poll` with the `GAD_HOME` that joined the throwaway server:
   `bin/gad daemon start` needs an installed release, and would replace your own daemon.
 - **To try it on one machine,** run a throwaway server on this worktree's ports with its own database
-  (`bin/gad serve --port <a port from bin/wt ports> --db /tmp/srv.db`) and point another `GAD_HOME` at it; `go/remote_e2e_test.go`
+  (`bin/gad serve --api-port <a port from bin/wt ports> --db /tmp/srv.db`) and point another `GAD_HOME` at that port; `go/remote_e2e_test.go`
   does the same with two machines.
 
 ### The logs: `.config/gad/logs/gad.log`
@@ -183,9 +183,9 @@ Each worktree has 10 ports of its own, so several can serve at once and each kee
 - **They're kept in `.config/gad/env`** (gitignored), as `GAD_PORT_BASE`, `GAD_UI_PORT` and
   `GAD_API_PORT`. Until that file is deleted they don't change. Removing the worktree frees them.
 - **`bin/wt list` shows every worktree's,** and `bin/wt ports` prints this one's.
-- **gad reads only `GAD_API_PORT` from the file,** as `serve.port`, and only in a trusted repo. The
-  other lines are for `bin/wt` and `bin/gad serve`'s dev mode (`docs/cli.md`, "Web page"). The API's port
-  shows the page too, as last built (`make ui`, or dev mode when that build is out of date).
+- **gad reads `GAD_UI_PORT` and `GAD_API_PORT` from the file,** as `serve.port` and `serve.api_port`, and only in a
+  trusted repo. `GAD_PORT_BASE` is for `bin/wt`. In dev mode, Vite has the page's port and gad the API's
+  (`docs/cli.md`, "Web page").
 - **Another clone of the repo** doesn't know about this one's worktrees, and starts at 8000 too.
 - **The range is set in `bin/wt`** (`PORT_FIRST`, `PORT_LAST`).
 
@@ -196,9 +196,9 @@ Each worktree has 10 ports of its own, so several can serve at once and each kee
 | `GAD_DB`             | overrides `db.path` (relative to the cwd)                                  |
 | `GAD_ACTOR`          | overrides `identity.actor`                                                |
 | `GAD_LOG_LEVEL`      | overrides `log.level`                                                     |
-| `GAD_API_PORT`       | overrides `serve.port`, and `.config/gad/env`                             |
-| `GAD_UI_PORT`        | overrides `.config/gad/env` for dev mode's page                        |
-| `GAD_SERVE_PLAIN`    | `bin/gad serve` without dev mode: one server, on the API's port           |
+| `GAD_UI_PORT`        | overrides `serve.port` (the page), and `.config/gad/env`                  |
+| `GAD_API_PORT`       | overrides `serve.api_port`, and `.config/gad/env`                         |
+| `GAD_SERVE_PLAIN`    | `bin/gad serve` without dev mode: the page as last built                  |
 | `GAD_HOME`           | moves the global dir (config, global db, global logs)                      |
 | `GAD_DELEGATED`      | set by a handover to stop a second one; set it yourself to run exactly the binary you typed |
 | `GAD_DELEGATED_FROM` | set by a handover: the binary that handed over (shown by `config show` and in logs) |
@@ -283,7 +283,7 @@ T=$(mktemp -d) && mkdir "$T/home" "$T/out" && git init -q "$T/shop"    # commit 
 GAD=$PWD/bin/gad
 export GAD_HOME=$T/home GAD_DB=$T/e2e.db GAD_DELEGATED=1
 (cd "$T/shop" && "$GAD" plans create < plan.md)    # run in the repo, so gad knows where its code is
-(cd "$T/out" && GAD_DAEMON=1 "$GAD" serve --port <a port from bin/wt ports>)
+(cd "$T/out" && GAD_DAEMON=1 "$GAD" serve --port <a port from bin/wt ports> --api-port <another>)
 ```
 
 Run it in a shell of its own, which keeps the `export` off your other commands. `plan.md` needs the sections of a plan

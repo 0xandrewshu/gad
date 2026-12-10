@@ -33,16 +33,10 @@ dev: gad
 dev-shared: gad
 	@utils/make/dev-setup.sh global $(PLAN)
 
-# The web page `gad serve` shows (ui/), built into go/api/dist, which the next `make gad` embeds.
+# The web page `gad serve` shows (ui/), built into go/web/dist, which the next `make gad` embeds.
 # Needs Node; gad builds without it, and then serves a page saying how to build this one. To work on
 # the page or gad with live reload, run `bin/gad serve`.
 ui: ui/node_modules
-	cd ui && npm run build
-
-# The same build, only if it's missing or older than what it's made from: for ui/dev.js. The folders
-# are listed too, since deleting a file changes only its folder's time.
-UI_SOURCES := $(shell find ui/src ui/public) $(addprefix ui/,index.html package.json package-lock.json tsconfig.json vite.config.ts)
-go/api/dist/index.html: $(UI_SOURCES) | ui/node_modules
 	cd ui && npm run build
 
 # Type check and test the web page without building it.

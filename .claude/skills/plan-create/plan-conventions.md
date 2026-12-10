@@ -163,13 +163,24 @@ when they write one.
 - **Review.** A reply doesn't close it: only a review does, and until then what it holds up stays 🚫. When the user
   answers you in the chat, record, review and close it in one call, with one line on what you checked:
   `{"outcome": "A: …", "review": "…"}`. One that was answered elsewhere and is in review comes to you from
-  `gad tasks next`, in `question`. Run `gad runs start <plan>:B1`, check it against the code and the plan, then send
-  `{"review": "what you checked", "updated_at": "<as read>"}`, which closes it. If it can't be acted on, send
-  `{"outcome": null, "review": "what's wrong", "updated_at": "<as read>"}`, which asks them again: gad allows that
-  once. If either is refused because it changed, read it again and check the new answer. A reply whose `status` is
+  `gad tasks next`, in `question`. Run `gad runs start <plan>:B1`, check it against the code and the plan. Close it only when
+  what it was raised for is met: a question decided, or every step of an action done. Answering what they asked, or
+  part of it being done, doesn't meet it. To close, send `{"review": "what you checked", "updated_at": "<as read>"}`.
+  Otherwise send `{"outcome": null, "review": "what's wrong or missing", "updated_at": "<as read>"}`, which asks them
+  again. If either is refused because it changed, read it again and check the new answer. A reply whose `status` is
   `ready` isn't sent yet: leave it. Without gad there's no review step: write the `resolved` State once you've checked the answer.
-- **Not needed anymore.** gad refuses to delete one that something waits on. Resolve it with `Dropped: <why>`,
-  and only when the plan has changed so that nobody needs the answer.
+- **It stays as asked.** gad refuses a new title, body or kind for a question or action, from a command or a
+  pushed file: what the user is asked is what the answer is judged against. When they ask about it, or you have more to
+  add, write in its thread: `gad comments create '{"blocker_id": "<its id>", "body": "…"}'`.
+- **No longer right.** Don't work around it. Say why in its thread, say what a new one would ask, and ask the user
+  whether to replace it. Once they agree:
+  `gad blockers create '{"kind": "user_question", "replaces": "<plan>:B1", "why": "…", "title": "…", "body": "…",
+  "user_asked": "<their words>"}'`. The new one takes over what the old one holds up and waits on, and the old one closes
+  as `Dropped: replaced by B2: …`. `user_asked` isn't needed when they sent it back with `Request changes:`
+  themselves (on the page, or their own shell), or haven't replied or commented on it.
+- **Not needed anymore.** Resolve it with `Dropped: <why>`, and only when the plan has changed so that nobody needs the
+  answer. Once the user has replied or commented on it, ask them first, and send their words as `user_asked`; the same
+  goes for taking a task out of its `holds`. gad doesn't let an agent delete one.
 - **Sent back.** An outcome that starts with `Clarify:` or `Request changes:` isn't an answer. The user wants
   something explained, or the thing under review changed, first. The question stays open (`open: Clarify: …`),
   what it holds up stays 🚫, and `gad tasks next` gives it to you in `question`. Run `gad runs start <plan>:B1`
@@ -177,17 +188,13 @@ when they write one.
   - **`Clarify:`** Answer in the question's thread, where `gad tasks next` says: under the comment they sent it
     back with, `gad comments create '{"parent_id": "<its id>", "body": "…"}'`, or, when it was sent back with no
     comment (`gad blockers update`, a push), on the question itself, `{"blocker_id": "<its id>", "body": "…"}`. Write
-    it for someone who hasn't seen the code. Read the thread first, and don't repeat an earlier reply. Leave the
-    body as it is, unless the question itself
-    substantively changes: it says something wrong, an option is missing or means something else, the
-    recommendation or a cost changes, or every reader needs the answer in order to choose. Then change only that
-    part, keep the rest word for word, and say in the reply what changed. Wording you'd have put another way is no
-    reason to change it, and neither is a question of theirs that the reply answers.
-  - **`Request changes:`** Make the changes.
+    it for someone who hasn't seen the code. Read the thread first, and don't repeat an earlier reply. If their
+    question shows that this one is no longer right, say so in the reply and ask whether to replace it.
+  - **`Request changes:`** Make the changes to what it's about, such as a mockup. If the question itself has to change,
+    replace it (**No longer right**, above), and stop there.
 
-  Then empty the outcome, which puts the question back to the user, whether or not the body changed (a reply alone
-  does too); if it changed, also say in the Work Log what changed. Don't resolve it. One that still waits on
-  something can be sent back too. The user can also have `gad serve` rewrite a `Clarify:` one, so read it again
+  Then empty the outcome, which puts the question back to the user. Don't resolve it. One that still waits on
+  something can be sent back too. The user can also have `gad serve` answer a `Clarify:` one, so read it again
   just before you save, and leave it alone if its outcome is empty by then.
 - **From a review.** An agent that `gad serve` started may file a question about something that an answer
   left open. Treat it like any other.
@@ -227,16 +234,17 @@ jq -n --arg answer "A: Keep them, as redirects" --arg checked "The router can re
   gad blockers update 2026-12-01-demo:B1
 ```
 
-To put one back to the user after they sent it back, once it's reworked, send the `updated_at` from when you last
-read it. gad refuses it without (the output of `gad tasks next`, and of `gad blockers get` and `update`, has it):
+To put one back to the user after they sent it back, once you've done what they asked, send the `updated_at` from when
+you last read it. gad refuses it without (the output of `gad tasks next`, and of `gad blockers get` and `update`, has
+it):
 
 ```sh
-jq -n --rawfile body "<file>" --arg at "<updated_at>" '{body: $body, outcome: null, updated_at: $at}' |
+jq -n --arg at "<updated_at>" '{outcome: null, updated_at: $at}' |
   gad blockers update 2026-12-01-demo:B1
 ```
 
 It fails, changing nothing, if the user wrote or answered something in the meantime. Then read the question
-again: rework it for the new outcome, or leave it if it's answered now.
+again: act on the new outcome, or leave it if it's answered now.
 
 ## Stopping for the user
 

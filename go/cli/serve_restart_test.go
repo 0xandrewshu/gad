@@ -91,8 +91,8 @@ func TestFollow(t *testing.T) {
 
 func TestRestartArgs(t *testing.T) {
 	t.Parallel()
-	once := restartArgs([]string{"gad", "serve", "--port", "0"}, 8123)
-	if want := []string{"gad", "serve", "--port", "0", "--port=8123"}; !slices.Equal(once, want) || !slices.Equal(restartArgs(once, 8123), want) {
-		t.Errorf("%v, then %v", once, restartArgs(once, 8123))
+	once := restartArgs([]string{"gad", "serve", "--port", "0"}, 8123, 8124)
+	if want := []string{"gad", "serve", "--port", "0", "--port=8123", "--api-port=8124"}; !slices.Equal(once, want) || !slices.Equal(restartArgs(once, 8123, 8124), want) {
+		t.Errorf("%v, then %v", once, restartArgs(once, 8123, 8124))
 	}
 }

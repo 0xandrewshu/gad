@@ -65,6 +65,11 @@ func logRequests(log, pollLog *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
+// LogRequests logs each request to next as the API does its own, for the page's port.
+func LogRequests(log *slog.Logger, next http.Handler) http.Handler {
+	return logRequests(log, nil, next)
+}
+
 type requestKey struct{}
 
 // requestID is the ID that logRequests gave the request; "" when requests aren't logged.

@@ -17,6 +17,10 @@ import (
 // gad it runs, which would otherwise start another dev server.
 const envServePlain = "GAD_SERVE_PLAIN"
 
+// envDevPagePort is the port Vite serves the page on, which ui/dev.js sets for the gad it runs: that gad then opens no
+// page port of its own, and its API takes the page's calls from Vite's. It's read only with envServePlain.
+const envDevPagePort = "GAD_SERVE_DEV_PAGE_PORT"
+
 // builtIn is the checkout of gad's own repo that this gad was built in. It's empty for an installed gad.
 func (env Env) builtIn() (string, error) {
 	if env.Config == nil {
@@ -56,7 +60,7 @@ func servesDev(env Env) bool {
 }
 
 // serveDev is `gad serve` in dev mode: root's ui/dev.js, which runs Vite's dev server for the page and
-// a `gad serve` behind it, rebuilt when go/ changes.
+// a `gad serve` for the API, rebuilt when go/ changes.
 func serveDev(env Env, fs *flag.FlagSet, root string) int {
 	tagged(env, tagUI, "Local gad, built in %s: starting in dev mode, which follows changes in ui/ and go/", root)
 	if env.Logger != nil {
@@ -66,7 +70,7 @@ func serveDev(env Env, fs *flag.FlagSet, root string) int {
 	// directory, so relative paths, and the repo whose plans it shows, stay the same.
 	node := []string{"node", filepath.Join(root, "ui", "dev.js")}
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "db" || f.Name == "dir" || f.Name == "port" {
+		if f.Name == "db" || f.Name == "dir" || f.Name == "port" || f.Name == "api-port" {
 			node = append(node, "--"+f.Name+"="+f.Value.String())
 		}
 	})

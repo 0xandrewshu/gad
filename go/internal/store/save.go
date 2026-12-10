@@ -97,6 +97,7 @@ type saver struct {
 	newBlockers map[string]bool   // blockers this save created, and "<blocker>/<task>" for each new wait of a task
 	wrote       []string          // blockers this save created or changed, and "<blocker>/<task>" for each wait of a task it wrote
 	pending     []pendingWait     // waits saveBlockers adds last
+	tx          *Tx               // who the save is for (frozen.go)
 
 	warn func(format string, a ...any) // reported once the transaction commits
 }

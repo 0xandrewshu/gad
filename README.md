@@ -108,7 +108,7 @@ Each question holds up only the tasks that need the answer. Once you answer,
 they can go ahead.
 
 You can also answer in the browser, in a plan's Blockers tab in `gad serve`. A button there sends what you saved to
-Claude Code, which checks your answers and rewrites the questions you found unclear. The tasks that wait on an answer
+Claude Code, which checks your answers and replies to what you found unclear. The tasks that wait on an answer
 start once it's been checked.
 
 ### See where everything stands
@@ -148,8 +148,9 @@ In `gad serve`:
   draft for you to apply.
 - **Requests page:** + New request asks for anything in words, such as explaining something. Each
   request has its own page: the conversation with its agent, its questions to answer, and its notes.
-- **A plan's page:** + New request says what should change in that plan, and its Requests tab lists the
-  plan's requests. The agent also links other plans your text is about; Remove takes a link off.
+- **A plan's page:** + New request says what should change in that plan, or has it reviewed, and
+  its Requests tab lists the plan's requests. The agent also links other plans your text is about;
+  Remove takes a link off.
 - **Activity page:** what every agent did, by session. Undo takes back one change or a whole session,
   and keeps later work; when later work is in the way, an agent can do the undo. `gad changes undo`
   does the same from a shell.
@@ -163,12 +164,12 @@ terminal can: read the code and anything around it, run commands, and use `gad`.
 a command. They're told to change nothing you didn't ask for, but that's an instruction rather than a limit,
 and gad can only undo what changed in its database.
 
-The page has no login. It listens only on 127.0.0.1 and refuses what other web sites send, but any account or
-program on your computer can use it, including to have an agent run commands as you. So don't run it on a
-shared computer. To share it with your other machines, put it behind a TLS reverse proxy on a private network, or
-an SSH tunnel ([One server for several machines](docs/servers.md)): anyone who can reach it there can
-also run commands as you, so share it only with machines and people you'd give a shell. Never expose it to the
-internet. Commands from other machines need a machine's token. `gad daemon start` keeps the page running while
+The page has no login. gad listens only on 127.0.0.1, with the page on one port (8989) and its API on another (8990),
+and refuses what other web sites send, but any account or program on your computer can use the API, including to have
+an agent run commands as you. So don't run it on a shared computer. To share it with your other machines, put the API
+port behind a TLS reverse proxy on a private network, or an SSH tunnel ([One server for several machines](docs/servers.md)):
+anyone who can reach it there can also run commands as you, so share it only with machines and people you'd give a
+shell. Never expose it to the internet. Commands from other machines need a machine's token. `gad daemon start` keeps the page running while
 you're logged in, agents included: they read the checkouts this machine has used ([docs/cli.md](docs/cli.md)).
 
 gad itself commits and pushes nothing.

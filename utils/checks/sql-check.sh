@@ -36,6 +36,6 @@ sql='(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|PRAGMA|WHERE)[[:space:]]'
 while IFS= read -r hit; do
   report "SQL built from strings: $hit"
 done < <(go_files ! -path '*/internal/store/db/*' -print0 |
-  xargs -0 grep -nE "fmt\.Sprint[fl]?\(\"[^\"]*$sql|\"[^\"]*$sql[^\"]*\" *\+|\+ *\"[^\"]*$sql" || true)
+  xargs -0 grep -nE "fmt\.Sprint[fl]?\(\"[^\"]*$sql|\"[^\"]*${sql}[^\"]*\" *\+|\+ *\"[^\"]*$sql" || true)
 
 exit $status

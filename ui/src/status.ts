@@ -3,7 +3,7 @@
 
 import { isWaiting, type Blocker, type Blockers, type Yours } from './needs.ts'
 import { isClosed, type Comment, type Page, type Question, type Run, type Started } from './plan.ts'
-import { LABEL, MARK, TURN, words, type StateTurn } from './states.ts'
+import { closedWords, LABEL, lastClosedFirst, MARK, TURN, words, type StateTurn } from './states.ts'
 import { clock } from './time.ts'
 
 export { MARK }
@@ -11,8 +11,9 @@ export { MARK }
 /** Whose turn it is: a stored state's, or a blocker outside the plan, or one nobody can answer in a closed plan. */
 export type Turn = StateTurn | 'outside' | 'closed'
 
-/** text is empty for one that says what it waits for instead. since is when an agent started, for a clock after the text. */
-export type Status = { turn: Turn; text: string; since?: string }
+/** text is empty for one that says what it waits for instead. since is when an agent started, for a clock after the
+ * text. closed is when a done or dropped one was closed. */
+export type Status = { turn: Turn; text: string; since?: string; closed?: string }
 
 export const runOf = (page: Page, task: string): Run | undefined => page.agent.runs.find((r) => r.task === task)
 /** The agent of another session that has a question, when this page has none at work on it. */
@@ -48,7 +49,8 @@ function activeStatus(page: Page, b: Blocker): Status {
   const run = runOf(page, number)
   const other = startedOn(page, number)
   const turn: StateTurn = isLive(run) ? 'review' : TURN[status]
-  const at = (more = '', since?: string): Status => ({ turn, text: words(turn, more), since })
+  const closed = turn === 'done' || turn === 'dropped' ? (b.kind === 'ask' ? b.waits : q!).resolved_at || undefined : undefined
+  const at = (more = '', since?: string): Status => ({ turn, text: closed ? closedWords(turn, closed, more) : words(turn, more), since, closed })
   const back = q?.sent_back
   switch (turn) {
     case 'review':
@@ -83,12 +85,15 @@ export type Group = { title: string; items: Blocker[] }
 /** How many blockers wait for a reply now: as many as the list has under "Ready for you". */
 export const countOnYou = (page: Page, { you }: Blockers) => you.filter((b) => ['you', 'ready'].includes(statusOf(page, b).turn)).length
 
-/** The list, by state. A group with nothing in it is left out. */
+/** The list, by state: the done and dropped ones with the last closed first. A group with nothing in it is left out. */
 export function groupsOf(page: Page, { you, later, outside }: Blockers): Group[] {
   const all = [...you, ...later, ...outside]
   const turns: Turn[] = ['you', 'ready', 'review', 'later', 'outside', 'done', 'dropped', 'closed']
   const title = (t: Turn) => (t === 'outside' ? 'Outside this plan' : t === 'closed' ? 'Closed' : LABEL[t])
-  return turns.map((turn) => ({ title: title(turn), items: all.filter((b) => statusOf(page, b).turn === turn) })).filter((g) => g.items.length > 0)
+  const status = new Map(all.map((b) => [b, statusOf(page, b)]))
+  const closed = (b: Blocker) => status.get(b)!.closed ?? ''
+  const of = (turn: Turn) => all.filter((b) => status.get(b)!.turn === turn).sort((a, b) => lastClosedFirst(closed(a), closed(b)))
+  return turns.map((turn) => ({ title: title(turn), items: of(turn) })).filter((g) => g.items.length > 0)
 }
 
 /** What the button sends to agents: the replies and finished actions that no review has closed. */

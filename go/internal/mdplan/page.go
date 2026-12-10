@@ -128,6 +128,8 @@ type PageAction struct {
 	Step      string       `json:"step"`     // failed or ""
 	Submit    string       `json:"submit"`   // as a question's: SubmitReview while it waits to be sent or reviewed
 	DoneAt    string       `json:"done_at"`  // when it was done or dropped
+	// ResolvedAt is when it was closed; "" while it's open, though it may be said done.
+	ResolvedAt string `json:"resolved_at"`
 	// OutcomeHTML is how it went, or why nobody needs it anymore.
 	OutcomeHTML string        `json:"outcome_html"`
 	Replies     []PageComment `json:"replies"` // what the user and agents wrote on it, oldest first
@@ -626,7 +628,7 @@ func (b *pageBuilder) actions(p *Page) error {
 		} else {
 			a.State, a.DoneAt = ActionDone, b.stamps[bl.ID].UpdatedAt
 			if bl.ResolvedAt != nil {
-				a.DoneAt = *bl.ResolvedAt
+				a.DoneAt, a.ResolvedAt = *bl.ResolvedAt, *bl.ResolvedAt
 			}
 			if bl.Dropped() {
 				a.State = ActionDropped

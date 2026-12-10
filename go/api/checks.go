@@ -511,7 +511,8 @@ func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r stor
 	if len(blockers) > 0 {
 		b.WriteString("\nAn earlier check asked the user these questions, and they answered, or sent them back to be clarified or " +
 			"changed. Go by their answers, don't ask them again, and check again: the plans may have changed since. Ask only about " +
-			"what's new, and ask again, clearer, what was sent back.\n")
+			"what's new, and ask again, clearer, what was sent back. An answer that asks you something, or doesn't decide the " +
+			"question, isn't one: answer theirs and ask again.\n")
 		for _, x := range blockers {
 			fmt.Fprintf(&b, "\n%s: **%s**\n", x.Slug, x.Title)
 			if x.Body != nil {
@@ -840,6 +841,10 @@ Compare what gad knows, below, with the code and the git history. For each thing
 - ask: only the user can settle it. Write a full question: why it matters, two options or more, each with a key (A, B…), and
   the key you recommend. Ask only when the answer changes what gad does.
 Each verdict has evidence: files and lines, commits, or what the plan says.
+Before you finish, read again what they asked first. A request with nothing left to ask is closed, so what you propose
+or write has to meet all of that, not only their latest answer or message. Ask about what it doesn't. What they asked
+stays as written: when it's wrong or no longer applies, ask them whether to cancel this request and make a new one,
+rather than do something else in its place.
 Whatever the request's kind, you may propose any change gad knows, to the plans it's about, their parent plans and the
 plans it makes. The kind is what the user asked first: when what you find calls for something else, such as archiving a
 plan they asked to close whose work was never done, ask them, and propose what they choose. A request to close a plan is

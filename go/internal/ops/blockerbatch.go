@@ -20,28 +20,30 @@ import (
 var blockerFields = []string{
 	"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "holds", "waits_on",
 	"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status", "created_at", "updated_at", "open", "task_ref",
-	"status", "step", "review",
+	"status", "step", "review", "replaces", "why", "user_asked",
 }
 
 // reply is a question or action as an item left it, for what's written once its plan is saved: its status, and the
 // review's comment.
 type reply struct {
 	planID, id      string
-	outcome         *string // the user's reply that a review is about; nil with no review
-	verdict, review string  // "" with no review
-	state, step     string  // the status and step to set; "" to leave them to the store
+	outcome         *string       // the user's reply that a review is about; nil with no review
+	verdict, review string        // "" with no review
+	state, step     string        // the status and step to set; "" to leave them to the store
+	theirs          *plan.Blocker // as the user left it, when they replied from a shell
 }
 
 // BlockerBatch applies blocker items to the plans they touch, in one transaction.
 type BlockerBatch struct {
 	RefPlans
-	in       BulkInput
-	newID    func() string
-	claims   []claim
-	resolved []string       // blockers this batch resolved: each gets a Work Log entry
-	removed  []plan.Blocker // blockers this batch deleted
-	replies  []reply        // questions and actions whose outcome this batch changed or reviewed
-	person   bool           // run by the user, not an agent
+	in        BulkInput
+	newID     func() string
+	claims    []claim
+	resolved  []string       // blockers this batch resolved: each gets a Work Log entry
+	removed   []plan.Blocker // blockers this batch deleted
+	replies   []reply        // questions and actions whose outcome this batch changed or reviewed
+	person    bool           // run by the user, not an agent
+	replacing []replaced     // see replacement
 }
 
 // NewBlockerBatch starts a batch of blocker items in tx. newID makes the IDs of what it adds; person says the user runs
@@ -146,6 +148,10 @@ func (b *BlockerBatch) Create(i int) (string, error) {
 	}
 	var doc *plan.Document
 	pid, named, err := obj.Str("plan_id")
+	if old, ok, oerr := obj.Str("replaces"); err == nil && oerr == nil && ok && !named && onUser {
+		pid, err = b.Tx.BlockerPlanID(b.Ctx, old) // a replacement goes where the old one is
+		named = true
+	}
 	switch {
 	case err != nil:
 		return "", err
@@ -183,6 +189,9 @@ func (b *BlockerBatch) Create(i int) (string, error) {
 	}
 	if _, ok := obj["review"]; ok {
 		return "", errors.New("review is for blockers update: add the blocker first")
+	}
+	if obj, err = b.replacement(obj, doc, &bl); err != nil {
+		return "", err
 	}
 	if _, err := b.apply(obj, doc, &bl); err != nil {
 		return "", err
@@ -250,6 +259,12 @@ func (b *BlockerBatch) Update(i int) error {
 		if err := obj.Unchanged(f.key, f.stored); err != nil {
 			return err
 		}
+	}
+	if err := b.asked(obj, id); err != nil {
+		return err
+	}
+	if _, ok := obj["replaces"]; ok {
+		return errors.New("replaces is for blockers create")
 	}
 	_, read := obj["updated_at"]
 	sentBack, before := bl.SentBack(), *bl
@@ -432,6 +447,11 @@ func (b *BlockerBatch) reply(obj Object, doc *plan.Document, before, after plan.
 	}
 	changed := !eqStr(before.Outcome, after.Outcome)
 	r := reply{planID: doc.Plan.ID, id: after.ID, review: strings.TrimSpace(review)}
+	// Their own "Request changes:", from a shell: the thread keeps who said it, which is what lets an agent replace the
+	// question (store.Tx.mayLetGo).
+	if b.person && changed && after.UserWrote() && strings.HasPrefix(*after.Outcome, plan.MarkChanges) {
+		r.theirs = &after
+	}
 	switch {
 	case after.ResolvedAt != nil:
 	case after.Outcome == nil:
@@ -441,23 +461,66 @@ func (b *BlockerBatch) reply(obj Object, doc *plan.Document, before, after plan.
 	}
 	if r.review != "" {
 		r.outcome, r.verdict = after.Outcome, plan.VerdictFine
-		if after.Outcome == nil { // asked again, with what's wrong: once only
+		if after.Outcome == nil { // asked again, with what's wrong
 			r.outcome, r.verdict = before.Outcome, plan.VerdictConcern
-			comments, err := b.Tx.Comments(b.Ctx, doc.Plan.ID)
-			if err != nil {
-				return err
-			}
-			if plan.CameBack(comments, after.ID) {
-				return fmt.Errorf("%s came back to the user with a concern once already: close it with {\"review\"}, or file a new question", after.Slug)
-			}
 		}
 	} else if changed && after.ResolvedAt == nil && after.Outcome != nil && !after.SentBack() {
 		b.Tx.Warn("%s %s: recorded. Its tasks wait until it's reviewed: check it, then gad blockers update %s:%s '{\"review\": \"what you checked\"}'",
 			doc.Plan.Slug, after.Slug, doc.Plan.Slug, after.Slug)
 	}
-	if r.state != "" || r.review != "" {
+	if r.state != "" || r.review != "" || r.theirs != nil {
 		b.replies = append(b.replies, r)
 	}
+	return nil
+}
+
+// replaced is a question or action that a new one takes the place of, once the new one is saved and has its number.
+type replaced struct{ planID, old, next, why string }
+
+// replacement reads what a new blocker replaces, and gives it the old one's relevant files when it has none of its own.
+func (b *BlockerBatch) replacement(obj Object, doc *plan.Document, bl *plan.Blocker) (Object, error) {
+	old, ok, err := obj.Str("replaces")
+	if err != nil {
+		return obj, err
+	}
+	why, _, err := obj.Str("why")
+	if err != nil {
+		return obj, err
+	}
+	why = strings.TrimSpace(why)
+	if !ok {
+		if why != "" || obj["user_asked"] != nil {
+			return obj, errors.New("why and user_asked are for a new blocker that replaces one: give replaces")
+		}
+		return obj, nil
+	}
+	if why == "" || !bl.Kind.OnUser() {
+		return obj, errors.New("replaces is for a user_question or user_action, with why the old one is no longer right")
+	}
+	i := slices.IndexFunc(doc.Blockers, func(x plan.Blocker) bool { return x.ID == old })
+	if i < 0 {
+		return obj, fmt.Errorf("replaces: no question or action %s in plan %s", old, doc.Plan.Slug)
+	}
+	if _, ok := obj["relevant_files"]; !ok {
+		bl.RelevantFiles = doc.Blockers[i].RelevantFiles
+	}
+	if err := b.asked(obj, old); err != nil {
+		return obj, err
+	}
+	b.replacing = append(b.replacing, replaced{doc.Plan.ID, old, bl.ID, why})
+	return obj, nil
+}
+
+// asked lets this call drop, replace or free blocker id, when it says what the user said to allow it.
+func (b *BlockerBatch) asked(obj Object, id string) error {
+	said, ok, err := obj.Str("user_asked")
+	if err != nil || !ok {
+		return err
+	}
+	if strings.TrimSpace(said) == "" {
+		return errors.New("user_asked is empty: give the user's words")
+	}
+	b.Tx.AllowBlockerChange(id)
 	return nil
 }
 
@@ -592,6 +655,12 @@ func (b *BlockerBatch) Finish(ids []string) ([]plan.StoredBlocker, error) {
 		*b.Docs[id] = saved
 	}
 	for _, r := range b.replies {
+		if r.theirs != nil {
+			by := plan.Comment{Actor: "user"}
+			if err := b.Tx.RecordAnswer(b.Ctx, plan.Blocker{PlanID: r.planID, ID: r.id, Kind: r.theirs.Kind}, *r.theirs, by); err != nil {
+				return nil, err
+			}
+		}
 		if r.state != "" {
 			if err := b.Tx.SetBlockerState(b.Ctx, r.id, r.state, r.step); err != nil {
 				return nil, err
@@ -601,6 +670,20 @@ func (b *BlockerBatch) Finish(ids []string) ([]plan.StoredBlocker, error) {
 			if err := b.Tx.AddReview(b.Ctx, r.planID, r.id, *r.outcome, r.verdict, r.review); err != nil {
 				return nil, err
 			}
+		}
+	}
+	for _, r := range b.replacing {
+		if err := b.Tx.ReplaceQuestion(b.Ctx, r.planID, r.old, r.next, r.why); err != nil {
+			return nil, err
+		}
+	}
+	if len(b.replacing) > 0 {
+		for _, id := range b.Order {
+			now, err := b.Tx.LoadByID(b.Ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			*b.Docs[id] = now
 		}
 	}
 	for i, id := range ids {

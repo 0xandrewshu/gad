@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -109,15 +110,15 @@ func tryGad(ctx context.Context, exe, db string) error {
 
 // become replaces this process with the gad at exe, in the same terminal and directory and with the same
 // arguments. It returns only if that fails.
-func become(exe string, args []string, port int) error {
-	return syscall.Exec(exe, restartArgs(args, port), append(os.Environ(), envRestart+"=1")) //nolint:gosec // the installed gad
+func become(exe string, args []string, port, apiPort int) error {
+	return syscall.Exec(exe, restartArgs(args, port, apiPort), append(os.Environ(), envRestart+"=1")) //nolint:gosec // the installed gad
 }
 
-// restartArgs are args with the port that the server has, since --port 0 or a changed config would give another one.
-func restartArgs(args []string, port int) []string {
-	last := "--port=" + strconv.Itoa(port)
-	if args[len(args)-1] == last {
+// restartArgs are args with the ports that the server has, since --port 0 or a changed config would give others.
+func restartArgs(args []string, port, apiPort int) []string {
+	last := []string{"--port=" + strconv.Itoa(port), "--api-port=" + strconv.Itoa(apiPort)}
+	if len(args) >= len(last) && slices.Equal(args[len(args)-len(last):], last) {
 		return args
 	}
-	return append(append([]string{}, args...), last)
+	return slices.Concat(args, last)
 }

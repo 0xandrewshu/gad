@@ -475,13 +475,13 @@ func TestSyncActions(t *testing.T) {
 		t.Errorf("the file changed:\n%s", again)
 	}
 
-	// A command changes the steps while the file changes what waits: both are kept.
-	mustRun(t, "blockers", "update", "basic:B1", `{"body": "Just merge it."}`, "--db", db)
+	// A command changes what to look at while the file changes what waits: both are kept.
+	mustRun(t, "blockers", "update", "basic:B1", `{"relevant_files": "See merge.sh."}`, "--db", db)
 	mustRun(t, "blockers", "update", "basic:B2", `{"waits_on": ["B1"]}`, "--db", db)
 	editFile(t, md, "**Holds up**: 1.2, 2B.1", "**Holds up**: 2B.1")
 	pushOK(t, md, db)
 	got = readFile(t, md)
-	for _, want := range []string{"**Holds up**: 2B.1\n**Waits on**: 1.1\n\nJust merge it.\n\n**Relevant files**", "**Waits on**: B1\n"} {
+	for _, want := range []string{"**Holds up**: 2B.1\n**Waits on**: 1.1\n\n", "**Relevant files**: See merge.sh.", "**Waits on**: B1\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("file lacks %q:\n%s", want, got)
 		}

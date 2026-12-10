@@ -204,6 +204,7 @@ func TestBlockerStates(t *testing.T) {
 	status(q.ID, "review/clarify")
 	set(new("A"), new("2026-12-02T00:00:00Z"))
 	status(q.ID, "done/")
+	s.SetChange(Change{Session: "human"}) // they replied, so dropping it is theirs
 	set(new("Dropped: not needed"), new("2026-12-02T00:00:00Z"))
 	status(q.ID, "dropped/")
 	set(nil, nil)

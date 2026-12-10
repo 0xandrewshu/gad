@@ -64,13 +64,14 @@ const (
 	KeyServePort    = "serve.port"
 	KeyServeHosts   = "serve.hosts"
 	KeyServeAgents  = "serve.agents"
+	KeyServeAPIPort = "serve.api_port"
 	KeyServer       = "server.name"
 	KeyUpdateAuto   = "update.auto"
 	KeyUpdateHours  = "update.check_hours"
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyLogHours, KeyPollHours, KeyPollBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyUpdateAuto, KeyUpdateHours}
+var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyLogHours, KeyPollHours, KeyPollBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyServeAPIPort, KeyUpdateAuto, KeyUpdateHours}
 
 // Sources of a value.
 const (
@@ -93,6 +94,7 @@ const (
 	DefaultActor        = "unknown"
 	DefaultStaleDays    = 14 // plans.stale_after_days: a plan untouched this many days is stale
 	DefaultServePort    = 8989
+	DefaultAPIPort      = 8990
 	DefaultUpdateAuto   = true // an installed gad installs new releases by itself
 	DefaultUpdateHours  = 24
 )
@@ -134,7 +136,8 @@ type file struct {
 		Port  *int     `toml:"port"`
 		Hosts []string `toml:"hosts"` // only the global config may have it
 		// Agents false: gad serve runs no agents itself. Only the global config may have it.
-		Agents *bool `toml:"agents"`
+		Agents  *bool `toml:"agents"`
+		APIPort *int  `toml:"api_port"`
 	} `toml:"serve"`
 	Server struct {
 		Name *string `toml:"name"`
@@ -182,8 +185,10 @@ type Resolved struct {
 	// StaleDays is plans.stale_after_days: `gad plans list` marks a plan stale when its
 	// updated_at is at least this many days old.
 	StaleDays int
-	// ServePort is serve.port, the port `gad serve` listens on without --port.
+	// ServePort is serve.port, the port `gad serve` shows the page on without --port.
 	ServePort int
+	// ServeAPIPort is serve.api_port, the port it answers gad on other machines on without --api-port.
+	ServeAPIPort int
 	// ServeHosts is serve.hosts: the names `gad serve` answers to besides localhost, such as the one a TLS proxy in front
 	// of it passes on, lowercase. From the global config only.
 	ServeHosts []string
@@ -329,11 +334,11 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 		GlobalDir: global, DBPath: db, SharedDB: db, LogLevel: DefaultLogLevel,
 		LogMaxBytes: DefaultLogMaxSizeMB << 20, LogBackups: DefaultLogBackups, Actor: DefaultActor,
 		LogWindow: DefaultLogHours * time.Hour, PollWindow: DefaultPollHours * time.Hour, PollBackups: DefaultPollBackups,
-		StaleDays: DefaultStaleDays, ServePort: DefaultServePort,
+		StaleDays: DefaultStaleDays, ServePort: DefaultServePort, ServeAPIPort: DefaultAPIPort,
 		Sources: map[string]string{
 			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault, KeyLogHours: SourceDefault, KeyPollHours: SourceDefault, KeyPollBackups: SourceDefault,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyReadDirs: SourceDefault, KeyStaleDays: SourceDefault,
-			KeyServePort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault, KeyServer: SourceUnset,
+			KeyServePort: SourceDefault, KeyServeAPIPort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault, KeyServer: SourceUnset,
 			KeyServeHosts: SourceDefault, KeyServeAgents: SourceDefault,
 		},
 		TrustedDirs: []string{}, ReadDirs: []string{}, Update: defaultUpdate, Servers: map[string]string{}, ServeHosts: []string{}, ServeAgents: true,
@@ -461,18 +466,20 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		}
 		r.LogLevel, r.Sources[KeyLogLevel] = v, "env:GAD_LOG_LEVEL"
 	}
-	if v := getenv(envPort); v != "" {
-		if r.ServePort, err = parsePort(v); err != nil {
-			return nil, fmt.Errorf("%s: %w", envPort, err)
+	for _, p := range r.envPorts() {
+		if v := getenv(p.env); v != "" {
+			if *p.port, err = parsePort(v); err != nil {
+				return nil, fmt.Errorf("%s: %w", p.env, err)
+			}
+			r.Sources[p.key] = "env:" + p.env
 		}
-		r.Sources[KeyServePort] = "env:" + envPort
 	}
 
 	r.Values = map[string]any{
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
 		KeyLogHours: int(r.LogWindow.Hours()), KeyPollHours: int(r.PollWindow.Hours()), KeyPollBackups: r.PollBackups,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyReadDirs: r.ReadDirs, KeyStaleDays: r.StaleDays,
-		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyServeAgents: r.ServeAgents, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
+		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyServeAgents: r.ServeAgents, KeyServeAPIPort: r.ServeAPIPort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
 		KeyServer: r.Server,
 	}
 	return r, nil
@@ -632,7 +639,7 @@ func untrustedLayer(f *file, root, home string) (*file, []string, error) {
 		KeyLogLevel: f.Log.Level != nil, KeyLogMaxSizeMB: f.Log.MaxSizeMB != nil, KeyLogBackups: f.Log.Backups != nil,
 		KeyLogHours: f.Log.Hours != nil, KeyPollHours: f.Log.PollHours != nil, KeyPollBackups: f.Log.PollKeep != nil,
 		KeyActor: f.Identity.Actor != nil, KeyBinaryPath: f.Binary.Path != nil, KeyStaleDays: f.Plans.StaleAfterDays != nil,
-		KeyServePort: f.Serve.Port != nil, KeyReadDirs: f.readDirs() != nil,
+		KeyServePort: f.Serve.Port != nil, KeyServeAPIPort: f.Serve.APIPort != nil, KeyReadDirs: f.readDirs() != nil,
 	} {
 		if set {
 			ignored = append(ignored, key)
@@ -770,6 +777,12 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 		}
 		r.ServePort, r.Sources[KeyServePort] = *f.Serve.Port, source
 	}
+	if f.Serve.APIPort != nil {
+		if err := checkPort(*f.Serve.APIPort); err != nil {
+			return fmt.Errorf("%s: %w", KeyServeAPIPort, err)
+		}
+		r.ServeAPIPort, r.Sources[KeyServeAPIPort] = *f.Serve.APIPort, source
+	}
 	if err := r.Update.apply(f.Update); err != nil {
 		return err
 	}
@@ -831,11 +844,23 @@ func dirsOf(key string, list []string, home string) ([]string, error) {
 	return dirs, nil
 }
 
-// envPort sets serve.port, as an env var or as a line in <repo>/.config/gad/env.
-const envPort = "GAD_API_PORT"
+// The env vars that set serve.port and serve.api_port, also as lines in <repo>/.config/gad/env.
+const (
+	envPort    = "GAD_UI_PORT"
+	envAPIPort = "GAD_API_PORT"
+)
 
-// applyEnvFile reads GAD_API_PORT from <repo>/.config/gad/env, the port given to this checkout alone (in
-// gad's own repo, by bin/wt). The file's other lines are for the repo's scripts.
+type envPortKey struct {
+	env, key string
+	port     *int
+}
+
+func (r *Resolved) envPorts() []envPortKey {
+	return []envPortKey{{envPort, KeyServePort, &r.ServePort}, {envAPIPort, KeyServeAPIPort, &r.ServeAPIPort}}
+}
+
+// applyEnvFile reads GAD_UI_PORT and GAD_API_PORT from <repo>/.config/gad/env, the ports given to this checkout alone
+// (in gad's own repo, by bin/wt). The file's other lines are for the repo's scripts.
 func (r *Resolved) applyEnvFile(path string) error {
 	b, err := os.ReadFile(path) //nolint:gosec // the .config/gad/env of a repo the user trusts
 	if errors.Is(err, fs.ErrNotExist) {
@@ -845,14 +870,16 @@ func (r *Resolved) applyEnvFile(path string) error {
 		return err
 	}
 	for line := range strings.Lines(string(b)) {
-		v, ok := strings.CutPrefix(strings.TrimSpace(line), envPort+"=")
-		if !ok {
-			continue
+		for _, p := range r.envPorts() {
+			v, ok := strings.CutPrefix(strings.TrimSpace(line), p.env+"=")
+			if !ok {
+				continue
+			}
+			if *p.port, err = parsePort(v); err != nil {
+				return fmt.Errorf("%s: %s: %w", path, p.env, err)
+			}
+			r.Sources[p.key] = SourceEnvFile
 		}
-		if r.ServePort, err = parsePort(v); err != nil {
-			return fmt.Errorf("%s: %s: %w", path, envPort, err)
-		}
-		r.Sources[KeyServePort] = SourceEnvFile
 	}
 	return nil
 }

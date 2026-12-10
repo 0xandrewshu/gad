@@ -137,3 +137,12 @@ test('newestFirst: by the time each shows, and what has none is newest', () => {
   const thread = [c('changed', 'user', '1', '4'), c('agent', 'agent', '2', '9'), c('note', 'user', '3'), c('untimed', 'user', '')]
   assert.deepEqual(newestFirst(thread).map((x) => x.id), ['untimed', 'changed', 'note', 'agent'])
 })
+
+test('closed ones say when, and the last closed comes first', () => {
+  const closed = (slug, resolved_at) => q(slug, { ...reviewed('fine'), resolved_at })
+  const p = page([closed('1.1', '2026-12-03T09:00:00Z'), closed('1.2', '2026-12-03T10:00:00Z')])
+  const { you, later, outside } = blockersOf(p)
+  const [done] = groupsOf(p, { you, later, outside })
+  assert.deepEqual(done.items.map((b) => b.key), ['1.2', '1.1'])
+  assert.match(statusOf(p, done.items[0]).text, /^Done, at .*\d:\d\d [AP]M$/)
+})

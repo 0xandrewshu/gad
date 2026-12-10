@@ -850,6 +850,15 @@ tbody tr:target > td {
   background: var(--pick);
   text-decoration: none;
 }
+/* Closed in the last 5 minutes (states.ts). */
+.pick.fresh {
+  background: color-mix(in srgb, var(--done) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--done);
+}
+.pick.fresh:hover,
+.pick.fresh[aria-current] {
+  background: color-mix(in srgb, var(--done) 24%, transparent);
+}
 .pick small {
   grid-column: 2;
   display: grid;
@@ -2008,6 +2017,45 @@ pre.diff .del {
   align-items: center;
   justify-content: flex-end;
   gap: 0.75rem 1.5rem;
+}
+/* The button and its arrow, as one. */
+.split {
+  display: flex;
+}
+/* By name, not :first-child and :last-child: an open menu puts elements of its own beside the arrow. */
+.split .split-main {
+  border-radius: 6px 0 0 6px;
+}
+.split .split-more {
+  padding-inline: 0.6rem;
+  border-radius: 0 6px 6px 0;
+  border-left: 1px solid var(--bg);
+}
+/* Its menu, in <body> as Base UI's popups are, over the sticky header. */
+.menu-at {
+  z-index: 20;
+}
+.menu {
+  min-width: 14rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0.25rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+}
+.menu [role='menuitem'] {
+  display: flex;
+  flex-direction: column;
+  padding: 0.45rem 0.7rem;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.menu [role='menuitem'][data-highlighted] {
+  background: var(--hover);
+}
+.menu [role='menuitem'] .soft {
+  font-size: 0.85em;
 }
 .requests-list.plan-requests th.c-updated {
   width: 6.5rem;

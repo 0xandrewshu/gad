@@ -4,8 +4,16 @@ One machine, the server, keeps the database and runs `gad serve`. Every other ma
 sends its commands there, so agents on a laptop and on a desktop work on the same plans. Each change still names the
 machine, workspace and session it came from.
 
-1. **Make the server reachable.** `gad serve` listens on 127.0.0.1 only. Either put a TLS reverse proxy in front of it (Caddy, nginx or any other that terminates https), and list the name it
-   passes on in the server's global config, so gad answers to it:
+1. **Make the server reachable.** `gad serve`, and the daemon, open two ports on 127.0.0.1 only: the page on 8989, and
+   the API on 8990, which other machines use. Expose only the API port. Each call from another machine's gad needs that
+   machine's token (the join, its code), and with one a machine can read and change every plan, and run the agents the
+   page sends it. **The page's own calls need no token, and the API port answers them too. Until the page has a login,
+   whoever reaches that port can act as you, including running commands on the server through agents.** Share it only
+   with devices you trust.
+
+   Either put a TLS reverse proxy in front of the API port, on a private network that only your devices can reach
+   (Caddy, nginx or any other that terminates https and forwards to 127.0.0.1:8990), and list the name it passes on in
+   the server's global config, so gad answers to it. A name is a bare host name, with no scheme or port:
 
    ```toml
    [serve]
@@ -22,8 +30,14 @@ machine, workspace and session it came from.
    }
    ```
 
-   or, with no proxy, open an SSH tunnel from each other machine (`ssh -N -L 8989:localhost:8989 box`) and use
-   `http://localhost:8989`, which needs no `serve.hosts`.
+   or, with no proxy, open an SSH tunnel from the server to each other machine (`ssh -N -R 8990:localhost:8990
+   <machine>`) and use `http://localhost:8990` there, which needs no `serve.hosts`. A tunnel opened from the other
+   machine (`ssh -N -L 8990:localhost:8990 box`) works too.
+
+   The page is meant to be opened on the server itself. To open it elsewhere, forward both ports unchanged, as `ssh -N
+   -L 8989:localhost:8989 -L 8990:localhost:8990 box` does, and open http://localhost:8989: the page calls the API on
+   the port gad listens on, at the host name you opened it with, and the API refuses a page at any other port.
+
 2. **Invite.** On the server, `gad machines invite` prints a one-time code (it expires after an hour, or `--expires`
    from 1m to 168h). Pass it over by hand. Anyone with the code can join until it's used.
 3. **Join.** On the other machine, name the server in its global config, `~/.config/gad/config.toml`, and pick it:
@@ -33,7 +47,7 @@ machine, workspace and session it came from.
    name = "box"
 
    [servers.box]
-   url = "https://box.example.com"   # or "http://localhost:8989" through the tunnel
+   url = "https://box.example.com"   # or "http://localhost:8990" through the tunnel
    ```
 
    then run `gad machines join box <code>`. It sends the machine's ID and name, from `~/.config/gad/machine.toml`, and

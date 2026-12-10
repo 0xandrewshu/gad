@@ -1,5 +1,5 @@
-// Package api is the HTTP server behind `gad serve`: a JSON API over the plan database, and the
-// web page that uses it. It never imports cli.
+// Package api is gad serve's API port: a JSON API over the plan database, for the web page (gad/web, on a port of its
+// own) and for gad on other machines. It has none of the page, and never imports cli.
 package api
 
 import (
@@ -9,17 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"gad/internal/hostcheck"
 	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -41,7 +39,6 @@ type Config struct {
 	Store     Store
 	StaleDays int              // a plan unchanged for this many days is stale, as in `gad plans list`
 	Now       func() time.Time // the clock for that; nil means time.Now
-	UI        fs.FS            // the built web page; nil means the one embedded in this binary
 	Files     Files            // the checkout to read plans' files from
 	Agents    *Agents          // the agents the page can start; nil starts none
 	User      plan.Comment     // who the page's comments are from, and where: only the fields that say that
@@ -52,18 +49,19 @@ type Config struct {
 	// Hosts are the names the server answers to besides localhost and 127.0.0.1 (serve.hosts), lowercase: the name a
 	// TLS proxy in front of it passes on as Host.
 	Hosts []string
+	// APIPort is the API's port, which /api/server reports; 0 when there's none.
+	APIPort int
+	// PageOrigins are the addresses the page is at (PageOrigins), which its calls are taken from.
+	PageOrigins []string
 	// Machine is the ID of the machine the server runs on, "" when not known: the page marks it as this server. A func,
 	// since a server started before machine.toml existed learns it later.
 	Machine func() string
 }
 
-// New returns the handler for the API and the web page.
+// New returns the handler for the API.
 func New(c Config) http.Handler {
 	if c.Now == nil {
 		c.Now = time.Now
-	}
-	if c.UI == nil {
-		c.UI = embeddedUI()
 	}
 	if c.User.Actor == "" {
 		c.User.Actor = "user"
@@ -118,8 +116,11 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "no such API route")
 	})
-	mux.Handle("/", uiHandler(c.UI))
-	h := localOnly(c.Hosts, sameSite(c.machineToken(mux)))
+	h := sameSite(c.PageOrigins, c.machineToken(mux))
+	if len(c.PageOrigins) > 0 {
+		h = pageCORS(c.PageOrigins, h)
+	}
+	h = hostcheck.Only(c.Hosts, h)
 	if c.Log != nil {
 		h = logRequests(c.Log, c.PollLog, h) // outermost, so refused requests are logged too; it leaves out the page's checks (versionPath)
 	}
@@ -128,40 +129,17 @@ func New(c Config) http.Handler {
 
 // sameSite refuses a write that another website's page sends. The server has no login, and a browser
 // lets any site post to localhost. A browser says where a request is from; a program such as curl
-// doesn't, and is let through.
-func sameSite(next http.Handler) http.Handler {
+// doesn't, and is let through. trusted are the page's addresses, when it's on another port than this one.
+func sameSite(trusted []string, next http.Handler) http.Handler {
 	p := http.NewCrossOriginProtection()
+	for _, o := range trusted {
+		// Only a name that no browser could send as an origin is refused, so leaving it out is right.
+		_ = p.AddTrustedOrigin(o)
+	}
 	p.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusForbidden, "gad serve only takes changes from its own page")
 	}))
 	return p.Handler(next)
-}
-
-// localOnly refuses a request whose Host isn't this machine, or one of hosts (serve.hosts). Listening on
-// 127.0.0.1 isn't enough: a website can point its own domain name there (DNS rebinding) and read plans from the
-// browser. A listed name is one the user gave a proxy in front of gad, such as a TLS reverse proxy, which passes it on.
-func localOnly(hosts []string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := requestHost(r)
-		if host != "127.0.0.1" && host != "localhost" && !slices.Contains(hosts, host) {
-			msg := "gad serve only answers on localhost and 127.0.0.1"
-			if len(hosts) > 0 {
-				msg += ", and " + strings.Join(hosts, ", ")
-			}
-			writeError(w, http.StatusForbidden, msg+" (serve.hosts in the global config)")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// requestHost is the request's Host, lowercase, without a port or a trailing dot.
-func requestHost(r *http.Request) string {
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
 // versionPath is what an open page asks for every 2 seconds, and the gad daemon to know that gad serve is up.
@@ -195,13 +173,14 @@ type About struct {
 	Config    any    `json:"config"`     // what `gad config show --json` prints under "config"; null: none was loaded
 }
 
-// getServer is GET /api/server: {"version", "pid", "exe", "started_at", "database", "shared_db", "config"}.
+// getServer is GET /api/server: {"version", "pid", "api_port", "exe", "started_at", "database", "shared_db", "config"}.
 func (c Config) getServer(w http.ResponseWriter, _ *http.Request) {
 	writeValue(w, http.StatusOK, struct {
 		Version string `json:"version"`
 		PID     int    `json:"pid"`
+		APIPort int    `json:"api_port,omitempty"`
 		About
-	}{c.Version, os.Getpid(), c.About})
+	}{c.Version, os.Getpid(), c.APIPort, c.About})
 }
 
 // listPlans is GET /api/plans: the document `gad plans list` prints.

@@ -153,43 +153,55 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// TestServePort: the env var beats .config/gad/env, which beats the config files; an untrusted repo's
-// .config/gad/env is ignored.
+// TestServePort: for each of the two ports, the env var beats .config/gad/env, which beats the config files; an
+// untrusted repo's .config/gad/env is ignored.
 func TestServePort(t *testing.T) {
-	const global, repoPort = trust + "[serve]\nport = 5001\n", "[serve]\nport = 5002\n"
-	for _, tc := range []struct {
-		name, global, repo, envFile, env string
-		want                             int
-		source, err                      string
+	for _, p := range []struct {
+		key, field, env, other string
+		def                    int
 	}{
-		{name: "default", global: trust, repo: "", want: 8989, source: SourceDefault},
-		{name: "global", global: global, want: 5001, source: SourceGlobal},
-		{name: "repo", global: global, repo: repoPort, want: 5002, source: SourceRepo},
-		{name: "env file", global: global, repo: repoPort, envFile: "# mine\nGAD_UI_PORT=8010\nGAD_API_PORT=8011\n", want: 8011, source: SourceEnvFile},
-		{name: "env file without the port", global: global, repo: repoPort, envFile: "GAD_UI_PORT=8010\n", want: 5002, source: SourceRepo},
-		{name: "env var", global: global, repo: repoPort, envFile: "GAD_API_PORT=8011\n", env: "5003", want: 5003, source: "env:GAD_API_PORT"},
-		{name: "untrusted", repo: repoPort, envFile: "GAD_API_PORT=8011\n", want: 8989, source: SourceDefault},
-		{name: "bad config", global: "[serve]\nport = 0\n", err: "serve.port: must be 1 to 65535, not 0"},
-		{name: "bad env file", global: trust, envFile: "GAD_API_PORT=x\n", err: `env: GAD_API_PORT: "x" is not a port`},
-		{name: "bad env var", env: "70000", err: "GAD_API_PORT: must be 1 to 65535, not 70000"},
+		{KeyServePort, "port", "GAD_UI_PORT", "GAD_API_PORT", 8989},
+		{KeyServeAPIPort, "api_port", "GAD_API_PORT", "GAD_UI_PORT", 8990},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			home, _, repo := layout(t, tc.global, "# repo\n"+tc.repo)
-			if tc.envFile != "" {
-				write(t, filepath.Join(repo, RepoDir, EnvName), tc.envFile)
-			}
-			r, err := Load(env(map[string]string{"HOME": home, "GAD_API_PORT": tc.env}), repo)
-			if tc.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.err) {
-					t.Fatalf("err = %v, want %q", err, tc.err)
+		global, repoPort := trust+"[serve]\n"+p.field+" = 5001\n", "[serve]\n"+p.field+" = 5002\n"
+		for _, tc := range []struct {
+			name, global, repo, envFile, env string
+			want                             int
+			source, err                      string
+		}{
+			{name: "default", global: trust, want: p.def, source: SourceDefault},
+			{name: "global", global: global, want: 5001, source: SourceGlobal},
+			{name: "repo", global: global, repo: repoPort, want: 5002, source: SourceRepo},
+			{name: "env file", global: global, repo: repoPort, envFile: "# mine\n" + p.other + "=8010\n" + p.env + "=8011\n", want: 8011, source: SourceEnvFile},
+			{name: "env file without the port", global: global, repo: repoPort, envFile: p.other + "=8010\n", want: 5002, source: SourceRepo},
+			{name: "env var", global: global, repo: repoPort, envFile: p.env + "=8011\n", env: "5003", want: 5003, source: "env:" + p.env},
+			{name: "untrusted", repo: repoPort, envFile: p.env + "=8011\n", want: p.def, source: SourceDefault},
+			{name: "bad config", global: "[serve]\n" + p.field + " = 0\n", err: p.key + ": must be 1 to 65535, not 0"},
+			{name: "bad env file", global: trust, envFile: p.env + "=x\n", err: "env: " + p.env + `: "x" is not a port`},
+			{name: "bad env var", env: "70000", err: p.env + ": must be 1 to 65535, not 70000"},
+		} {
+			t.Run(p.field+" "+tc.name, func(t *testing.T) {
+				home, _, repo := layout(t, tc.global, "# repo\n"+tc.repo)
+				if tc.envFile != "" {
+					write(t, filepath.Join(repo, RepoDir, EnvName), tc.envFile)
 				}
-				return
-			}
-			must(t, err)
-			want(t, r.ServePort, tc.want)
-			want(t, r.Sources[KeyServePort], tc.source)
-			want(t, r.Values[KeyServePort], any(tc.want))
-		})
+				r, err := Load(env(map[string]string{"HOME": home, p.env: tc.env}), repo)
+				if tc.err != "" {
+					if err == nil || !strings.Contains(err.Error(), tc.err) {
+						t.Fatalf("err = %v, want %q", err, tc.err)
+					}
+					return
+				}
+				must(t, err)
+				got := r.ServePort
+				if p.key == KeyServeAPIPort {
+					got = r.ServeAPIPort
+				}
+				want(t, got, tc.want)
+				want(t, r.Sources[p.key], tc.source)
+				want(t, r.Values[p.key], any(tc.want))
+			})
+		}
 	}
 }
 

@@ -25,11 +25,13 @@ name: Check
 #   utils/checks/test-shard.sh <shard>             one test job (utils/checks/test-shard.sh --list)
 #   make ci                                   both, with every test package at once and -race
 #   utils/checks/size-check.sh main HEAD           the size check
-#   gitleaks git --config .gitleaks.toml --log-opts="main..HEAD" .
-#   go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-#   make gad && bin/gad plans validate plans/[0-9]*-*.md
+#   utils/checks/secrets-check.sh main HEAD        gitleaks
+#   utils/checks/vuln-check.sh                     govulncheck
+#   utils/checks/plans-validate.sh                 gad plans validate
 #   GAD_TEST_DAEMON=1 go -C go test -count=1 -run TestDaemonService .   adds and removes a service
 #   make ui && utils/release/internal/release-build.sh v0.0.0-ci tmp/dist
+# The steps' logic is in utils/checks/, so that another CI runner's config can call the same scripts;
+# what's left here is GitHub's own (caches, annotations, outputs).
 # Conventions for this folder (SHA pins, permissions, env: over ${{ }} in run:): .github/agents.md.
 
 on:
@@ -128,22 +130,18 @@ jobs:
         id: range
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         env:
-          EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          PUSH_HEAD: ${{ github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          if [[ $EVENT == pull_request ]]; then
-            base=$(git merge-base "$PR_BASE" "$PR_HEAD") head=$PR_HEAD
-          else
-            base=$PUSH_BEFORE head=$PUSH_HEAD
-          fi
-          if [[ -z $base || $base =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+          status=0
+          range=$(utils/checks/commit-range.sh "$HEAD" "$BASE") || status=$?
+          if ((status == 3)); then
             # A warning annotation, so a green run doesn't read as "secrets were scanned".
             echo "::warning title=Range checks skipped::No base commit for this run, so the size check and gitleaks didn't run."
             exit 0
           fi
+          ((status == 0)) || exit "$status"
+          read -r base head <<<"$range"
           echo "Checking $base..$head"
           {
             echo "base=$base"
@@ -157,17 +155,12 @@ jobs:
           HEAD: ${{ steps.range.outputs.head }}
         run: utils/checks/size-check.sh "$BASE" "$HEAD"
 
-      # --diff-merges=separate also scans merge commits' diffs, as the pre-push hook does.
-      # Leaks exit 3; any other failure is gitleaks itself (for example a bad .gitleaks.toml).
       - name: Secrets (gitleaks)
         if: ${{ !cancelled() && steps.range.outputs.base != '' }}
         env:
           BASE: ${{ steps.range.outputs.base }}
           HEAD: ${{ steps.range.outputs.head }}
-        run: |
-          gitleaks git --no-banner --redact --verbose --no-color --log-level error \
-            --config .gitleaks.toml --exit-code 3 \
-            --log-opts="--diff-merges=separate $BASE..$HEAD" .
+        run: utils/checks/secrets-check.sh "$BASE" "$HEAD"
 
       - name: make ci-static
         if: ${{ !cancelled() }}
@@ -177,42 +170,33 @@ jobs:
       # would never run in CI. yq is preinstalled on the runner.
       - name: Test shards match
         if: ${{ !cancelled() }}
-        run: |
-          diff <(utils/checks/test-shard.sh --list) \
-            <(yq '.jobs.test.strategy.matrix.shard[]' .github/workflows/check.yml) \
-            || { echo "The test job's matrix and utils/checks/test-shard.sh --list differ"; exit 1; }
+        run: yq '.jobs.test.strategy.matrix.shard[]' .github/workflows/check.yml | utils/checks/shards-check.sh
 
-      # Every top-level dated plan must convert, store and round-trip with this commit's gad, so
-      # a plan edit gad can't read (or a parser change that breaks a plan) fails the PR. In
-      # memory: it writes no file and no database. Each failing plan becomes an annotation.
+      # Each failing plan becomes an annotation.
       - name: gad plans validate
         if: ${{ !cancelled() }}
         run: |
-          shopt -s nullglob
-          plans=(plans/[0-9]*-*.md)
-          if ((${#plans[@]} == 0)); then
-            echo "No plans in plans/: they're in gad's database."
-            exit 0
-          fi
-          go -C go build -o "$RUNNER_TEMP/gad" .
           # stderr can quote plan text (a missing-appendix draft), so workflow commands are off
           # while it prints: a plan line starting with "::" can't add annotations or mask logs.
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           status=0
-          "$RUNNER_TEMP/gad" plans validate "${plans[@]}" > "$RUNNER_TEMP/validate.json" || status=$?
+          utils/checks/plans-validate.sh "$RUNNER_TEMP/validate.json" || status=$?
           echo "::$token::"
-          # The annotations themselves, with data escaped per GitHub's workflow-command rules:
-          # % CR LF in the message, and also : and , in the file property.
-          jq -r '
-            def esc: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
-            def prop: esc | gsub(":"; "%3A") | gsub(","; "%2C");
-            .plans[] | select(.ok | not)
-            | "::error file=\(.file | prop)::\(.errors[0].step | esc): \(.errors[0].message | esc)"
-          ' "$RUNNER_TEMP/validate.json"
+          # No report means no plans, or a failure before gad ran.
+          if [[ -s $RUNNER_TEMP/validate.json ]]; then
+            # The annotations themselves, with data escaped per GitHub's workflow-command rules:
+            # % CR LF in the message, and also : and , in the file property.
+            jq -r '
+              def esc: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
+              def prop: esc | gsub(":"; "%3A") | gsub(","; "%2C");
+              .plans[] | select(.ok | not)
+              | "::error file=\(.file | prop)::\(.errors[0].step | esc): \(.errors[0].message | esc)"
+            ' "$RUNNER_TEMP/validate.json"
+          fi
           exit "$status"
 
-      # The web page (ui/): type check and build, into go/api/dist, for Cross-compile to embed. Steps,
+      # The web page (ui/): type check and build, into go/web/dist, for Cross-compile to embed. Steps,
       # not a job, which would bill its own minute. No cache: npm ci takes seconds.
       - name: Set up Node
         if: ${{ !cancelled() }}
@@ -234,30 +218,12 @@ jobs:
       # Preinstalled on the runner. actionlint already covers the workflows' own scripts.
       - name: shellcheck
         if: ${{ !cancelled() }}
-        run: shellcheck bin/release_cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh
+        run: shellcheck bin/release_cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh utils/checks/*.sh
 
-      # Fails on vulnerabilities in code paths gad actually calls, except the accepted IDs in
-      # ALLOWED (none yet). Accepted IDs, one line each with the reason:
-      #   (none)
-      # Version-pinned; `go run` checks it against the Go checksum database.
+      # Accepted vulnerability IDs and the pinned govulncheck version are in the script.
       - name: govulncheck
         if: ${{ !cancelled() }}
-        env:
-          ALLOWED: ""
-        run: |
-          go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -format json ./... > "$RUNNER_TEMP/govulncheck.json"
-          # JSON mode always exits 0. A finding is reachable when its trace names a function
-          # (package- and module-level findings don't fail).
-          jq -rs --arg allowed "$ALLOWED" '
-            (map(.osv // empty | {(.id): .summary}) | add // {}) as $summary
-            | map(.finding // empty | select(.trace[0].function) | .osv) | unique[]
-            | if IN($allowed | split(" ")[]) then "allowed\t\(.)" else "blocking\t\(.)\t\($summary[.])" end
-          ' "$RUNNER_TEMP/govulncheck.json" > "$RUNNER_TEMP/govulncheck.tsv"
-          cat "$RUNNER_TEMP/govulncheck.tsv"
-          if grep -q '^blocking' "$RUNNER_TEMP/govulncheck.tsv"; then
-            echo "Reachable vulnerabilities found; see https://pkg.go.dev/vuln/<ID>"
-            exit 1
-          fi
+        run: utils/checks/vuln-check.sh
 
       # The one cache every job restores, saved by every run but a PR's: a PR restores main's (a
       # PR can read its base branch's caches), and doesn't save its own, since each is large
@@ -333,18 +299,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-      # The one test that make ci skips: it adds a systemd service for the user it runs as. Lingering
-      # starts that user's systemd, which a runner doesn't have without a login.
+      # The one test that make ci skips: it adds a systemd service for the user it runs as.
       - name: gad daemon under systemd
         if: ${{ !cancelled() && matrix.shard == 'e2e' }}
-        env:
-          GAD_TEST_DAEMON: "1"
-        run: |
-          sudo loginctl enable-linger "$USER"
-          XDG_RUNTIME_DIR="/run/user/$(id -u)"
-          export XDG_RUNTIME_DIR
-          timeout 30 sh -c 'until systemctl --user show-environment >/dev/null 2>&1; do sleep 0.5; done'
-          go -C go test -count=1 -v -run '^TestDaemonService$' .
+        run: utils/checks/daemon-check.sh
 
   # The one status for the whole run: it fails unless every other job succeeded (a skipped or
   # cancelled job fails it too). It runs even when one failed, so it never sits pending.

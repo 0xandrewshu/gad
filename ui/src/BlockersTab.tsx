@@ -1,6 +1,6 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './components/Button'
-import { Agents, Clock, MachineLine, onLine, RunBox, StartedBox } from './Agents'
+import { Agents, Clock, MachineLine, onLine, RunBox, StartedBox, useNow } from './Agents'
 import { Refused, save } from './api'
 import { Holds, numberOf, titleOf } from './BlockersSection'
 import { Columns, type Open } from './Columns'
@@ -9,6 +9,7 @@ import { CopyPrompt } from './CopyPrompt'
 import { Bits, capital, Html } from './Html'
 import type { Live } from './live'
 import { allTasks, blockerHref, blockersOf, findTask, isOpen, isWaiting, labelOf, list, named, promptFor, stateOf, stillNeeds, taskLink, tasksAfter, waitsFor, type Bit, type Blocker, type Blockers, type Draft, type Drafts, type Outside, type Yours } from './needs'
+import { justClosed } from './states'
 import { useCurrentInView } from './Sidebars'
 import { GoesOn } from './Summary'
 import { groupsOf, isLive, lastSaid, MARK, replyTo, runOf, startedOn, statusOf } from './status'
@@ -157,18 +158,21 @@ const Step = ({ to, children }: { to?: Blocker; children: ReactNode }) => (
   </Button>
 )
 
-const Group = ({ title, items, at, page }: { title: string; items: Blocker[]; at: string; page: Page }) => (
-  <>
-    <h3>{title}</h3>
-    {items.map((b) => (
-      <a key={b.key} className="pick" href={blockerHref(b.key)} aria-current={b.key === at || undefined}>
-        <span className="num">{numberOf(b)}</span>
-        <Html as="span" html={titleOf(b)} />
-        <PickNote page={page} b={b} />
-      </a>
-    ))}
-  </>
-)
+function Group({ title, items, at, page }: { title: string; items: Blocker[]; at: string; page: Page }) {
+  const now = useNow()
+  return (
+    <>
+      <h3>{title}</h3>
+      {items.map((b) => (
+        <a key={b.key} className={`pick${justClosed(statusOf(page, b).closed ?? '', now) ? ' fresh' : ''}`} href={blockerHref(b.key)} aria-current={b.key === at || undefined}>
+          <span className="num">{numberOf(b)}</span>
+          <Html as="span" html={titleOf(b)} />
+          <PickNote page={page} b={b} />
+        </a>
+      ))}
+    </>
+  )
+}
 
 /** A blocker's status in words. An agent at work has a clock that runs. */
 function TurnText({ page, b }: { page: Page; b: Blocker }) {
@@ -896,7 +900,7 @@ function Saved({ page, b, q }: { page: Page; b: AskedBlocker; q: Question }) {
       ) : isLive(run) || startedOn(page, b.key) ? (
         'An agent has it, and then it’s yours again. '
       ) : (
-        <>The next agent on this plan rewrites it, and then it’s yours again. {!page.agent.off && q.submit && 'To have it now, use the button under the list. '}</>
+        <>The next agent on this plan replies, and then it’s yours again. {!page.agent.off && q.submit && 'To have it now, use the button under the list. '}</>
       )}
       {isWaiting(b.task) && b.task.waits_on.length > 0 && <>You can answer it after <Bits bits={waitsFor(page, b.task, true)} />. </>}
       {held.length > 0 && <><Tasks tasks={held} /> {held.length > 1 ? 'keep' : 'keeps'} waiting.</>}

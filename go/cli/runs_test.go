@@ -175,7 +175,7 @@ func TestStartQuestion(t *testing.T) {
 	u.earlier("6")
 	u.refuses("b", "ask the user", "runs", "start", "p:B1")
 
-	const asks = `{"body":"More.\n\n- A: Keep it.\n- B: Drop it.\n\nRecommendation: A.","outcome":null`
+	const asks = `{"outcome":null`
 	u.refuses("a", "asking it again needs the updated_at that you read", "blockers", "update", "p:B1", asks+`}`)
 	at := blockerOf(t, u.run("a", "blockers", "get", "p:B1")).UpdatedAt
 	u.run("a", "blockers", "update", "p:B1", asks+`,"updated_at":"`+at+`"}`)

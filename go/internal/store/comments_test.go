@@ -50,6 +50,7 @@ func TestCommentCascades(t *testing.T) {
 		t.Errorf("a comment moved the plan's updated_at from %s to %s", was, got)
 	}
 
+	s.SetChange(Change{Session: "human"}) // deleting what was asked is the user's
 	d.Blockers = d.Blockers[:len(d.Blockers)-1]
 	d = save(t, s, d).Doc
 	if n := count(t, s, "comments"); n != 4 {

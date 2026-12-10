@@ -23,11 +23,12 @@ type Tx struct {
 	by    Change        // who the change is recorded as; see As
 	place Place         // where it's made; see Change.Place
 
-	planIDs  []string       // the plans this change touched, deleted ones too
-	saved    func([]string) // see OnSaved
-	undoes   []string       // the changes that this one undoes; see Undo
-	changeID string         // the ID this change gets, when Undo already gave it one
-	request  string         // the request this change is made for; see UndoRequest
+	planIDs  []string        // the plans this change touched, deleted ones too
+	saved    func([]string)  // see OnSaved
+	undoes   []string        // the changes that this one undoes; see Undo
+	changeID string          // the ID this change gets, when Undo already gave it one
+	request  string          // the request this change is made for; see UndoRequest
+	allowed  map[string]bool // see AllowBlockerChange
 
 	machineOf  *Machine   // the machine that machineRef is of, once machine has looked it up
 	machineRef machineRef // see machine
@@ -180,7 +181,7 @@ func (t *Tx) Save(ctx context.Context, doc plan.Document) (SaveResult, error) {
 	doc.AddHeaderSlots(t.newID)
 	doc.TitleLogEntries()
 	mdplan.AddSectionIntros(&doc, t.newID)
-	sv := &saver{q: t.q, now: t.now, newID: t.newID, warn: t.warnf}
+	sv := &saver{q: t.q, tx: t, now: t.now, newID: t.newID, warn: t.warnf}
 	slug, err := sv.save(ctx, doc)
 	if err != nil {
 		return SaveResult{}, err
@@ -218,7 +219,7 @@ func (t *Tx) SaveByID(ctx context.Context, doc plan.Document) (SaveResult, error
 	doc.AddHeaderSlots(t.newID)
 	doc.TitleLogEntries()
 	mdplan.AddSectionIntros(&doc, t.newID)
-	sv := &saver{q: t.q, now: t.now, newID: t.newID, byID: true, warn: t.warnf}
+	sv := &saver{q: t.q, tx: t, now: t.now, newID: t.newID, byID: true, warn: t.warnf}
 	slug, err := sv.save(ctx, doc)
 	if err != nil {
 		return SaveResult{}, err

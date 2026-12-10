@@ -20,7 +20,7 @@ type systemd struct {
 }
 
 func (systemd) render(s Spec) string {
-	command := "serve --port=" + strconv.Itoa(s.Port)
+	command := "serve --port=" + strconv.Itoa(s.Port) + " --api-port=" + strconv.Itoa(s.APIPort)
 	if s.Poll {
 		command = "daemon poll"
 	}

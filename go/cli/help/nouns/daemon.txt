@@ -1,9 +1,10 @@
 daemon (keeps gad serve running in the background, on this machine only):
-  start [--port 8989]   start it now and at each login, and print its address; again: restart it
-  restart [--port N]    stop it and start it again, on the port it had
+  start [--port 8989] [--api-port 8990]   start it now and at each login; again: restart it
+  restart [--port N] [--api-port N]       stop it and start it again, on the ports it had
   stop                  stop it, and don't start it at login any more
   status                whether it runs, its address, version and log
   poll                  the client machine's poller, in the foreground
+It shows the page on one port and has its API on the other (gad help serve).
 It shows the database that repos share (~/.config/gad/gad.db), whatever repo you run this in. It
 has no checkout of its own, so its page shows no plan's files. It starts an agent only once a
 client machine has polled this server, and then in a checkout that gad has seen on it (and not

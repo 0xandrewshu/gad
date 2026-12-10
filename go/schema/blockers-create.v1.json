@@ -61,6 +61,9 @@
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/slug",
           "description": "Ignored, but for the number of a user_question or user_action (B1): gad gives the others at every save. Accepted so that delete output restores the row."
         },
+        "user_asked": {"type": "string", "description": "The user's words that allow dropping, replacing or freeing what one holds up, once they've replied or commented on it. Not needed after a \"Request changes:\" that the user sent themselves."},
+        "replaces": {"type": "string", "description": "user_question and user_action: the open one that this takes the place of, as <plan>:B1. It takes over what that one holds up and waits on, and that one closes as dropped."},
+        "why": {"type": "string", "description": "With replaces: why the old one is no longer right."},
         "title": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/title"
         },
@@ -74,7 +77,7 @@
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/relevant_files"
         },
         "holds": {
-          "description": "user_question and user_action: the tasks that wait on it, in any plan. On update, all of them: one left out no longer waits.",
+          "description": "user_question and user_action: the tasks that wait on it, in any plan. On update, all of them: one left out no longer waits, which needs user_asked once the user has written on it.",
           "type": "array",
           "items": {
             "$ref": "plan.v1.json#/$defs/uuidv7"

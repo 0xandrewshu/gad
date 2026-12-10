@@ -79,7 +79,7 @@ func filesServerWithText(t *testing.T, files Files, texts map[string]string, tar
 		i := slices.IndexFunc(d.Artifacts, func(a plan.Artifact) bool { return a.Target == target })
 		return d.Artifacts[i].Slug
 	}
-	return New(Config{Store: st, UI: builtUI, Files: files}), slug
+	return New(Config{Store: st, Files: files}), slug
 }
 
 func TestArtifactViews(t *testing.T) {
@@ -115,9 +115,6 @@ func TestArtifactViews(t *testing.T) {
 	w = request(h, "GET", "/api/plans/demo/artifacts/"+slug("logs/l.log")+"/raw", "localhost")
 	if w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("log: %v", w.Header())
-	}
-	if w := request(h, "GET", "/plans/demo/note-1", "localhost"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<title>gad") {
-		t.Errorf("a file's page: %d", w.Code)
 	}
 }
 

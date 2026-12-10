@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { useGet } from './api'
+import { apiURL, useGet } from './api'
 import { Html } from './Html'
 import { Stale } from './Stale'
 
@@ -42,7 +42,7 @@ export function ArtifactPage({ plan, slug }: { plan: string; slug: string }) {
             <p className="soft">{a.view === 'url' ? a.path : <code>{a.path}</code>}</p>
             <p className="soft">{a.tasks.length ? <>For {links(a.tasks, planPage)}</> : 'For the whole plan'}</p>
           </header>
-          <Contents a={a} raw={`${address}/raw?v=${a.version}`} />
+          <Contents a={a} raw={apiURL(`${address}/raw?v=${a.version}`)} />
           <Stale error={error} />
         </>
       ) : (

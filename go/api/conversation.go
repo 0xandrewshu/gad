@@ -144,7 +144,8 @@ func (a *Agents) replyPrompt(ctx context.Context, tx *store.Tx, st Store, id str
 	}
 	b.WriteString("They have written to you on it since. Answer their last message, in a few sentences of markdown, going by the " +
 		"plans and the code, and change nothing. If they ask for a change to a plan, say what you'd change: " +
-		"they can send the request back for another check, which makes it.\n")
+		"they can send the request back for another check, which makes it. What they asked first stays as written: when " +
+		"it's no longer what they want, ask whether they'd like to cancel this request and make a new one.\n")
 	cs, err := tx.RequestComments(ctx, r.ID)
 	if err != nil {
 		return "", err

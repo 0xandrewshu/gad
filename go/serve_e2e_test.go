@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,7 @@ func TestServe(t *testing.T) {
 	if err != nil || !regexp.MustCompile(`^\[api\] Serving .* on port \d+\n$`).MatchString(line) {
 		t.Fatalf("first line on stderr: %q, %v", line, err)
 	}
+	first := line
 	line, err = lines.ReadString('\n')
 	if err != nil {
 		t.Fatalf("no address on stderr: %v", err)
@@ -59,7 +61,28 @@ func TestServe(t *testing.T) {
 		t.Fatalf("no address in %q", line)
 	}
 
-	resp, err := http.Get(url + "/api/plans") //nolint:gosec // the server this test started
+	// The API has a port of its own, which has every /api route and no page, and the page's port has none of the API.
+	apiURL := "http://127.0.0.1:" + regexp.MustCompile(`on port (\d+)`).FindStringSubmatch(first)[1]
+	if apiURL == url {
+		t.Fatalf("one port for both: %s", url)
+	}
+	for at, want := range map[string]int{apiURL + "/api/version": http.StatusOK, apiURL + "/": http.StatusNotFound, url + "/api/v1/plans/x": http.StatusServiceUnavailable, url + "/api/plans": http.StatusNotFound, url + "/config.json": http.StatusOK} {
+		r, err := http.Get(at) //nolint:gosec // the server this test started
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close() //nolint:errcheck // only the status matters
+		if r.StatusCode != want {
+			t.Errorf("GET %s: %d, want %d", at, r.StatusCode, want)
+		}
+		if want != http.StatusOK || !strings.HasSuffix(at, "/api/version") {
+			if _, err := lines.ReadString('\n'); err != nil { // its line in the terminal
+				t.Fatal(err)
+			}
+		}
+	}
+
+	resp, err := http.Get(apiURL + "/api/plans") //nolint:gosec // the server this test started
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +134,7 @@ func TestServe(t *testing.T) {
 	if err := json.Unmarshal(got, &list); err != nil || len(list.Plans) != 1 {
 		t.Fatalf("GET /api/plans: %v, %+v", err, list)
 	}
-	one, err := http.Get(url + "/api/plans/" + list.Plans[0].Slug)
+	one, err := http.Get(apiURL + "/api/plans/" + list.Plans[0].Slug)
 	if err != nil {
 		t.Fatal(err)
 	}

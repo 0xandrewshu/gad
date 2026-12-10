@@ -1,3 +1,4 @@
+import { Menu } from '@base-ui/react/menu'
 import { useRef, useState } from 'react'
 import { send, type SetData } from './api'
 import { Button } from './components/Button'
@@ -7,26 +8,57 @@ import { RequestDrawer } from './components/RequestDrawer'
 import type { Plan } from './planOrder'
 import { useLatest } from './latest'
 import { RequestForm } from './RequestForm'
-import { requestPath, requestsOfPlan, statusOf, turnOf, type Listed, type Request, type RequestPage } from './requestsData'
+import { requestPath, requestsOfPlan, REVIEW, statusOf, turnOf, type Listed, type Request, type RequestPage } from './requestsData'
 
-/** "+ New request" in a plan's header: the request form in a drawer, with this plan added. Sending it closes the drawer
- * and stays on the plan. */
+/** "+ New request" in a plan's header: the request form in a drawer, with this plan added. The arrow beside it has
+ * "Review plan", which fills the form in. Sending it closes the drawer and stays on the plan. */
 export function NewRequest({ slug, plans, sent }: { slug: string; plans: Plan[]; sent: (r: Request) => void }) {
-  const [form, setForm] = useState(0) // 0 when closed; each opening is a new form
-  const opener = useRef<HTMLButtonElement>(null)
+  const [form, setForm] = useState<{ n: number; action?: string; text?: string }>() // each opening is a new form
+  const main = useRef<HTMLButtonElement>(null)
+  const arrow = useRef<HTMLButtonElement>(null)
+  const opener = useRef<HTMLButtonElement | null>(null) // which of the two gets the focus back
+  const picked = useRef(false) // the form takes the focus then, so the menu leaves it
+  const open = (from: HTMLButtonElement | null, filled?: { action: string; text: string }) => {
+    opener.current = from
+    setForm({ n: Date.now(), action: filled?.action, text: filled?.text })
+  }
   return (
     <>
-      <Button variant="go" ref={opener} onClick={() => setForm(Date.now())}>
-        + New request
-      </Button>
-      <RequestDrawer open={!!form} close={() => setForm(0)} opener={opener}>
-        {!!form && (
+      <div className="split">
+        <Button variant="go" className="split-main" ref={main} onClick={() => open(main.current)}>
+          + New request
+        </Button>
+        <Menu.Root onOpenChange={(o) => o && (picked.current = false)}>
+          <Menu.Trigger render={<Button variant="go" className="split-more" ref={arrow} aria-label="More kinds of request" />}>
+            <span aria-hidden="true">▾</span>
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Positioner className="menu-at" align="end" sideOffset={4}>
+              <Menu.Popup className="menu" finalFocus={() => !picked.current}>
+                <Menu.Item
+                  onClick={() => {
+                    picked.current = true
+                    open(arrow.current, REVIEW)
+                  }}
+                >
+                  {REVIEW.label}
+                  <span className="soft">{REVIEW.hint}</span>
+                </Menu.Item>
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      </div>
+      <RequestDrawer open={!!form} close={() => setForm(undefined)} opener={opener}>
+        {form && (
           <RequestForm
-            key={form}
+            key={form.n}
             plans={plans}
             picked={[slug]}
+            action={form.action}
+            text={form.text}
             made={(r) => {
-              setForm(0)
+              setForm(undefined)
               sent(r)
             }}
             autoFocus

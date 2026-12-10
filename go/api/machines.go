@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gad/internal/hostcheck"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -144,7 +145,7 @@ func (c Config) machineToken(next http.Handler) http.Handler {
 			m, err = tx.MachineByToken(r.Context(), strings.TrimSpace(token))
 			return err
 		})
-		via := []any{"host", requestHost(r)}
+		via := []any{"host", hostcheck.Name(r)}
 		if proxied(r) { // what the proxy in front says, after it removed any copy the client sent
 			via = append(via, "forwarded_for", clip(r.Header.Get("X-Forwarded-For")))
 		}
@@ -174,7 +175,7 @@ func proxied(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	h := requestHost(r)
+	h := hostcheck.Name(r)
 	return net.ParseIP(host).IsLoopback() && h != "localhost" && h != "127.0.0.1"
 }
 

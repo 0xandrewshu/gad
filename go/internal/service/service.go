@@ -29,11 +29,13 @@ const EnvDaemon = "GAD_DAEMON"
 
 // Spec is what to run.
 type Spec struct {
-	Exe    string // gad's absolute path
-	Port   int
-	Home   string // the global config directory: GAD_HOME
-	ErrLog string // what gad prints before its log is open, where the manager doesn't keep that itself
-	// Poll runs a client machine's poller, gad daemon poll, in place of gad serve; Port is then unused.
+	Exe  string // gad's absolute path
+	Port int
+	// APIPort is the port gad serve answers other machines on.
+	APIPort int
+	Home    string // the global config directory: GAD_HOME
+	ErrLog  string // what gad prints before its log is open, where the manager doesn't keep that itself
+	// Poll runs a client machine's poller, gad daemon poll, in place of gad serve; Port and APIPort are then unused.
 	Poll bool
 	// Path is the PATH it gets: the manager's own is too short to find claude. "" keeps the manager's.
 	Path string
@@ -43,7 +45,8 @@ type Spec struct {
 type State struct {
 	File      string // the service file's path, whether it's there or not
 	Installed bool   // it's there
-	Port      int    // the port in it; 0 when there's none
+	Port      int    // the page's port in it; 0 when there's none
+	APIPort   int    // the API's port in it; 0 when there's none, as in a service written before there were two
 	PID       int    // 0 when it isn't running, also while the manager waits to start it again
 }
 
@@ -98,7 +101,10 @@ func New(goos, home string, uid int, getenv func(string) string, run Run) (*Mana
 	return nil, fmt.Errorf("%w: gad knows launchd (Mac) and systemd (Linux), and this is %s: run gad serve under your own supervisor", ErrUnavailable, goos)
 }
 
-var portArg = regexp.MustCompile(`--port=(\d+)`)
+var (
+	portArg    = regexp.MustCompile(`--port=(\d+)`)
+	apiPortArg = regexp.MustCompile(`--api-port=(\d+)`)
+)
 
 // State looks at the service file and asks the manager.
 func (m *Manager) State(ctx context.Context) (State, error) {
@@ -159,6 +165,9 @@ func (m *Manager) OnDisk() (State, error) {
 	s.Installed = true
 	if p := portArg.FindSubmatch(b); p != nil {
 		s.Port, _ = strconv.Atoi(string(p[1])) //nolint:errcheck // digits; 0 if there are too many
+	}
+	if p := apiPortArg.FindSubmatch(b); p != nil {
+		s.APIPort, _ = strconv.Atoi(string(p[1])) //nolint:errcheck // as above
 	}
 	return s, nil
 }

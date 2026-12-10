@@ -66,6 +66,7 @@ func TestActionHoldsTasks(t *testing.T) {
 // TestNumbersStay: a number is never given out twice, also after its action is deleted.
 func TestNumbersStay(t *testing.T) {
 	s, d, _ := blockedFixture(t)
+	s.SetChange(Change{Session: "human"}) // as the user, who may delete or drop what was asked
 	d = save(t, s, action(d, "one")).Doc
 	d = save(t, s, action(d, "two")).Doc
 	if last(d).Slug != "B2" {
@@ -81,6 +82,7 @@ func TestNumbersStay(t *testing.T) {
 // TestHeldCantBeDeleted: an open action goes only with nothing waiting on it, in any plan.
 func TestHeldCantBeDeleted(t *testing.T) {
 	s, d, _ := blockedFixture(t)
+	s.SetChange(Change{Session: "human"}) // as the user, who may delete or drop what was asked
 	d = save(t, s, action(d, "merge it", "1.1")).Doc
 	gone := clone(d)
 	gone.Blockers, gone.Waits = nil, nil
@@ -154,6 +156,7 @@ func TestUnshownQuestionWaitGoes(t *testing.T) {
 // it to another kind either, which would free that task without an outcome.
 func TestHeldCantChangeKind(t *testing.T) {
 	s, d, _ := blockedFixture(t)
+	s.SetChange(Change{Session: "human"}) // as the user, who may delete or drop what was asked
 	d = save(t, s, action(d, "merge it")).Doc
 	other := save(t, s, basic(t)).Doc
 	other.Waits = append(other.Waits, plan.Wait{ID: plan.NewID(), PlanID: other.Plan.ID, TaskID: plan.NullID(other.Tasks[1].ID), BlockingBlockerID: plan.NullID(last(d).ID)})

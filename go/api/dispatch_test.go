@@ -131,7 +131,7 @@ func TestPollAndReply(t *testing.T) {
 	st := f.st
 	token := join(t, st, "01a24ead-0000-7000-8000-00000000000a", "laptop")
 	var now time.Time
-	c := Config{Store: st, UI: builtUI, Agents: f.agents, Now: func() time.Time {
+	c := Config{Store: st, Agents: f.agents, Now: func() time.Time {
 		if now.IsZero() {
 			return time.Now()
 		}
@@ -315,7 +315,7 @@ func TestChain(t *testing.T) {
 			st := f.st
 			tokens := map[string]string{a: join(t, st, a, "alpha"), b: join(t, st, b, "beta")}
 			var now time.Time
-			cfg := Config{Store: st, UI: builtUI, Agents: f.agents, Now: func() time.Time {
+			cfg := Config{Store: st, Agents: f.agents, Now: func() time.Time {
 				if now.IsZero() {
 					return time.Now()
 				}

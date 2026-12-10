@@ -114,8 +114,8 @@ assign_ports() {
   fi
   mkdir -p "$dir/.config/gad" || return 1
   cat >> "$dir/.config/gad/env" <<EOF || return 1
-# This worktree's ports, $BASE-$((BASE + PORT_BLOCK - 1)), from bin/wt. bin/gad serve shows the page on GAD_UI_PORT, with
-# its API on GAD_API_PORT, which is also where an installed gad's \`gad serve\` listens.
+# This worktree's ports, $BASE-$((BASE + PORT_BLOCK - 1)), from bin/wt. gad serve shows the page on GAD_UI_PORT and has its
+# API on GAD_API_PORT.
 GAD_PORT_BASE=$BASE
 GAD_UI_PORT=$BASE
 GAD_API_PORT=$((BASE + 1))

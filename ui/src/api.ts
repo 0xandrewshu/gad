@@ -14,8 +14,25 @@ export class Refused extends Error {
   }
 }
 
+// Where gad's API is: another port at the page's host name, which gad says in /config.json. '' is the page's own.
+let base = ''
+
+/** Reads where the API is. The page waits for it before it shows anything. */
+export async function loadConfig() {
+  try {
+    const { api_port } = await (await fetch('/config.json')).json()
+    if (api_port) base = `${location.protocol}//${location.hostname}:${api_port}`
+  } catch {
+    // No answer, or an older gad that has no config: its API is where the page is. The next call asks again.
+  }
+}
+
+/** The address of one of gad's /api paths. */
+export const apiURL = (path: string) => base + path
+
 async function request<T>(path: string, init: RequestInit): Promise<T> {
-  const res = await fetch(path, init).catch((err: Error) => {
+  if (!base) await loadConfig()
+  const res = await fetch(apiURL(path), init).catch((err: Error) => {
     if (init.signal?.aborted) throw err
     throw new Error("gad isn't answering. Is gad serve still running?")
   })

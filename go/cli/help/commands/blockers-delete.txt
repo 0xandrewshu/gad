@@ -2,8 +2,8 @@ usage: gad blockers delete <blocker>… [--dry-run]
        gad blockers delete [body] [--dry-run]     (a blockers list on stdin)
 
 Delete blockers: all or none. Prints what was deleted, which gad blockers create takes back.
-An open question or action that something waits on can't go: resolve it, or first update it with
-"holds": [].
+A question or an action was asked of the user, so only they can delete one (GAD_SESSION=human), and
+not while it's open with something waiting on it. Drop or replace it instead.
   --dry-run   run every check and print the result; save nothing
 
 see also: gad help bulk · session

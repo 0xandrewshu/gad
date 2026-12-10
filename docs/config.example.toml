@@ -12,7 +12,7 @@
 # .config/gad/) in a repo layer.
 #
 # Precedence, highest first: a flag (--db, --server), then an env var (GAD_DB, GAD_SERVER, GAD_ACTOR,
-# GAD_LOG_LEVEL, GAD_API_PORT), then the repo layer, then this file, then the built-in default.
+# GAD_LOG_LEVEL, GAD_UI_PORT, GAD_API_PORT), then the repo layer, then this file, then the built-in default.
 # `gad config show` prints every resolved value and where it came from.
 #
 # Every key is optional. Each line below that is commented out shows the built-in default.
@@ -79,10 +79,11 @@
 # stale_after_days = 14
 
 [serve]
-# The port `gad serve` listens on without --port; env GAD_API_PORT. A trusted repo can also keep
-# GAD_API_PORT=<port> in .config/gad/env (gitignored), to give each worktree its own: it beats
-# both config files.
+# gad serve, and the daemon, always open two ports, both on 127.0.0.1 only. serve.port shows the page; serve.api_port
+# answers gad on other machines, and has no page. Env GAD_UI_PORT and GAD_API_PORT set them. A trusted repo can also keep
+# those two lines in .config/gad/env (gitignored), to give each worktree its own: they beat both config files.
 # port = 8989
+# api_port = 8990
 # The names `gad serve` answers to besides localhost and 127.0.0.1, such as the one a TLS proxy in front of it passes on
 # (box.example.com). It still listens on 127.0.0.1 only: the proxy in front reaches it there. Global config only.
 # Anyone who can reach the page through one of these names can act as you on it; a command from another machine

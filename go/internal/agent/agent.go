@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,6 +82,7 @@ type Claude struct {
 	// Home is the daemon's global config folder ($GAD_HOME), where its server's name and token are: the agent's `gad`
 	// reads them there, though the run's environment has no GAD_ variables. "" is the default folder.
 	Home string
+	Log  *slog.Logger // where it says which folders it left out of a run; nil says nothing
 }
 
 const (
@@ -152,15 +154,31 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 		return Reply{}, failed(err)
 	}
 	defer os.RemoveAll(tmp) //nolint:errcheck // a leftover holds file names and AGENTS.md, readable only by the user
+	// A checkout it works in has to be checked. One it's only given to read, or a folder, is skipped when it can't be:
+	// the run goes on without it.
 	closed := make([][]string, len(dirs))
+	var skipped []skip
+	left := map[int]bool{} // the dirs skipped, by their place
 	for i, d := range dirs {
+		var inside []skip
 		if i >= checkouts {
-			closed[i], err = folderClosed(ctx, d)
+			var keep []string
+			for j, k := range dirs[:checkouts] {
+				if !left[j] {
+					keep = append(keep, k)
+				}
+			}
+			closed[i], inside, err = folderClosed(ctx, d, keep...)
 		} else {
 			closed[i], err = ignored(ctx, d)
 		}
-		if err != nil {
+		switch {
+		case err == nil:
+			skipped = append(skipped, inside...)
+		case i < own || ctx.Err() != nil:
 			return Reply{}, stopOr(ctx, fmt.Errorf("list the files that git ignores in %s, to keep the agent out of them: %w", d, err))
+		default:
+			left[i], skipped = true, append(skipped, skip{d, err.Error()})
 		}
 	}
 	home, _ := os.UserHomeDir() // without one, any checkout around a folder counts
@@ -169,12 +187,31 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 			home = h // as dirs are
 		}
 	}
-	around, err := enclosingClosed(ctx, dirs[checkouts:], home)
+	around, refused, err := enclosingClosed(ctx, dirs[checkouts:], home)
 	if err != nil {
 		return Reply{}, stopOr(ctx, err)
 	}
 	for i, names := range around {
 		closed[checkouts+i] = append(closed[checkouts+i], names...)
+		if why := refused[i]; why != nil && !left[checkouts+i] {
+			left[checkouts+i], skipped = true, append(skipped, skip{dirs[checkouts+i], why.Error()})
+		}
+	}
+	var out []string // the folders skipped whole
+	var kept []string
+	var keptClosed [][]string
+	for i, d := range dirs {
+		if left[i] {
+			out = append(out, d)
+		} else {
+			kept, keptClosed = append(kept, d), append(keptClosed, closed[i])
+		}
+	}
+	dirs, closed = kept, keptClosed // the first own of them are as they were
+	for _, s := range skipped {
+		if c.Log != nil {
+			c.Log.Warn("an agent can't read a folder: gad couldn't check what to keep it out of", "folder", s.dir, "why", s.why)
+		}
 	}
 	var env []string // more of the agent's environment
 	if c.Gad != "" && (c.DB != "" || c.Server != "") {
@@ -182,8 +219,8 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 			return Reply{}, failed(err)
 		}
 	}
-	r.Prompt += shellPrompt
-	settings, err := settings(dirs, closed)
+	r.Prompt += skippedPrompt(skipped) + shellPrompt
+	settings, err := settings(dirs, closed, out)
 	if err != nil {
 		return Reply{}, failed(err)
 	}
@@ -338,8 +375,14 @@ func lsFiles(ctx context.Context, dir string, flags ...string) ([]string, error)
 
 // settings keeps the agent out of what is closed in each checkout, and of every .env: its reply can end up
 // in a committed plan.
-func settings(dirs []string, closed [][]string) ([]byte, error) {
+func settings(dirs []string, closed [][]string, skipped []string) ([]byte, error) {
 	var deny []string
+	for _, s := range skipped {
+		// Not one with a checkout it can read inside it: the rule would close that too.
+		if !slices.ContainsFunc(dirs, func(d string) bool { return strings.HasPrefix(d, s+"/") }) {
+			deny = append(deny, "Read(/"+literal(s)+"/**)")
+		}
+	}
 	for i, dir := range dirs {
 		deny = append(deny, "Read(/"+literal(dir)+"/**/.env)", "Read(/"+literal(dir)+"/**/.env.*)", "Read(/"+literal(dir)+"/**/.git/**)")
 		for _, name := range closed[i] {

@@ -24,7 +24,7 @@ func (l launchd) render(s Spec) string {
 		_ = xml.EscapeText(&b, []byte(v)) // a Builder takes every write
 		return "<string>" + b.String() + "</string>"
 	}
-	command := "<string>serve</string>\n\t\t" + text("--port="+strconv.Itoa(s.Port))
+	command := "<string>serve</string>\n\t\t" + text("--port="+strconv.Itoa(s.Port)) + "\n\t\t" + text("--api-port="+strconv.Itoa(s.APIPort))
 	if s.Poll {
 		command = "<string>daemon</string>\n\t\t<string>poll</string>"
 	}

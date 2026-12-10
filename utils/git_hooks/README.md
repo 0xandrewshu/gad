@@ -51,6 +51,9 @@ every PR to `main`. It's the backstop for `--no-verify` and for clones
 without the hooks installed, and adds checks the hooks don't have. The workflows follow
 `.github/agents.md`.
 
+The logic of each step is a script in `utils/checks/` that uses nothing of GitHub's (`commit-range.sh` finds the commits
+to check), so another CI runner can call the same ones.
+
 `.github/workflows/check.yml`, no path filter on PRs. Three jobs: `static` runs every row below but
 the tests; `test` runs the tests in six parallel jobs, one per shard of `utils/checks/test-shard.sh`;
 and `check` passes only when both did, so it's the one status to look at. In each job a step that
@@ -60,7 +63,7 @@ weekly, by hand (`gh workflow run check.yml --ref <branch>`) and in `make ci`.
 | Step                 | Hook check it mirrors                         | Reproduce locally (repo root, after `make tools`)                              |
 |----------------------|-----------------------------------------------|---------------------------------------------------------------------------------|
 | Size check           | pre-commit `size`                             | `utils/checks/size-check.sh main HEAD`                                               |
-| Secrets (gitleaks)   | pre-commit and pre-push `secrets`             | `gitleaks git --config .gitleaks.toml --log-opts="--diff-merges=separate main..HEAD" .` |
+| Secrets (gitleaks)   | pre-commit and pre-push `secrets`             | `utils/checks/secrets-check.sh main HEAD` |
 | `make ci-static`: format | pre-commit `format`                           | `golangci-lint fmt --diff go` (fix with `golangci-lint fmt go`)                        |
 | `make ci-static`: lint | pre-push `golangci-lint` (whole codebase)     | `make lint`                                                                     |
 | `make ci-static`: tidy | pre-push `go-mod-tidy`                        | `go -C go mod tidy -diff`                                                             |
@@ -71,16 +74,16 @@ weekly, by hand (`gh workflow run check.yml --ref <branch>`) and in `make ci`.
 | `make ci-static`: migrations | pre-push `migrations`                         | `utils/checks/migration-check.sh`                                                    |
 | test (`<shard>`)     | pre-push `go-test`                            | `utils/checks/test-shard.sh <shard>` (`--list` names them), `-race` to add it; all at once: `make test` |
 | gad daemon under systemd | none                                    | `GAD_TEST_DAEMON=1 go -C go test -count=1 -run TestDaemonService .` (adds and removes a service; launchd on a Mac) |
-| govulncheck          | none                                          | `go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...`                        |
-| gad plans validate   | none                                          | `make gad && bin/gad plans validate plans/[0-9]*-*.md`                                     |
+| govulncheck          | none                                          | `utils/checks/vuln-check.sh` |
+| gad plans validate   | none                                          | `utils/checks/plans-validate.sh` |
 | Web page             | pre-push `ui-check` (type check only)         | `make ui`                                                                       |
 | Cross-compile        | none                                          | `make ui && utils/release/internal/release-build.sh v0.0.0-ci tmp/dist`                                   |
 | shellcheck           | none                                          | `shellcheck bin/release_cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh`                                |
 
 `make ci` runs the `make ci-static` rows and every test in one go. govulncheck fails only on a vulnerability in code gad
-calls; an accepted one goes in the step's `ALLOWED` list with a reason. Its scan uses the Go
+calls; an accepted one goes in the `ALLOWED` list of `utils/checks/vuln-check.sh` with a reason. Its scan uses the Go
 version that runs it, which is go/go.mod's `toolchain` line in CI; locally, a newer installed Go
-can hide a standard-library finding (`GOTOOLCHAIN=go1.26.11` pins it).
+can hide a standard-library finding (`GOTOOLCHAIN=go1.26.12` pins it).
 
 `.github/workflows/check-gh-action-security.yml` runs zizmor and actionlint on the workflows,
 on PRs that touch `.github/` or `utils/release/external/action.yml`, and weekly. To run them locally, with Docker:
@@ -91,7 +94,7 @@ docker run --rm -v "$PWD":/repo:ro -w /repo rhysd/actionlint:1.7.12 -color
 ```
 
 `.github/dependabot.yml` proposes Go module and npm updates monthly and action updates quarterly. It
-doesn't bump the Makefile's tool pins, the `toolchain` line, govulncheck's version or the image
+doesn't bump the Makefile's tool pins, the `toolchain` line, govulncheck's version (in `utils/checks/vuln-check.sh`) or the image
 digests; those are bumped by hand.
 
 The "Main - PR Only" ruleset requires `check` to pass before a PR merges.

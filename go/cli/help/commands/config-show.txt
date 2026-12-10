@@ -12,6 +12,7 @@ runtime: what gad works out for itself, which no config file sets directly:
   repo_trusted          false: the repo's config only sets a db.path inside the repo
   log_dir               where this binary logs
 Env vars: GAD_DB (db.path), GAD_ACTOR (identity.actor), GAD_LOG_LEVEL (log.level),
-GAD_API_PORT (serve.port; also read from a trusted repo's .config/gad/env, below the env var).
+GAD_UI_PORT (serve.port), GAD_API_PORT (serve.api_port); both also read from a trusted repo's
+.config/gad/env, below the env var.
 
 see also: docs/cli.md "Config, database and logs"

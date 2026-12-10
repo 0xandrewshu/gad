@@ -23,6 +23,7 @@ type PageQuestion struct {
 	TitleHTML          string        `json:"title_html"`          //
 	UpdatedAt          string        `json:"updated_at"`          // the blocker's; an answer sends it back
 	AskedAt            string        `json:"asked_at"`            // when the blocker was filed
+	ResolvedAt         string        `json:"resolved_at"`         // when it was closed; "" while it's open
 	Status             string        `json:"status"`              // as a stored blocker's: open, ready (not sent), review, done, ...
 	Step               string        `json:"step"`                // failed, clarify, changes or ""
 	SentBack           string        `json:"sent_back"`           // OptionClarify or "changes", when the user sent it back instead of answering
@@ -649,7 +650,7 @@ func fieldInline(s string, pages map[string]string) (string, error) {
 func (b *pageBuilder) question(bl plan.Blocker, title string) (*PageQuestion, error) {
 	q := parseQuestion(deref(bl.Body), b.pages)
 	p := &PageQuestion{
-		TitleHTML: title, UpdatedAt: b.stamps[bl.ID].UpdatedAt, AskedAt: b.stamps[bl.ID].CreatedAt,
+		TitleHTML: title, UpdatedAt: b.stamps[bl.ID].UpdatedAt, AskedAt: b.stamps[bl.ID].CreatedAt, ResolvedAt: deref(bl.ResolvedAt),
 		Options: []PageOption{}, Recommended: q.recommended, SeeAlso: []PagePassage{}, Holds: []string{},
 	}
 	var failed error

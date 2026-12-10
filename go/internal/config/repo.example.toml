@@ -50,6 +50,7 @@
 # stale_after_days = 14
 
 [serve]
-# For a port of one checkout's own, put GAD_API_PORT=<port> in .config/gad/env instead.
+# For ports of one checkout's own, put GAD_UI_PORT=<port> and GAD_API_PORT=<port> in .config/gad/env instead.
 # port = 8989
+# api_port = 8990
 # hosts and agents are read from the global config only: they are about this machine, not a repo.

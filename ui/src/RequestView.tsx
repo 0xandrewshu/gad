@@ -4,7 +4,7 @@ import { DataTable, type Column } from './components/DataTable'
 import { Dialog } from './components/Dialog'
 import { goesBack, inTheWay, type Undone } from './activityData'
 import { AskAgent } from './Activity'
-import { Clock, Coded } from './Agents'
+import { Clock, Coded, useNow } from './Agents'
 import { get, send, undo, useGet, type SetData } from './api'
 import { Columns, startOpen, type Open } from './Columns'
 import { CommentBox } from './CommentBox'
@@ -13,6 +13,7 @@ import { Html } from './Html'
 import {
   agentLine,
   blockerStatus,
+  sidebarOrder,
   cards,
   changeText,
   drafted,
@@ -42,6 +43,7 @@ import {
   type RequestPage,
   WORDS,
 } from './requestsData'
+import { justClosed } from './states'
 import { Stale } from './Stale'
 import { problemText } from './status'
 import { useStickyHead } from './stickyHead'
@@ -418,7 +420,7 @@ function Note({ slug, label }: { slug: string; label: string }) {
  * or comment on, as a plan's Blockers tab has them. The address says which: #B1. */
 function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: SetData<RequestPage>; open: Open; setOpen: (o: Open) => void }) {
   const groups = data.groups
-  const own = groups.filter((g) => g.key !== 'outside').flatMap((g) => g.blockers.map((b) => b.slug))
+  const own = groups.filter((g) => g.key !== 'outside').flatMap((g) => sidebarOrder(g.blockers, data.request.blockers ?? []).map((b) => b.slug))
   const [at, setAt] = useState(() => (own.includes(location.hash.slice(1)) ? location.hash.slice(1) : own[0]))
   useEffect(() => {
     const moved = () => own.includes(location.hash.slice(1)) && setAt(location.hash.slice(1))
@@ -453,14 +455,15 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
     setAt(slug)
     document.getElementById('blocker-title')?.focus({ preventScroll: true })
   }
+  const now = useNow()
   const left = (
     <>
       {groups.map((g) => (
         <section key={g.key}>
           <h3>{g.title}</h3>
-          {g.blockers.map((x) => {
+          {sidebarOrder(g.blockers, data.request.blockers ?? []).map((x) => {
             const mine = data.request.blockers?.find((b) => b.id === x.id)
-            const { turn, mark, text: state } = drafts[x.id]?.error
+            const { turn, mark, text: state, closed = '' }: { turn: string; mark: string; text: string; closed?: string } = drafts[x.id]?.error
               ? { turn: 'you', mark: '⚠️', text: 'Not saved' }
               : g.key !== 'outside' && mine
                 ? blockerStatus(mine)
@@ -477,7 +480,7 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
             ) : (
               <a
                 key={x.id}
-                className="pick"
+                className={`pick${justClosed(closed, now) ? ' fresh' : ''}`}
                 href={`#${x.slug}`}
                 aria-current={x.slug === at ? 'true' : undefined}
                 onClick={(e) => {
@@ -667,7 +670,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         </div>
         <p className="soft">
           {last?.kind === 'send_back'
-            ? 'Submit the request, and the next check takes it up: it rewrites the question or changes the drafts, and asks again if it has to.'
+            ? 'Submit the request, and the next check takes it up: it answers you or changes the drafts, and asks again if it has to.'
             : 'The next check goes by this.'}
         </p>
         {open && (

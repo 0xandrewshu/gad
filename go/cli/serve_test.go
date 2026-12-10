@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -57,6 +60,29 @@ func TestServePortTaken(t *testing.T) {
 	}
 	if _, err := os.Stat(db); !os.IsNotExist(err) {
 		t.Errorf("the database was made: %v", err)
+	}
+}
+
+// TestServeAPIPortTaken: an API port in use fails the start, rather than serving without it, and the log has an error that
+// says so.
+func TestServeAPIPortTaken(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close() //nolint:errcheck // test cleanup
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	db := filepath.Join(t.TempDir(), "gad.db")
+	var stderr, log bytes.Buffer
+	env := Env{Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: &stderr, Getenv: func(string) string { return "" }, Logger: slog.New(slog.NewJSONHandler(&log, nil))}
+	code := Run(env, []string{"serve", "--port", "0", "--api-port", port, "--db", db})
+	said := "serve: port " + port + ", for the API, is in use, so neither the page nor the API started"
+	if code != ExitError || !strings.Contains(stderr.String(), "gad: "+said) {
+		t.Errorf("exit %d, stderr %q; want 1 and the API port named", code, &stderr)
+	}
+	if !strings.Contains(log.String(), `"level":"ERROR","msg":"`+said) {
+		t.Errorf("no error in the log: %s", &log)
 	}
 }
 

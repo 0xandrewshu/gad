@@ -114,6 +114,7 @@ export type Action = {
   step: string
   submit: Submit
   done_at: string // when it was done or dropped
+  resolved_at: string // when it was closed; "" while it's open
   outcome_html: string // how it went, or why nobody needs it anymore
   replies: Comment[]
 }
@@ -129,6 +130,7 @@ export type Question = {
   title_html: string
   updated_at: string
   asked_at: string // when the blocker was filed
+  resolved_at: string // when it was closed; "" while it's open
   sent_back: '' | 'clarify' | 'changes'
   sent_back_html: string
   status: BlockerStatus

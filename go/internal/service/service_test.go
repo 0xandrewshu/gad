@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-var spec = Spec{Exe: `/Users/a b/R&D 100%/"gad"`, Port: 8989, Home: "/Users/a b/.config/gad", ErrLog: "/Users/a b/.config/gad/logs/daemon.log"}
+var spec = Spec{Exe: `/Users/a b/R&D 100%/"gad"`, Port: 8989, APIPort: 8990, Home: "/Users/a b/.config/gad", ErrLog: "/Users/a b/.config/gad/logs/daemon.log"}
 
 // fake is launchctl and systemctl, with at most one service.
 type fake struct {
@@ -109,15 +109,15 @@ func TestInstallAndRemove(t *testing.T) {
 		if err := m.Install(ctx, spec); err != nil {
 			t.Fatal(err)
 		}
-		if s, err := m.State(ctx); err != nil || s != (State{m.file, true, 8989, 42}) {
+		if s, err := m.State(ctx); err != nil || s != (State{m.file, true, 8989, 8990, 42}) {
 			t.Errorf("installed: %+v, %v", s, err)
 		}
 		again := spec
-		again.Port = 5000
+		again.Port, again.APIPort = 5000, 5001
 		if err := m.Install(ctx, again); err != nil { // the fake refuses to load a second one
 			t.Fatal(err)
 		}
-		if s, err := m.State(ctx); err != nil || s.Port != 5000 || s.PID != 42 {
+		if s, err := m.State(ctx); err != nil || s.Port != 5000 || s.APIPort != 5001 || s.PID != 42 {
 			t.Errorf("installed again: %+v, %v", s, err)
 		}
 		if was, err := m.Remove(ctx); !was || err != nil || f.loaded {
@@ -263,7 +263,7 @@ func TestRender(t *testing.T) {
 			got = append(got, v)
 		}
 	}
-	if want := []string{label, spec.Exe, "serve", "--port=8989", "/", spec.Home, "", "1", spec.ErrLog}; strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if want := []string{label, spec.Exe, "serve", "--port=8989", "--api-port=8990", "/", spec.Home, "", "1", spec.ErrLog}; strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("plist has %q, want %q", got, want)
 	}
 	if _, err := exec.LookPath("plutil"); err == nil {
@@ -276,7 +276,7 @@ func TestRender(t *testing.T) {
 
 	text := systemd{}.render(spec)
 	for _, want := range []string{
-		`ExecStart="/Users/a b/R&D 100%%/\"gad\"" serve --port=8989` + "\n",
+		`ExecStart="/Users/a b/R&D 100%%/\"gad\"" serve --port=8989 --api-port=8990` + "\n",
 		`Environment="GAD_HOME=/Users/a b/.config/gad" GAD_DB= GAD_DAEMON=1` + "\n",
 	} {
 		if !strings.Contains(text, want) {

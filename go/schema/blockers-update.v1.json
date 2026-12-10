@@ -60,6 +60,7 @@
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/slug",
           "description": "Ignored, but for the number of a user_question or user_action (B1): gad gives the others at every save. Accepted so that delete output restores the row."
         },
+        "user_asked": {"type": "string", "description": "The user's words that allow dropping, replacing or freeing what one holds up, once they've replied or commented on it. Not needed after a \"Request changes:\" that the user sent themselves."},
         "title": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/title"
         },
@@ -73,7 +74,7 @@
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/relevant_files"
         },
         "holds": {
-          "description": "user_question and user_action: the tasks that wait on it, in any plan. On update, all of them: one left out no longer waits.",
+          "description": "user_question and user_action: the tasks that wait on it, in any plan. On update, all of them: one left out no longer waits, which needs user_asked once the user has written on it.",
           "type": "array",
           "items": {
             "$ref": "plan.v1.json#/$defs/uuidv7"
@@ -89,7 +90,7 @@
         "review": {
           "type": "string",
           "minLength": 1,
-          "description": "user_question and user_action: what the agent checked. Closes it, with the outcome sent or the stored one. With outcome null, asks the user again with this as the concern, once for a blocker."
+          "description": "user_question and user_action: what the agent checked. Closes it, with the outcome sent or the stored one, so send it only once what it was raised for is met. With outcome null, asks the user again with this as the concern."
         },
         "outcome": {
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/outcome",

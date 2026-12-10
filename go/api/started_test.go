@@ -142,7 +142,7 @@ func TestTwoServers(t *testing.T) {
 		Change: store.Change{Actor: "agent", Agent: name, Command: "serve"}, By: plan.Comment{Actor: "agent", Agent: &name},
 	})
 	t.Cleanup(a.Close)
-	second := agentFixture{fixture{t, f.st, New(Config{Store: f.st, UI: builtUI, Agents: a})}, f.runner, a}
+	second := agentFixture{fixture{t, f.st, New(Config{Store: f.st, Agents: a})}, f.runner, a}
 	f.send("1.1")
 	f.run(0)
 	if got := second.startedOn(); got != "1.1" {

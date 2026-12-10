@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cancellable, reopenable, agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, requestsOfPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus } from './requestsData.ts'
+import { cancellable, reopenable, agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, requestsOfPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, sidebarOrder, REVIEW } from './requestsData.ts'
 
 const r = (slug, state, more = {}) => ({
   slug,
@@ -218,4 +218,18 @@ test('a plan lists the requests about it, newest first, and counts the ones wait
   const mine = requestsOfPlan(all, 'a')
   assert.deepEqual(mine.map((r) => r.slug), ['10', '9', '2'])
   assert.equal(yours(mine), 2)
+})
+
+test('a request’s closed blockers say when, and the last closed comes first', () => {
+  const b = (id, resolved_at) => ({ id, status: resolved_at ? 'done' : 'open', step: null, resolved_at })
+  const own = [b('a', null), b('b', '2026-12-03T09:00:00Z'), b('c', '2026-12-03T10:00:00Z')]
+  assert.deepEqual(sidebarOrder(own, own).map((x) => x.id), ['c', 'b', 'a'])
+  assert.match(blockerStatus(own[1]).text, /^Done, at /)
+  assert.equal(blockerStatus(own[0]).text, 'Ready for you')
+})
+
+test('Review plan is a request in words, which an open plan or a closed one can take', () => {
+  assert.equal(kindOfAction(REVIEW.action), 'general')
+  assert.ok(fitsAction({ status: 'active' }, REVIEW.action) && fitsAction({ status: 'completed' }, REVIEW.action))
+  assert.match(REVIEW.text, /any plan needs to be updated/)
 })

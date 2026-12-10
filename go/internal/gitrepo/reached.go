@@ -42,7 +42,8 @@ type Reach struct {
 const maxCandidates = 100
 
 // Reached says where the work of commit, finished on branch at since (RFC 3339), is, as the repo of dir sees it. prs lists a
-// branch's merged PRs; nil asks no one. Nothing is fetched: an origin/main from before the merge says no, and then GitHub.
+// branch's merged PRs; nil asks no one. Nothing is fetched: an origin/main from before the merge
+// says no, and then GitHub.
 func Reached(ctx context.Context, dir, commit, branch, since string, prs func(ctx context.Context, branch string) ([]PR, error)) Reach {
 	r := Reach{Main: mainRef(dir)}
 	have := commit != "" && Commit(dir, commit) != ""

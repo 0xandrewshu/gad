@@ -76,10 +76,10 @@ func TestWriteDaemon(t *testing.T) {
 		d    daemonStatus
 		want string
 	}{
-		{daemonStatus{Status: daemonDown, DB: "/g/gad.db"}, "Status:        down\nDaemon:        not installed\nStarted:       -\nDatabase:      /g/gad.db\nLog:           -\nService file:  -\n"},
+		{daemonStatus{Status: daemonDown, DB: "/g/gad.db"}, "Status:        down\nDaemon:        not installed\nAPI:           -\nStarted:       -\nDatabase:      /g/gad.db\nLog:           -\nService file:  -\n"},
 		{
-			daemonStatus{Status: daemonUp, Installed: true, Running: true, URL: "http://127.0.0.1:8989", Version: "v0.4.0", PID: 42, StartedAt: "2026-12-07T09:30:00Z"},
-			"Status:        up\nDaemon:        running at http://127.0.0.1:8989 (gad v0.4.0, pid 42)\nStarted:       " + time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC).Local().Format("2006-01-02 15:04:05 MST") + " (",
+			daemonStatus{Status: daemonUp, Installed: true, Running: true, URL: "http://127.0.0.1:8989", APIURL: "http://127.0.0.1:8990", Version: "v0.4.0", PID: 42, StartedAt: "2026-12-07T09:30:00Z"},
+			"Status:        up\nDaemon:        running at http://127.0.0.1:8989 (gad v0.4.0, pid 42)\nAPI:           http://127.0.0.1:8990\nStarted:       " + time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC).Local().Format("2006-01-02 15:04:05 MST") + " (",
 		},
 		{daemonStatus{Status: daemonError, Installed: true, URL: "http://127.0.0.1:8989"}, "Status:        error: its page doesn't answer. See the log\nDaemon:        installed, not running, at http://127.0.0.1:8989\n"},
 	} {
