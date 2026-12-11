@@ -170,7 +170,7 @@ an agent run commands as you. So don't run it on a shared computer. To share it 
 port behind a TLS reverse proxy on a private network, or an SSH tunnel ([One server for several machines](docs/servers.md)):
 anyone who can reach it there can also run commands as you, so share it only with machines and people you'd give a
 shell. Never expose it to the internet. Commands from other machines need a machine's token. `gad daemon start` keeps the page running while
-you're logged in, agents included: they read the checkouts this machine has used ([docs/cli.md](docs/cli.md)).
+you're logged in, agents included: they read the checkouts this machine has used ([docs/web-page.md](docs/web-page.md)).
 
 gad itself commits and pushes nothing.
 
@@ -190,6 +190,7 @@ make ci            # the checks CI runs (CI runs the tests as parallel jobs)
 `gad --help` lists the commands, and `gad <noun> <verb> --help` explains one.
 
 - [CLI reference](docs/cli.md): every command, sync and merging, blockers, history, config and logs
+- [Web page](docs/web-page.md): `gad serve`, the daemon, and the agents the page runs
 - [Plan skills](docs/plan-skills.md): how the skills fit together, and setting them up in a project
 - [Local development](docs/local_gad.md): this repo's own binary, database, ports and worktrees
 - [Installing and releasing](docs/releasing.md): tokens without `gh`, GitHub Actions, cutting a release

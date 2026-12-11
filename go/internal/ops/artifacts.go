@@ -22,7 +22,7 @@ import (
 // The artifacts commands' work on the database.
 
 // ArtifactFields are the keys an artifact item may have: a stored artifact's fields, as
-// `artifacts get` prints them. label is read-only and ignored.
+// `artifacts get` prints them. label is read-only: sent back as printed, it's ignored, and changed, refused.
 var ArtifactFields = []string{
 	"id", "plan_id", "slug", "title", "kind", "target", "task_ids", "created_at", "updated_at", "label",
 }
@@ -63,6 +63,18 @@ func (b *ArtifactBatch) Artifact(id string) (*plan.Document, int, error) {
 		return nil, -1, fmt.Errorf("artifact not found: %s", id)
 	}
 	return nil, -1, err
+}
+
+// readOnly refuses a label sent with another value than the stored artifact's: gad numbers it.
+func (b *ArtifactBatch) readOnly(obj Object, id string) error {
+	if _, ok := obj["label"]; !ok {
+		return nil
+	}
+	printed, err := b.StoredNow(id)
+	if err != nil {
+		return err
+	}
+	return obj.ReadOnly(printed, "label")
 }
 
 // StoredNow reads an artifact as it's stored, whatever the batch has changed since.
@@ -256,6 +268,9 @@ func (b *ArtifactBatch) Update(i int) error {
 	}
 	doc, k, err := b.Artifact(id)
 	if err != nil {
+		return err
+	}
+	if err := b.readOnly(obj, id); err != nil {
 		return err
 	}
 	a := &doc.Artifacts[k]

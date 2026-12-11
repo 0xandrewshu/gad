@@ -173,6 +173,57 @@ func (q *Queries) ListPlanTaskStatuses(ctx context.Context, planID string) ([]Li
 	return items, nil
 }
 
+const listPlanWorkedInRecords = `-- name: ListPlanWorkedInRecords :many
+SELECT t.id, CAST(COALESCE(t.worked_in_at, '') AS TEXT) AS worked_at, w.host, w.directory, w.branch,
+  CAST(COALESCE(w.machine_id, '') AS TEXT) AS machine_id, CAST(COALESCE(m.title, '') AS TEXT) AS machine_title
+FROM tasks t
+JOIN workspaces w ON w.id = t.worked_in_workspace_id
+LEFT JOIN machines m ON m.id = w.machine_id
+WHERE t.plan_id = ?
+`
+
+type ListPlanWorkedInRecordsRow struct {
+	ID           string
+	WorkedAt     string
+	Host         string
+	Directory    string
+	Branch       sql.NullString
+	MachineID    string
+	MachineTitle string
+}
+
+// The plan's tasks that have a recorded worked-in (migration 00020), with its workspace and machine.
+func (q *Queries) ListPlanWorkedInRecords(ctx context.Context, planID string) ([]ListPlanWorkedInRecordsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPlanWorkedInRecords, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlanWorkedInRecordsRow{}
+	for rows.Next() {
+		var i ListPlanWorkedInRecordsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkedAt,
+			&i.Host,
+			&i.Directory,
+			&i.Branch,
+			&i.MachineID,
+			&i.MachineTitle,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskStatuses = `-- name: ListTaskStatuses :many
 SELECT i.change_id, i.op, CAST(COALESCE(json_extract(i.row, '$.status'), '') AS TEXT) AS status, c.workspace_id
 FROM change_items i JOIN changes c ON c.id = i.change_id

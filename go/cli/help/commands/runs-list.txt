@@ -2,7 +2,9 @@ usage: gad runs list [<plan>] [--unfinished] [--all-repos]
 
 List what agents started on, newest first: the session, the workspace, and the task or question as
 "<plan>:<number>" in ref (null when it was deleted). With no <plan>, for the plans of the git repo
-you're in. action is started, or ended for an agent that gad serve ran itself.
+you're in. action is started; ended for an agent that gad serve ran itself; reopened for a request
+the user reopened; or recovered when gad serve's start took back a question that the agent of a
+server that stopped was on.
   --unfinished  only the last start on each thing that isn't finished
   --all-repos   every repo's plans
 

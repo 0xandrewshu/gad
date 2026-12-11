@@ -1,0 +1,15 @@
+usage: gad plans tag <plan> <tag>… [--remove]
+
+Add tags to a plan, keeping the ones it has; with --remove, take them off. A tag is a short label
+the Plans page filters by: lower-case letters, digits and hyphens, 1 to 32 characters, starting
+with a letter or digit (ui, batch-2). Use the tags other plans have before making a new one (gad
+plans tags lists them).
+Adding a tag the plan has, or removing one it lacks, changes nothing. Prints the plan as get does.
+  --remove   take the tags off instead
+
+examples:
+  gad plans tag 2026-12-01-search ui search
+  gad plans tag 2026-12-01-search ui --remove
+  gad plans list --tag ui --not-tag batch-2
+
+see also: gad plans update --help (sets the whole list: {"tags": [...]})

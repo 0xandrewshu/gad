@@ -246,6 +246,16 @@
             "completed",
             "archived"
           ]
+        },
+        "tags": {
+          "title": "short labels for the plan, which the Plans page filters by",
+          "description": "Lower-case letters, digits and hyphens, 1 to 32 characters each, starting with a letter or digit, sorted and each once. Left out when the plan has none. Optional on input: left out of a whole document, a save keeps the stored tags. In markdown they're the header's - **Tags**: line, which a plan without tags doesn't have.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+          },
+          "uniqueItems": true
         }
       }
     },
@@ -453,12 +463,12 @@
         },
         "worked_in": {
       "title": "where a task was finished",
-      "description": "Where a completed task was finished, or where one in progress was started: the change that gave it that status. Only on those two. Tasks finished before gad kept workspaces and commits show what there is.",
+      "description": "Where a completed task was finished, or where one in progress was started: the change that gave it that status, or where someone recorded it was worked (recorded). Only on those two. Tasks finished before gad kept workspaces and commits show what there is.",
       "type": "object",
       "additionalProperties": false,
       "required": ["at", "session", "host", "directory", "branch", "commit"],
       "properties": {
-        "at": {"description": "When.", "$ref": "#/$defs/timestamp"},
+        "at": {"description": "When; empty for a recorded one given no time.", "oneOf": [{"$ref": "#/$defs/timestamp"}, {"const": ""}]},
         "session": {"description": "Who: the session that made the change; empty when not known.", "type": "string"},
         "host": {"description": "The machine's hostname; empty when not known.", "type": "string"},
         "directory": {"description": "The checkout, home written as ~; empty when not known.", "type": "string"},
@@ -473,6 +483,10 @@
             "id": {"description": "The machine's ID.", "type": "string"},
             "name": {"description": "Its name now.", "type": "string"}
           }
+        },
+        "recorded": {
+          "description": "True when someone recorded where it was worked, with gad tasks update, for work gad didn't see: session is empty, commit null, and at is when the work was done (empty when not known). Left out when false.",
+          "const": true
         }
       }
     }

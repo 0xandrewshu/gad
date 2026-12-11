@@ -1,0 +1,11 @@
+usage: gad plans tags [--all-repos]
+
+Every tag the plans of the git repo you're in carry, with how many plans carry it, the most used
+first: {"tags": [{"tag": "self-improve", "plans": 38}, …]}. Plans of every status count. Use these
+before making a new tag, so the Plans page doesn't split one label into near-twins.
+  --all-repos   every repo's plans
+
+example:
+  gad plans tags --all-repos
+
+see also: gad plans tag --help

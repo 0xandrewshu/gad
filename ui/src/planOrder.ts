@@ -5,6 +5,7 @@ export type Plan = {
   slug: string
   title: string
   status: string
+  tags?: string[] // left out when it has none
   created_at: string | null
   created_time?: string | null // the moment, when gad knows it
   updated_at: string
@@ -33,10 +34,11 @@ const by = {
 export type Column = keyof typeof by
 export type Sort = { column: Column; down: boolean }
 
-/** The sort an address asks for: ?sort=title, or ?sort=-updated for newest first. Newest plan first without one. */
+/** The sort an address asks for: ?sort=title, or ?sort=-updated for newest first. The most recently
+ * changed plan first without one. */
 export function readSort(search: string): Sort {
   const [, minus, column] = new URLSearchParams(search).get('sort')?.match(/^(-?)(.*)$/) ?? []
-  return column && Object.hasOwn(by, column) ? { column: column as Column, down: minus === '-' } : { column: 'created', down: true }
+  return column && Object.hasOwn(by, column) ? { column: column as Column, down: minus === '-' } : { column: 'updated', down: true }
 }
 
 export const writeSort = ({ column, down }: Sort) => `?sort=${down ? '-' : ''}${column}`
@@ -59,10 +61,16 @@ export function sortPlans(plans: Plan[], { column, down }: Sort): Plan[] {
 
 export type State = '' | 'you' | 'finished' | 'working'
 export type Group = 'status' | 'repo' | 'workspace'
-export type Filters = { q: string; repo: string; workspace: string; machine: string; state: State; group: Group }
+/** What the picked tags do: let through only the plans with some of them, or every plan but those. */
+export type TagMode = 'only' | 'except'
+export type Filters = { q: string; repo: string; workspace: string; machine: string; state: State; group: Group; tags: string[]; tagMode: TagMode }
 
 const STATES: State[] = ['', 'you', 'finished', 'working']
 const GROUPS: Group[] = ['status', 'repo', 'workspace']
+const TAG_MODES: TagMode[] = ['only', 'except']
+
+/** The filters' values with none of them set, for Clear: the grouping stays. */
+export const NO_FILTERS = { q: '', repo: '', workspace: '', machine: '', state: '', tags: [] } satisfies Partial<Filters>
 
 export const closed = (p: Plan) => p.status === 'completed' || p.status === 'archived'
 /** It has a question or an action for the user now. */
@@ -83,14 +91,36 @@ export function readFilters(search: string): Filters {
     machine: q.get('machine') ?? '',
     state: pick('state', STATES),
     group: pick('group', GROUPS),
+    tags: [...new Set((q.get('tags') ?? '').split(',').map((t) => t.trim()).filter(Boolean))],
+    tagMode: pick('tag_mode', TAG_MODES),
   }
 }
 
-/** The address of a sort and filters, without what's left at its default. */
+/** The address of a sort and filters, without what's left at its default. The tags are one comma list, and their mode is
+ * left out with no tags. */
 export function writeQuery(sort: Sort, f: Filters): string {
   const q = new URLSearchParams(writeSort(sort))
-  for (const [k, v] of Object.entries(f)) if (v && !(k === 'group' && v === 'status')) q.set(k, v)
-  return '?' + q.toString()
+  const { tags, tagMode, ...rest } = f
+  for (const [k, v] of Object.entries(rest)) if (v && !(k === 'group' && v === 'status')) q.set(k, v)
+  if (tags.length > 0) {
+    q.set('tags', tags.join(','))
+    if (tagMode !== 'only') q.set('tag_mode', tagMode)
+  }
+  return '?' + q.toString().replaceAll('%2C', ',')
+}
+
+/** Whether the picked tags let the plan through: with any of them for only, with none of them for except. */
+export function tagged(p: Plan, { tags, tagMode }: Pick<Filters, 'tags' | 'tagMode'>): boolean {
+  if (tags.length === 0) return true
+  const has = (p.tags ?? []).some((t) => tags.includes(t))
+  return tagMode === 'only' ? has : !has
+}
+
+/** Every tag the plans carry, with how many carry it: the most used first, then by name. */
+export function tagsOf(plans: Plan[]): { tag: string; count: number }[] {
+  const counts = new Map<string, number>()
+  for (const p of plans) for (const t of p.tags ?? []) counts.set(t, (counts.get(t) ?? 0) + 1)
+  return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
 }
 
 /** The plans that the filters let through. Find looks in the title and the slug, ignoring case. */
@@ -102,7 +132,8 @@ export function filterPlans(plans: Plan[], f: Filters): Plan[] {
       (!f.repo || p.repo === f.repo) &&
       (!f.workspace || p.workspaces.some((w) => w.slug === f.workspace)) &&
       (!f.machine || p.workspaces.some((w) => w.machine?.id === f.machine)) &&
-      (f.state === '' || (f.state === 'you' ? onYou(p) : f.state === 'finished' ? finished(p) : p.agent_working && !closed(p))),
+      (f.state === '' || (f.state === 'you' ? onYou(p) : f.state === 'finished' ? finished(p) : p.agent_working && !closed(p))) &&
+      tagged(p, f),
   )
 }
 

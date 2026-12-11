@@ -96,6 +96,9 @@ type TaskBatch struct {
 	Said      []func() string // what each part did, for stderr once it's saved
 	savedDocs []plan.Document
 	itemOf    map[string]int // task ID -> the item that created or updated it, to blame for a save error
+	// workedIn are the worked-in records items set (nil to clear), by task ID, written once the plan is saved, since a
+	// change of status in the same save clears a stored one.
+	workedIn map[string]*store.WorkedInRecord
 }
 
 type claim struct {
@@ -107,7 +110,7 @@ type claim struct {
 func NewTaskBatch(ctx context.Context, tx *store.Tx, in BulkInput, newID func() string) *TaskBatch {
 	return &TaskBatch{
 		ctx: ctx, tx: tx, in: in, newID: newID, docs: map[string]*plan.Document{},
-		stamps: map[string]map[string]store.Stamps{}, itemOf: map[string]int{},
+		stamps: map[string]map[string]store.Stamps{}, itemOf: map[string]int{}, workedIn: map[string]*store.WorkedInRecord{},
 	}
 }
 
@@ -153,7 +156,7 @@ func (b *TaskBatch) task(id string) (*plan.Document, int, error) {
 // `list` print them.
 var taskFields = []string{
 	"id", "plan_id", "phase_id", "slug", "title", "kind", "status", "priority", "comments",
-	"design", "relevant_files", "unknowns", "verification", "created_at", "updated_at", "worked_in", // worked_in: as printed; ignored
+	"design", "relevant_files", "unknowns", "verification", "created_at", "updated_at", "worked_in", // worked_in: see workedInItem
 }
 
 // CreateFields are the keys a create item may have: taskFields, and blocks, which isn't stored on
@@ -417,6 +420,9 @@ func (b *TaskBatch) Update(i int) error {
 		return err
 	}
 	doc.RenameHeading(*t, title)
+	if err := b.workedInItem(obj, *t, st); err != nil {
+		return err
+	}
 	// Saying that it's in progress is starting on it, also when it is already. A whole task as get prints it, with
 	// created_at, only says what it was.
 	_, says := obj["status"]
@@ -509,6 +515,13 @@ func (b *TaskBatch) Finish() error {
 		}
 		if err != nil {
 			return err
+		}
+		for _, t := range res.Doc.Tasks {
+			if r, ok := b.workedIn[t.ID]; ok {
+				if err := b.tx.RecordWorkedIn(b.ctx, t.PlanID, t.ID, r); err != nil {
+					return b.in.ItemErr(b.itemOf[t.ID], fmt.Errorf("worked_in: %w", err))
+				}
+			}
 		}
 		stamps, err := b.tx.TaskStamps(b.ctx, id)
 		if err != nil {

@@ -34,8 +34,8 @@ var helpGroups = []helpGroup{
 
 // nounDescriptions is each noun's line in the top-level help.
 var nounDescriptions = map[string]string{
-	"plans":      "A plan, as one document.",
-	"sync":       "Plans between files and the DB.",
+	"plans":      "A plan as one document.",
+	"sync":       "Plan files to and from the DB.",
 	"phases":     "Groups of tasks.",
 	"tasks":      "Work items, to-dos.",
 	"notes":      "Sections, e.g. the Work Log.",
@@ -125,7 +125,7 @@ most used:
 	}
 	b.WriteString(`
 other commands:
-  serve      Plans in a web page.
+  serve      The web page.
   schema     Fields and types.
   version    Which gad this is.
   update     Install the latest.

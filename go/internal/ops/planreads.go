@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -21,6 +22,8 @@ type PlansListInput struct {
 	Status    string   // only plans with this status
 	StaleDays int      // the stale threshold
 	StaleOnly bool
+	Tags      []string // only plans with any of these tags; none for every plan
+	NotTags   []string // without plans with any of these tags
 }
 
 // PlansListOut is the plans, and the line for stderr when the repo has none but others do.
@@ -43,6 +46,7 @@ func ListPlans(ctx context.Context, tx *store.Tx, d Deps, in PlansListInput) (Pl
 	if in.Status != "" {
 		out.List.Plans = slices.DeleteFunc(out.List.Plans, func(p plan.StoredPlan) bool { return string(p.Status) != in.Status })
 	}
+	out.List.Plans = KeepTagged(out.List.Plans, in.Tags, in.NotTags)
 	now := time.Now
 	if d.Now != nil {
 		now = d.Now
@@ -54,6 +58,41 @@ func ListPlans(ctx context.Context, tx *store.Tx, d Deps, in PlansListInput) (Pl
 		out.List.Plans = slices.DeleteFunc(out.List.Plans, func(p plan.StoredPlan) bool { return !p.Stale })
 	}
 	return out, nil
+}
+
+// KeepTagged leaves out of plans those without any of tags, when there are some, and those with any of notTags.
+func KeepTagged(plans []plan.StoredPlan, tags, notTags []string) []plan.StoredPlan {
+	if len(tags) == 0 && len(notTags) == 0 {
+		return plans
+	}
+	hasAny := func(p plan.StoredPlan, of []string) bool {
+		return slices.ContainsFunc(p.Tags, func(t string) bool { return slices.Contains(of, t) })
+	}
+	return slices.DeleteFunc(plans, func(p plan.StoredPlan) bool {
+		return (len(tags) > 0 && !hasAny(p, tags)) || hasAny(p, notTags)
+	})
+}
+
+// TagCount is a tag and how many plans carry it, for gad plans tags.
+type TagCount struct {
+	Tag   string `json:"tag"`
+	Plans int    `json:"plans"`
+}
+
+// TagCounts lists every tag the plans carry, the most used first, then by name.
+func TagCounts(plans []plan.StoredPlan) []TagCount {
+	n := map[string]int{}
+	for _, p := range plans {
+		for _, t := range p.Tags {
+			n[t]++
+		}
+	}
+	out := make([]TagCount, 0, len(n))
+	for t, c := range n {
+		out = append(out, TagCount{Tag: t, Plans: c})
+	}
+	slices.SortFunc(out, func(a, b TagCount) int { return cmp.Or(b.Plans-a.Plans, strings.Compare(a.Tag, b.Tag)) })
+	return out
 }
 
 // RenderInput names the stored plan `gad plans render` prints, and with Section, only that section.

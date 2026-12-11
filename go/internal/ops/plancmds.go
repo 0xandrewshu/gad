@@ -5,8 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
 
+	"gad/internal/gitrepo"
 	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -44,7 +48,11 @@ func CreatePlan(ctx context.Context, tx *store.Tx, doc plan.Document, name strin
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return store.SaveResult{}, err
 	}
-	return SaveDocument(ctx, tx, doc, name)
+	res, err := SaveDocument(ctx, tx, doc, name)
+	if err == nil && len(doc.Plan.Tags) > 0 { // a save leaves tags alone, so a new plan's are set after it, as by plans copy
+		res, err = WithTags(ctx, tx, res, doc.Plan.Tags)
+	}
+	return res, err
 }
 
 // SaveDocument saves a whole plan document in tx, naming the input in an error.
@@ -70,17 +78,36 @@ func SaveSummary(res store.SaveResult) string {
 
 // UpdatePlanHeader changes the header fields given in obj on the stored plan, and saves it in tx.
 func UpdatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, obj Object, name string) (store.SaveResult, error) {
-	// updated_at, counts and stale are `plans list`'s read-only fields: accepted, so a list item
-	// goes back in, and ignored.
-	if err := obj.CheckKeys("id", "slug", "title", "objective", "created_at", "status", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree", "copy_of"); err != nil {
+	// updated_at, counts, open_blockers and stale are `plans list`'s snapshots: accepted, so a list item goes back in,
+	// and ignored, since they change as agents work and days pass. copy_of is refused when changed.
+	if err := obj.CheckKeys("id", "slug", "title", "objective", "created_at", "status", "tags", "add_tags", "remove_tags", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree", "copy_of"); err != nil {
 		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
 	}
 	p := &stored.Plan
 	if err := obj.Unchanged("id", &p.ID); err != nil {
 		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
 	}
-	if err := obj.Unchanged("created_at", p.CreatedAt); err != nil {
+	if _, ok := obj["copy_of"]; ok {
+		copyOf, err := copyOf(ctx, tx, stored)
+		if err != nil {
+			return store.SaveResult{}, err
+		}
+		if err := obj.ReadOnly(map[string]*string{"copy_of": copyOf}, "copy_of"); err != nil {
+			return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	// created_at is the plan's Created date, written in its text: a plan imported late, or copied, may carry the wrong one.
+	// null is accepted when the plan has no date either, so its printed header goes back in.
+	if created, ok, err := obj.Nullable("created_at"); err != nil {
 		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
+	} else if ok && (created != nil || p.CreatedAt != nil) {
+		if created == nil {
+			return store.SaveResult{}, Usage(fmt.Sprintf("%s: created_at can't be cleared: want a date, YYYY-MM-DD", name))
+		}
+		if _, err := time.Parse(time.DateOnly, *created); err != nil {
+			return store.SaveResult{}, Usage(fmt.Sprintf("%s: created_at %q: want a date, YYYY-MM-DD", name, *created))
+		}
+		mdplan.SetCreated(&stored, *created)
 	}
 	slug, ok, err := obj.Str("slug")
 	if err != nil {
@@ -109,11 +136,166 @@ func UpdatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, o
 	if setStatus && !plan.PlanStatus(status).Valid() { // before the save, which would be kept with a status refused after it
 		return store.SaveResult{}, Usage(fmt.Sprintf("%s: status %q: want one of %s", name, status, joinStatuses(plan.PlanStatuses)))
 	}
+	origin, setOrigin, err := planOrigin(ctx, tx, p.ID, obj, name)
+	if err != nil {
+		return store.SaveResult{}, err
+	}
+	tags, setTags, err := headerTags(stored.Plan.Tags, obj, name)
+	if err != nil {
+		return store.SaveResult{}, err
+	}
 	res, err := tx.Save(ctx, stored)
-	if err != nil || !setStatus {
+	if err != nil {
 		return res, err
 	}
-	return WithStatus(ctx, tx, res, plan.PlanStatus(status))
+	if setOrigin {
+		changed, err := tx.UpdatePlanOrigin(ctx, p.ID, origin.Repo, origin.Branch, origin.Worktree)
+		if err != nil {
+			return res, err
+		}
+		res.Changed = res.Changed || changed
+	}
+	if setStatus {
+		if res, err = WithStatus(ctx, tx, res, plan.PlanStatus(status)); err != nil {
+			return res, err
+		}
+	}
+	if setTags {
+		return WithTags(ctx, tx, res, tags)
+	}
+	return res, nil
+}
+
+// headerTags reads a header update's tags: "tags" is the whole new list, and "add_tags" and "remove_tags" change the
+// stored one (or "tags", when it's given too) here, in the update's transaction, so two agents tagging the same plan
+// through a server at once both keep their tags (gad plans tag sends them). set is false when none of the three is
+// given.
+func headerTags(stored []string, obj Object, name string) (tags []string, set bool, err error) {
+	var lists [3][]string
+	var given [3]bool
+	for i, key := range []string{"tags", "add_tags", "remove_tags"} {
+		if lists[i], given[i], err = obj.List(key); err != nil {
+			return nil, false, Usage(fmt.Sprintf("%s: %v", name, err))
+		}
+		if err := CheckTags(lists[i], name); err != nil {
+			return nil, false, err
+		}
+	}
+	if !given[0] && !given[1] && !given[2] {
+		return nil, false, nil
+	}
+	tags = stored
+	if given[0] {
+		tags = lists[0]
+	}
+	tags = slices.DeleteFunc(append(slices.Clone(tags), lists[1]...), func(t string) bool { return slices.Contains(lists[2], t) })
+	if tags = plan.SortTags(tags); tags == nil {
+		tags = []string{}
+	}
+	return tags, true, nil
+}
+
+// CheckTags refuses a tag that breaks the rule (plan.TagRule), as a usage error naming it.
+func CheckTags(tags []string, name string) error {
+	for _, tag := range tags {
+		if msg := plan.TagProblem(tag); msg != "" {
+			return Usage(fmt.Sprintf("%s: %s", name, msg))
+		}
+	}
+	return nil
+}
+
+// WithTags sets the saved plan's tags, which a save leaves alone as it does the status, and returns the result with
+// them. None clears them.
+func WithTags(ctx context.Context, tx *store.Tx, res store.SaveResult, tags []string) (store.SaveResult, error) {
+	changed, err := tx.SetPlanTags(ctx, res.Doc.Plan.ID, tags)
+	if err != nil {
+		return res, err
+	}
+	res.Changed = res.Changed || changed
+	res.Doc.Plan.Tags = plan.SortTags(tags)
+	return res, nil
+}
+
+// copyOf is the slug of the plan doc is a copy of, as plans list prints it: its plan-level origin link titled "copy".
+func copyOf(ctx context.Context, tx *store.Tx, doc plan.Document) (*string, error) {
+	for _, l := range doc.Links {
+		if l.Kind == plan.LinkOrigin && l.Title == "copy" && l.FromTaskID == "" && l.ToPlanID != "" {
+			p, err := tx.PlanOrigin(ctx, string(l.ToPlanID))
+			if err != nil {
+				return nil, err
+			}
+			return &p.Slug, nil
+		}
+	}
+	return nil, nil
+}
+
+// planOrigin is the plan's repo, branch and worktree with those obj gives (null clears one), and whether it gives any.
+// Set once by the first store from a checkout, they say where the plan belongs, which a plan imported from another
+// checkout gets wrong.
+func planOrigin(ctx context.Context, tx *store.Tx, planID string, obj Object, name string) (plan.StoredPlan, bool, error) {
+	origin, err := tx.PlanOrigin(ctx, planID)
+	if err != nil {
+		return origin, false, err
+	}
+	set := false
+	for _, f := range []struct {
+		key string
+		to  **string
+	}{{"repo", &origin.Repo}, {"branch", &origin.Branch}, {"worktree", &origin.Worktree}} {
+		v, ok, err := obj.Nullable(f.key)
+		if err != nil {
+			return origin, false, fmt.Errorf("%s: %w", name, err)
+		}
+		if !ok {
+			continue
+		}
+		if v != nil && eqStr(v, *f.to) { // unchanged, as printed: whatever form it was stored in
+			continue
+		}
+		if v != nil {
+			s := strings.TrimSpace(*v)
+			switch {
+			case s == "":
+				v = nil
+			case f.key == "repo":
+				if s, err = RepoName(s); err != nil {
+					return origin, false, Usage(fmt.Sprintf("%s: repo %q: %v", name, *v, err))
+				}
+				v = &s
+			case f.key == "worktree":
+				s = strings.TrimRight(s, "/")
+				v = &s
+			default:
+				v = &s
+			}
+		}
+		*f.to, set = v, true
+	}
+	return origin, set, nil
+}
+
+// repoRe is a repo as plans.repo names it: host/owner/name, maybe with more path.
+var repoRe = regexp.MustCompile(`^[A-Za-z0-9.-]+\.[A-Za-z]+(/[^\s/]+){2,}$`)
+
+// folderRe is a repo with no remote, named by its main checkout's folder (gitrepo.Find).
+var folderRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// RepoName is a repo as plans.repo names it ("github.com/acme/shop", or a folder name for one with no remote), from
+// that form or a remote's URL.
+func RepoName(s string) (string, error) {
+	if r := gitrepo.RemoteName(s); r != "" {
+		return r, nil
+	}
+	if folderRe.MatchString(s) {
+		return s, nil
+	}
+	if !repoRe.MatchString(s) {
+		return "", errors.New("want host/owner/name, such as github.com/acme/shop, a remote's URL, or the folder name of a repo with no remote")
+	}
+	host, rest, _ := strings.Cut(s, "/")
+	return strings.ToLower(host) + "/" + strings.TrimSuffix(rest, ".git"), nil
 }
 
 // WithStatus sets the saved plan's status, the one thing a save leaves alone, and returns the
@@ -170,17 +352,22 @@ func UpdateWholePlan(ctx context.Context, tx *store.Tx, stored plan.Document, da
 			}
 		}
 	}
-	if !eqStr(doc.Plan.CreatedAt, stored.Plan.CreatedAt) {
-		return store.SaveResult{}, fmt.Errorf("%s: created_at can't be updated (stored %s, got %s)", name, Show(stored.Plan.CreatedAt), Show(doc.Plan.CreatedAt))
+	if doc.Plan.CreatedAt == nil { // a document without its Created line keeps the stored date
+		doc.Plan.CreatedAt = stored.Plan.CreatedAt
+	} else if !eqStr(doc.Plan.CreatedAt, stored.Plan.CreatedAt) {
+		mdplan.SetCreated(&doc, *doc.Plan.CreatedAt) // its Created line follows
 	}
 	if err := CheckSlugFree(ctx, tx, id, doc.Plan.Slug); err != nil {
 		return store.SaveResult{}, err
 	}
 	res, err := SaveDocument(ctx, tx, doc, name)
-	if err != nil || doc.Plan.Status == "" {
-		return res, err
+	if err == nil && doc.Plan.Status != "" {
+		res, err = WithStatus(ctx, tx, res, doc.Plan.Status) // a document that names a status sets it
 	}
-	return WithStatus(ctx, tx, res, doc.Plan.Status) // a document that names a status sets it
+	if err == nil && doc.Plan.Tags != nil {
+		res, err = WithTags(ctx, tx, res, doc.Plan.Tags) // and its tags, [] clearing them
+	}
+	return res, err
 }
 
 // agent moves those to the copy.

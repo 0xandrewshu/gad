@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { filterPlans, machinesOf, nextSort, readFilters, readSort, sections, sortPlans, workspaceName, writeQuery, writeSort } from './planOrder.ts'
+import { filterPlans, machinesOf, nextSort, readFilters, readSort, sections, sortPlans, tagsOf, workspaceName, writeQuery, writeSort } from './planOrder.ts'
 
-const p = (title, { status = 'active', created = '2026-12-01', updated = '2026-12-01T10:00:00Z', done = 0, total = 0, blockers = 0, repo = 'github.com/acme/shop', ws = [], yours = 0, working = false, slug = title } = {}) => ({
-  id: title, slug, title, status, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total }, open_blockers: blockers,
+const p = (title, { status = 'active', created = '2026-12-01', updated = '2026-12-01T10:00:00Z', done = 0, total = 0, blockers = 0, repo = 'github.com/acme/shop', ws = [], yours = 0, working = false, slug = title, tags } = {}) => ({
+  id: title, slug, title, status, tags, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total }, open_blockers: blockers,
   stale: false, repo, workspaces: ws.map((b) => ({ slug: b, host: 'mac', machine: { id: `m-${b}`, name: b === 'y' ? 'travel' : 'studio' }, directory: `~/code/shop-${b}`, branch: `feat/${b}`, last_at: updated })),
   yours: Array.from({ length: yours }, (_, i) => ({ number: `B${i + 1}`, kind: 'user_question', title: 'Which?' })), agent_working: working,
 })
@@ -31,15 +31,15 @@ test('equal plans keep their order, both ways', () => {
 })
 
 test('the sort in the address', () => {
-  const newest = { column: 'created', down: true }
+  const newest = { column: 'updated', down: true }
   for (const bad of ['', '?sort=', '?sort=-', '?sort=nope', '?sort=toString']) assert.deepEqual(readSort(bad), newest)
   for (const s of ['?sort=title', '?sort=-updated']) assert.equal(writeSort(readSort(s)), s)
 })
 
 test('a click on a column', () => {
   const start = readSort('')
-  assert.equal(writeSort(nextSort(start, 'created')), '?sort=created')
-  assert.equal(writeSort(nextSort(start, 'updated')), '?sort=-updated')
+  assert.equal(writeSort(nextSort(start, 'updated')), '?sort=updated')
+  assert.equal(writeSort(nextSort(start, 'created')), '?sort=-created')
   assert.equal(writeSort(nextSort(start, 'title')), '?sort=title')
 })
 
@@ -92,4 +92,25 @@ test('filters in the address', () => {
   const f = readFilters('?q=dark mode&repo=github.com/acme/web&state=you&group=repo&workspace=x&machine=m-x')
   assert.deepEqual(readFilters(writeQuery(sort, f)), f)
   assert.equal(readFilters('?group=status').group, 'status')
+  const tagged = readFilters('?tags=ui,batch-2,ui&tag_mode=except')
+  assert.deepEqual([tagged.tags, tagged.tagMode], [['ui', 'batch-2'], 'except'])
+  assert.equal(writeQuery(sort, tagged), '?sort=-updated&tags=ui,batch-2&tag_mode=except')
+  assert.deepEqual(readFilters(writeQuery(sort, tagged)), tagged)
+  assert.equal(writeQuery(sort, { ...tagged, tags: [] }), '?sort=-updated') // no mode without tags
+  assert.equal(readFilters('?tag_mode=nope').tagMode, 'only')
+})
+
+test('filter by tags', () => {
+  const plans = [p('Index', { tags: ['batch-2', 'self-improve'] }), p('Gepa', { tags: ['self-improve'] }), p('Dark mode', { tags: ['ui'] }), p('Untagged')]
+  const titles = (q) => filterPlans(plans, readFilters(q)).map((x) => x.title).join(', ')
+  assert.equal(titles('?tags=self-improve'), 'Index, Gepa')
+  assert.equal(titles('?tags=ui,batch-2'), 'Index, Dark mode') // any of them
+  assert.equal(titles('?tags=batch-2&tag_mode=except'), 'Gepa, Dark mode, Untagged')
+  assert.equal(titles('?tags=self-improve,ui&tag_mode=except'), 'Untagged')
+  assert.equal(titles('?tags=nope'), '')
+  assert.deepEqual(tagsOf(plans), [
+    { tag: 'self-improve', count: 2 },
+    { tag: 'batch-2', count: 1 },
+    { tag: 'ui', count: 1 },
+  ])
 })

@@ -18,10 +18,19 @@ WHERE id = ?;
 -- Tx.SetPlanStatus, for `gad plans update` with a status; a save never changes it.
 UPDATE plans SET status = ?, updated_at = ? WHERE id = ?;
 
+-- name: SetPlanTags :exec
+-- Tx.SetPlanTags, for `gad plans update` with tags and `gad plans tag`; a save never changes them.
+UPDATE plans SET tags = ?, updated_at = ? WHERE id = ?;
+
 -- name: SetPlanOrigin :exec
 -- Where the plan was first stored: set once, so a plan that has a repo keeps it. updated_at stays, since the
 -- plan's contents didn't change.
 UPDATE plans SET repo = ?, branch = ?, worktree = ? WHERE id = ? AND repo IS NULL;
+
+-- name: UpdatePlanOrigin :exec
+-- gad plans update with repo, branch or worktree: where the plan belongs, changed by hand. A content change: updated_at
+-- moves, and the history records it.
+UPDATE plans SET repo = ?, branch = ?, worktree = ?, updated_at = ? WHERE id = ?;
 
 -- name: ListPlans :many
 -- Oldest first by the **Created** date (YYYY-MM-DD sorts correctly as text); plans without one
@@ -39,13 +48,17 @@ DELETE FROM plans WHERE id = ?;
 
 -- name: ListPlanWorkspaces :many
 -- The workspaces that worked on each plan: where an agent started on its tasks or questions, or started or finished a task
--- with gad tasks start or finish, with when it last did. Not where a plan was only stored or edited.
+-- with gad tasks start or finish, with when it last did; and where someone recorded a task was worked when gad didn't see
+-- it (migration 00020), at the time recorded, else when the task last changed. Not where a plan was only stored or edited.
 SELECT plan_id, workspace_id, CAST(MAX(at) AS TEXT) AS last_at FROM (
   SELECT r.plan_id AS plan_id, r.workspace_id AS workspace_id, r.created_at AS at FROM runs r
   WHERE r.plan_id IS NOT NULL AND r.workspace_id IS NOT NULL
   UNION ALL
   SELECT i.plan_id, c.workspace_id, c.created_at FROM changes c JOIN change_items i ON i.change_id = c.id
   WHERE c.command IN ('tasks start', 'tasks finish') AND c.workspace_id IS NOT NULL AND i.entity = 'tasks'
+  UNION ALL
+  SELECT t.plan_id, t.worked_in_workspace_id, COALESCE(t.worked_in_at, t.updated_at) FROM tasks t
+  WHERE t.worked_in_workspace_id IS NOT NULL
 )
 GROUP BY plan_id, workspace_id
 ORDER BY plan_id, last_at DESC;

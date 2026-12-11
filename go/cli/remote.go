@@ -75,6 +75,8 @@ type call struct {
 	dryRun       bool   // --dry-run: the server rolls back
 	hint         string // how to see a write's result, if its output can't be written
 	stderrLast   bool   // the command prints its stderr lines after its output, not before
+	// reshape, when set, changes a read's answer before it's printed: for what an older server may not do itself.
+	reshape func(body []byte) ([]byte, error)
 }
 
 // callTimeout bounds one call.
@@ -243,6 +245,13 @@ func (env Env) callServer(c call) int {
 		lines()
 	}
 	write := c.method != http.MethodGet
+	if c.reshape != nil {
+		body, err := c.reshape(a.body)
+		if err != nil {
+			return fail(env, "%v", err)
+		}
+		a.body = body
+	}
 	code = writeSaved(env, bytes.NewBuffer(a.body), write && !c.dryRun, c.hint)
 	if code == ExitOK && write {
 		code = dryRunNote(env, c.dryRun)

@@ -191,11 +191,11 @@ func fillDocument(env Env, data []byte, name string) (plan.Document, error) {
 	return res.Doc, nil
 }
 
-// planFromTitle builds a new plan from a header object, {"title", "objective"?, "slug"?}: the
+// planFromTitle builds a new plan from a header object, {"title", "objective"?, "slug"?, "tags"?}: the
 // embedded /plan-create template with the title, objective and today's date (UTC) filled in,
 // parsed like a plan file. The slug defaults to YYYY-MM-DD-<title in kebab case>.
 func planFromTitle(env Env, obj ops.Object, name string) (plan.Document, error) {
-	if err := obj.CheckKeys("title", "objective", "slug"); err != nil {
+	if err := obj.CheckKeys("title", "objective", "slug", "tags"); err != nil {
 		return plan.Document{}, fmt.Errorf("%s: %w. A header object starts a plan from the template; add phases and tasks afterward with gad phases create and gad tasks create, or send a whole plan document (with a \"plan\" key)", name, err)
 	}
 	title, ok, err := obj.Str("title")
@@ -228,8 +228,16 @@ func planFromTitle(env Env, obj ops.Object, name string) (plan.Document, error) 
 	} else if slug == "" || strings.ContainsAny(slug, "/\\: \t\n\r") {
 		return plan.Document{}, fmt.Errorf("%s: slug %q: want a filename without .md, with no spaces, slashes or colons (2026-12-01-my-plan)", name, slug)
 	}
+	tags, _, err := obj.List("tags")
+	if err != nil {
+		return plan.Document{}, ops.Usage(fmt.Sprintf("%s: %v", name, err))
+	}
+	if err := ops.CheckTags(tags, name); err != nil {
+		return plan.Document{}, err
+	}
 	src := mdplan.Template(title, objective, date)
 	doc, warnings, err := mdplan.Parse([]byte(src), slug, env.newID)
+	doc.Plan.Tags = plan.SortTags(tags)
 	if err == nil && len(warnings) > 0 {
 		err = fmt.Errorf("line %d: %s", warnings[0].Line, warnings[0].Message)
 	}
@@ -310,6 +318,113 @@ func runGetPlan(env Env, args []string) int {
 	return output(env, func(w io.Writer) error { return plan.Encode(w, doc) })
 }
 
+// runTagPlan adds tags to a plan, keeping its others, or with --remove takes them off. It
+// sends the plan's new list as plans update does, so through a server it needs no call of its own.
+func runTagPlan(env Env, args []string) int {
+	fs := newFlagSet(env, "gad plans tag")
+	dbPath := dbFlag(env, fs)
+	remove := fs.Bool("remove", false, "take the tags off instead")
+	pos, code, done := env.parseFlags(fs, args)
+	if done {
+		return code
+	}
+	if len(pos) < 2 {
+		return usageError(env, "plans tag: want <plan> <tag>…")
+	}
+	id, given := pos[0], pos[1:]
+	if err := ops.CheckTags(given, "plans tag"); err != nil {
+		return usageError(env, "%v", err)
+	}
+	// The update merges them with the plan's tags in its own transaction, here or in the server, so a concurrent
+	// gad plans tag on the same plan doesn't undo this one.
+	key := "add_tags"
+	if *remove {
+		key = "remove_tags"
+	}
+	data, _ := json.Marshal(map[string][]string{key: given}) //nolint:errcheck // strings always marshal
+	if env.remoteFor(*dbPath) {
+		doc, code, ok := fetchServer[plan.Document](env, call{method: http.MethodGet, path: "/api/v1/plans/" + url.PathEscape(id)})
+		if !ok {
+			return code
+		}
+		return env.callServer(call{method: http.MethodPatch, path: "/api/v1/plans/" + url.PathEscape(doc.Plan.ID), body: data, hint: "to see the result: gad plans get " + id})
+	}
+	st, code := openFor(env, *dbPath, "plan", id)
+	if st == nil {
+		return code
+	}
+	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
+	ctx := context.Background()
+	var res ops.NewPlanOut
+	var out *bytes.Buffer
+	err := st.Update(ctx, func(tx *store.Tx) error {
+		stored, err := ops.LoadPlan(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if res, err = ops.UpdatePlan(ctx, tx, env.deps(), ops.UpdatePlanInput{ID: stored.Plan.ID, Data: data, Name: "plans tag"}); err != nil {
+			return err
+		}
+		out, err = encodePlan(res.Doc)
+		return err
+	})
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	return writeSaved(env, out, true, seePlan(res.Doc))
+}
+
+// runPlanTags prints every tag the plans carry, with how many carry it, the most used first, so an agent reuses a tag
+// rather than coin a near-twin. Plans of every status count; --all-repos counts every repo's, as plans list does.
+func runPlanTags(env Env, args []string) int {
+	fs := newFlagSet(env, "gad plans tags")
+	dbPath := dbFlag(env, fs)
+	allRepos := allReposFlag(fs)
+	pos, code, done := env.parseFlags(fs, args)
+	if done {
+		return code
+	}
+	if len(pos) != 0 {
+		return usageError(env, "plans tags: takes no arguments")
+	}
+	encode := func(plans []plan.StoredPlan) ([]byte, error) {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetIndent("", "  ")
+		err := enc.Encode(map[string][]ops.TagCount{"tags": ops.TagCounts(plans)})
+		return b.Bytes(), err
+	}
+	in := ops.PlansListInput{Repos: env.repoNames(*allRepos), StaleDays: config.DefaultStaleDays}
+	if env.remoteFor(*dbPath) {
+		q := url.Values{"stale_days": {strconv.Itoa(in.StaleDays)}, "repo": in.Repos}
+		return env.callServer(call{method: http.MethodGet, path: "/api/v1/plans", query: q, reshape: func(body []byte) ([]byte, error) {
+			var list plan.List
+			if err := json.Unmarshal(body, &list); err != nil {
+				return nil, fmt.Errorf("the server's plans: %w", err)
+			}
+			return encode(list.Plans)
+		}})
+	}
+	var plans []plan.StoredPlan
+	st, err := openExisting(env, *dbPath) // no database yet means no tags; don't create one to say so
+	switch {
+	case err == nil:
+		st.Close() //nolint:errcheck // only read from: nothing to lose
+		out, code, ok := viewOp(env, *dbPath, "plan", "", ops.ListPlans, in)
+		if !ok {
+			return code
+		}
+		plans = out.List.Plans
+	case !errors.Is(err, errNoDB):
+		return fail(env, "%v", err)
+	}
+	b, err := encode(plans)
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	return output(env, func(w io.Writer) error { _, err := w.Write(b); return err })
+}
+
 // runUpdatePlan updates a stored plan from a full plan document (anything with a "plan" key) or
 // from a partial object of header fields.
 func runUpdatePlan(env Env, args []string) int {
@@ -342,6 +457,13 @@ func runUpdatePlan(env Env, args []string) int {
 	}
 	if s, ok, err := obj.Str("status"); err == nil && ok && !plan.PlanStatus(s).Valid() {
 		return usageError(env, "plans update: status %q: want %s", s, joinStatuses())
+	}
+	for _, key := range []string{"tags", "add_tags", "remove_tags"} {
+		if tags, _, err := obj.List(key); err != nil {
+			return usageError(env, "plans update: %v", err)
+		} else if err := ops.CheckTags(tags, "plans update"); err != nil {
+			return usageError(env, "%v", err)
+		}
 	}
 
 	id := pos[0]
@@ -436,12 +558,20 @@ func runListPlans(env Env, args []string) int {
 	staleOnly := fs.Bool("stale", false, "only stale plans: updated_at at least the stale threshold old")
 	staleDays := fs.Int("stale-days", -1, "the stale threshold in days for this run (default: plans.stale_after_days, else 14)")
 	allRepos := allReposFlag(fs)
+	var tags, notTags listValue
+	fs.Var(&tags, "tag", "only plans with any of these tags (repeat it, or a comma list)")
+	fs.Var(&notTags, "not-tag", "without plans with any of these tags (repeat it, or a comma list)")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
 	}
 	if len(pos) != 0 {
 		return usageError(env, "plans list: takes no arguments")
+	}
+	for flag, list := range map[string]listValue{"--tag": tags, "--not-tag": notTags} {
+		if err := ops.CheckTags(list, "plans list: "+flag); err != nil {
+			return usageError(env, "%v", err)
+		}
 	}
 	if *status != "" && !plan.PlanStatus(*status).Valid() {
 		return usageError(env, "plans list: --status %q: want %s", *status, joinStatuses())
@@ -456,10 +586,25 @@ func runListPlans(env Env, args []string) int {
 		}
 		days = *staleDays
 	}
-	in := ops.PlansListInput{Repos: env.repoNames(*allRepos), Status: *status, StaleDays: days, StaleOnly: *staleOnly}
+	in := ops.PlansListInput{Repos: env.repoNames(*allRepos), Status: *status, StaleDays: days, StaleOnly: *staleOnly, Tags: tags, NotTags: notTags}
 	if env.remoteFor(*dbPath) {
-		q := url.Values{"status": {*status}, "stale_days": {strconv.Itoa(days)}, "stale": {boolQuery(*staleOnly)}, "repo": in.Repos}
-		return env.callServer(call{method: http.MethodGet, path: "/api/v1/plans", query: q})
+		q := url.Values{"status": {*status}, "stale_days": {strconv.Itoa(days)}, "stale": {boolQuery(*staleOnly)}, "repo": in.Repos, "tag": tags, "not_tag": notTags}
+		c := call{method: http.MethodGet, path: "/api/v1/plans", query: q}
+		if len(tags)+len(notTags) > 0 {
+			// A server older than tags ignores tag and not_tag, and lists every plan; its plans have no tags, so
+			// filtering here again gives the right answer from either.
+			c.reshape = func(body []byte) ([]byte, error) {
+				var list plan.List
+				if err := json.Unmarshal(body, &list); err != nil {
+					return nil, fmt.Errorf("the server's plans: %w", err)
+				}
+				list.Plans = ops.KeepTagged(list.Plans, tags, notTags)
+				var b bytes.Buffer
+				err := plan.EncodeList(&b, list)
+				return b.Bytes(), err
+			}
+		}
+		return env.callServer(c)
 	}
 	list := plan.List{}
 	// No database yet means no plans; don't create an empty one just to say so.
@@ -479,6 +624,20 @@ func runListPlans(env Env, args []string) int {
 		return fail(env, "%v", err)
 	}
 	return output(env, func(w io.Writer) error { return plan.EncodeList(w, list) })
+}
+
+// listValue is a flag that can be given more than once, each a value or a comma list of them.
+type listValue []string
+
+func (v *listValue) String() string { return strings.Join(*v, ",") }
+
+func (v *listValue) Set(s string) error {
+	for part := range strings.SplitSeq(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			*v = append(*v, part)
+		}
+	}
+	return nil
 }
 
 // flagSet reports whether the command line set the named flag.

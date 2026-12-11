@@ -2,6 +2,7 @@ package mdplan
 
 import (
 	"bytes"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -45,9 +46,11 @@ func (r renderer) document(version string, artifacts bool) []byte {
 		parts = append(parts, *doc.Plan.Objective)
 	}
 	if h := r.untitled(plan.NoteHeader); h != "" {
-		parts = append(parts, fillHeader(h, doc))
+		parts = append(parts, withTags(fillHeader(h, doc), doc.Plan.Tags))
 	} else if doc.Plan.CreatedAt != nil {
-		parts = append(parts, "- **Created**: "+*doc.Plan.CreatedAt)
+		parts = append(parts, withTags("- **Created**: "+*doc.Plan.CreatedAt, doc.Plan.Tags))
+	} else if len(doc.Plan.Tags) > 0 {
+		parts = append(parts, withTags("", doc.Plan.Tags))
 	}
 	parts = append(parts, r.sections(artifacts)...)
 	parts = append(parts, renderAppendices(doc, today()))
@@ -207,6 +210,20 @@ func indentLines(s, prefix string) string {
 type section struct {
 	note *plan.Note    // nil for a section with no section note
 	kind plan.NoteKind // the kind its contents are; "" for a section gad doesn't know
+}
+
+// createdLineRe is the header's **Created** line, up to its date.
+var createdLineRe = regexp.MustCompile(`(?m)^([-*+][ \t]+\*\*Created\*\*:)[ \t]*[^ \t<\n]*`)
+
+// SetCreated sets the plan's Created date, and the **Created** line in its header notes that shows it, so the page and
+// the field agree (gad plans update).
+func SetCreated(doc *plan.Document, date string) {
+	doc.Plan.CreatedAt = &date
+	for i, n := range doc.Notes {
+		if n.Kind == plan.NoteHeader && n.TaskID == "" {
+			doc.Notes[i].Body = createdLineRe.ReplaceAllString(n.Body, "${1} "+date)
+		}
+	}
 }
 
 // EnsureSections adds a section note, with a new ID from gen, for each known section that has

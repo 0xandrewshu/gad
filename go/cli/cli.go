@@ -123,6 +123,8 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"render":   runRenderPlan,
 		"replace":  runReplaceText,
 		"search":   runSearchPlans,
+		"tag":      runTagPlan,
+		"tags":     runPlanTags,
 		"update":   runUpdatePlan,
 		"validate": runValidatePlans,
 		"files":    runPlanFiles,

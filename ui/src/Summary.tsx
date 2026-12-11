@@ -136,6 +136,18 @@ export function PlanMeta({ page }: { page: Page }) {
           <span title={page.updated_at}>{isoMinute(page.updated_at)}</span>
         </>
       )}
+      {page.tags && page.tags.length > 0 && (
+        <>
+          <span>Tags</span>
+          <span className="plan-tags">
+            {page.tags.map((t) => (
+              <a key={t} className="plan-tag" href={`/?tags=${encodeURIComponent(t)}`} title={`The plans tagged ${t}`}>
+                {t}
+              </a>
+            ))}
+          </span>
+        </>
+      )}
     </div>
   )
 }

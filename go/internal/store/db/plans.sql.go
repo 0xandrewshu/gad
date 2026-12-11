@@ -59,7 +59,7 @@ func (q *Queries) DeletePlan(ctx context.Context, id string) (int64, error) {
 }
 
 const getPlanByID = `-- name: GetPlanByID :one
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at FROM plans WHERE id = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags FROM plans WHERE id = ?
 `
 
 func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
@@ -77,12 +77,13 @@ func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
 		&i.Branch,
 		&i.Worktree,
 		&i.InsertedAt,
+		&i.Tags,
 	)
 	return i, err
 }
 
 const getPlanBySlug = `-- name: GetPlanBySlug :one
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at FROM plans WHERE slug = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags FROM plans WHERE slug = ?
 `
 
 func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) {
@@ -100,6 +101,7 @@ func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) 
 		&i.Branch,
 		&i.Worktree,
 		&i.InsertedAt,
+		&i.Tags,
 	)
 	return i, err
 }
@@ -176,6 +178,9 @@ SELECT plan_id, workspace_id, CAST(MAX(at) AS TEXT) AS last_at FROM (
   UNION ALL
   SELECT i.plan_id, c.workspace_id, c.created_at FROM changes c JOIN change_items i ON i.change_id = c.id
   WHERE c.command IN ('tasks start', 'tasks finish') AND c.workspace_id IS NOT NULL AND i.entity = 'tasks'
+  UNION ALL
+  SELECT t.plan_id, t.worked_in_workspace_id, COALESCE(t.worked_in_at, t.updated_at) FROM tasks t
+  WHERE t.worked_in_workspace_id IS NOT NULL
 )
 GROUP BY plan_id, workspace_id
 ORDER BY plan_id, last_at DESC
@@ -188,7 +193,8 @@ type ListPlanWorkspacesRow struct {
 }
 
 // The workspaces that worked on each plan: where an agent started on its tasks or questions, or started or finished a task
-// with gad tasks start or finish, with when it last did. Not where a plan was only stored or edited.
+// with gad tasks start or finish, with when it last did; and where someone recorded a task was worked when gad didn't see
+// it (migration 00020), at the time recorded, else when the task last changed. Not where a plan was only stored or edited.
 func (q *Queries) ListPlanWorkspaces(ctx context.Context) ([]ListPlanWorkspacesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPlanWorkspaces)
 	if err != nil {
@@ -213,7 +219,7 @@ func (q *Queries) ListPlanWorkspaces(ctx context.Context) ([]ListPlanWorkspacesR
 }
 
 const listPlans = `-- name: ListPlans :many
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at FROM plans ORDER BY created_at IS NULL, created_at, slug
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags FROM plans ORDER BY created_at IS NULL, created_at, slug
 `
 
 // Oldest first by the **Created** date (YYYY-MM-DD sorts correctly as text); plans without one
@@ -239,6 +245,7 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.Branch,
 			&i.Worktree,
 			&i.InsertedAt,
+			&i.Tags,
 		); err != nil {
 			return nil, err
 		}
@@ -337,6 +344,22 @@ func (q *Queries) SetPlanStatus(ctx context.Context, arg SetPlanStatusParams) er
 	return err
 }
 
+const setPlanTags = `-- name: SetPlanTags :exec
+UPDATE plans SET tags = ?, updated_at = ? WHERE id = ?
+`
+
+type SetPlanTagsParams struct {
+	Tags      sql.NullString
+	UpdatedAt string
+	ID        string
+}
+
+// Tx.SetPlanTags, for `gad plans update` with tags and `gad plans tag`; a save never changes them.
+func (q *Queries) SetPlanTags(ctx context.Context, arg SetPlanTagsParams) error {
+	_, err := q.db.ExecContext(ctx, setPlanTags, arg.Tags, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const updatePlan = `-- name: UpdatePlan :exec
 UPDATE plans SET slug = ?, title = ?, objective = ?, created_at = ?, updated_at = ?
 WHERE id = ?
@@ -359,6 +382,31 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) error {
 		arg.Title,
 		arg.Objective,
 		arg.CreatedAt,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const updatePlanOrigin = `-- name: UpdatePlanOrigin :exec
+UPDATE plans SET repo = ?, branch = ?, worktree = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdatePlanOriginParams struct {
+	Repo      sql.NullString
+	Branch    sql.NullString
+	Worktree  sql.NullString
+	UpdatedAt string
+	ID        string
+}
+
+// gad plans update with repo, branch or worktree: where the plan belongs, changed by hand. A content change: updated_at
+// moves, and the history records it.
+func (q *Queries) UpdatePlanOrigin(ctx context.Context, arg UpdatePlanOriginParams) error {
+	_, err := q.db.ExecContext(ctx, updatePlanOrigin,
+		arg.Repo,
+		arg.Branch,
+		arg.Worktree,
 		arg.UpdatedAt,
 		arg.ID,
 	)

@@ -16,7 +16,7 @@ import (
 
 // blockerFields are the keys a blocker item may have: a stored blocker's fields, as `blockers get`
 // prints them, and review, which closes an answered question or action, or with "outcome": null asks it again.
-// blocking_task_ref, blocking_task_status, status, step, open and task_ref are read-only and ignored.
+// blockerReadOnly's fields are read-only: sent back as printed, they're ignored, and changed, refused.
 var blockerFields = []string{
 	"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "holds", "waits_on",
 	"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status", "created_at", "updated_at", "open", "task_ref",
@@ -260,6 +260,9 @@ func (b *BlockerBatch) Update(i int) error {
 			return err
 		}
 	}
+	if err := b.readOnly(obj, id); err != nil {
+		return err
+	}
 	if err := b.asked(obj, id); err != nil {
 		return err
 	}
@@ -288,6 +291,22 @@ func (b *BlockerBatch) Update(i int) error {
 		return err
 	}
 	return doc.Validate()
+}
+
+// blockerReadOnly are the fields gad works out for a blocker, which blockers get prints and an update doesn't take.
+var blockerReadOnly = []string{"status", "step", "open", "task_ref", "blocking_task_ref", "blocking_task_status"}
+
+// readOnly refuses blockerReadOnly fields sent with other values than the stored blocker's. {"status": "done"} would
+// otherwise do nothing: outcome and review close a blocker.
+func (b *BlockerBatch) readOnly(obj Object, id string) error {
+	if !slices.ContainsFunc(blockerReadOnly, func(k string) bool { _, ok := obj[k]; return ok }) {
+		return nil
+	}
+	printed, err := b.StoredNow(id)
+	if err != nil {
+		return err
+	}
+	return obj.ReadOnly(printed, blockerReadOnly...)
 }
 
 // Remove deletes item i's stored blocker and returns it as it was.

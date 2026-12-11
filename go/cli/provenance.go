@@ -24,10 +24,10 @@ const humanSession = "human"
 var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // writes reports whether noun verb, run with args, may write to the database: create, update and
-// delete on every noun, `sync push`, `tasks next`, `tasks move`, `changes undo`, `requests cancel`, `plans replace`, `plans copy`, `artifacts import`, `machines invite`, `machines merge`, `machines revoke`, and `start` and `finish`, unless --dry-run is given.
+// delete on every noun, `sync push`, `tasks next`, `tasks move`, `changes undo`, `requests cancel`, `plans replace`, `plans copy`, `plans tag`, `artifacts import`, `machines invite`, `machines merge`, `machines revoke`, and `start` and `finish`, unless --dry-run is given.
 func writes(noun, verb string, args []string) bool {
 	crud := slices.Contains([]string{"create", "update", "delete"}, verb)
-	if !crud && !slices.Contains([]string{"sync push", "tasks next", "tasks move", "changes undo", "runs start", "tasks start", "tasks finish", "requests cancel", "plans replace", "plans copy", "artifacts import", "machines invite", "machines merge", "machines revoke"}, noun+" "+verb) {
+	if !crud && !slices.Contains([]string{"sync push", "tasks next", "tasks move", "changes undo", "runs start", "tasks start", "tasks finish", "requests cancel", "plans replace", "plans copy", "plans tag", "artifacts import", "machines invite", "machines merge", "machines revoke"}, noun+" "+verb) {
 		return false
 	}
 	v, dry := flagValue(args, "dry-run")

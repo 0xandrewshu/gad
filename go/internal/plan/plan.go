@@ -43,6 +43,32 @@ type Plan struct {
 	// line for it, so a document read from a file leaves it "": a save then keeps the stored
 	// status, or makes a new plan active. Loaded plans always have it.
 	Status PlanStatus `json:"status,omitempty"`
+	// Tags are short labels agents give the plan, which the Plans page filters by: each
+	// matches TagRule, sorted and each once (SortTags). A document left without them (nil) keeps the stored ones, as it
+	// does the status: plans update, plans tag, and a markdown header's **Tags** line set them. Left out when none.
+	Tags []string `json:"tags,omitempty"`
+}
+
+// TagRule is what a tag may be: lower-case letters, digits and hyphens, 1 to 32 characters, starting with a letter
+// or digit.
+var TagRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// SortTags returns tags sorted, each once; nil when there are none.
+func SortTags(tags []string) []string {
+	if len(tags) == 0 {
+		return nil
+	}
+	out := slices.Clone(tags)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// TagProblem says what's wrong with a tag, or "" when it's a good one.
+func TagProblem(tag string) string {
+	if TagRule.MatchString(tag) {
+		return ""
+	}
+	return fmt.Sprintf("tag %q isn't 1 to 32 lower-case letters, digits and hyphens, starting with a letter or digit", tag)
 }
 
 // PlanStatus is a plan's status: active while it's worked, completed or archived once
@@ -343,6 +369,11 @@ func (d Document) Validate() error {
 	}
 	if p.CreatedAt != nil && !dateRe.MatchString(*p.CreatedAt) {
 		add("plan: created_at %q is not YYYY-MM-DD", *p.CreatedAt)
+	}
+	for _, tag := range p.Tags {
+		if msg := TagProblem(tag); msg != "" {
+			add("plan: %s", msg)
+		}
 	}
 
 	phaseIDs := map[string]bool{}

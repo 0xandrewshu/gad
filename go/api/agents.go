@@ -171,6 +171,14 @@ func (a *Agents) Running() int {
 
 func (r *run) live() bool { return r.state == runWaiting || r.state == runRunning }
 
+// busy reports whether this server has a run under way on the question, or waiting for its turn.
+func (a *Agents) busy(k runKey) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r := a.runs[k]
+	return r != nil && r.live()
+}
+
 // start queues a run for a question, unless it has one under way. One for the question as it was before it
 // changed is stopped, since its reply wouldn't be used.
 func (a *Agents) start(q asked, do func(context.Context, string) error) {
@@ -583,12 +591,7 @@ func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page 
 		return asked{}, refuse(http.StatusNotFound, "there's no question %s", number)
 	}
 	b := doc.Blockers[i]
-	stored, what := "", ""
-	if q := findTask(page, number).Question; q != nil {
-		stored, what = q.UpdatedAt, q.Submit
-	} else if j := slices.IndexFunc(page.Actions, func(a mdplan.PageAction) bool { return a.ID == b.ID }); j >= 0 {
-		stored, what = page.Actions[j].UpdatedAt, page.Actions[j].Submit
-	}
+	stored, what := submitted(page, b)
 	if err := unchanged(stored, updatedAt, "question"); err != nil {
 		return asked{}, err
 	}
@@ -625,6 +628,18 @@ func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page 
 		plan: doc.Plan.ID, id: b.ID, slug: doc.Plan.Slug, number: b.Slug,
 		what: what, updatedAt: stored, comment: said.ID, takeOver: takeOver, send: c.Agents.send(runKey{doc.Plan.ID, b.ID}),
 	}, nil
+}
+
+// submitted is what the page says of a question or an action: its updated_at, and what sending it to an agent does
+// (mdplan.SubmitClarify, SubmitReview or SubmitChanges), "" when there's nothing for one to do.
+func submitted(page mdplan.Page, b plan.Blocker) (updatedAt, what string) {
+	if q := findTask(page, b.Slug).Question; q != nil {
+		return q.UpdatedAt, q.Submit
+	}
+	if j := slices.IndexFunc(page.Actions, func(a mdplan.PageAction) bool { return a.ID == b.ID }); j >= 0 {
+		return page.Actions[j].UpdatedAt, page.Actions[j].Submit
+	}
+	return "", ""
 }
 
 // dispatch gives a question that was just sent to a client machine's daemon, when daemons are in use here. Every send ends with an owner or a reason, in this order: a client machine that is

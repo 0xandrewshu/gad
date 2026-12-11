@@ -102,7 +102,7 @@ func TestTopHelpVerbs(t *testing.T) {
 	t.Parallel()
 	top := topHelp()
 	for _, want := range []string{
-		"[Verbs: list get create update delete convert copy files render replace search validate]",
+		"[Verbs: list get create update delete convert copy files render replace search tag tags validate]",
 		"[Verbs: push pull]",
 		"[Verbs: list get create update delete next start finish check move]",
 		"[Verbs: list undo]",

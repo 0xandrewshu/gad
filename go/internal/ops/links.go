@@ -15,7 +15,8 @@ import (
 // The links commands' work on the database.
 
 // linkFields are the keys a link item may have: a stored link's fields, as `links get` prints
-// them. from_ref is read-only and ignored, and so is to_ref for a stored target.
+// them. from_ref and orphan are read-only, and so is to_ref for a stored target: sent back as printed,
+// they're ignored, and changed, refused.
 var linkFields = []string{
 	"id", "plan_id", "from_task_id", "to_plan_id", "to_task_id", "slug", "title", "kind",
 	"orphan", "to_ref", "created_at", "updated_at", "from_ref",
@@ -190,13 +191,38 @@ func (b *LinkBatch) Update(i int) error {
 			return err
 		}
 	}
+	if err := b.readOnly(obj, id); err != nil {
+		return err
+	}
+	before := *l
 	if err := b.apply(obj, doc, l); err != nil {
 		return err
+	}
+	// to_ref is only shown for a stored target: one still pointing where it did can't take new text.
+	if !before.Orphan && !l.Orphan && l.ToTaskID == before.ToTaskID && l.ToPlanID == before.ToPlanID {
+		if err := obj.ReadOnly(map[string]*string{"to_ref": before.ToRef}, "to_ref"); err != nil {
+			return fmt.Errorf("%w; to point it elsewhere, give to_task_id or to_plan_id", err)
+		}
 	}
 	if err := b.backstop(i, OpUpdate); err != nil {
 		return err
 	}
 	return doc.Validate()
+}
+
+// readOnly refuses from_ref and orphan sent with other values than the stored link's: gad writes them from the
+// link's ends. Update checks to_ref once it knows the link's target.
+func (b *LinkBatch) readOnly(obj Object, id string) error {
+	_, from := obj["from_ref"]
+	_, orphan := obj["orphan"]
+	if !from && !orphan {
+		return nil
+	}
+	printed, err := b.StoredNow(id)
+	if err != nil {
+		return err
+	}
+	return obj.ReadOnly(printed, "from_ref", "orphan")
 }
 
 func (b *LinkBatch) Remove(i int) (plan.StoredLink, error) {

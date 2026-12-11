@@ -91,8 +91,8 @@ func TestOpenCreatesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := p.GetDBVersion(ctx); err != nil || v != 19 {
-		t.Fatalf("goose version: got %d, %v; want 19", v, err)
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 21 {
+		t.Fatalf("goose version: got %d, %v; want 21", v, err)
 	}
 
 	// Reopening the same file runs nothing new.

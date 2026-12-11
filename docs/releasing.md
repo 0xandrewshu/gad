@@ -78,7 +78,8 @@ bin/release_cli.sh --wait    # also watches the release until it's published
 ```
 
 It tags the tip of `origin/main`, whatever you have checked out, and needs `gh` logged in. It stops
-if the Check workflow hasn't passed on that commit, and asks before it pushes the tag, which is what
+if the Check workflow hasn't passed on that code (a run on `main` at that commit, or else the merged PR's
+run, if it tested the current `main`), and asks before it pushes the tag, which is what
 publishes the release. It returns once the tag is pushed, so a failure in the release workflow shows
 only on GitHub. With `--wait` it watches the workflow, fails if that does, and lists what was published.
 

@@ -29,7 +29,7 @@ type resolver struct {
 // posTables names the table each command's positional arguments refer to. An update's first
 // argument is the item; anything that looks like JSON is input, never a reference.
 var posTables = map[string]string{
-	"gad plans get": "plan", "gad plans update": "plan", "gad plans delete": "plan", "gad plans render": "plan", "gad plans replace": "plan", "gad plans search": "plan", "gad plans files": "plan",
+	"gad plans get": "plan", "gad plans update": "plan", "gad plans delete": "plan", "gad plans render": "plan", "gad plans replace": "plan", "gad plans search": "plan", "gad plans files": "plan", "gad plans tag": "plan",
 	"gad phases list": "plan", "gad phases get": "phase", "gad phases update": "phase", "gad phases delete": "phase",
 	"gad plans copy": "plan", "gad tasks list": "plan", "gad tasks next": "plan", "gad tasks get": "task", "gad tasks update": "task", "gad tasks delete": "task", "gad tasks move": "task", "gad tasks start": "task", "gad tasks finish": "task", "gad tasks check": "task", "gad tasks create": "phase", // for markdown on stdin
 	"gad notes list": "plan", "gad notes get": "note", "gad notes update": "note", "gad notes delete": "note", "gad notes create": "plan",
@@ -72,8 +72,8 @@ func (r *resolver) positional(fs *flag.FlagSet, pos []string) error {
 		fs.Name() == "gad sync pull" && fs.Lookup("all").Value.String() == "true" { // --all [dir]: no plan is named
 		return nil
 	}
-	if strings.HasSuffix(fs.Name(), " update") || fs.Name() == "gad plans render" || fs.Name() == "gad plans replace" || fs.Name() == "gad plans copy" {
-		pos = pos[:min(len(pos), 1)] // the rest is JSON input
+	if strings.HasSuffix(fs.Name(), " update") || fs.Name() == "gad plans render" || fs.Name() == "gad plans replace" || fs.Name() == "gad plans copy" || fs.Name() == "gad plans tag" {
+		pos = pos[:min(len(pos), 1)] // the rest is JSON input, or tags
 	}
 	if fs.Name() == "gad plans search" {
 		pos = pos[:max(0, len(pos)-1)] // the last is the text

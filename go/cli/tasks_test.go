@@ -261,8 +261,7 @@ func TestPlansUpdatePartial(t *testing.T) {
 		id, in, want string
 	}{
 		{basicID, `{"slug": "other"}`, "a plan with slug other already exists"},
-		{basicID, `{"created_at": "2026-01-01"}`, `created_at can't be updated (stored "2026-11-01", got "2026-01-01")`},
-		{basicID, `{"created_at": null}`, "created_at can't be updated"},
+		{basicID, `{"created_at": null}`, "created_at can't be cleared"},
 		{basicID, `{"id": "` + task12ID + `"}`, "id can't be updated"},
 		{basicID, `{"phases": []}`, `unknown field "phases"`},
 		{"nope", `{"title": "x"}`, "plan not found: nope"},
@@ -290,11 +289,10 @@ func TestPlansUpdateWhole(t *testing.T) {
 	if doc.Plan.ID != basicID || doc.Tasks[1].ID != task12ID || doc.Tasks[1].Title != "Review it twice" {
 		t.Errorf("got %+v", doc)
 	}
-	// Changing created_at in a whole document is refused.
-	bad := strings.Replace(conv, "2026-11-01", "2026-12-01", 1)
-	if code, _, stderr := runWith(bad, "plans", "update", "--db", db, basicID); code != ExitError ||
-		!strings.Contains(stderr, "created_at can't be updated") {
-		t.Errorf("created_at: exit %d, stderr %q", code, stderr)
+	// A whole document may change the plan's Created date.
+	moved := strings.Replace(conv, "2026-11-01", "2026-12-01", 1)
+	if out := mustRunIn(t, moved, "plans", "update", "--db", db, basicID); !strings.Contains(out, `"created_at": "2026-12-01"`) {
+		t.Errorf("created_at in a whole document: %s", out)
 	}
 	// A document whose plan ID is another stored plan is refused.
 	_, other, _ := runWithIDs(string(src), plan.NewID, "plans", "convert", "--slug", "other")

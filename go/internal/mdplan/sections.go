@@ -114,6 +114,9 @@ func (p *parser) sections(lines []string, fence []bool, objEnd int, d *plan.Docu
 	// them from ## Links).
 	if objEnd < end {
 		hl, id := blockID(trimBlank(lines[objEnd:end]))
+		// The **Tags** item is the plan's tags, which render writes from them: the note keeps no line for it.
+		hl, d.Plan.Tags = cutTags(hl)
+		hl = trimBlank(hl)
 		if p.slots {
 			first := objEnd
 			for first < end && isBlank(lines[first]) {

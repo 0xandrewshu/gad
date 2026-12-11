@@ -20,7 +20,7 @@ func (q *Queries) DeleteTask(ctx context.Context, id string) error {
 }
 
 const getTaskByID = `-- name: GetTaskByID :one
-SELECT id, plan_id, phase_id, slug, title, kind, status, priority, comments, rank, created_at, updated_at, design, relevant_files, unknowns, verification FROM tasks WHERE id = ?
+SELECT id, plan_id, phase_id, slug, title, kind, status, priority, comments, rank, created_at, updated_at, design, relevant_files, unknowns, verification, worked_in_workspace_id, worked_in_at FROM tasks WHERE id = ?
 `
 
 func (q *Queries) GetTaskByID(ctx context.Context, id string) (Task, error) {
@@ -43,12 +43,14 @@ func (q *Queries) GetTaskByID(ctx context.Context, id string) (Task, error) {
 		&i.RelevantFiles,
 		&i.Unknowns,
 		&i.Verification,
+		&i.WorkedInWorkspaceID,
+		&i.WorkedInAt,
 	)
 	return i, err
 }
 
 const getTaskBySlug = `-- name: GetTaskBySlug :one
-SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification FROM tasks t JOIN plans p ON p.id = t.plan_id
+SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification, t.worked_in_workspace_id, t.worked_in_at FROM tasks t JOIN plans p ON p.id = t.plan_id
 WHERE p.slug = ?1 AND t.slug = ?2 AND t.kind <> 'todo'
 ORDER BY t.id
 LIMIT 1
@@ -81,6 +83,8 @@ func (q *Queries) GetTaskBySlug(ctx context.Context, arg GetTaskBySlugParams) (T
 		&i.RelevantFiles,
 		&i.Unknowns,
 		&i.Verification,
+		&i.WorkedInWorkspaceID,
+		&i.WorkedInAt,
 	)
 	return i, err
 }
@@ -133,7 +137,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 }
 
 const listTasksByPlan = `-- name: ListTasksByPlan :many
-SELECT id, plan_id, phase_id, slug, title, kind, status, priority, comments, rank, created_at, updated_at, design, relevant_files, unknowns, verification FROM tasks WHERE plan_id = ?
+SELECT id, plan_id, phase_id, slug, title, kind, status, priority, comments, rank, created_at, updated_at, design, relevant_files, unknowns, verification, worked_in_workspace_id, worked_in_at FROM tasks WHERE plan_id = ?
 `
 
 // Unordered: callers sort by phase, then slug, in Go (plan.Document.Sort); todos by rank.
@@ -163,6 +167,8 @@ func (q *Queries) ListTasksByPlan(ctx context.Context, planID string) ([]Task, e
 			&i.RelevantFiles,
 			&i.Unknowns,
 			&i.Verification,
+			&i.WorkedInWorkspaceID,
+			&i.WorkedInAt,
 		); err != nil {
 			return nil, err
 		}
@@ -204,6 +210,28 @@ type SetTaskSlugParams struct {
 // Moves a slug out of the way during a save that swaps slugs; see store.Save.
 func (q *Queries) SetTaskSlug(ctx context.Context, arg SetTaskSlugParams) error {
 	_, err := q.db.ExecContext(ctx, setTaskSlug, arg.Slug, arg.ID)
+	return err
+}
+
+const setTaskWorkedIn = `-- name: SetTaskWorkedIn :exec
+UPDATE tasks SET worked_in_workspace_id = ?, worked_in_at = ?, updated_at = ? WHERE id = ?
+`
+
+type SetTaskWorkedInParams struct {
+	WorkedInWorkspaceID sql.NullString
+	WorkedInAt          sql.NullString
+	UpdatedAt           string
+	ID                  string
+}
+
+// Where a task was worked, as someone recorded it (migration 00020), or NULLs to clear it. A content change: updated_at moves.
+func (q *Queries) SetTaskWorkedIn(ctx context.Context, arg SetTaskWorkedInParams) error {
+	_, err := q.db.ExecContext(ctx, setTaskWorkedIn,
+		arg.WorkedInWorkspaceID,
+		arg.WorkedInAt,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	return err
 }
 

@@ -84,7 +84,23 @@
           "description": "Optional stale-write check: the batch fails if the stored value differs."
         },
         "worked_in": {
-          "description": "Accepted and ignored, as tasks get prints it; gad sets it."
+          "description": "As tasks get prints it, unchanged: ignored. null clears a recorded one. An object with machine records where a task in progress or completed was worked, when gad didn't see it (such as before the plan was imported); a later change of the task's status clears it.",
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "plan.v1.json#/$defs/storedTask/properties/worked_in"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["machine", "directory"],
+              "properties": {
+                "machine": {"description": "The machine's slug or ID, as gad machines list names it.", "type": "string", "minLength": 1},
+                "repo": {"description": "The checkout's repo, as plans.repo; the plan's when left out.", "type": "string", "minLength": 1},
+                "directory": {"description": "The checkout's directory, home written as ~.", "type": "string", "minLength": 1},
+                "branch": {"description": "The branch it was worked on; null or left out for a detached HEAD.", "type": ["string", "null"]},
+                "at": {"description": "When the work was done: a date (2006-01-02) or an RFC 3339 time. Left out when not known.", "type": "string"}
+              }
+            }
+          ]
         }
       }
     }

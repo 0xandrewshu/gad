@@ -27,7 +27,14 @@ const (
 	runStarted  = "started"
 	runEnded    = "ended"
 	runReopened = "reopened" // the user reopened a request that had finished
+	// gad serve's start took back a question that a stopped server's agent was on (api.RecoverRuns). It ends that run,
+	// under its session, also when the server that stopped had logged its end already.
+	runRecovered = "recovered"
 )
+
+// CommandRecover is the command of the change that gad serve's start makes when it takes back a question whose agent a
+// stopped server was running (api.RecoverRuns).
+const CommandRecover = "serve recover"
 
 // RunRecent is how long after a start others are told to leave it. After that they have to ask the user, since the
 // agent may have stopped, or may still be at work.
@@ -171,6 +178,42 @@ func (t *Tx) EndRun(ctx context.Context, entity, rowID, planID string) error {
 		return err
 	}
 	return t.logRun(ctx, runEnded, entity, rowID, planID)
+}
+
+// CutOffRun is the start of a gad serve's agent on a question that it didn't finish: the server stopped. Ended says
+// whether that server logged the run's end. When it didn't, it crashed, or it's another server that's still running it.
+type CutOffRun struct {
+	ID, PlanID, RowID, Session string
+	StartedAt                  time.Time
+	Ended                      bool
+}
+
+// CutOffServeRuns are the questions that a gad serve's agent started on before a time, and that are still with the
+// agents, unchanged and with no other run since: the server that ran it stopped, or still runs it.
+func (t *Tx) CutOffServeRuns(ctx context.Context, before time.Time) ([]CutOffRun, error) {
+	rows, err := t.q.ListCutOffServeRuns(ctx, before.UTC().Format(timeFormat))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CutOffRun, 0, len(rows))
+	for _, r := range rows {
+		at, err := time.Parse(time.RFC3339Nano, r.CreatedAt)
+		if err != nil {
+			return nil, fmt.Errorf("run %s: %w", r.ID, err)
+		}
+		out = append(out, CutOffRun{ID: r.ID, PlanID: r.PlanID, RowID: r.RowID, Session: r.Session, StartedAt: at, Ended: r.Ended != 0})
+	}
+	return out, nil
+}
+
+// RecoverRun logs that gad serve's start took back a cut-off run, under that run's session, so the log says whose run it
+// was. After it, the question isn't cut off anymore (ListCutOffServeRuns): of two servers that start at once, only one
+// takes it back.
+func (t *Tx) RecoverRun(ctx context.Context, r CutOffRun) error {
+	by := t.by
+	t.by.Session = r.Session
+	defer func() { t.by = by }()
+	return t.logRun(ctx, runRecovered, RunQuestion, r.RowID, r.PlanID)
 }
 
 func (t *Tx) logRun(ctx context.Context, action, entity, rowID, planID string) error {

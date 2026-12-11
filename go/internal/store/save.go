@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -31,6 +32,28 @@ func nullStr(s *string) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: *s, Valid: true}
+}
+
+// tagsColumn is plans.tags for a plan's tags: a JSON array, sorted and each once, or NULL for none.
+func tagsColumn(tags []string) (sql.NullString, error) {
+	tags = plan.SortTags(tags)
+	if len(tags) == 0 {
+		return sql.NullString{}, nil
+	}
+	b, err := json.Marshal(tags)
+	if err != nil {
+		return sql.NullString{}, err
+	}
+	return sql.NullString{String: string(b), Valid: true}, nil
+}
+
+// planTags reads plans.tags. A column that isn't a JSON array of strings reads as no tags, as gad never writes one.
+func planTags(col sql.NullString) []string {
+	var tags []string
+	if col.Valid {
+		_ = json.Unmarshal([]byte(col.String), &tags) //nolint:errcheck // see above
+	}
+	return tags
 }
 
 func strPtr(n sql.NullString) *string {
@@ -329,6 +352,11 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 			if err == nil && st.Rank != rk {
 				err = q.SetTaskRank(ctx, db.SetTaskRankParams{Rank: rk, ID: id})
 			}
+			// A recorded worked-in is where the status it has was worked (migration 00020). A new status is worked
+			// where gad sees it, so the record goes.
+			if err == nil && st.Status != string(t.Status) && (st.WorkedInWorkspaceID.Valid || st.WorkedInAt.Valid) {
+				err = q.SetTaskWorkedIn(ctx, db.SetTaskWorkedInParams{ID: id, UpdatedAt: sv.now})
+			}
 		case st.Rank != rk:
 			err = q.SetTaskRank(ctx, db.SetTaskRankParams{Rank: rk, ID: id})
 		default:
@@ -583,7 +611,7 @@ func buildDoc(
 	d := plan.Document{
 		Plan: plan.Plan{
 			ID: p.ID, Slug: p.Slug, Title: p.Title,
-			Objective: strPtr(p.Objective), CreatedAt: strPtr(p.CreatedAt), Status: plan.PlanStatus(p.Status),
+			Objective: strPtr(p.Objective), CreatedAt: strPtr(p.CreatedAt), Status: plan.PlanStatus(p.Status), Tags: planTags(p.Tags),
 		},
 		Phases: make([]plan.Phase, 0, len(phases)),
 		Tasks:  make([]plan.Task, 0, len(tasks)),
@@ -667,7 +695,7 @@ func (t *Tx) List(ctx context.Context) ([]plan.StoredPlan, error) {
 		sp := plan.StoredPlan{
 			Plan: plan.Plan{
 				ID: p.ID, Slug: p.Slug, Title: p.Title,
-				Objective: strPtr(p.Objective), CreatedAt: strPtr(p.CreatedAt), Status: plan.PlanStatus(p.Status),
+				Objective: strPtr(p.Objective), CreatedAt: strPtr(p.CreatedAt), Status: plan.PlanStatus(p.Status), Tags: planTags(p.Tags),
 			},
 			Repo: strPtr(p.Repo), Branch: strPtr(p.Branch), Worktree: strPtr(p.Worktree),
 			UpdatedAt: p.UpdatedAt, OpenBlockers: blockers[p.ID],

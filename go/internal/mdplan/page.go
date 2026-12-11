@@ -34,7 +34,8 @@ type Page struct {
 	Title     string          `json:"title"`
 	TitleHTML string          `json:"title_html"`
 	Status    plan.PlanStatus `json:"status"`
-	IntroHTML string          `json:"intro_html"` // the header list and the objective
+	Tags      []string        `json:"tags,omitempty"` // shown beside the status, each a link to the Plans page filtered by it
+	IntroHTML string          `json:"intro_html"`     // the header list and the objective
 	Sections  []PageSection   `json:"sections"`
 	Phases    []PagePhase     `json:"phases"`
 	Questions []PageTask      `json:"questions"` // what the user has to answer, or has answered
@@ -213,6 +214,7 @@ func NewPage(doc plan.Document, stamps map[string]plan.Stamp, comments []plan.Co
 	for i := range unlinked.Artifacts {
 		unlinked.Artifacts[i].TaskIDs = nil
 	}
+	unlinked.Plan.Tags = nil                            // the page shows them beside the status, as links
 	src := render(unlinked, "", len(doc.Artifacts) > 0) // an empty table there would only be in the way
 	// The header's Origin and Related Plans name other plans: link them.
 	for _, name := range []string{"Origin", "Related Plans"} {
@@ -249,7 +251,7 @@ type pageBuilder struct {
 }
 
 func (b *pageBuilder) build() (Page, error) {
-	p := Page{Slug: b.doc.Plan.Slug, Title: b.doc.Plan.Title, Status: b.doc.Plan.Status, Sections: []PageSection{}, Phases: []PagePhase{}, Questions: []PageTask{}, Actions: []PageAction{}, Artifacts: len(b.doc.Artifacts)}
+	p := Page{Slug: b.doc.Plan.Slug, Title: b.doc.Plan.Title, Status: b.doc.Plan.Status, Tags: b.doc.Plan.Tags, Sections: []PageSection{}, Phases: []PagePhase{}, Questions: []PageTask{}, Actions: []PageAction{}, Artifacts: len(b.doc.Artifacts)}
 	rows := b.placeIDs()
 	b.findEntries()
 	for _, r := range rows {

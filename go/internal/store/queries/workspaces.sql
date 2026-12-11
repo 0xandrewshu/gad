@@ -43,3 +43,12 @@ FROM change_items i JOIN changes c ON c.id = i.change_id LEFT JOIN workspaces w 
   LEFT JOIN machines m ON m.id = c.machine_id
 WHERE i.plan_id = ? AND i.entity = 'tasks' AND c.undone_by IS NULL
 ORDER BY i.change_id, i.id;
+
+-- name: ListPlanWorkedInRecords :many
+-- The plan's tasks that have a recorded worked-in (migration 00020), with its workspace and machine.
+SELECT t.id, CAST(COALESCE(t.worked_in_at, '') AS TEXT) AS worked_at, w.host, w.directory, w.branch,
+  CAST(COALESCE(w.machine_id, '') AS TEXT) AS machine_id, CAST(COALESCE(m.title, '') AS TEXT) AS machine_title
+FROM tasks t
+JOIN workspaces w ON w.id = t.worked_in_workspace_id
+LEFT JOIN machines m ON m.id = w.machine_id
+WHERE t.plan_id = ?;

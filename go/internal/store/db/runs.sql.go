@@ -66,6 +66,60 @@ func (q *Queries) LastRun(ctx context.Context, arg LastRunParams) (LastRunRow, e
 	return i, err
 }
 
+const listCutOffServeRuns = `-- name: ListCutOffServeRuns :many
+SELECT s.id, CAST(COALESCE(s.plan_id, '') AS TEXT) AS plan_id, s.row_id, s.session, s.created_at,
+  CAST(EXISTS (SELECT 1 FROM runs e WHERE e.entity = 'blockers' AND e.row_id = b.id AND e.id > s.id) AS INTEGER) AS ended
+FROM blockers b
+JOIN runs s ON s.id = (SELECT max(l.id) FROM runs l WHERE l.entity = 'blockers' AND l.row_id = b.id AND l.action = 'started')
+WHERE b.status = 'review' AND b.updated_at <= s.created_at AND s.session LIKE 'serve-%' AND s.created_at < ?
+  AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.entity = 'blockers' AND o.row_id = b.id AND o.id > s.id
+    AND (o.session <> s.session OR o.action <> 'ended'))
+ORDER BY s.id
+`
+
+type ListCutOffServeRunsRow struct {
+	ID        string
+	PlanID    string
+	RowID     string
+	Session   string
+	CreatedAt string
+	Ended     int64
+}
+
+// The questions that a gad serve's agent was on when that server stopped (api.RecoverRuns): still with the agents
+// (status review) and unchanged since the last start on them, which a gad serve's agent made ("serve-...") before a time,
+// and with nothing after it but its own end. ended is 1 when the server that stopped logged that end, and 0 when it
+// didn't: it crashed, or it's another server that's still running it. Driven by the questions in review, which are few.
+func (q *Queries) ListCutOffServeRuns(ctx context.Context, createdAt string) ([]ListCutOffServeRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCutOffServeRuns, createdAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCutOffServeRunsRow{}
+	for rows.Next() {
+		var i ListCutOffServeRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PlanID,
+			&i.RowID,
+			&i.Session,
+			&i.CreatedAt,
+			&i.Ended,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuns = `-- name: ListRuns :many
 SELECT r.id, r.plan_id, r.workspace_id, r.entity, r.row_id, r."action", r.session, r.agent, r.created_at, r.machine_id, CAST(COALESCE(w.slug, '') AS TEXT) AS workspace,
   CAST(COALESCE(p.slug, '') AS TEXT) AS plan_slug, p.repo AS plan_repo, CAST(COALESCE(t.slug, b.slug, '') AS TEXT) AS row_slug,

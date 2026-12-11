@@ -88,9 +88,9 @@ type StoredTask struct {
 	WorkedIn  *WorkedIn `json:"worked_in,omitempty"` // a finished task's or one in progress's; nil for the others
 }
 
-// WorkedIn is where a task was finished, or for one in progress where it was started: the change that gave it that status.
-// A task finished before gad kept workspaces has no branch, and one finished before it kept commits none either; nor
-// has one stored already finished, by an import or a copy.
+// WorkedIn is where a task was finished, or for one in progress where it was started: the change that gave it that status,
+// or where someone recorded it was worked (Recorded). A task finished before gad kept workspaces has no branch, and one
+// finished before it kept commits none either; nor has one stored already finished, by an import or a copy.
 type WorkedIn struct {
 	At        string   `json:"at"`                // when
 	Session   string   `json:"session"`           // who; "" when not known
@@ -99,6 +99,9 @@ type WorkedIn struct {
 	Branch    *string  `json:"branch"`            // null on a detached HEAD, outside a git repo, or when not known
 	Commit    *string  `json:"commit"`            // the commit that has the work; null when not known or with --no-code
 	Machine   *Machine `json:"machine,omitempty"` // the machine it was done on; left out when not known
+	// Recorded says someone recorded it with gad tasks update, for work gad didn't see: it has no session or commit,
+	// and At is when the work was done ("" when not known). Left out when false.
+	Recorded bool `json:"recorded,omitempty"`
 }
 
 // Machine names a machine that runs gad: its ID, and its name now.

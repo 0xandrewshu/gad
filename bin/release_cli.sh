@@ -29,6 +29,20 @@ next_minor() {
   echo "v$major.$((minor + 1)).0"
 }
 
+# pr_check <sha>: the check.yml run of the PR merged as <sha>, as "status conclusion url", or
+# nothing. A PR's run tests its head merged into main as main is then, so it counts only if it was
+# created after <sha>'s parent was: otherwise it tested an older main.
+pr_check() {
+  local head since
+  head=$(gh api "repos/{owner}/{repo}/commits/$1/pulls" \
+    --jq ".[] | select(.merge_commit_sha == \"$1\" and .merged_at != null) | .head.sha")
+  [[ -n $head ]] || return 0
+  since=$(git show -s --format=%ct "$1^")
+  gh run list --workflow check.yml --event pull_request --commit "$head" --limit 1 \
+    --json status,conclusion,url,createdAt \
+    --jq ".[] | select((.createdAt | fromdate) > $since) | \"\(.status) \(.conclusion) \(.url)\""
+}
+
 # release_run <tag> <sha>: the ID of the tag's release.yml run, or nothing if it hasn't started.
 release_run() {
   gh run list --workflow release.yml --event push --branch "$1" --commit "$2" --limit 1 \
@@ -78,10 +92,13 @@ main() {
     die "$version isn't higher than $latest"
   fi
 
-  # release.yml runs only the Go tests, so the rest of check.yml must have passed on this commit.
-  ci=$(gh run list --workflow check.yml --event push --branch main --commit "$sha" --limit 1 \
+  # release.yml runs only the Go tests, so the rest of check.yml must have passed on this code. Most
+  # pushes to main run no check.yml, so without a run on main, the merged PR's run counts.
+  ci=$(gh run list --workflow check.yml --branch main --commit "$sha" --limit 1 \
     --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"')
-  [[ $ci == "completed success "* ]] || die "Check hasn't passed on main at ${sha:0:7}: ${ci:-no run found}"
+  [[ -n $ci ]] || ci=$(pr_check "$sha")
+  [[ $ci == "completed success "* ]] || die "Check hasn't passed on main at ${sha:0:7}: ${ci:-no run found. Start one, then release again:
+  gh workflow run check.yml -R $GH_REPO --ref main}"
 
   echo
   if [[ -n $latest ]]; then

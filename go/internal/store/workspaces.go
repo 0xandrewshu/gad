@@ -134,6 +134,11 @@ func (t *Tx) workspaceID(ctx context.Context, p Place, m *Machine, newID plan.ID
 	if err != nil {
 		return sql.NullString{}, err
 	}
+	return t.placeWorkspace(ctx, p, machine, newID)
+}
+
+// placeWorkspace finds the workspace of a place on a machine, or adds it.
+func (t *Tx) placeWorkspace(ctx context.Context, p Place, machine machineRef, newID plan.IDGen) (sql.NullString, error) {
 	id, err := t.q.FindWorkspace(ctx, db.FindWorkspaceParams{
 		Repo: p.Repo, Directory: p.Directory, Branch: p.Branch, MachineID: machine.id, Host: p.Host,
 	})
@@ -209,6 +214,19 @@ func (t *Tx) workedIn(ctx context.Context, planID string) (map[string]*plan.Work
 			w.Branch, w.Commit = strPtr(r.Branch), nonEmpty(r.CommitHash)
 		}
 		out[r.RowID] = w
+	}
+	// Where someone recorded the task was worked wins: it's said of the status the task has, which a change of status
+	// clears.
+	recorded, err := t.q.ListPlanWorkedInRecords(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range recorded {
+		w := &plan.WorkedIn{At: r.WorkedAt, Host: r.Host, Directory: r.Directory, Branch: strPtr(r.Branch), Recorded: true}
+		if r.MachineID != "" {
+			w.Machine = &plan.Machine{ID: r.MachineID, Name: r.MachineTitle}
+		}
+		out[r.ID] = w
 	}
 	return out, nil
 }

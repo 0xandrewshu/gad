@@ -6,6 +6,7 @@ export type Page = {
   title: string
   title_html: string
   status: string
+  tags?: string[] // left out when it has none
   intro_html: string
   sections: Section[]
   phases: Phase[]

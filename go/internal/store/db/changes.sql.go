@@ -1030,10 +1030,10 @@ func (q *Queries) RestorePhase(ctx context.Context, row string) error {
 }
 
 const restorePlan = `-- name: RestorePlan :exec
-INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, inserted_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.inserted_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, inserted_at, tags, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.inserted_at'), json_extract(r.value, '$.tags'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, inserted_at = excluded.inserted_at, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, inserted_at = excluded.inserted_at, tags = excluded.tags, updated_at = excluded.updated_at
 `
 
 // Makes a plans row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -1043,10 +1043,10 @@ func (q *Queries) RestorePlan(ctx context.Context, row string) error {
 }
 
 const restoreTask = `-- name: RestoreTask :exec
-INSERT INTO tasks (id, plan_id, phase_id, slug, title, kind, status, priority, comments, design, relevant_files, unknowns, verification, rank, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.phase_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.status'), json_extract(r.value, '$.priority'), json_extract(r.value, '$.comments'), json_extract(r.value, '$.design'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.unknowns'), json_extract(r.value, '$.verification'), json_extract(r.value, '$.rank'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+INSERT INTO tasks (id, plan_id, phase_id, slug, title, kind, status, priority, comments, design, relevant_files, unknowns, verification, rank, worked_in_workspace_id, worked_in_at, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.phase_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.status'), json_extract(r.value, '$.priority'), json_extract(r.value, '$.comments'), json_extract(r.value, '$.design'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.unknowns'), json_extract(r.value, '$.verification'), json_extract(r.value, '$.rank'), json_extract(r.value, '$.worked_in_workspace_id'), json_extract(r.value, '$.worked_in_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, phase_id = excluded.phase_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, status = excluded.status, priority = excluded.priority, comments = excluded.comments, design = excluded.design, relevant_files = excluded.relevant_files, unknowns = excluded.unknowns, verification = excluded.verification, rank = excluded.rank, created_at = excluded.created_at, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, phase_id = excluded.phase_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, status = excluded.status, priority = excluded.priority, comments = excluded.comments, design = excluded.design, relevant_files = excluded.relevant_files, unknowns = excluded.unknowns, verification = excluded.verification, rank = excluded.rank, worked_in_workspace_id = excluded.worked_in_workspace_id, worked_in_at = excluded.worked_in_at, created_at = excluded.created_at, updated_at = excluded.updated_at
 `
 
 // Makes a tasks row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -1173,7 +1173,7 @@ func (q *Queries) StageAllPhases(ctx context.Context) error {
 
 const stageAllPlans = `-- name: StageAllPlans :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'inserted_at', plans.inserted_at, 'updated_at', plans.updated_at)
+SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'inserted_at', plans.inserted_at, 'tags', plans.tags, 'updated_at', plans.updated_at)
 FROM plans ORDER BY id
 `
 
@@ -1185,7 +1185,7 @@ func (q *Queries) StageAllPlans(ctx context.Context) error {
 
 const stageAllTasks = `-- name: StageAllTasks :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'tasks', plan_id, id, 'create', json_object('id', tasks.id, 'plan_id', tasks.plan_id, 'phase_id', tasks.phase_id, 'slug', tasks.slug, 'title', tasks.title, 'kind', tasks.kind, 'status', tasks.status, 'priority', tasks.priority, 'comments', tasks.comments, 'design', tasks.design, 'relevant_files', tasks.relevant_files, 'unknowns', tasks.unknowns, 'verification', tasks.verification, 'rank', tasks.rank, 'created_at', tasks.created_at, 'updated_at', tasks.updated_at)
+SELECT 'tasks', plan_id, id, 'create', json_object('id', tasks.id, 'plan_id', tasks.plan_id, 'phase_id', tasks.phase_id, 'slug', tasks.slug, 'title', tasks.title, 'kind', tasks.kind, 'status', tasks.status, 'priority', tasks.priority, 'comments', tasks.comments, 'design', tasks.design, 'relevant_files', tasks.relevant_files, 'unknowns', tasks.unknowns, 'verification', tasks.verification, 'rank', tasks.rank, 'worked_in_workspace_id', tasks.worked_in_workspace_id, 'worked_in_at', tasks.worked_in_at, 'created_at', tasks.created_at, 'updated_at', tasks.updated_at)
 FROM tasks ORDER BY id
 `
 

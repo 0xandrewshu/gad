@@ -185,7 +185,7 @@ Each worktree has 10 ports of its own, so several can serve at once and each kee
 - **`bin/wt list` shows every worktree's,** and `bin/wt ports` prints this one's.
 - **gad reads `GAD_UI_PORT` and `GAD_API_PORT` from the file,** as `serve.port` and `serve.api_port`, and only in a
   trusted repo. `GAD_PORT_BASE` is for `bin/wt`. In dev mode, Vite has the page's port and gad the API's
-  (`docs/cli.md`, "Web page").
+  (`docs/web-page.md`).
 - **Another clone of the repo** doesn't know about this one's worktrees, and starts at 8000 too.
 - **The range is set in `bin/wt`** (`PORT_FIRST`, `PORT_LAST`).
 

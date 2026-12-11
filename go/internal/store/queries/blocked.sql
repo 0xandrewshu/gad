@@ -29,8 +29,12 @@ SELECT CAST(plan_id AS TEXT) AS plan_id, COUNT(DISTINCT id) AS n FROM open_block
 SELECT EXISTS (SELECT 1 FROM notes WHERE task_id = ? AND kind = 'log');
 
 -- name: SetTaskStatus :exec
--- The sync's status change; updated_at moves, as for any content change.
-UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?;
+-- The sync's status change; updated_at moves, as for any content change. A new status clears where the task was
+-- recorded as worked, as a save does: gad sees the new work.
+UPDATE tasks SET status = sqlc.arg(status), updated_at = sqlc.arg(updated_at),
+  worked_in_workspace_id = CASE WHEN status = sqlc.arg(status) THEN worked_in_workspace_id END,
+  worked_in_at = CASE WHEN status = sqlc.arg(status) THEN worked_in_at END
+WHERE id = sqlc.arg(id);
 
 -- name: TouchPlan :exec
 -- Moves a plan's updated_at when the sync changed one of its tasks, so it still covers them.

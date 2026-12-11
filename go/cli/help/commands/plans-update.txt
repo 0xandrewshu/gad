@@ -3,8 +3,14 @@ usage: gad plans update <plan> [json] [--force]
   a whole document   replaces the stored plan; rows are matched by id, then slug
   header fields      a partial object such as {"title": "New"} changes just those fields
   {"status": …}      active, completed or archived: the only way a plan's status changes
+  repo, branch,      where the plan belongs (github.com/acme/shop or a remote's URL, a branch,
+  worktree           a checkout); null clears one
+  {"tags": […]}      the plan's whole list of tags; [] clears it (to add one: gad plans tag)
+  add_tags,          tags to add to the plan's, or take off them, in the same update, so a
+  remove_tags        concurrent change of its tags isn't lost
   --force            keep task statuses that disagree with their blockers
-id, plan_id and created_at can't change. Prints the plan as get does.
+  created_at         the Created date, YYYY-MM-DD
+id and plan_id can't change. Prints the plan as get does.
 
 example:
   gad plans update 2026-12-01-demo '{"status": "completed"}'

@@ -338,6 +338,24 @@ func (t *Tx) PlanInsertedAt(ctx context.Context, planID string) (string, error) 
 	return p.InsertedAt.String, err
 }
 
+// UpdatePlanOrigin sets a plan's repo, branch and checkout (gad plans update); nil clears one. It reports whether they
+// changed.
+func (t *Tx) UpdatePlanOrigin(ctx context.Context, planID string, repo, branch, worktree *string) (bool, error) {
+	p, err := t.q.GetPlanByID(ctx, planID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("plan not found: %s: %w", planID, ErrNotFound)
+	}
+	if err != nil {
+		return false, err
+	}
+	if eqPtr(strPtr(p.Repo), repo) && eqPtr(strPtr(p.Branch), branch) && eqPtr(strPtr(p.Worktree), worktree) {
+		return false, nil
+	}
+	return true, t.q.UpdatePlanOrigin(ctx, db.UpdatePlanOriginParams{
+		Repo: nullStr(repo), Branch: nullStr(branch), Worktree: nullStr(worktree), UpdatedAt: t.now, ID: planID,
+	})
+}
+
 // PlanOrigin returns where a plan was first stored from: its repo, branch and checkout, with its ID and slug.
 func (t *Tx) PlanOrigin(ctx context.Context, planID string) (plan.StoredPlan, error) {
 	p, err := t.q.GetPlanByID(ctx, planID)

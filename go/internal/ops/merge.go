@@ -75,6 +75,11 @@ func MergeMarkdown(ctx context.Context, tx *store.Tx, d Deps, name string, doc *
 	if err != nil {
 		return m, fmt.Errorf("%s: %w", name, err)
 	}
+	if save.Plan.Tags != nil { // the file's **Tags** line, merged; a save leaves tags alone
+		if r, err = WithTags(ctx, tx, r, save.Plan.Tags); err != nil {
+			return m, fmt.Errorf("%s: %w", name, err)
+		}
+	}
 	m.Saved = r.Doc
 	return m, nil
 }

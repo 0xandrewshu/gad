@@ -18,10 +18,12 @@ SQLite.
 
 | Command                                              | Does                                                            |
 |------------------------------------------------------|-----------------------------------------------------------------|
-| `gad plans list [--status s] [--stale] [--stale-days N]` | Lists stored plans (headers only), oldest `created_at` first, with `repo`, `branch`, `worktree`, `updated_at`, task counts, `open_blockers` and `stale`; in a git repo, only its plans (`--all-repos` for every repo's) |
+| `gad plans list [--status s] [--stale] [--stale-days N] [--tag t] [--not-tag t]` | Lists stored plans (headers only), oldest `created_at` first, with `repo`, `branch`, `worktree`, `updated_at`, task counts, `open_blockers` and `stale`; in a git repo, only its plans (`--all-repos` for every repo's). `--tag` keeps plans with any of its tags, `--not-tag` drops plans with any of its ([below](#plan-tags)) |
 | `gad plans get <plan-id>`                            | Prints a stored plan as JSON                                    |
 | `gad plans create [json]`                            | Starts a plan from a title, or stores a plan document           |
 | `gad plans update <plan-id> [json]`                  | Re-imports a whole document, or changes the header fields given |
+| `gad plans tag <plan> <tag>… [--remove]`             | Adds tags to a plan, keeping its others, or takes them off ([below](#plan-tags)) |
+| `gad plans tags [--all-repos]`                       | Lists the tags this repo's plans carry, with how many carry each, the most used first |
 | `gad plans delete <plan-id>…`                        | Deletes plans with their phases and tasks, all or none          |
 | `gad plans create [--slug s] < plan.md`              | Stores a new plan written as markdown ([below](#writing-without-a-file-markdown-on-stdin)) |
 | `gad plans copy <plan> <new-slug>`                   | Saves a copy to try something in, when the user asks ([below](#a-copy-of-a-plan)) |
@@ -109,7 +111,9 @@ follows.
   `plans update`. `--dry-run` prints the result and saves nothing.
 - `plans update` takes either a full plan document (anything with a `plan` key), which
   replaces the plan's phases and tasks, or a partial object of header fields: `slug`, `title`,
-  `objective` (`null` clears it).
+  `objective` (`null` clears it), `created_at` (the **Created** date, which its line in the header
+  follows), `status`, and `repo`, `branch` and `worktree` (below). A whole document whose
+  `created_at` is `null` keeps the stored date.
 - `tasks create` takes `phase_id` and `title`, plus optional `id` (generated if left out),
   `plan_id`, `slug` (default: the phase's next number), `status` (default `todo`), `priority`
   (default `medium`), `comments` and the Task Breakdown fields (below). A Future to-do is a task
@@ -121,9 +125,13 @@ follows.
   `tasks get` output as it is.
 - `delete` prints what it deleted, as `get` would; give that to `create` to restore it, IDs and
   all. There's no prompt, and deleting a plan deletes its phases and tasks.
-- `update` can't change `id`, a task's `plan_id`, or `created_at`. They may be left out, or sent
-  with their stored value so that `get` output can be edited and sent back; any other value is an
-  error.
+- `update` can't change `id`, a task's `plan_id`, or a row's `created_at` (a plan's is its **Created**
+  date, which it can). They may be left out, or sent with their stored value so that `get` output
+  can be edited and sent back; any other value is an error. The same goes for the fields gad works
+  out: a blocker's `status`, `step`, `open` and refs, a link's `from_ref`, `orphan` and `to_ref` (to a
+  stored target), an artifact's `label`, a plan's `copy_of`, and a task's `worked_in` as printed.
+  `plans list`'s `counts`, `open_blockers`, `stale` and `updated_at` are ignored instead, since they
+  change as agents work.
 - Task output ends with `created_at` and `updated_at`; plan documents have neither. Send
   `updated_at` back on `update` or `delete` and the command fails, changing nothing, if the task
   changed since you read it (the stale-write check). `create` ignores both; gad sets them.
@@ -322,6 +330,30 @@ gad sync pull <plan-id> --dir /tmp/plans                # a closed plan needs --
 `sync pull` of a completed or archived plan without `--dir` is refused, so a closed plan's file
 doesn't come back into `plans/` by accident.
 
+## Plan tags
+
+A plan can carry `tags`: short labels agents give it, which the Plans page of `gad serve` shows under
+each title and filters by (only the plans with some tags, or every plan but those). A tag is
+lower-case letters, digits and hyphens, 1 to 32 characters, starting with a letter or digit (`ui`,
+`batch-2`). gad keeps them sorted and each once, and leaves the field out of a plan that has none. In markdown they're a line of the
+header, after Related Plans, which `plans render` and `sync pull` write for a plan that has tags:
+`- **Tags**: batch-2, ui`. Editing it and pushing changes them. A file without the line, or with
+nothing after it, keeps them, as does a whole document without `tags`, so they're cleared only with
+`[]`:
+
+```sh
+gad plans tag <plan> ui batch-2                  # add, keeping the others
+gad plans tag <plan> batch-2 --remove            # take one off
+gad plans update <plan> '{"tags": ["ui"]}'       # the whole list; [] clears it
+gad plans update <plan> '{"add_tags": ["ui"]}'   # or remove_tags: merged in the update's transaction
+gad plans create '{"title": "…", "tags": ["ui"]}'
+gad plans list --tag ui,cli --not-tag batch-2    # any of --tag, none of --not-tag
+```
+
+Reuse a tag other plans have (`gad plans tags --all-repos` lists them, with how many plans carry each)
+before making a near-twin of it. A change of tags is in the plan's history, and undoes, like any
+other.
+
 ## Phases
 
 A phase is a `|| **Phase <label>: <title>** ||||` row of the Task List. The `phases` commands
@@ -515,7 +547,7 @@ gad comments list basic --task 1.2
   `--actor` or `GAD_ACTOR`, a coding agent's actor is `agent`.
 - **`blocker_id`** can be any blocker but one that waits on a task: comment on that task.
 - **Your answers on the web page are comments too,** of the kind `answer`, or `send_back` for a question you
-  sent back (Web page, below). Those posted with the command are of the kind `comment`.
+  sent back ([gad web page](web-page.md)). Those posted with the command are of the kind `comment`.
 - **Only the body can change.** Deleting a comment deletes its replies, and deleting a task, a blocker or a
   plan deletes the comments on it. They stay in `gad changes list`.
 - **They're only in the database.** The plan's markdown doesn't have them, so a push or a pull doesn't touch them,
@@ -658,6 +690,14 @@ A finished task stays finished on every branch, though its code may not be on `m
 in progress carries where it was started. `start` lists the tasks that the new one waited on in `waited_on`, with theirs: that's
 where the code it builds on is. A task finished before gad kept workspaces and commits shows what there is, and one stored already finished, by an import or a
 copy, has no branch or commit: they'd be the store's, not the work's.
+
+Where gad didn't see the work, such as a plan's before it was imported, or a machine's that wasn't connected, you can record
+it: `gad tasks update <task> '{"worked_in": {"machine": "build-box", "directory": "~/work/x", "branch": "feat/x",
+"at": "2026-11-25"}}'`, on a task in progress or completed. `machine` is a slug or ID from `gad machines list`, `repo` is the
+plan's unless given, and `at` (a date or a time) may be left out. The task's `worked_in` then says so, with `"recorded": true`
+and no session or commit, and the plan's page counts that checkout and its machine. It's a change like any other, so
+`gad changes list` shows who recorded it, and undo takes it back. `null` clears it, and so does a later change of the task's
+status, since gad sees the new one. `get`'s output, sent back unchanged, leaves it as it is.
 
 `gad tasks check <task>` says whether a finished task's code reached main, as the checkout it runs in sees it: `main`,
 `this_branch`, `other_branch` or `unknown`, with what it looked at. PRs here are squashed, so git is asked whether `main` has a
@@ -1019,6 +1059,9 @@ name is found from anywhere. `gad serve` shows every repo's.
   gets the same one. With no remote it's the main checkout's folder name, and two repos with the same
   folder name are mixed.
 - **If the remote changes,** plans stored before it keep the old name, and only `--all-repos` shows them.
+- **To move a plan to another repo, branch or checkout,** such as one imported from the wrong checkout:
+  `gad plans update <plan> '{"repo": "github.com/acme/shop", "branch": "feat/x", "worktree": "~/code/shop-x"}'`. `repo`
+  may be a remote's URL, or a folder name for a repo with no remote; `null` clears one, and the next store from a checkout fills it in again.
 - **A plan stored before gad recorded this** is in every repo's lists until its next `sync push`.
 - **Two repos can't both have a plan with the same file name.**
 
@@ -1169,185 +1212,8 @@ gad version                  # which gad this is, and whether the installed one 
 
 ## Web page
 
-`gad serve` lists the plans in a web page at http://127.0.0.1:8989, on this machine only, until
-Ctrl-C. Active, completed and archived plans each have a section, newest first, and clicking a column's
-heading sorts them all by it (again for the other way round). Click a plan to read it at `/plans/<slug>`: the plan's markdown as a page, with where it stands
-at the top, its contents on the left and its tasks on the right. The page groups the Work Log by phase,
-which the markdown doesn't. The pages show the database, so an edited file shows after `gad sync push`.
-
-An open page follows the database: within about 2 seconds of a change by any agent or command, it shows
-the new plans, tasks and blockers, and keeps your place and what you've written. It checks only while its
-tab can be seen, and when you come back to it. If gad stops answering, the page says it's not up to date. The files
-of a plan aren't in the database, so an edited one shows after a reload.
-
-A task's files and web pages show as short links under its Brief comments. A web page opens in a new
-tab, and a file on a page of its own, `/plans/<slug>/<label>`. gad stores only where a file is, so it
-reads it from `--dir`, by default `plans/` in the git repo you run it in, and otherwise says where to
-look. Outside a git repo, it shows no files unless you give `--dir`, and starts no agents. For closed plans, give their folder (`--dir ../old-plans`). It serves nothing but the artifacts
-of stored plans, nothing outside that repo. An HTML mock's scripts run, but cut off from gad, as if the mock were on
-another site: they can't read the plans, and the mock loads nothing from the internet.
-
-**Two ports.** `gad serve` opens one for the page, 8989 (`--port`, `serve.port`), and one for its API, 8990
-(`--api-port`, `serve.api_port`). The page's port has only the page's files and `/config.json`, which says where the API
-is: every `/api` path there is not found. The API's port has every `/api` route and no page: the page's calls, which
-come from the page's address and need no token, and `/api/v1` for gad on other machines, which needs the machine's token
-([servers](servers.md)). A browser's call from any other address is refused. So a browser has to reach both ports, and
-whoever reaches the API's can act as you.
-
-`GET /api/plans` on the API's address is the JSON `gad plans list`
-prints, with what the Plans page shows besides: each plan's `workspaces` (where agents started or finished its tasks), `yours`
-(its questions and actions that wait on the user now), and `agent_working` (an agent saved to it in the last 15 minutes).
-`GET /api/plans/<slug>` is made for the page and can change with it, so a script should use `gad plans get`.
-
-`GET /api/activity` is also made for the page: what was done to the plans, newest first, as sentences such as
-"Completed 2.1 Add the endpoint". One session's changes to a plan, each within a minute of the next, are one entry,
-and so are the answers you save to one question within an hour. It takes `plan`, `repo`, `who` (`user` or `agent`) and
-`kind` (`plan`, `answer`, `task` or `file`), and sends 100 entries at a time: `after` is the `next` of the page before.
-A script should use `gad changes list`.
-
-The **Activity** page, `/activity`, shows that list by session, as one timeline or as gad commands, with the filters in the
-address. An entry opens to show what changed, where, and a command that resumes the agent's session. **Undo**, on an entry,
-or **Undo all** on a session, first says what would go back and which tasks were started since, whose code stays. It's
-`POST /api/undo` with the entries' `changes` (or a `session`, in a `plan`) and `dry_run`. An undo is saved as a request of
-kind `undo`, done at once, with its own number, as `gad changes undo` is too. When later work is in the way, nothing
-changes, and the page gives the `gad changes undo` command for an agent.
-
-The **Server** page, `/server`, says which gad is serving (its version, binary, and whether it was built in a checkout),
-the database it serves and whether that's the shared one, and the config files and settings in effect, as
-`gad config show` prints them. It reads `GET /api/server`, which has them as the server loaded them when it started.
-Its **Logs** tab shows the last lines of the server's `gad.log`, newest first, which gad commands run in the same
-checkout share, with a level, a search, a filter to the server's own process, and each line's source (the `source` it's
-logged with): `ui` for a `gad serve` in dev mode, which runs the page's dev server and starts a `gad serve` behind it,
-`api` for any other `gad serve`, and `cli` for every other command. It reads `GET /api/server/logs?n=200`
-(at most 2000), every few seconds while the page is in view; `gad config logs` prints the same in a terminal.
-
-**Copy prompt**, in an active plan's Summary, copies a prompt that starts an agent on the plan's next task, to
-paste into a new session. It saves nothing.
-
-A plan that waits on you, or on something outside it, also has a Blockers tab, with one question at a
-time: why it's asked, the files and web pages that are linked to it, the options, and what your answer frees. The number on the tab is how many
-wait on you now, without those for later, with an agent or outside the plan. `#blockers-1.3` at the end of the
-address opens one. It's the only part of the page that changes the plan:
-
-- **Clicking an option saves your answer,** not yet sent, as the question's outcome (`A: Contents and path. <your
-  details>`, or `New option: <your details>`). The picked option has a box for the details, saved with **Save
-  answer**. An answer that a task has started on needs "Change the answer" first, and changing one that an agent has
-  stops it.
-- **No decision - please clarify** leaves the question open, and the tasks it holds up blocked. Its outcome
-  then starts with `Clarify:`, or with `Request changes:` for an approval, and `gad tasks next` offers the
-  question to an agent.
-- **A question that waits on another task** shows its options, and only "please clarify" can be picked. It keeps
-  waiting, and an agent replies meanwhile.
-- **Submit to agent**, under the list, sends what you saved into review, and starts agents, two at a time
-  ([what it runs](#agents-in-gad-serve)). Where none can start, or for `Request changes:`, it waits for the next agent.
-  - A `Clarify:` gets a reply under what you wrote, and the question is yours again, as it was asked. When it's no
-    longer right, the reply asks whether to replace it.
-  - An answer or finished action is checked against the code, the plan, earlier answers and what was said on it. It
-    closes only once what it was asked for is met; until then you're asked again. It can also file new questions.
-  - A failed run hands it back with the error, with no retry by itself. One you stop is unsent again.
-- **The list is by whose turn it is:** 🚨 waiting for you, ⏩ with an agent, ⌛ waiting for review (answered, not
-  closed), and ✅ answered or dropped.
-- **Previous and Next**, under the comments, go through the blockers in the order of the list. Answering a
-  question stays on it, so that you can add details or a comment.
-- **Comments** are apart from answers: **Add comment** writes one at any time, and it answers nothing. What was
-  written on a question is under that box, newest first, with each reply under what it's about. Your answer is listed
-  there too, as a comment (`gad comments list`) by `user`. It changes along with your
-  answer, or goes when you reset it, until someone replies to it. After that it stays, and your next answer is
-  a new one. An answer that was saved some other way, such as by a push, shows too, and has no comment.
-- **Reset** takes back what was saved: the question is open again, and the tasks it holds up that
-  haven't started are blocked again.
-- **An action** (B1) shows the steps to take and what to look at first. It has nothing to pick, so it has an
-  "How it went" box and an "It's done" button, which saves that as its outcome, to send for review like an answer.
-  "Take it back" opens it again, until a task that waited for it has started. One that waits
-  on something is under Later until that's done.
-- **Something outside the plan** isn't yours to settle, so Clarify, New option and Check now ask an agent.
-  Each adds a High task to the plan, such as `Check now: the release is out`, with your details in it. Picking
-  another changes that task, and Reset deletes it, until an agent starts on it.
-- **Copy prompt** is for a blocker that isn't a question, so the button doesn't send it. It copies a request to explain
-  it, to paste into any agent, and saves nothing.
-
-**A plan that's completed or archived takes no answers.** Its Blockers tab can only be read, and an answer from a page that
-was still open is refused, with what you picked and wrote kept in sight until you leave the page. The page links to the plan it goes on in, and to the
-same question there: the plan that its own `replaced_by` link names, or else the one that names it as its origin
-and has the same open tasks or questions, by their titles.
-
-If the question or what you asked an agent changed since the page showed it, or a task has started on your
-answer since, nothing is saved, and the page shows how it is now. A pick that isn't saved yet, such as one
-that needs a comment, is dropped when its question changes; the comment stays.
-Each answer is in `gad changes list`, with the actor `user` and the command `serve`. The markdown file gets
-it at the next `gad sync push` or `pull`. There's no login: gad answers only on 127.0.0.1, and refuses
-changes sent by other web sites.
-
-#### Running it in the background
-
-```sh
-gad daemon start     # now and at each login; prints the page's address
-gad daemon restart   # stop it and start it again, on the port it had
-gad daemon status    # up, down or error; its address, version, when it started, and its log
-gad daemon stop      # stop it, and don't start it at login any more
-```
-
-The daemon is an ordinary `gad serve` that launchd (Mac) or systemd (Linux) starts, and starts again after a
-crash. It answers on 127.0.0.1 only.
-
-- **It shows the database that repos share,** `~/.config/gad/gad.db`, whatever folder you start it from. For a repo
-  with a database of its own, run `gad serve` there.
-- **It has no checkout of its own,** so it shows no plan's files. Its agents, for "Submit to agent" and for requests,
-  read the checkouts of the plans' repos that this machine has used, whichever repos those are. A request about no plan
-  can read all of them. For files, run `gad serve` in the plan's repo. While the daemon has the default ports, that one takes the next free ones and says which.
-- **The ports** are the page's (`--port`, else `serve.port` in the global config, else 8989) and the API's
-  (`--api-port`, else `serve.api_port`, else 8990). Run `gad daemon start` again to change them. `gad daemon restart`
-  keeps the ones it has, unless you give a flag. If a port is taken, `start` fails and changes nothing. A gad from before
-  the API port doesn't know `--api-port`: after going back to one, run `gad daemon start` to rewrite the service.
-- **It has to be an installed release,** and restarts after an update like any `gad serve`. It doesn't look for updates
-  itself: your other gad commands do that.
-- **Its log** is `~/.config/gad/logs/gad.log`. What it prints before that's open is in `daemon.err` beside it on a Mac,
-  and in `journalctl --user -u gad` on Linux.
-- **Its status** is `up` when its API answers, `down` when it isn't installed (after `gad daemon stop`), and `error`
-  when it's installed but doesn't answer: it's starting, it keeps crashing (see its log), or another
-  `gad serve` has its port. `Started` is when the `gad serve` that answers started; it's empty unless the status is up.
-- **On Linux it stops when you log out,** unless you run `loginctl enable-linger`.
-- **In WSL** it needs systemd, which `/etc/wsl.conf` turns on (`[boot]`, `systemd=true`). it's the same unit as on any
-  other Linux.
-
-#### Building the page
-
-A gad built from source has the page only if it was built first, which needs Node 22.12 or later:
-
-```sh
-make ui gad            # build the page (ui/ → go/web/dist), then the gad that embeds it
-gad serve          # serve it in dev mode, which keeps up with the checkout's code
-```
-
-**Dev mode.** A gad built in a checkout of this repo always serves in dev mode, and says so when it
-starts; an installed gad never does. Without Node, it shows the page as last built instead.
-`GAD_SERVE_PLAIN=1` turns dev mode off for one run. The address is different in each worktree: `bin/wt` gives each one 10 ports of 8000-8999, the first 10 to the main checkout, and
-keeps them in its `.config/gad/env`. The page is on the first and gad's API on the second
-(`docs/local_gad.md`, "The ports"). `--port` moves the page for one run, and `--db` and `--dir` work as
-in an installed gad, but `--port 0` doesn't. A change in `ui/` reloads the page; one in `go/` rebuilds `gad` and restarts it
-first, and a build error shows in the page while the last gad that built keeps answering.
-
-#### Agents in `gad serve`
-
-The button under the list of blockers runs Claude Code (`claude -p`) on this machine, with your login, so it uses your Claude plan's
-limits.
-
-- **It has a full shell,** as you, and not your MCP servers or hooks (README, "Security"). gad saves what it replies,
-  after checking it.
-- **Your answer wins:** answering a question, or changing it some other way, while an agent works on it means that
-  the agent's reply isn't used.
-- **A check never changes your answer.** It says what it found, and files at most three new questions, numbered after
-  the one it's about (1.5B). They hold up the tasks that need them, but not one that has already started.
-- **It stops** when you press Stop, after 5 minutes, and with `gad serve`, which in dev mode also restarts on a
-  change in `go/`. What you wrote stays, so you can ask
-  again.
-- **It isn't offered** without `claude` on your PATH, or outside a git checkout. For a plan of another repo, the
-  agent reads that repo's checkout on this machine: the one the plan was stored from, else the one gad was used in
-  last. With none, it isn't offered, since the agent would read the wrong code. A request about plans of several
-  repos is checked the same way, with each repo's checkout and its `AGENTS.md`.
-
-What the agent did is in `gad changes list` (actor `agent`, command `serve`) and its replies are in
-`gad comments list`.
+`gad serve` shows the plans, their blockers and requests in a web page, and runs agents on what you send
+them: [gad web page](web-page.md).
 
 ## Formats and rules
 

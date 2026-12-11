@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type CSSProperties, type HTMLAttributes } from 'react'
 import { LABEL, TURN } from './states'
 import { Button } from './components/Button'
 import { CopyIcon } from './components/CopyIcon'
@@ -8,18 +8,21 @@ import { RequestDrawer } from './components/RequestDrawer'
 import { Tag, type Tone } from './components/Tag'
 import { ActionBar, madePath, RequestDialog, type Action } from './PlanActions'
 import { useGet } from './api'
+import { useNow } from './Agents'
 import {
   closed,
   filterPlans,
   finished,
   machinesOf,
   nextSort,
+  NO_FILTERS,
   onYou,
   pickable,
   readFilters,
   readSort,
   sections,
   sortPlans,
+  tagsOf,
   workspaceName,
   workspacesOf,
   writeQuery,
@@ -31,8 +34,10 @@ import {
 import { lookupPrompt, startPrompt } from './needs'
 import { machineNames, onMachine } from './machinesData'
 import { RequestForm } from './RequestForm'
+import { freshness } from './time'
 import { requestPath } from './requestsData'
 import { Stale } from './Stale'
+import { PlanTags, TagFilter } from './TagFilter'
 import { TopBar } from './TopBar'
 
 export function Plans() {
@@ -131,8 +136,12 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
       setPicked(next)
     }
     const shown = filterPlans(plans, filters)
-    const filtered = filters.q || filters.repo || filters.workspace || filters.machine || filters.state
+    const filtered = filters.q || filters.repo || filters.workspace || filters.machine || filters.state || filters.tags.length > 0
     const machines = machinesOf(plans)
+    const tags = tagsOf(plans)
+    function toggleTag(tag: string) {
+      change({ tags: filters.tags.includes(tag) ? filters.tags.filter((t) => t !== tag) : [...filters.tags, tag] })
+    }
     return (
       <>
         <div className="filters">
@@ -170,8 +179,9 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
             <option value="finished">Finished, not closed</option>
             <option value="working">An agent is working</option>
           </select>
+          {(tags.length > 0 || filters.tags.length > 0) && <TagFilter all={tags} tags={filters.tags} tagMode={filters.tagMode} change={change} />}
           {filtered && (
-            <Button variant="text" onClick={() => change({ q: '', repo: '', workspace: '', machine: '', state: '' })}>
+            <Button variant="text" onClick={() => change(NO_FILTERS)}>
               Clear
             </Button>
           )}
@@ -189,7 +199,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
         {shown.length === 0 && (
           <p>
             No plans match.{' '}
-            <Button variant="text" onClick={() => change({ q: '', repo: '', workspace: '', machine: '', state: '' })}>
+            <Button variant="text" onClick={() => change(NO_FILTERS)}>
               Clear the filters
             </Button>
           </p>
@@ -208,7 +218,9 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
                 )}
                 {s.title} {s.directory && <small className="soft">in <code>{s.directory}</code></small>} <span className="num">{s.plans.length}</span>
               </h2>
-              {open && <PlanTable plans={sortPlans(s.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={s.title} />}
+              {open && (
+                <PlanTable plans={sortPlans(s.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={s.title} filters={filters} toggleTag={toggleTag} />
+              )}
             </section>
           )
         })}
@@ -217,7 +229,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   }
 }
 
-function PlanTable({ plans, all, sort, sortBy, picked, pick, group }: {
+function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, toggleTag }: {
   plans: Plan[]
   all: Plan[]
   sort: Sort
@@ -225,8 +237,11 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group }: {
   picked: Set<string>
   pick: (slugs: string[], on: boolean) => void
   group: string
+  filters: Filters
+  toggleTag: (tag: string) => void
 }) {
   const can = plans.filter(pickable).map((p) => p.slug)
+  const now = useNow(60_000) // the cells' blue fades as time passes, even when no plan changes
   const columns: TableColumn<Plan, Column | 'pick' | 'repo' | 'state' | 'actions'>[] = [
     {
       key: 'pick',
@@ -253,6 +268,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group }: {
         <>
           <a href={`/plans/${encodeURIComponent(p.slug)}`}>{p.title}</a>
           {p.copy_of && <CopyOf slug={p.copy_of} all={all} />}
+          <PlanTags tags={p.tags} picked={filters.tags} tagMode={filters.tagMode} toggle={toggleTag} />
           <div className="state-narrow">
             <StateTags p={p} />
           </div>
@@ -279,12 +295,19 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group }: {
     { key: 'blockers', label: 'Blockers', sortable: true, cell: (p) => p.open_blockers, td: (p) => ({ className: p.open_blockers ? undefined : 'soft' }) },
     {
       key: 'created',
-      label: 'Created',
+      label: <span title={FRESH_KEY('was created')}>Created</span>,
       sortable: true,
       cell: (p) => (p.created_time ? <LocalDay time={p.created_time} /> : (p.created_at ?? <span className="soft">Unknown</span>)),
-      td: () => ({ className: 'nowrap' }),
+      // Only where the moment is known: a plan with just its day is from before gad kept the time, so long ago.
+      td: (p) => freshTd(p.created_time, now),
     },
-    { key: 'updated', label: 'Updated', sortable: true, cell: (p) => <LocalDay time={p.updated_at} />, td: () => ({ className: 'nowrap' }) },
+    {
+      key: 'updated',
+      label: <span title={FRESH_KEY('changed')}>Updated</span>,
+      sortable: true,
+      cell: (p) => <LocalDay time={p.updated_at} />,
+      td: (p) => freshTd(p.updated_at, now),
+    },
     { key: 'state', label: 'State', cell: (p) => <StateTags p={p} /> },
     {
       key: 'actions',
@@ -366,5 +389,15 @@ function StateTags({ p }: { p: Plan }) {
     )),
   ]
 }
+
+/** A time's cell, blue behind it by how recent the time is (freshness in time.ts). */
+function freshTd(at: string | null | undefined, now: number): HTMLAttributes<HTMLTableCellElement> {
+  const fresh = at ? freshness(at, now) : undefined
+  return fresh ? { className: 'nowrap fresh', style: { '--fresh': fresh } as CSSProperties } : { className: 'nowrap' }
+}
+
+/** What the colour behind a time's cell says, under its heading. */
+const FRESH_KEY = (what: string) =>
+  `The bluer the cell, the more recently the plan ${what}: brightest within 15 minutes, a step lighter at 30 minutes, 1 hour, 2 hours and so on, doubling each time, and none after about 5 days.`
 
 const KIND_WORD: Record<string, string> = { close: 'Close', archive: 'Archive', combine: 'Combine', spin_off: 'Spin off', undo: 'Undo' }

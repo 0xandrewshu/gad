@@ -37,7 +37,7 @@ type entity struct {
 }
 
 var (
-	planFields = []string{"slug", "title", "objective", "created_at", "status"}
+	planFields = []string{"slug", "title", "objective", "created_at", "status", "tags"}
 	entities   = []entity{
 		{list: "phases", fields: []string{"slug", "title"}},
 		{list: "tasks", fields: []string{
@@ -752,7 +752,7 @@ func nextSlug(tasks []item, phase string) string {
 // markers, for writing a conflicted draft back to the cache.
 func marshalDoc(p item, lists map[string][]item, withDeleted bool) ([]byte, error) {
 	order := map[string][]string{
-		"plan":   {"id", "slug", "title", "objective", "created_at"},
+		"plan":   {"id", "slug", "title", "objective", "created_at", "tags"},
 		"phases": {"id", "plan_id", "slug", "title"},
 		"tasks": {
 			"id", "plan_id", "phase_id", "slug", "title", "kind", "status", "priority", "comments",

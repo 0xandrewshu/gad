@@ -363,6 +363,75 @@ func slotRefs(name string, d plan.Document, ref func(plan.Link) string) string {
 	return strings.Join(refs, ", ")
 }
 
+// tagsRe matches the header's **Tags** item.
+var tagsRe = regexp.MustCompile(`^[-*+] \*\*Tags\*\*:(.*)$`)
+
+// cutTags takes the **Tags** item, with its continuation lines, out of the header's lines, and returns the tags it
+// lists, sorted and each once. No item, or one with no tags or (none), gives nil: the stored tags stay as they are,
+// since a document without tags keeps them. To clear them: gad plans update <plan> '{"tags": []}'.
+func cutTags(lines []string) ([]string, []string) {
+	var out, tags []string
+	fence := fences(lines) // a Tags line in a code block is an example, not the plan's tags
+	for i := 0; i < len(lines); i++ {
+		l, _ := cutID(lines[i])
+		m := tagsRe.FindStringSubmatch(l)
+		if m == nil || fence[i] {
+			out = append(out, lines[i])
+			continue
+		}
+		value := m[1]
+		for i+1 < len(lines) && !isBlank(lines[i+1]) && indent(lines[i+1]) > 0 {
+			i++
+			value += " " + strings.TrimSpace(lines[i])
+		}
+		for t := range strings.SplitSeq(value, ",") {
+			if t = strings.TrimSpace(t); t != "" && t != "(none)" {
+				tags = append(tags, t)
+			}
+		}
+	}
+	return out, plan.SortTags(tags)
+}
+
+// withTags puts the plan's **Tags** item in the header: after Related Plans, else Origin, else Created, else at its
+// end. A plan without tags gets none, so its markdown is as it was before plans had them.
+func withTags(header string, tags []string) string {
+	if len(tags) == 0 {
+		return header
+	}
+	item := "- **Tags**: " + strings.Join(tags, ", ")
+	lines := strings.Split(header, "\n")
+	fence := fences(lines) // never after a line in a code block, which would put the item inside it
+	after := -1
+	for _, re := range []*regexp.Regexp{relatedLineRe, originLineRe, createdItemRe} {
+		for i, l := range lines {
+			if l, _ := cutID(l); !fence[i] && re.MatchString(l) {
+				after = i
+				for after+1 < len(lines) && !isBlank(lines[after+1]) && indent(lines[after+1]) > 0 {
+					after++
+				}
+				break
+			}
+		}
+		if after >= 0 {
+			break
+		}
+	}
+	if after < 0 {
+		if strings.TrimSpace(header) == "" {
+			return item
+		}
+		return strings.TrimRight(header, "\n") + "\n\n" + item // its own list, not a line of what's above it
+	}
+	return strings.Join(slices.Insert(lines, after+1, item), "\n")
+}
+
+var (
+	relatedLineRe = regexp.MustCompile(`^[-*+] \*\*Related Plans\*\*:`)
+	originLineRe  = regexp.MustCompile(`^[-*+] \*\*Origin\*\*:`)
+	createdItemRe = regexp.MustCompile(`^[-*+] \*\*Created\*\*:`)
+)
+
 // fillHeader writes the links into the header's slots: each target, then its title in
 // parentheses, or (none).
 func fillHeader(body string, d plan.Document) string {

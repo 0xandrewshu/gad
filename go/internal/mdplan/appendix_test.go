@@ -2,6 +2,7 @@ package mdplan
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -496,5 +497,27 @@ func TestNewPlanWaitsOnADay(t *testing.T) {
 		if len(d.Blockers) != 1 || d.Blockers[0].Kind != plan.BlockerExternal || d.Blockers[0].Title != "Not before 2099-12-04" {
 			t.Errorf("%s: blockers %+v", cell, d.Blockers)
 		}
+	}
+}
+
+// TestTagsInFencedCode: a Tags or Created line inside a code block in the header is an example, so
+// parse leaves it in the note and takes no tags from it, and render puts the plan's Tags item outside the block.
+func TestTagsInFencedCode(t *testing.T) {
+	header := "```md\n- **Created**: 2026-12-01\n- **Tags**: example\n```"
+	lines := strings.Split(header, "\n")
+	out, tags := cutTags(lines)
+	if tags != nil || strings.Join(out, "\n") != header {
+		t.Errorf("cutTags on a fenced example: tags %q, lines %q", tags, out)
+	}
+	got := withTags(header, []string{"ui"})
+	if want := header + "\n\n- **Tags**: ui"; got != want {
+		t.Errorf("withTags after a fenced Created:\n%s\nwant\n%s", got, want)
+	}
+	outside := "- **Created**: 2026-12-01\n\n```md\n- **Tags**: example\n```"
+	if out, tags := cutTags(strings.Split(outside, "\n")); !slices.Equal(tags, nil) || len(out) != 5 {
+		t.Errorf("a real Created line and a fenced Tags: tags %q, lines %q", tags, out)
+	}
+	if got := withTags(outside, []string{"ui"}); !strings.HasPrefix(got, "- **Created**: 2026-12-01\n- **Tags**: ui\n\n```") {
+		t.Errorf("withTags after a real Created:\n%s", got)
 	}
 }

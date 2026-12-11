@@ -225,6 +225,9 @@ func (env Env) serve(ln, apiLn net.Listener, files api.Files, dbPath string, day
 	}
 	servers[0] = server(api.New(served))
 	watching.Go(func() { served.WatchJobs(watch) }) // last: it copies served
+	// A step of the start: the questions whose agent a server that stopped was running (api.RecoverRuns).
+	started := env.now()
+	watching.Go(func() { served.RecoverRuns(watch, started) })
 	updated := make(chan string, 1)
 	if _, exe, err := env.installed(); err == nil && env.started != nil {
 		f := follow{

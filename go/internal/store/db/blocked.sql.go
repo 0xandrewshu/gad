@@ -44,7 +44,7 @@ func (q *Queries) CountOpenBlockersByPlan(ctx context.Context) ([]CountOpenBlock
 }
 
 const listBlockedWithoutOpenBlocker = `-- name: ListBlockedWithoutOpenBlocker :many
-SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification FROM tasks t
+SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification, t.worked_in_workspace_id, t.worked_in_at FROM tasks t
 WHERE t.plan_id = ? AND t.status = 'blocked'
   AND NOT EXISTS (SELECT 1 FROM open_blockers o WHERE o.task_id = t.id)
 ORDER BY t.id
@@ -78,6 +78,8 @@ func (q *Queries) ListBlockedWithoutOpenBlocker(ctx context.Context, planID stri
 			&i.RelevantFiles,
 			&i.Unknowns,
 			&i.Verification,
+			&i.WorkedInWorkspaceID,
+			&i.WorkedInAt,
 		); err != nil {
 			return nil, err
 		}
@@ -94,7 +96,7 @@ func (q *Queries) ListBlockedWithoutOpenBlocker(ctx context.Context, planID stri
 
 const listTasksToUnblock = `-- name: ListTasksToUnblock :many
 
-SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification FROM tasks t
+SELECT t.id, t.plan_id, t.phase_id, t.slug, t.title, t.kind, t.status, t.priority, t.comments, t.rank, t.created_at, t.updated_at, t.design, t.relevant_files, t.unknowns, t.verification, t.worked_in_workspace_id, t.worked_in_at FROM tasks t
 WHERE t.status = 'blocked'
   AND EXISTS (SELECT 1 FROM blocker_waits w WHERE w.task_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM open_blockers o WHERE o.task_id = t.id)
@@ -132,6 +134,8 @@ func (q *Queries) ListTasksToUnblock(ctx context.Context) ([]Task, error) {
 			&i.RelevantFiles,
 			&i.Unknowns,
 			&i.Verification,
+			&i.WorkedInWorkspaceID,
+			&i.WorkedInAt,
 		); err != nil {
 			return nil, err
 		}
@@ -147,7 +151,10 @@ func (q *Queries) ListTasksToUnblock(ctx context.Context) ([]Task, error) {
 }
 
 const setTaskStatus = `-- name: SetTaskStatus :exec
-UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?
+UPDATE tasks SET status = ?1, updated_at = ?2,
+  worked_in_workspace_id = CASE WHEN status = ?1 THEN worked_in_workspace_id END,
+  worked_in_at = CASE WHEN status = ?1 THEN worked_in_at END
+WHERE id = ?3
 `
 
 type SetTaskStatusParams struct {
@@ -156,7 +163,8 @@ type SetTaskStatusParams struct {
 	ID        string
 }
 
-// The sync's status change; updated_at moves, as for any content change.
+// The sync's status change; updated_at moves, as for any content change. A new status clears where the task was
+// recorded as worked, as a save does: gad sees the new work.
 func (q *Queries) SetTaskStatus(ctx context.Context, arg SetTaskStatusParams) error {
 	_, err := q.db.ExecContext(ctx, setTaskStatus, arg.Status, arg.UpdatedAt, arg.ID)
 	return err

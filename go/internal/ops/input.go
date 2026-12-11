@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -139,6 +140,71 @@ func (o Object) Unchanged(key string, stored *string) error {
 		return nil
 	}
 	return fmt.Errorf("%s can't be updated (stored %s, got %s)", key, Show(stored), strings.TrimSpace(string(o[key])))
+}
+
+// ReadOnly refuses each of keys that o gives with a value other than the one printed has for it, printed being the
+// item as get prints it: gad sets these fields, and an update would otherwise drop a changed one without a word. A key
+// printed leaves out is null, and a sent null, "", false, 0, [] or {} matches it.
+func (o Object) ReadOnly(printed any, keys ...string) error {
+	b, err := json.Marshal(printed)
+	if err != nil {
+		return err
+	}
+	var want map[string]json.RawMessage
+	if err := json.Unmarshal(b, &want); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		raw, ok := o[k]
+		if !ok || sameJSON(raw, want[k]) {
+			continue
+		}
+		shown := "null"
+		if w := want[k]; len(w) > 0 {
+			shown = string(w)
+		}
+		return fmt.Errorf("%s is set by gad, so an update can't change it (it's %s, got %s): leave it out", k, shown, strings.TrimSpace(string(raw)))
+	}
+	return nil
+}
+
+// sameJSON reports whether a and b are the same JSON value, an empty one (null, "", false, 0, [], {}) matching a
+// missing one.
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y any
+	if len(a) > 0 && json.Unmarshal(a, &x) != nil {
+		return false
+	}
+	if len(b) > 0 && json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(emptyToNil(x), emptyToNil(y))
+}
+
+func emptyToNil(v any) any {
+	switch x := v.(type) {
+	case string:
+		if x == "" {
+			return nil
+		}
+	case bool:
+		if !x {
+			return nil
+		}
+	case float64:
+		if x == 0 {
+			return nil
+		}
+	case []any:
+		if len(x) == 0 {
+			return nil
+		}
+	case map[string]any:
+		if len(x) == 0 {
+			return nil
+		}
+	}
+	return v
 }
 
 // Show writes an optional string quoted, or null, for errors.

@@ -232,6 +232,7 @@ type Plan struct {
 	Branch     sql.NullString
 	Worktree   sql.NullString
 	InsertedAt sql.NullString
+	Tags       sql.NullString
 }
 
 type PragmaQuickCheck struct {
@@ -295,22 +296,24 @@ type Run struct {
 }
 
 type Task struct {
-	ID            string
-	PlanID        string
-	PhaseID       sql.NullString
-	Slug          string
-	Title         string
-	Kind          string
-	Status        string
-	Priority      string
-	Comments      sql.NullString
-	Rank          sql.NullString
-	CreatedAt     string
-	UpdatedAt     string
-	Design        sql.NullString
-	RelevantFiles sql.NullString
-	Unknowns      sql.NullString
-	Verification  sql.NullString
+	ID                  string
+	PlanID              string
+	PhaseID             sql.NullString
+	Slug                string
+	Title               string
+	Kind                string
+	Status              string
+	Priority            string
+	Comments            sql.NullString
+	Rank                sql.NullString
+	CreatedAt           string
+	UpdatedAt           string
+	Design              sql.NullString
+	RelevantFiles       sql.NullString
+	Unknowns            sql.NullString
+	Verification        sql.NullString
+	WorkedInWorkspaceID sql.NullString
+	WorkedInAt          sql.NullString
 }
 
 type UnfinishedRun struct {

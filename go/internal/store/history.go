@@ -349,7 +349,7 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 			// Rows recorded before plans had a status have none; plans were all active then.
 			p = &db.Plan{
 				ID: s("id"), Slug: s("slug"), Title: s("title"), Objective: ns("objective"), CreatedAt: ns("created_at"),
-				Status: cmp.Or(s("status"), string(plan.PlanActive)), UpdatedAt: s("updated_at"),
+				Status: cmp.Or(s("status"), string(plan.PlanActive)), Tags: ns("tags"), UpdatedAt: s("updated_at"),
 			}
 		case "phases":
 			phases = append(phases, db.Phase{ID: s("id"), PlanID: s("plan_id"), Slug: s("slug"), Title: s("title"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at")})
