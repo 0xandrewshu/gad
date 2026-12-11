@@ -12,24 +12,27 @@ export type Action = 'close' | 'combine' | 'spin_off'
  *. Change state pauses or resumes them at once, and Close and
  * Reopen open the request form, filled in for that action; Manage tasks has Update, which does the same, and Combine
  * and Spin off, which keep their dialog, which names the new plan and picks the tasks. Closed plans can only be
- * reopened. */
+ * reopened. tags edits the picked plans' tags. Tags, Pause and Resume are for any plan; the rest make a request, so they
+ * need plans without one already. */
 export function ActionBar({
   picked,
   clear,
   open,
   form,
   pause,
+  tags,
 }: {
   picked: Plan[]
   clear: () => void
   open: (a: Action) => void
   form: (action: string) => void
   pause: (to: 'paused' | 'active') => void
+  tags: ReactNode
 }) {
   const [why, setWhy] = useState(false)
   if (!picked.length) return null
   const repos = new Set(picked.map((p) => p.repo)).size
-  const { state, note, tasks } = actionBar(picked)
+  const { state, note, tasks, asked } = actionBar(picked)
   const button: Record<BarButton, ReactNode> = {
     pause: <Button onClick={() => pause('paused')}>Pause</Button>,
     resume: <Button onClick={() => pause('active')}>Resume</Button>,
@@ -45,16 +48,18 @@ export function ActionBar({
   }
   const each = (bs: BarButton[]) => bs.map((b) => <Fragment key={b}>{button[b]}</Fragment>)
   return (
-    <div className="action-bar" role="toolbar" aria-label="Ask about the plans you picked">
+    <div className="action-bar" role="toolbar" aria-label="Act on the plans you picked">
       <b>{picked.length} selected</b>
-      <Group label="Change state">
-        {each(state)}
-        {note && (
-          <small role="status" className="soft">
-            {note}
-          </small>
-        )}
-      </Group>
+      {(state.length > 0 || note) && (
+        <Group label="Change state">
+          {each(state)}
+          {note && (
+            <small role="status" className="soft">
+              {note}
+            </small>
+          )}
+        </Group>
+      )}
       {tasks.length > 0 && (
         <Group label="Manage tasks">
           {each(tasks)}
@@ -64,6 +69,13 @@ export function ActionBar({
             </small>
           )}
         </Group>
+      )}
+      <span className="divider" aria-hidden="true" />
+      {tags}
+      {asked && (
+        <small role="status" className="soft">
+          {asked}
+        </small>
       )}
       <Button variant="text" className="clear" onClick={clear}>
         Clear

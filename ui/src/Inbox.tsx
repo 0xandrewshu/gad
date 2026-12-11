@@ -21,7 +21,9 @@ import {
   type Tab,
   type View,
 } from './inboxData'
+import { tagsOf } from './planOrder'
 import { Stale } from './Stale'
+import { TagFilter } from './TagFilter'
 import { when } from './time'
 import { TopBar } from './TopBar'
 
@@ -45,7 +47,7 @@ const INTRO: Record<Tab, string> = {
   tasks: 'Tasks in progress, and tasks an agent can start now.',
 }
 const NONE: Record<Tab, string> = { blockers: 'Nothing is waiting on you.', tasks: 'No task is in progress or can start.' }
-const CLEAR: Partial<Filters> = { q: '', plan: '', repo: '' }
+const CLEAR: Partial<Filters> = { q: '', plan: '', repo: '', tags: [] }
 
 function InboxView({ plans }: { plans: InboxPlan[] }) {
   const [view, setView] = useState(() => readView(location.search))
@@ -58,7 +60,8 @@ function InboxView({ plans }: { plans: InboxPlan[] }) {
   const shown: Record<Tab, Row[]> = { blockers: filterRows(all.blockers, view), tasks: filterRows(all.tasks, view) }
   const rows = sortRows(shown[view.tab], view.sort)
   const repos = [...new Set(plans.map((p) => p.repo).filter((r) => r !== null))].sort()
-  const filtered = view.q || view.plan || view.repo
+  const filtered = view.q || view.plan || view.repo || view.tags.length > 0
+  const tags = tagsOf(plans)
   const tab = (t: Tab, label: string) => (
     <a
       href={writeView({ ...view, tab: t, sort: readView(`?tab=${t}`).sort })}
@@ -96,6 +99,7 @@ function InboxView({ plans }: { plans: InboxPlan[] }) {
             </option>
           ))}
         </select>
+        {(tags.length > 0 || view.tags.length > 0) && <TagFilter all={tags} tags={view.tags} tagMode={view.tagMode} change={change} of="the blockers and tasks of" />}
         {filtered && (
           <Button variant="text" onClick={() => change(CLEAR)}>
             Clear

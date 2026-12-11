@@ -166,3 +166,9 @@ export const undo = (body: { changes?: string[]; session?: string; plan?: string
 /** Posts to gad's API outside a plan: the Requests page, and the Plans page's requests. */
 export const send = <T>(path: string, body: object) =>
   request<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+/** Each plan's tags after a change of tags. */
+export type Tagged = { plans: { slug: string; tags: string[] }[] }
+
+/** Puts tags on plans and takes others off, in one change. */
+export const editTags = (body: { plans: string[]; add?: string[]; remove?: string[] }) => send<Tagged>('/api/plans/tags', body)

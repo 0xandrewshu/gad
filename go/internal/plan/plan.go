@@ -63,6 +63,13 @@ func SortTags(tags []string) []string {
 	return slices.Compact(out)
 }
 
+// EditTags returns tags with add put on and remove taken off (remove wins over add), sorted, each once; nil when none
+// are left.
+func EditTags(tags, add, remove []string) []string {
+	out := append(slices.Clone(tags), add...)
+	return SortTags(slices.DeleteFunc(out, func(t string) bool { return slices.Contains(remove, t) }))
+}
+
 // TagProblem says what's wrong with a tag, or "" when it's a good one.
 func TagProblem(tag string) string {
 	if TagRule.MatchString(tag) {

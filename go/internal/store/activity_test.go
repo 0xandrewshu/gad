@@ -117,3 +117,68 @@ func TestActivityGroupsByMachine(t *testing.T) {
 		t.Errorf("groups %v; want %s", got, want)
 	}
 }
+
+// The tag filter lets through the changes to plans with any of Tags and none of NotTags,
+// by the tags a plan has now, or had when it was deleted.
+func TestActivityGroupsByTag(t *testing.T) {
+	s, _ := openTemp(t)
+	ctx := context.Background()
+	kept := save(t, s, basic(t)).Doc
+	gone := reID(basic(t))
+	gone.Plan.Slug = "gone"
+	gone = save(t, s, gone).Doc
+	err := s.Update(ctx, func(tx *Tx) error {
+		if _, err := tx.SetPlanTags(ctx, kept.Plan.ID, []string{"ui"}); err != nil {
+			return err
+		}
+		if _, err := tx.SetPlanTags(ctx, gone.Plan.ID, []string{"cli"}); err != nil {
+			return err
+		}
+		_, err := tx.Delete(ctx, gone.Plan.ID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slugs := func(f ActivityFilter) []string {
+		t.Helper()
+		seen := []string{}
+		err := s.View(ctx, func(tx *Tx) error {
+			a, err := tx.Activity(ctx)
+			if err != nil {
+				return err
+			}
+			gs, err := a.Groups(ctx, f)
+			for _, g := range gs {
+				p, err := a.Plan(ctx, g.PlanID)
+				if err != nil {
+					return err
+				}
+				if !slices.Contains(seen, p.Slug) {
+					seen = append(seen, p.Slug)
+				}
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(seen)
+		return seen
+	}
+	for _, tc := range []struct {
+		f    ActivityFilter
+		want []string
+	}{
+		{ActivityFilter{}, []string{kept.Plan.Slug, "gone"}},
+		{ActivityFilter{Tags: []string{"ui"}}, []string{kept.Plan.Slug}},
+		{ActivityFilter{Tags: []string{"cli"}}, []string{"gone"}}, // its tags when it was deleted
+		{ActivityFilter{Tags: []string{"ui", "cli"}}, []string{kept.Plan.Slug, "gone"}},
+		{ActivityFilter{NotTags: []string{"ui"}}, []string{"gone"}},
+		{ActivityFilter{Tags: []string{"other"}}, []string{}},
+	} {
+		if got := slugs(tc.f); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.f, got, tc.want)
+		}
+	}
+}

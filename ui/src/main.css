@@ -918,10 +918,9 @@ tbody tr:target > td {
   background: var(--pick);
   text-decoration: none;
 }
-/* Closed in the last 5 minutes (states.ts). */
+/* Closed in the last 5 minutes (states.ts): a solid tint, with no bar on its edge (docs/frontend.md, Highlights). */
 .pick.fresh {
   background: color-mix(in srgb, var(--done) 14%, transparent);
-  box-shadow: inset 3px 0 0 var(--done);
 }
 .pick.fresh:hover,
 .pick.fresh[aria-current] {
@@ -1389,55 +1388,85 @@ a.btn:hover {
 .activity .said {
   color: var(--done);
 }
-.ses {
-  border-top: 1px solid var(--line);
-  padding: 1rem 0 0.5rem;
+.activity .count {
+  margin: 0.4rem 0 0;
+  font-size: 0.9em;
 }
-.ses > header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.1rem 1rem;
-  align-items: baseline;
+/* A day's changes (Activity.tsx): the sentence takes what the other columns leave. */
+.activity-table {
+  table-layout: fixed;
+  min-width: 48rem;
 }
-.ses > header b {
-  font-size: 1.02rem;
+.activity-table .c-time {
+  width: 5.5rem;
 }
-.ses > header small {
-  color: var(--soft);
+.activity-table .c-subject,
+.activity-table .c-change {
+  width: 6.5rem;
 }
-.ses > header .text {
-  margin-left: auto;
+.activity-table .c-command {
+  width: 13rem;
 }
-.ev {
-  display: grid;
-  grid-template-columns: 5.2rem minmax(0, 1fr) auto;
-  gap: 0.1rem 0.8rem;
-  padding: 0.4rem 0;
-  width: 100%;
-  text-align: left;
-  align-items: baseline;
+.activity-table .c-plan {
+  width: 22%;
 }
-.ev:hover {
-  background: var(--side);
+.activity-table .c-who {
+  width: 11rem;
 }
-.ev time {
+.activity-table td.c-time {
   color: var(--soft);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.ev code {
-  margin-right: 0.3rem;
+.activity-table td:is(.c-subject, .c-change) {
+  white-space: nowrap;
 }
-.ev.gone .sentence {
+.activity-table td.c-command code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.activity-table .what {
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.activity-table .what .tag-state {
+  margin-left: 0.4rem;
+}
+.activity-table tr.gone .sentence {
   color: var(--soft);
   text-decoration: line-through;
+}
+.activity-table tr.under > td {
+  padding-top: 0;
+}
+/* A session's heading, over its rows. */
+.ses-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1rem;
+  align-items: baseline;
+  font-weight: normal;
+}
+.ses-head b {
+  font-size: 1.02rem;
+}
+.ses-head small {
+  color: var(--soft);
+}
+.ses-head .text {
+  margin-left: auto;
 }
 .tag-state.quiet {
   background: none;
   color: var(--soft);
 }
 .more {
-  margin: 0 0 0.6rem 6rem;
+  margin: 0 0 0.6rem;
   padding: 0.6rem 1rem;
   background: var(--side);
   border-radius: 6px;
@@ -1532,22 +1561,22 @@ ins {
   align-items: center;
   margin-top: 1rem;
 }
-@media (max-width: 640px) {
-  .ses > header .text {
-    margin-left: 0;
+@media (max-width: 760px) {
+  /* Fixed layout keeps the hidden columns' room. */
+  .activity-table {
+    min-width: 0;
+    table-layout: auto;
   }
-  .more {
+  .activity-table :is(.c-plan, .c-who, .c-change) {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .ses-head .text {
     margin-left: 0;
   }
   .more dl {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .ev {
-    grid-template-columns: 4.9rem minmax(0, 1fr);
-  }
-  .ev .tag-state {
-    grid-column: 2;
-    justify-self: start;
   }
 }
 
@@ -2412,4 +2441,60 @@ section.substate h3 small {
   border-color: var(--link);
   background: var(--pick);
   font-weight: 600;
+}
+/* Setting plan tags: + Tag after a plan's tags, dashed until its editor opens, and
+the editor, in the Tags menu's popup. */
+.plan-tag.add {
+  border-style: dashed;
+}
+.plan-tag.add[data-popup-open] {
+  color: var(--link);
+  border-style: solid;
+  border-color: var(--link);
+  background: var(--pick);
+}
+.action-bar .btn.on,
+.action-bar .btn[data-popup-open] {
+  color: var(--link);
+  border-color: var(--link);
+}
+.tag-editor > label {
+  display: block;
+  margin: 0 0.15rem 0.25rem;
+  font-size: 0.87em;
+}
+.tag-editor input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.35rem 0.6rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.tag-editor .tag-options {
+  margin-top: 0.4rem;
+}
+.tag-new {
+  display: block;
+  width: 100%;
+  padding: 0.3rem 0.4rem;
+  text-align: left;
+  color: var(--link);
+  background: var(--pick);
+  border-radius: 5px;
+}
+.tag-problem {
+  color: var(--you);
+}
+.tag-change {
+  font-size: 0.8em;
+  font-weight: 600;
+  color: var(--you);
+}
+.tag-menu-buttons {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
 }

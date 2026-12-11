@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"gad/internal/mdplan"
 	"gad/internal/plan"
+	"gad/internal/store"
 )
 
-// TestInbox: the Inbox gets every active plan's tasks, questions and actions, and nothing of a completed or a paused
-// plan, though both have open questions.
+// TestInbox: the Inbox gets every active plan's tags, tasks, questions and actions, and nothing of a completed or a
+// paused plan, though both have open questions.
 func TestInbox(t *testing.T) {
 	f := newFixture(t)
 	for slug, status := range map[string]plan.PlanStatus{"done": plan.PlanCompleted, "held": plan.PlanPaused} {
@@ -24,6 +26,17 @@ func TestInbox(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ctx := context.Background()
+	err := f.st.Update(ctx, func(tx *store.Tx) error { // for the page's Tags menu
+		doc, err := tx.Load(ctx, "demo")
+		if err == nil {
+			_, err = tx.SetPlanTags(ctx, doc.Plan.ID, []string{"ui"})
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := request(f.h, "GET", "/api/inbox", "localhost")
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /api/inbox: %d %s", w.Code, w.Body)
@@ -32,7 +45,7 @@ func TestInbox(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Plans) != 1 || got.Plans[0].Slug != "demo" || got.Plans[0].Title != "Demo" {
+	if len(got.Plans) != 1 || got.Plans[0].Slug != "demo" || got.Plans[0].Title != "Demo" || !slices.Equal(got.Plans[0].Tags, []string{"ui"}) {
 		t.Fatalf("plans = %+v; want only the active demo plan, not done (completed) or held (paused)", got.Plans)
 	}
 	p, want := got.Plans[0], f.page()

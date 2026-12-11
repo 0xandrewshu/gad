@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -188,8 +187,7 @@ func headerTags(stored []string, obj Object, name string) (tags []string, set bo
 	if given[0] {
 		tags = lists[0]
 	}
-	tags = slices.DeleteFunc(append(slices.Clone(tags), lists[1]...), func(t string) bool { return slices.Contains(lists[2], t) })
-	if tags = plan.SortTags(tags); tags == nil {
+	if tags = plan.EditTags(tags, lists[1], lists[2]); tags == nil {
 		tags = []string{}
 	}
 	return tags, true, nil

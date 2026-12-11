@@ -1,9 +1,14 @@
 // The Activity page's data (GET /api/activity, POST /api/undo) and what it does with it, kept apart from React so
 // node's test runner can check it.
 
+import { readTags, writeTags, type TagFilters } from './planOrder.ts'
+
 export type Kind = 'plan' | 'answer' | 'task' | 'file'
 export type Part = { text: string; bold?: boolean }
 export type Detail = { label: string; from?: string; to?: string; text?: string }
+
+/** A kind of thing an entry changed, and how: Task and Update, and how many rows (activity.Subject in Go). */
+export type Subject = { subject: string; change: string; count: number }
 
 /** What one session did to one plan within a short time. changes are newest first. */
 export type Entry = {
@@ -12,6 +17,7 @@ export type Entry = {
   sentence: Part[]
   details: Detail[]
   more?: number
+  subjects: Subject[] // what it changed and how, most telling first: the page's Subject and Change columns
   plan: { slug: string; title: string; repo?: string; deleted?: boolean }
   start: string
   end: string
@@ -46,8 +52,11 @@ export type Undone = {
 
 export const KINDS: Record<Kind, string> = { plan: 'Plan', task: 'Task', answer: 'Answer', file: 'File' }
 
-/** The page's filters and layout, as kept in the address. */
-export type View = { who: '' | 'user' | 'agent'; kind: '' | Kind; plan: string; machine: string; as: 'sessions' | 'timeline' | 'commands' }
+/** The page's filters and layout, as kept in the address. The tags are the plans', as on the Plans page. */
+export type View = { who: '' | 'user' | 'agent'; kind: '' | Kind; plan: string; repo: string; machine: string; as: 'sessions' | 'timeline' | 'commands' } & TagFilters
+
+/** The filters with none of them set, for Clear: the layout stays. */
+export const NO_FILTERS = { who: '', kind: '', plan: '', repo: '', machine: '', tags: [] } satisfies Partial<View>
 
 export function readView(search: string): View {
   const q = new URLSearchParams(search)
@@ -56,8 +65,10 @@ export function readView(search: string): View {
     who: pick(q.get('who'), ['', 'user', 'agent'] as const),
     kind: pick(q.get('kind'), ['', 'plan', 'task', 'answer', 'file'] as const),
     plan: q.get('plan') ?? '',
+    repo: q.get('repo') ?? '',
     machine: q.get('machine') ?? '',
-    as: pick(q.get('as'), ['sessions', 'timeline', 'commands'] as const),
+    as: pick(q.get('as'), ['timeline', 'sessions', 'commands'] as const),
+    ...readTags(q),
   }
 }
 
@@ -67,18 +78,22 @@ export function writeView(v: View): string {
   if (v.who) q.set('who', v.who)
   if (v.kind) q.set('kind', v.kind)
   if (v.plan) q.set('plan', v.plan)
+  if (v.repo) q.set('repo', v.repo)
   if (v.machine) q.set('machine', v.machine)
-  if (v.as !== 'sessions') q.set('as', v.as)
-  const s = q.toString()
+  writeTags(q, v)
+  if (v.as !== 'timeline') q.set('as', v.as)
+  const s = q.toString().replaceAll('%2C', ',')
   return s ? `?${s}` : ''
 }
 
-/** GET /api/activity's address for the filters the server applies. */
+/** GET /api/activity's address for the filters the server applies: the tags as tag or not_tag, one a tag. */
 export function activityPath(v: View, after = ''): string {
   const q = new URLSearchParams()
   if (v.who) q.set('who', v.who)
   if (v.kind) q.set('kind', v.kind)
   if (v.plan) q.set('plan', v.plan)
+  if (v.repo) q.set('repo', v.repo)
+  for (const t of v.tags) q.append(v.tagMode === 'only' ? 'tag' : 'not_tag', t)
   if (v.machine) q.set('machine', v.machine)
   if (after) q.set('after', after)
   const s = q.toString()

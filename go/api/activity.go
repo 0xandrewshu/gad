@@ -27,13 +27,15 @@ type ActivityEntry struct {
 	Sentence []activity.Part   `json:"sentence"`
 	Details  []activity.Detail `json:"details"`
 	More     int               `json:"more,omitempty"` // details left out
-	Plan     ActivityPlan      `json:"plan"`
-	Start    string            `json:"start"`
-	End      string            `json:"end"`
-	Changes  []ActivityChange  `json:"changes"` // newest first
-	Undone   string            `json:"undone,omitempty"`
-	Request  string            `json:"request,omitempty"`    // the number of the request its last change was made for, such as an undo
-	UndoAsk  string            `json:"undo_asked,omitempty"` // an open request that asks an agent to undo it
+	// Subjects is what it changed and how, most telling first, for the page's Subject and Change columns.
+	Subjects []activity.Subject `json:"subjects"`
+	Plan     ActivityPlan       `json:"plan"`
+	Start    string             `json:"start"`
+	End      string             `json:"end"`
+	Changes  []ActivityChange   `json:"changes"` // newest first
+	Undone   string             `json:"undone,omitempty"`
+	Request  string             `json:"request,omitempty"`    // the number of the request its last change was made for, such as an undo
+	UndoAsk  string             `json:"undo_asked,omitempty"` // an open request that asks an agent to undo it
 
 	// Who made it, and where its last change was made. Each is left out when it isn't known.
 	ByUser    bool   `json:"by_user"`
@@ -64,9 +66,11 @@ type ActivityChange struct {
 	At      string `json:"at"`
 }
 
-// getActivity is GET /api/activity?plan=&repo=&who=user|agent&kind=&machine=<id>&after=.
+// getActivity is GET /api/activity?plan=&repo=&tag=&not_tag=&who=user|agent&kind=&machine=<id>&after=. tag and
+// not_tag repeat, as on GET /api/v1/plans: the plans with any of the tags, and none of the not_tags.
 func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 	f := store.ActivityFilter{Plan: r.FormValue("plan"), Repo: r.FormValue("repo")}
+	f.Tags, f.NotTags = r.Form["tag"], r.Form["not_tag"] // FormValue parsed the form
 	switch who := r.FormValue("who"); who {
 	case "":
 	case "user", "agent":
@@ -221,6 +225,9 @@ func entry(ctx context.Context, a *store.Activity, g store.ActivityGroup, d acti
 	}
 	if e.Details == nil {
 		e.Details = []activity.Detail{}
+	}
+	if e.Subjects = d.Subjects; e.Subjects == nil {
+		e.Subjects = []activity.Subject{}
 	}
 	if pl, ok := places[deref(last.WorkspaceID)]; ok {
 		e.Repo, e.Branch, e.Directory = pl.Repo, pl.Branch, pl.Directory

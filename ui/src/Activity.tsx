@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Button } from './components/Button'
+import { DataTable, type Column } from './components/DataTable'
 import { Dialog } from './components/Dialog'
 import { Tag } from './components/Tag'
 import {
@@ -11,19 +12,22 @@ import {
   dayName,
   goesBack,
   inTheWay,
-  KINDS,
+  NO_FILTERS,
   plain,
   readView,
   resumeCommand,
   writeView,
   type ActivityPage,
+  type Day,
   type Entry,
   type Undone,
   type View,
 } from './activityData'
 import { get, send, undo, useGet } from './api'
-import { machineHref, onMachine, type PageMachine } from './machinesData'
+import { machineHref, type PageMachine } from './machinesData'
+import { tagsOf } from './planOrder'
 import { Stale } from './Stale'
+import { TagFilter } from './TagFilter'
 import { TopBar } from './TopBar'
 
 /** What agents and the user changed in the plans, newest first, with Undo. */
@@ -32,27 +36,35 @@ export function Activity() {
   const path = activityPath(view)
   const { data, error, set } = useGet<ActivityPage>(path)
   const [older, setOlder] = useState<{ path: string; entries: Entry[]; next?: string }>()
-  const [plans, setPlans] = useState<{ slug: string; title: string }[]>([])
+  const [plans, setPlans] = useState<ListedPlan[]>([])
   const [machines, setMachines] = useState<PageMachine[]>([])
   const [open, setOpen] = useState<Set<string>>(() => new Set())
   const [asking, setAsking] = useState<Asking>()
   const [said, setSaid] = useState('')
+  const loadPlans = useCallback(
+    () =>
+      get<{ plans: ListedPlan[] }>('/api/plans').then(
+        (r) => setPlans(r.plans.toSorted((a, b) => a.title.localeCompare(b.title))),
+        () => {},
+      ),
+    [],
+  )
   useEffect(() => {
-    get<{ plans: { slug: string; title: string }[] }>('/api/plans').then(
-      (r) => setPlans(r.plans.toSorted((a, b) => a.title.localeCompare(b.title))),
-      () => {},
-    )
+    void loadPlans()
     get<{ machines: PageMachine[] }>('/api/machines').then(
       (r) => setMachines(r.machines.toSorted((a, b) => a.name.localeCompare(b.name))),
       () => {},
     )
-  }, [])
+  }, [loadPlans])
 
   function change(to: Partial<View>) {
     const next = { ...view, ...to }
     setView(next)
     history.replaceState(null, '', location.pathname + writeView(next))
   }
+  const repos = [...new Set(plans.map((p) => p.repo).filter((r) => r !== null))].sort()
+  const tags = tagsOf(plans)
+  const filtered = view.who || view.kind || view.plan || view.repo || view.machine || view.tags.length > 0
   const more = older?.path === path ? older : undefined
   const entries = [...(data?.entries ?? []), ...(more?.entries ?? [])]
   const next = more ? more.next : data?.next
@@ -70,6 +82,7 @@ export function Activity() {
   async function undone(request: string) {
     setAsking(undefined)
     setSaid(`Undone, as request ${request}. You can undo that too.`)
+    void loadPlans() // it may have put back a plan or a tag that the filters offer
     const now = await get<ActivityPage>(path).catch(() => undefined)
     if (now) {
       setOlder(undefined)
@@ -109,6 +122,17 @@ export function Activity() {
               </option>
             ))}
           </select>
+          {(repos.length > 0 || view.repo) && (
+            <select aria-label="Repository" value={view.repo} onChange={(e) => change({ repo: e.target.value })}>
+              <option value="">All repositories</option>
+              {view.repo && !repos.includes(view.repo) && <option value={view.repo}>{view.repo}</option>}
+              {repos.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          )}
           {(machines.length > 1 || view.machine) && ( // a filter in the URL stays visible, to clear
             <select aria-label="Machine" value={view.machine} onChange={(e) => change({ machine: e.target.value })}>
               <option value="">All machines</option>
@@ -120,18 +144,25 @@ export function Activity() {
               ))}
             </select>
           )}
+          {(tags.length > 0 || view.tags.length > 0) && <TagFilter all={tags} tags={view.tags} tagMode={view.tagMode} change={change} of="the changes to" />}
+          {filtered && (
+            <Button variant="text" onClick={() => change(NO_FILTERS)}>
+              Clear
+            </Button>
+          )}
+          <span className="grow" />
           <label>
-            Show as{' '}
+            Group by{' '}
             <select value={view.as} onChange={(e) => change({ as: e.target.value as View['as'] })}>
-              <option value="sessions">Sessions</option>
               <option value="timeline">One timeline</option>
+              <option value="sessions">Sessions</option>
               <option value="commands">gad commands</option>
             </select>
           </label>
-          <span className="soft" role="status">
-            {data && `${entries.length}${next ? '+' : ''} ${entries.length === 1 ? 'change' : 'changes'}`}
-          </span>
         </div>
+        <p className="soft count" role="status">
+          {data && `${entries.length}${next ? '+' : ''} ${entries.length === 1 ? 'change' : 'changes'}`}
+        </p>
         <p className="said" role="status">
           {said}
         </p>
@@ -147,16 +178,7 @@ export function Activity() {
           byDay(entries).map((d) => (
             <section key={d.day} aria-label={dayName(d.day)}>
               <h2>{dayName(d.day)}</h2>
-              {view.as === 'sessions'
-                ? d.sessions.map((s) => (
-                    <section className="ses" key={s.key} aria-label={`${who(s.entries[0])}, ${clock(s.entries.at(-1)!.start)}`}>
-                      <SessionHead entries={s.entries} ask={setAsking} />
-                      {s.entries.map((e) => (
-                        <Row key={e.id} e={e} as={view.as} open={open.has(e.id)} toggle={toggle} ask={setAsking} />
-                      ))}
-                    </section>
-                  ))
-                : d.entries.map((e) => <Row key={e.id} e={e} as={view.as} open={open.has(e.id)} toggle={toggle} ask={setAsking} />)}
+              <EntryTable day={d} as={view.as} open={open} toggle={toggle} ask={setAsking} />
             </section>
           ))
         )}
@@ -171,6 +193,9 @@ export function Activity() {
     </>
   )
 }
+
+/** A plan as GET /api/plans lists it, with what the filters need. */
+type ListedPlan = { slug: string; title: string; repo: string | null; tags?: string[] }
 
 /** An undo to ask about: some entries, or a whole session's on this page. */
 type Asking = { entries: Entry[]; whole: boolean }
@@ -193,7 +218,7 @@ function SessionHead({ entries, ask }: { entries: Entry[]; ask: (a: Asking) => v
   const n = entries.filter(canUndo).length
   const requests = [...new Set(entries.map((x) => x.request).filter(Boolean))]
   return (
-    <header>
+    <div className="ses-head">
       <b>{who(e)}</b>
       {!e.by_user && (e.directory || e.machine) && <small>{[e.machine?.name, last(e.directory), e.branch].filter(Boolean).join(', ')}</small>}
       <small>{from === to ? from : `${from} to ${to}`}</small>
@@ -206,32 +231,80 @@ function SessionHead({ entries, ask }: { entries: Entry[]; ask: (a: Asking) => v
           {n > 1 ? `Undo all ${n}` : 'Undo'}
         </Button>
       )}
-    </header>
+    </div>
   )
 }
 
-function Row({ e, as, open, toggle, ask }: { e: Entry; as: View['as']; open: boolean; toggle: (id: string) => void; ask: (a: Asking) => void }) {
-  const tag = e.undone === 'all' ? 'Undone' : e.undone === 'some' ? 'Partly undone' : KINDS[e.kind]
-  return (
-    <>
-      <button type="button" className={`ev${e.undone === 'all' ? ' gone' : ''}`} aria-expanded={open} onClick={() => toggle(e.id)}>
+/** A day's entries as a table: one row each, opening to what it changed under it. By session, each session's are under
+ * its heading, which says who and where, so the Who column goes. */
+function EntryTable({ day, as, open, toggle, ask }: { day: Day; as: View['as']; open: Set<string>; toggle: (id: string) => void; ask: (a: Asking) => void }) {
+  const bySession = as === 'sessions'
+  const columns: Column<Entry>[] = [
+    {
+      key: 'time',
+      label: 'Time',
+      cell: (e) => (
         <time dateTime={e.end} title={new Date(e.end).toLocaleString()}>
           {clock(e.end)}
         </time>
-        <span>
-          {as === 'commands' && <code>gad {commandsOf(e).join(', ')}</code>} <Sentence e={e} />
-          {as !== 'sessions' && (
-            <small className="sub">
-              {who(e)} {e.machine ? onMachine(e.machine, e.branch) : e.branch && `on ${e.branch}`}, {e.plan.title}
-            </small>
-          )}
-        </span>
-        <Tag tone={e.undone ? 'plain' : 'quiet'}>{tag}</Tag>
-      </button>
-      {open && <More e={e} ask={ask} />}
-    </>
+      ),
+    },
+    { key: 'subject', label: 'Subject', cell: (e) => e.subjects[0]?.subject ?? '', td: (e) => ({ title: subjectsTitle(e) }) },
+    { key: 'change', label: 'Change', cell: (e) => e.subjects[0]?.change ?? '', td: (e) => ({ title: subjectsTitle(e) }) },
+    ...(as === 'commands'
+      ? [{ key: 'command', label: 'Command', cell: (e: Entry) => commandsOf(e).map((c) => <code key={c}>gad {c}</code>) }]
+      : []),
+    {
+      key: 'what',
+      label: 'What changed',
+      primary: true,
+      cell: (e) => (
+        <button type="button" className="what" aria-expanded={open.has(e.id)} onClick={() => toggle(e.id)}>
+          <Sentence e={e} />
+          {e.undone && <Tag tone="plain">{e.undone === 'all' ? 'Undone' : 'Partly undone'}</Tag>}
+        </button>
+      ),
+    },
+    {
+      key: 'plan',
+      label: 'Plan',
+      cell: (e) => (e.plan.deleted ? <span className="soft">{e.plan.title} (deleted)</span> : <a href={`/plans/${encodeURIComponent(e.plan.slug)}`}>{e.plan.title}</a>),
+    },
+    ...(bySession
+      ? []
+      : [
+          {
+            key: 'who',
+            label: 'Who',
+            cell: (e: Entry) => (
+              <>
+                {who(e)}
+                <small className="sub">{e.by_user ? 'on the page' : [e.machine?.name ?? e.host, e.branch].filter(Boolean).join(', ') || '\u00a0'}</small>
+              </>
+            ),
+          },
+        ]),
+  ]
+  const table = {
+    className: 'activity-table',
+    columns,
+    rowKey: (e: Entry) => e.id,
+    rowProps: (e: Entry) => ({ className: e.undone === 'all' ? 'gone' : undefined }),
+    under: (e: Entry) => open.has(e.id) && <More e={e} ask={ask} />,
+    indent: true,
+  }
+  return bySession ? (
+    <DataTable
+      {...table}
+      groups={day.sessions.map((s) => ({ key: s.key, heading: <SessionHead entries={s.entries} ask={ask} />, rows: s.entries }))}
+    />
+  ) : (
+    <DataTable {...table} rows={day.entries} />
   )
 }
+
+/** Every subject and change of an entry, for a tooltip: "Task: Update; Work log: Create". */
+const subjectsTitle = (e: Entry) => e.subjects.map((s) => `${s.subject}: ${s.change}${s.count > 1 ? ` (${s.count})` : ''}`).join('; ') || undefined
 
 const Sentence = ({ e }: { e: Entry }) => (
   <span className="sentence">

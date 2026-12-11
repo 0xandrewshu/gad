@@ -157,3 +157,26 @@ func TestActivityPages(t *testing.T) {
 		t.Errorf("%d entries after one that's gone", len(got.Entries))
 	}
 }
+
+// tag and not_tag reach the store's filter: the demo plan has the tag ui after this.
+func TestActivityByTag(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	err := f.st.Update(ctx, func(tx *store.Tx) error {
+		doc, err := tx.Load(ctx, "demo")
+		if err != nil {
+			return err
+		}
+		_, err = tx.SetPlanTags(ctx, doc.Plan.ID, []string{"ui"})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := len(f.activity("").Entries)
+	for q, want := range map[string]int{"tag=ui": all, "tag=cli&tag=ui": all, "tag=cli": 0, "not_tag=ui": 0, "not_tag=cli": all} {
+		if got := len(f.activity(q).Entries); got != want || all == 0 {
+			t.Errorf("%s: %d entries, want %d of %d", q, got, want, all)
+		}
+	}
+}

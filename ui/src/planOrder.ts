@@ -104,7 +104,6 @@ export const finished = (p: Plan) => p.substate === 'finished_not_closed'
 export function readFilters(search: string): Filters {
   const q = new URLSearchParams(search)
   const pick = <T extends string>(key: string, from: T[]) => from.find((v) => v === (q.get(key) ?? '')) ?? from[0]
-  const list = (key: string) => [...new Set((q.get(key) ?? '').split(',').map((t) => t.trim()).filter(Boolean))]
   return {
     q: q.get('q') ?? '',
     repo: q.get('repo') ?? '',
@@ -112,10 +111,33 @@ export function readFilters(search: string): Filters {
     machine: q.get('machine') ?? '',
     state: pick('state', STATES),
     group: pick('group', GROUPS),
-    tags: list('tags'),
-    tagMode: pick('tag_mode', TAG_MODES),
-    folded: list('folded'),
-    opened: list('opened'),
+    ...readTags(q),
+    folded: commaList(q, 'folded'),
+    opened: commaList(q, 'opened'),
+  }
+}
+
+/** A comma list in an address, each value once. */
+const commaList = (q: URLSearchParams, key: string) => [...new Set((q.get(key) ?? '').split(',').map((t) => t.trim()).filter(Boolean))]
+
+/** The tag filter, as the Plans, Inbox and Activity pages each keep it in their address. */
+export type TagFilters = Pick<Filters, 'tags' | 'tagMode'>
+
+/** The tag filter an address asks for: tags, a comma list, and tag_mode. */
+export function readTags(q: URLSearchParams): TagFilters {
+  const mode = q.get('tag_mode')
+  return {
+    tags: commaList(q, 'tags'),
+    tagMode: TAG_MODES.find((m) => m === mode) ?? 'only',
+  }
+}
+
+/** Puts the tag filter in an address's query, leaving out its mode with no tags. Its commas want unescaping after, as
+ * writeQuery does. */
+export function writeTags(q: URLSearchParams, { tags, tagMode }: TagFilters) {
+  if (tags.length > 0) {
+    q.set('tags', tags.join(','))
+    if (tagMode !== 'only') q.set('tag_mode', tagMode)
   }
 }
 
@@ -125,24 +147,21 @@ export function writeQuery(sort: Sort, f: Filters): string {
   const q = new URLSearchParams(writeSort(sort))
   const { tags, tagMode, folded, opened, ...rest } = f
   for (const [k, v] of Object.entries(rest)) if (v && !(k === 'group' && v === 'status')) q.set(k, v)
-  if (tags.length > 0) {
-    q.set('tags', tags.join(','))
-    if (tagMode !== 'only') q.set('tag_mode', tagMode)
-  }
+  writeTags(q, { tags, tagMode })
   if (folded.length > 0) q.set('folded', folded.join(','))
   if (opened.length > 0) q.set('opened', opened.join(','))
   return '?' + q.toString().replaceAll('%2C', ',')
 }
 
 /** Whether the picked tags let the plan through: with any of them for only, with none of them for except. */
-export function tagged(p: Plan, { tags, tagMode }: Pick<Filters, 'tags' | 'tagMode'>): boolean {
+export function tagged(p: { tags?: string[] }, { tags, tagMode }: TagFilters): boolean {
   if (tags.length === 0) return true
   const has = (p.tags ?? []).some((t) => tags.includes(t))
   return tagMode === 'only' ? has : !has
 }
 
 /** Every tag the plans carry, with how many carry it: the most used first, then by name. */
-export function tagsOf(plans: Plan[]): { tag: string; count: number }[] {
+export function tagsOf(plans: { tags?: string[] }[]): { tag: string; count: number }[] {
   const counts = new Map<string, number>()
   for (const p of plans) for (const t of p.tags ?? []) counts.set(t, (counts.get(t) ?? 0) + 1)
   return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
@@ -259,21 +278,26 @@ export function toggleFold(key: string, f: Pick<Filters, 'q' | 'folded' | 'opene
 
 /** The buttons of the bar over picked plans (ActionBar in PlanActions.tsx), by group. */
 export type BarButton = 'pause' | 'resume' | 'close' | 'reopen' | 'update' | 'combine' | 'spin_off'
-export type Bar = { state: BarButton[]; note?: string; tasks: BarButton[] }
+export type Bar = { state: BarButton[]; note?: string; tasks: BarButton[]; asked?: string }
 
 /** What the bar offers for the picked plans. Change state: Pause for active ones, Resume for paused ones, Close for
  * either, and only Reopen for closed ones. Manage tasks: Update, and Spin off for one plan or Combine for several; none
- * for closed plans. Picks that mix states say which button they leave out, and why. */
+ * for closed plans. Picks that mix states say which button they leave out, and why. When one has a request already, only
+ * Pause and Resume stay, as the others make a request, and asked says so. */
 export function actionBar(picked: Plan[]): Bar {
   const n = picked.length
   const shut = picked.filter(closed).length
+  const held = picked.filter(paused).length
+  const taken = picked.filter((p) => !pickable(p)).length
+  const asked = `${taken === 1 && n === 1 ? 'It has' : `${taken} of them ${taken === 1 ? 'has' : 'have'}`} a request already: pick only plans without one to ask for more.`
+  if (shut > 0 && taken > 0) return { state: [], tasks: [], asked }
   if (shut > 0)
     return shut === n
       ? { state: ['reopen'], tasks: [] }
       : { state: [], note: `${shut} of them ${shut === 1 ? 'is' : 'are'} closed: pick only closed plans to reopen them, or only open ones for the rest.`, tasks: [] }
-  const held = picked.filter(paused).length
   const state: BarButton[] = held === 0 ? ['pause', 'close'] : held === n ? ['resume', 'close'] : ['close']
   const note = held > 0 && held < n ? `${held} ${held === 1 ? 'is' : 'are'} paused: pick only paused plans to resume, or only active ones to pause.` : undefined
+  if (taken > 0) return { state: state.filter((b) => b !== 'close'), note, tasks: [], asked }
   return { state, note, tasks: ['update', n === 1 ? 'spin_off' : 'combine'] }
 }
 

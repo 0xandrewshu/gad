@@ -8,7 +8,8 @@ Ctrl-C. The plans are grouped by state: Active, split into Waiting on you, In pr
 then Paused; then the closed ones (completed and archived), folded until opened or searched. Each group folds, and
 the page keeps what's folded in its address. Within each, the most recently changed come first, and clicking a column's
 heading sorts them all by it (again for the other way round). Picking plans shows a bar to change their state (Pause or
-Resume, Close, Reopen) or manage their tasks (Update, Combine, Spin off). Click a plan to read it at `/plans/<slug>`: the plan's markdown as a page, with where it stands
+Resume, Close, Reopen) or manage their tasks (Update, Combine, Spin off). With
+a plan that has an unfinished request among them, it only pauses, resumes and tags. Click a plan to read it at `/plans/<slug>`: the plan's markdown as a page, with where it stands
 at the top, its contents on the left and its tasks on the right. The page groups the Work Log by phase,
 which the markdown doesn't. The pages show the database, so an edited file shows after `gad sync push`.
 
@@ -33,18 +34,25 @@ whoever reaches the API's can act as you.
 
 `GET /api/plans` on the API's address is the JSON `gad plans list`
 prints (each plan's `tags` included, which the Plans page shows and filters by: `?tags=a,b`, with `&tag_mode=except`
-to hide those plans instead), with what the Plans page shows besides: each plan's `workspaces` (where agents started or finished its tasks), `yours`
+to hide those plans instead; the Inbox and Activity pages take the same, for the plans their rows belong to), with what the Plans page shows besides: each plan's `workspaces` (where agents started or finished its tasks), `yours`
 (its questions and actions that wait on the user now), and `agent_working` (an agent saved to it in the last 15 minutes).
 `GET /api/plans/<slug>` is made for the page and can change with it, so a script should use `gad plans get`.
 
+The Plans page also sets tags: **+ Tag** under a plan's title edits that plan's, and **Tags** in the bar over the
+picked plans edits theirs. Both send `POST /api/plans/tags` with `{"plans": [slugs], "add": [tags], "remove": [tags]}`,
+which changes every plan in one transaction, merged with each plan's stored tags, and answers each plan's tags now. It's
+one change on the Activity page, which can undo it. A script should use `gad plans tag`.
+
 `GET /api/activity` is also made for the page: what was done to the plans, newest first, as sentences such as
-"Completed 2.1 Add the endpoint". One session's changes to a plan, each within a minute of the next, are one entry,
-and so are the answers you save to one question within an hour. It takes `plan`, `repo`, `who` (`user` or `agent`) and
-`kind` (`plan`, `answer`, `task` or `file`), and sends 100 entries at a time: `after` is the `next` of the page before.
+"Completed 2.1 Add the endpoint", each with its `subjects`: what it changed and how, such as Task and Update, or Plan
+and Unlink for a row that ties two things together, most telling first. One session's changes to a plan, each within a minute of the next, are one entry,
+and so are the answers you save to one question within an hour. It takes `plan` and `repo` (one each), `tag` and
+`not_tag` (these two can be repeated, as on `GET /api/v1/plans`), `who` (`user` or `agent`) and `kind` (`plan`, `answer`, `task` or `file`), and sends 100 entries at a time: `after` is the `next` of the page before.
 A script should use `gad changes list`.
 
-The **Activity** page, `/activity`, shows that list by session, as one timeline or as gad commands, with the filters in the
-address. An entry opens to show what changed, where, and a command that resumes the agent's session. **Undo**, on an entry,
+The **Activity** page, `/activity`, shows that list as a table a day, with each entry's time, first subject and change,
+sentence, plan and who made it. **Group by** shows it as one timeline (the default), by session, or with each entry's gad
+commands, and the filters are kept in the address. An entry opens to show what changed, where, and a command that resumes the agent's session. **Undo**, on an entry,
 or **Undo all** on a session, first says what would go back and which tasks were started since, whose code stays. It's
 `POST /api/undo` with the entries' `changes` (or a `session`, in a `plan`) and `dry_run`. An undo is saved as a request of
 kind `undo`, done at once, with its own number, as `gad changes undo` is too. When later work is in the way, nothing

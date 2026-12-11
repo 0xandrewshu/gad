@@ -539,6 +539,18 @@ func (t *Tx) SetPlanStatus(ctx context.Context, planID string, status plan.PlanS
 	return true, t.q.SetPlanStatus(ctx, db.SetPlanStatusParams{Status: string(status), UpdatedAt: t.now, ID: planID})
 }
 
+// PlanTags reads a stored plan's tags, sorted; nil when it has none.
+func (t *Tx) PlanTags(ctx context.Context, planID string) ([]string, error) {
+	p, err := t.q.GetPlanByID(ctx, planID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return plan.SortTags(planTags(p.Tags)), nil
+}
+
 // SetPlanTags sets a stored plan's tags, sorted and each once; none clears them. Like
 // the status, a save leaves them alone. It reports whether they changed. The caller checks each against plan.TagRule.
 func (t *Tx) SetPlanTags(ctx context.Context, planID string, tags []string) (bool, error) {

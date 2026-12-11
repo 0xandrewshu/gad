@@ -8,11 +8,15 @@ const e = (id, { at = '2026-12-04T15:00:00', session = 'a', user = false, undone
 })
 
 test('the view in the address', () => {
-  assert.deepEqual(readView(''), { who: '', kind: '', plan: '', machine: '', as: 'sessions' })
+  assert.deepEqual(readView(''), { who: '', kind: '', plan: '', repo: '', machine: '', as: 'timeline', tags: [], tagMode: 'only' })
+  assert.equal(writeView(readView('?as=sessions')), '?as=sessions', 'one timeline is the default')
   assert.equal(writeView(readView('?who=nope&as=nope')), '')
-  const v = readView('?who=user&kind=answer&plan=p&machine=m1&as=commands')
-  assert.equal(writeView(v), '?who=user&kind=answer&plan=p&machine=m1&as=commands')
-  assert.equal(activityPath(v, 'x'), '/api/activity?who=user&kind=answer&plan=p&machine=m1&after=x') // as is the page's
+  const v = readView('?who=user&kind=answer&plan=p&repo=r&machine=m1&tags=ui,cli&as=commands')
+  assert.equal(writeView(v), '?who=user&kind=answer&plan=p&repo=r&machine=m1&tags=ui,cli&as=commands')
+  assert.equal(activityPath(v, 'x'), '/api/activity?who=user&kind=answer&plan=p&repo=r&tag=ui&tag=cli&machine=m1&after=x') // as is the page's
+  const except = readView('?tags=ui&tag_mode=except')
+  assert.equal(writeView(except), '?tags=ui&tag_mode=except')
+  assert.equal(activityPath(except), '/api/activity?not_tag=ui')
   assert.equal(activityPath(readView('')), '/api/activity')
 })
 

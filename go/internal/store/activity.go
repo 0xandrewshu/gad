@@ -36,6 +36,7 @@ type ActivityPlan struct {
 	Slug    string
 	Title   string
 	Repo    string
+	Tags    []string // its tags now, or when it was deleted
 	Deleted bool
 }
 
@@ -51,6 +52,17 @@ type ActivityFilter struct {
 	Plan string // a slug
 	Repo string
 	User *bool // only the user's changes, or only the others
+	// Only the plans with any of Tags, when there are some, and none of NotTags, as gad
+	// plans list --tag and --not-tag pick them.
+	Tags, NotTags []string
+}
+
+// tagged is whether the filter's tags let a plan through.
+func (f ActivityFilter) tagged(p ActivityPlan) bool {
+	hasAny := func(of []string) bool {
+		return slices.ContainsFunc(p.Tags, func(t string) bool { return slices.Contains(of, t) })
+	}
+	return (len(f.Tags) == 0 || hasAny(f.Tags)) && !hasAny(f.NotTags)
 }
 
 // Activity reads the activity list in one transaction.
@@ -69,7 +81,7 @@ func (t *Tx) Activity(ctx context.Context) (*Activity, error) {
 		return nil, err
 	}
 	for _, p := range ps {
-		a.plans[p.ID] = ActivityPlan{ID: p.ID, Slug: p.Slug, Title: p.Title, Repo: p.Repo.String}
+		a.plans[p.ID] = ActivityPlan{ID: p.ID, Slug: p.Slug, Title: p.Title, Repo: p.Repo.String, Tags: planTags(p.Tags)}
 	}
 	return a, nil
 }
@@ -111,7 +123,7 @@ func (a *Activity) Groups(ctx context.Context, f ActivityFilter) ([]ActivityGrou
 			if err != nil {
 				return nil, err
 			}
-			if f.Plan != "" && p.Slug != f.Plan || f.Repo != "" && p.Repo != f.Repo {
+			if f.Plan != "" && p.Slug != f.Plan || f.Repo != "" && p.Repo != f.Repo || !f.tagged(p) {
 				continue
 			}
 			key := r.Actor + "\x00" + id
@@ -235,6 +247,9 @@ func (a *Activity) Plan(ctx context.Context, id string) (ActivityPlan, error) {
 	p.Slug, _ = row["slug"].(string)
 	p.Title, _ = row["title"].(string)
 	p.Repo, _ = row["repo"].(string)
+	if tags, ok := row["tags"].(string); ok {
+		p.Tags = planTags(sql.NullString{String: tags, Valid: true})
+	}
 	a.plans[id] = p
 	return p, nil
 }

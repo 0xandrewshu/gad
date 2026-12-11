@@ -102,6 +102,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("GET /api/requests/{number}/artifacts/{slug}", c.getRequestArtifact)
 	mux.HandleFunc("GET /api/inbox", c.getInbox)
 	mux.HandleFunc("GET /api/plans", c.listPlans)
+	mux.HandleFunc("POST /api/plans/tags", c.editTags)
 	mux.HandleFunc("GET /api/plans/{slug}", c.getPlan)
 	mux.HandleFunc("GET /api/plans/{slug}/artifacts/{artifact}", c.getArtifact)
 	mux.HandleFunc("GET /api/plans/{slug}/artifacts/{artifact}/raw", c.rawArtifact)

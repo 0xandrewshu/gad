@@ -16,8 +16,8 @@ const a = (number, { state = 'open', waits = 0, holds = [], asked_at = '2026-12-
   id: `id-${number}`, number, text: `Do ${number} yourself`, state, holds, asked_at, updated_at: asked_at,
   waits_on: Array.from({ length: waits }, () => ({ kind: 'task' })),
 })
-const plan = (slug, { tasks = [], questions = [], actions = [], repo = 'github.com/me/gad', summaries = {} } = {}) => ({
-  slug, title: `Plan ${slug}`, repo, phases: [{ slug: '1', title: 'One', title_html: '', tasks }], questions, actions, summaries,
+const plan = (slug, { tasks = [], questions = [], actions = [], repo = 'github.com/me/gad', summaries = {}, tags } = {}) => ({
+  slug, title: `Plan ${slug}`, repo, tags, phases: [{ slug: '1', title: 'One', title_html: '', tasks }], questions, actions, summaries,
 })
 
 const plans = [
@@ -26,6 +26,7 @@ const plans = [
     questions: [q('B1', { holds: ['1.3'] }), q('B2', { sent_back: 'clarify' }), q('B3', { waits: 1 }), q('B4', { status: 'completed' })],
     actions: [a('B5', { holds: ['1.2', '1.3'] }), a('B6', { state: 'done' }), a('B7', { waits: 1 })],
     summaries: { 'B1': 'Why it matters.', '1.1': 'Build it.' },
+    tags: ['ui', 'batch-2'],
   }),
   plan('beta', { tasks: [t('2.1', { priority: 'high', updated_at: '2026-12-05T12:00:00Z' })], questions: [q('B1', { asked_at: '2026-12-05T11:00:00Z' })], repo: null }),
 ]
@@ -65,12 +66,14 @@ test('sorting', () => {
 
 test('finding and filtering', () => {
   const rows = [...blockerRows(plans), ...taskRows(plans)]
-  const keys = (f) => filterRows(rows, { q: '', plan: '', repo: '', group: '', ...f }).map((r) => r.key)
+  const keys = (f) => filterRows(rows, { q: '', plan: '', repo: '', group: '', tags: [], tagMode: 'only', ...f }).map((r) => r.key)
   assert.deepEqual(keys({ q: 'MATTERS' }), ['alpha:B1'], 'in the description, ignoring case')
   assert.deepEqual(keys({ q: 'plan beta' }), ['beta:B1', 'beta:2.1'], 'in the plan')
   assert.deepEqual(keys({ q: '1.2' }), ['alpha:1.2'], 'by number')
   assert.deepEqual(keys({ plan: 'beta' }), ['beta:B1', 'beta:2.1'])
   assert.deepEqual(keys({ repo: 'github.com/me/gad' }).length, 4)
+  assert.deepEqual(keys({ tags: ['cli', 'ui'] }).length, 4, "by the plan's tags, any of them")
+  assert.deepEqual(keys({ tags: ['ui'], tagMode: 'except' }), ['beta:B1', 'beta:2.1'], 'an untagged plan is not hidden')
 })
 
 test('grouping by plan keeps the sort', () => {
@@ -79,10 +82,11 @@ test('grouping by plan keeps the sort', () => {
 })
 
 test('the view in the address', () => {
-  assert.deepEqual(readView(''), { tab: 'blockers', sort: defaultSort('blockers'), q: '', plan: '', repo: '', group: '' })
+  assert.deepEqual(readView(''), { tab: 'blockers', sort: defaultSort('blockers'), q: '', plan: '', repo: '', group: '', tags: [], tagMode: 'only' })
   assert.equal(writeView(readView('')), '/inbox', 'defaults are left out')
-  const v = readView('?tab=tasks&sort=-priority&q=x&plan=alpha&repo=r&group=plan')
-  assert.deepEqual(v, { tab: 'tasks', sort: { column: 'priority', down: true }, q: 'x', plan: 'alpha', repo: 'r', group: 'plan' })
+  const v = readView('?tab=tasks&sort=-priority&q=x&plan=alpha&repo=r&group=plan&tags=ui,cli&tag_mode=except')
+  assert.deepEqual(v, { tab: 'tasks', sort: { column: 'priority', down: true }, q: 'x', plan: 'alpha', repo: 'r', group: 'plan', tags: ['ui', 'cli'], tagMode: 'except' })
+  assert.equal(writeView(v), '/inbox?tab=tasks&sort=-priority&q=x&plan=alpha&repo=r&group=plan&tags=ui,cli&tag_mode=except')
   assert.deepEqual(readView(writeView(v).slice('/inbox'.length)), v, 'round trip')
   assert.deepEqual(readView('?sort=priority').sort, defaultSort('blockers'), "a column the tab hasn't is ignored")
   assert.deepEqual(readView('?tab=nope&group=nope'), readView(''))

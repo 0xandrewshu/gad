@@ -15,6 +15,7 @@ type InboxPlan struct {
 	Slug      string              `json:"slug"`
 	Title     string              `json:"title"`
 	Repo      *string             `json:"repo"`
+	Tags      []string            `json:"tags,omitempty"` // left out when it has none, as on GET /api/plans
 	Phases    []mdplan.PagePhase  `json:"phases"`
 	Questions []mdplan.PageTask   `json:"questions"`
 	Actions   []mdplan.PageAction `json:"actions"`
@@ -38,7 +39,7 @@ func (c Config) getInbox(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return err
 				}
-				out = append(out, InboxPlan{p.Slug, p.Title, p.Repo, page.Phases, page.Questions, page.Actions, summaries(doc)})
+				out = append(out, InboxPlan{p.Slug, p.Title, p.Repo, p.Tags, page.Phases, page.Questions, page.Actions, summaries(doc)})
 			}
 			return nil
 		})

@@ -176,6 +176,24 @@ test('the action bar: Change state, then Manage tasks', () => {
   })
 })
 
+test('the action bar with a plan that has a request: Pause and Resume stay, what makes a request goes', () => {
+  const request = { slug: '1', kind: 'close', status: 'review', holds: true }
+  const asked = { ...p('a', { done: 1, total: 2 }), request }
+  const held = { ...p('b', { status: 'paused' }), request }
+  const shut = { ...p('c', { status: 'completed' }), request }
+  const tail = 'a request already: pick only plans without one to ask for more.'
+  assert.deepEqual(actionBar([asked]), { state: ['pause'], note: undefined, tasks: [], asked: `It has ${tail}` })
+  assert.deepEqual(actionBar([asked, p('d')]), { state: ['pause'], note: undefined, tasks: [], asked: `1 of them has ${tail}` })
+  assert.deepEqual(actionBar([held]).state, ['resume'])
+  assert.deepEqual(actionBar([asked, held]), {
+    state: [],
+    note: '1 is paused: pick only paused plans to resume, or only active ones to pause.',
+    tasks: [],
+    asked: `2 of them have ${tail}`,
+  })
+  assert.deepEqual(actionBar([shut, p('d')]), { state: [], tasks: [], asked: `1 of them has ${tail}` })
+})
+
 test('the State column: a paused plan says so, and its questions are yours as usual', () => {
   const tags = (o) => stateTags(p('x', o)).map((t) => `${t.text} (${t.tone})`)
   assert.deepEqual(tags({ status: 'paused' }), ['Paused (plain)'])

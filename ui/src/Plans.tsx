@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type HTMLAttributes, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type RefObject } from 'react'
 import { LABEL, TURN } from './states'
 import { Button } from './components/Button'
 import { CopyIcon } from './components/CopyIcon'
@@ -8,7 +8,7 @@ import { Drawer } from './components/Drawer'
 import { RequestDrawer } from './components/RequestDrawer'
 import { Tag } from './components/Tag'
 import { ActionBar, changeStatus, madePath, PauseDialog, RequestDialog, type Action } from './PlanActions'
-import { useGet } from './api'
+import { editTags, useGet } from './api'
 import { PauseMark } from './Pause'
 import { useNow } from './Agents'
 import {
@@ -17,7 +17,6 @@ import {
   machinesOf,
   nextSort,
   NO_FILTERS,
-  pickable,
   readFilters,
   readSort,
   sections,
@@ -40,15 +39,34 @@ import { freshness, isoMinute } from './time'
 import { requestPath } from './requestsData'
 import { Stale } from './Stale'
 import { PlanTags, TagFilter } from './TagFilter'
+import { BulkTagEditor, RowTagEditor, type SaveTags } from './TagEditor'
+import { inOrder, withTags } from './tagEdit'
 import { TopBar } from './TopBar'
 
 export function Plans() {
-  const { data, error } = useGet<{ plans: Plan[] }>('/api/plans')
+  const { data, error, set, hold } = useGet<{ plans: Plan[] }>('/api/plans')
+  // The list as it is now, for a save's answer to go into: a save started on an older list mustn't put that one back.
+  const latest = useRef(data)
+  useEffect(() => {
+    latest.current = data
+  })
+  const [queue] = useState(inOrder)
+  const saveTags: SaveTags = (body) => {
+    const saving = queue(() => editTags(body))
+    hold(saving)
+    return saving.then((out) => {
+      if (latest.current) {
+        latest.current = { ...latest.current, plans: withTags(latest.current.plans, out.plans) }
+        set(latest.current)
+      }
+      return out
+    })
+  }
   return (
     <>
       <TopBar at="plans" />
       <main className="page">
-        <PlanList plans={data?.plans} error={error} />
+        <PlanList plans={data?.plans} error={error} saveTags={saveTags} />
         {data && <Stale error={error} />}
       </main>
     </>
@@ -56,7 +74,7 @@ export function Plans() {
 }
 
 /** Find, filter and group the plans, each section sorted the same way. All of it is kept in the address. */
-function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
+function PlanList({ plans, error, saveTags }: { plans?: Plan[]; error?: string; saveTags: SaveTags }) {
   const [sort, setSort] = useState(() => readSort(location.search))
   const [filters, setFilters] = useState(() => readFilters(location.search))
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
@@ -140,7 +158,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
 
   function list(plans: Plan[]) {
     const repos = [...new Set(plans.map((p) => p.repo).filter((r) => r !== null))].sort()
-    const chosen = plans.filter((p) => picked.has(p.slug) && pickable(p))
+    const chosen = plans.filter((p) => picked.has(p.slug))
     function pick(slugs: string[], on: boolean) {
       const next = new Set(picked)
       for (const s of slugs) {
@@ -222,6 +240,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
         </div>
         <ActionBar
           picked={chosen}
+          tags={<BulkTagEditor plans={chosen} all={tags} save={saveTags} />}
           clear={() => setPicked(new Set())}
           open={setAsking}
           form={(action) => openForm(action, chosen.map((p) => p.slug))}
@@ -244,7 +263,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
         )}
         {sections(shown, filters.group, filters.workspace).map((s) => {
           const table = (of: Section) => (
-            <PlanTable plans={sortPlans(of.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={of.title} filters={filters} toggleTag={toggleTag} showWorkspaces={showWorkspaces} />
+            <PlanTable plans={sortPlans(of.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={of.title} filters={filters} toggleTag={toggleTag} tags={tags} saveTags={saveTags} showWorkspaces={showWorkspaces} />
           )
           if (filters.group !== 'status') {
             return (
@@ -297,7 +316,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   }
 }
 
-function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, toggleTag, showWorkspaces }: {
+function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, toggleTag, tags, saveTags, showWorkspaces }: {
   plans: Plan[]
   all: Plan[]
   sort: Sort
@@ -307,9 +326,11 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
   group: string
   filters: Filters
   toggleTag: (tag: string) => void
+  tags: { tag: string; count: number }[]
+  saveTags: SaveTags
   showWorkspaces: (p: Plan) => void
 }) {
-  const can = plans.filter(pickable).map((p) => p.slug)
+  const can = plans.map((p) => p.slug)
   const now = useNow(60_000) // the cells' blue fades as time passes, even when no plan changes
   const columns: TableColumn<Plan, Column | 'pick' | 'repo' | 'state' | 'actions'>[] = [
     {
@@ -321,9 +342,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
         <input
           type="checkbox"
           aria-label={`Select ${p.title}`}
-          checked={picked.has(p.slug) && pickable(p)}
-          disabled={!pickable(p)}
-          title={pickable(p) ? undefined : 'It has a request already'}
+          checked={picked.has(p.slug)}
           onChange={(e) => pick([p.slug], e.target.checked)}
         />
       ),
@@ -337,7 +356,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
         <>
           <a href={`/plans/${encodeURIComponent(p.slug)}`}>{p.title}</a>
           {p.copy_of && <CopyOf slug={p.copy_of} all={all} />}
-          <PlanTags tags={p.tags} picked={filters.tags} tagMode={filters.tagMode} toggle={toggleTag} />
+          <PlanTags tags={p.tags} picked={filters.tags} tagMode={filters.tagMode} toggle={toggleTag} edit={<RowTagEditor plan={p} all={tags} save={saveTags} />} />
           <div className="state-narrow">
             <StateTags p={p} />
           </div>
@@ -384,8 +403,8 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
       // As on a plan's own page: only where there's work an agent could start on.
       cell: (p) => (
         <>
-          {p.status === 'active' && p.counts.done < p.counts.total && <CopyIcon icon="play" text={startPrompt(p, location.origin)} label={`Copy the prompt to start an agent on ${p.title}`} />}
-          <CopyIcon icon="search" text={lookupPrompt(p, location.origin)} label={`Copy the prompt to look up ${p.title} in gad and summarize it`} />
+          {p.status === 'active' && p.counts.done < p.counts.total && <CopyIcon icon="play" text={startPrompt(p, location.origin)} label="Copy a prompt to start an agent" />}
+          <CopyIcon icon="search" text={lookupPrompt(p, location.origin)} label="Copy a prompt to summarize this plan" />
         </>
       ),
     },

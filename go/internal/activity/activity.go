@@ -3,6 +3,8 @@
 package activity
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -61,7 +63,8 @@ type Description struct {
 	Kind     Kind
 	Sentence []Part
 	Details  []Detail
-	More     int // details left out, past maxDetails
+	More     int       // details left out, past maxDetails
+	Subjects []Subject // what it changed and how, most telling first
 }
 
 const (
@@ -107,7 +110,7 @@ func Describe(rows []store.ActivityRow, names Names) (Description, error) {
 	if d.err != nil {
 		return Description{}, d.err
 	}
-	out := Description{Kind: KindTask, Details: d.details}
+	out := Description{Kind: KindTask, Details: d.details, Subjects: Subjects(rows)}
 	if len(d.clauses) == 0 {
 		d.say(KindTask, text("changed nothing that shows in the plan"))
 	}
@@ -123,6 +126,7 @@ func Describe(rows []store.ActivityRow, names Names) (Description, error) {
 // Baseline is the description for the change that history starts with: the plan was there already.
 func (d Description) Baseline(title string) Description {
 	d.Sentence = []Part{text("Started to keep the history of "), bold(title)}
+	d.Subjects = As(d.Subjects, "Recorded")
 	for i := range d.Details {
 		if d.Details[i].Label == "Added" {
 			d.Details[i].Label = "It had"
@@ -140,6 +144,7 @@ func (d Description) Undid(of Description, undo bool) Description {
 		start = "Undid an undo: "
 	}
 	d.Sentence = merge(append([]Part{text(start)}, of.Sentence...))
+	d.Subjects = As(d.Subjects, "Undo")
 	return d
 }
 
@@ -252,6 +257,7 @@ func (d *describer) plan() bool {
 			d.say(KindPlan, text(verb), title)
 			d.changed("Status", from, to)
 		}
+		d.tags(r, title)
 		for _, f := range [][2]string{{"title", "Title"}, {"objective", "Objective"}, {"slug", "Name"}} {
 			if from, to := str(r.Before, f[0]), str(r.After, f[0]); from != to {
 				d.changed("Plan "+strings.ToLower(f[1]), from, to)
@@ -260,6 +266,33 @@ func (d *describer) plan() bool {
 		}
 	}
 	return false
+}
+
+// tags says which tags a change to the plan's row put on and took off: "tagged the plan
+// X with ui", "took the tag cli off the plan X".
+func (d *describer) tags(r store.ActivityRow, title Part) {
+	read := func(row map[string]any) []string {
+		var tags []string
+		_ = json.Unmarshal([]byte(str(row, "tags")), &tags) //nolint:errcheck // no tags, or not a list: none
+		return tags
+	}
+	before, after := read(r.Before), read(r.After)
+	on := slices.DeleteFunc(slices.Clone(after), func(t string) bool { return slices.Contains(before, t) })
+	off := slices.DeleteFunc(slices.Clone(before), func(t string) bool { return slices.Contains(after, t) })
+	list := strings.Join
+	if len(on) > 0 {
+		d.say(KindPlan, text("tagged the plan "), title, text(" with "), bold(list(on, ", ")))
+	}
+	if len(off) > 0 {
+		noun := "the tag "
+		if len(off) > 1 {
+			noun = "the tags "
+		}
+		d.say(KindPlan, text("took "+noun), bold(list(off, ", ")), text(" off the plan "), title)
+	}
+	if len(on)+len(off) > 0 {
+		d.changed("Tags", cmp.Or(list(before, ", "), "none"), cmp.Or(list(after, ", "), "none"))
+	}
 }
 
 // counts says how many phases, tasks and so on a whole plan had.

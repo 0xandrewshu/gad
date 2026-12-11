@@ -15,6 +15,12 @@ check the existing ones against them when one changes.
   `aria-expanded`; what's folded is kept in the address, and a search opens every group.
 - A group that's rarely wanted (closed plans) starts folded.
 
+## Highlights
+
+- Highlight an item (picked, hovered, or just changed) with a solid tint over its whole box, as the
+  picked blocker in a Blockers tab's sidebar is. Not with a coloured bar on one edge, such as an inset
+  left border.
+
 ## Tables
 
 ### Columns
