@@ -77,3 +77,10 @@ ORDER BY b.plan_id, b.slug;
 SELECT i.plan_id, CAST(MAX(c.created_at) AS TEXT) AS last_at FROM changes c JOIN change_items i ON i.change_id = c.id
 WHERE c.created_at >= sqlc.arg(since) AND c.session IS NOT NULL AND c.session <> 'human'
 GROUP BY i.plan_id;
+
+-- name: ListPlanStatuses :many
+-- A plan's status after each change to its row, newest first, with when: Tx.PausedSince. The plan's own rows are a
+-- few of its items, which change_items_plan_change finds by plan_id.
+SELECT CAST(COALESCE(json_extract(row, '$.status'), '') AS TEXT) AS status, created_at FROM change_items
+WHERE plan_id = ? AND entity = 'plans' AND row_id = plan_id
+ORDER BY change_id DESC, id DESC;

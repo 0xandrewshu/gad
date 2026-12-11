@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { filterPlans, machinesOf, nextSort, readFilters, readSort, sections, sortPlans, tagsOf, workspaceName, writeQuery, writeSort } from './planOrder.ts'
+import { actionBar, filterPlans, isOpen, machinesOf, nextSort, readFilters, readSort, sections, sortPlans, stateTags, tagsOf, toggleFold, workspaceName, writeQuery, writeSort } from './planOrder.ts'
+
+// An active plan's sub-state, as the server works it out (substate in go/api/server.go).
+const substate = (status, yours, done, total) =>
+  status !== 'active' ? undefined : yours > 0 ? 'waiting_on_you' : total > 0 && done === total ? 'finished_not_closed' : 'in_progress'
 
 const p = (title, { status = 'active', created = '2026-12-01', updated = '2026-12-01T10:00:00Z', done = 0, total = 0, blockers = 0, repo = 'github.com/acme/shop', ws = [], yours = 0, working = false, slug = title, tags } = {}) => ({
-  id: title, slug, title, status, tags, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total }, open_blockers: blockers,
+  id: title, slug, title, status, tags, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total, in_progress: 0 }, open_blockers: blockers,
   stale: false, repo, workspaces: ws.map((b) => ({ slug: b, host: 'mac', machine: { id: `m-${b}`, name: b === 'y' ? 'travel' : 'studio' }, directory: `~/code/shop-${b}`, branch: `feat/${b}`, last_at: updated })),
   yours: Array.from({ length: yours }, (_, i) => ({ number: `B${i + 1}`, kind: 'user_question', title: 'Which?' })), agent_working: working,
+  substate: substate(status, yours, done, total),
 })
 const order = (plans, sort) => sortPlans(plans, readSort(`?sort=${sort}`)).map((x) => x.title).join(' ')
 
@@ -43,8 +48,9 @@ test('a click on a column', () => {
   assert.equal(writeSort(nextSort(start, 'title')), '?sort=title')
 })
 
-test('sections by status, without the empty ones', () => {
-  const of = (plans, group, ws) => sections(plans, group, ws).map((s) => `${s.title}: ${s.plans.map((x) => x.title).join(' ')}`)
+test('sections by status: states, then their sub-states, without the empty ones at either level', () => {
+  const titles = (s) => s.plans.map((x) => x.title).join(' ')
+  const of = (plans) => sections(plans).map((s) => [`${s.key} ${s.title}: ${titles(s)}`, ...(s.subs ?? []).map((u) => `  ${u.key} ${u.title}: ${titles(u)}`)]).flat()
   const plans = [
     p('a', { status: 'completed', done: 2, total: 2 }),
     p('b', { yours: 1, done: 2, total: 2 }), // finished, and a question: it waits on the user
@@ -52,9 +58,34 @@ test('sections by status, without the empty ones', () => {
     p('d', { done: 1, total: 2 }),
     p('e', { done: 3, total: 3 }),
     p('f', { status: 'completed', yours: 1 }), // closed: its question waits on no one
+    p('g', { status: 'paused', yours: 1 }), // paused: it has no sub-state
   ]
-  assert.deepEqual(of(plans), ['Waiting on you: b', 'In progress: d', 'Finished, not closed: e', 'Closed: a c f'])
-  assert.deepEqual(of([p('a', { status: 'completed' })]), ['Closed: a'])
+  assert.deepEqual(of(plans), [
+    'active Active: b d e',
+    '  active.waiting_on_you Waiting on you: b',
+    '  active.in_progress In progress: d',
+    '  active.finished_not_closed Finished, not closed: e',
+    'paused Paused: g',
+    'closed Closed: a c f',
+  ])
+  assert.deepEqual(of([p('a', { status: 'completed' })]), ['closed Closed: a'])
+  assert.deepEqual(of([p('d', { done: 1, total: 2 })]), ['active Active: d', '  active.in_progress In progress: d']) // no empty sub-states
+})
+
+test('every state and sub-state folds, in the address; Closed starts folded, and a search opens everything', () => {
+  let f = readFilters('')
+  assert.deepEqual(['active', 'active.in_progress', 'paused', 'closed'].map((k) => isOpen(k, f)), [true, true, true, false])
+  f = { ...f, ...toggleFold('active.in_progress', f) }
+  f = { ...f, ...toggleFold('closed', f) }
+  assert.deepEqual([isOpen('active.in_progress', f), isOpen('active', f), isOpen('closed', f)], [false, true, true])
+  const sort = readSort('')
+  assert.equal(writeQuery(sort, f), '?sort=-updated&folded=active.in_progress&opened=closed')
+  assert.deepEqual(readFilters(writeQuery(sort, f)), f)
+  f = { ...f, ...toggleFold('closed', f) }
+  f = { ...f, ...toggleFold('paused', f) }
+  assert.deepEqual([isOpen('closed', f), isOpen('paused', f)], [false, false])
+  assert.equal(isOpen('closed', { ...f, q: 'csv' }), true)
+  assert.equal(isOpen('paused', { ...f, q: 'csv' }), true)
 })
 
 test('sections by repo and by workspace', () => {
@@ -72,6 +103,8 @@ test('find and filter', () => {
     p('Search autocomplete', { slug: '2026-11-24-search', ws: ['x'], yours: 1, working: true }),
     p('Dark mode', { repo: 'github.com/acme/web', done: 2, total: 2 }),
     p('CSV export', { status: 'completed', working: true }),
+    p('Billing', { status: 'paused', yours: 1, working: true }),
+    p('Onboarding', { done: 1, total: 3 }),
   ]
   const titles = (q) => filterPlans(plans, readFilters(q)).map((x) => x.title).join(', ')
   assert.equal(titles('?q=SEARCH'), 'Search autocomplete')
@@ -80,10 +113,14 @@ test('find and filter', () => {
   assert.equal(titles('?workspace=x'), 'Search autocomplete')
   assert.equal(titles('?machine=m-x'), 'Search autocomplete')
   assert.equal(titles('?machine=m-nope'), '')
-  assert.equal(titles('?state=you'), 'Search autocomplete')
+  assert.equal(titles('?state=active'), 'Search autocomplete, Dark mode, Onboarding')
+  assert.equal(titles('?state=you'), 'Search autocomplete') // not the paused one
+  assert.equal(titles('?state=progress'), 'Onboarding')
   assert.equal(titles('?state=finished'), 'Dark mode')
-  assert.equal(titles('?state=working'), 'Search autocomplete') // not the closed one
-  assert.equal(titles('?state=nope&group=nope'), 'Search autocomplete, Dark mode, CSV export')
+  assert.equal(titles('?state=working'), 'Search autocomplete') // an active one only
+  assert.equal(titles('?state=paused'), 'Billing')
+  assert.equal(titles('?state=closed'), 'CSV export')
+  assert.equal(titles('?state=nope&group=nope'), 'Search autocomplete, Dark mode, CSV export, Billing, Onboarding')
 })
 
 test('filters in the address', () => {
@@ -113,4 +150,41 @@ test('filter by tags', () => {
     { tag: 'batch-2', count: 1 },
     { tag: 'ui', count: 1 },
   ])
+})
+
+test('the action bar: Change state, then Manage tasks', () => {
+  const active = p('a', { done: 1, total: 2 })
+  const other = p('b')
+  const held = p('c', { status: 'paused' })
+  const held2 = p('d', { status: 'paused' })
+  const shut = p('e', { status: 'completed' })
+  const shut2 = p('f', { status: 'archived' })
+  assert.deepEqual(actionBar([active, other]), { state: ['pause', 'close'], note: undefined, tasks: ['update', 'combine'] })
+  assert.deepEqual(actionBar([held]), { state: ['resume', 'close'], note: undefined, tasks: ['update', 'spin_off'] })
+  assert.deepEqual(actionBar([held, held2]).state, ['resume', 'close'])
+  assert.deepEqual(actionBar([active, held, other]), {
+    state: ['close'],
+    note: '1 is paused: pick only paused plans to resume, or only active ones to pause.',
+    tasks: ['update', 'combine'],
+  })
+  assert.equal(actionBar([active, held, held2]).note, '2 are paused: pick only paused plans to resume, or only active ones to pause.')
+  assert.deepEqual(actionBar([shut, shut2]), { state: ['reopen'], tasks: [] }) // closed: only Change state
+  assert.deepEqual(actionBar([shut, held]), {
+    state: [],
+    note: '1 of them is closed: pick only closed plans to reopen them, or only open ones for the rest.',
+    tasks: [],
+  })
+})
+
+test('the State column: a paused plan says so, and its questions are yours as usual', () => {
+  const tags = (o) => stateTags(p('x', o)).map((t) => `${t.text} (${t.tone})`)
+  assert.deepEqual(tags({ status: 'paused' }), ['Paused (plain)'])
+  assert.deepEqual(tags({ status: 'paused', yours: 2, working: true }), ['2 for you (you)', 'Paused (plain)', 'Agent working (run)'])
+  assert.deepEqual(tags({ yours: 2, working: true }), ['2 for you (you)', 'Agent working (run)'])
+  assert.deepEqual(tags({ yours: 1 }), ['Question for you (you)'])
+  assert.deepEqual(tags({ done: 2, total: 2 }), ['Finished, not closed (plain)'])
+  assert.deepEqual(tags({ status: 'completed', yours: 1, working: true }), ['Completed (ok)']) // closed: nothing waits, nobody works
+  assert.deepEqual(tags({ status: 'archived' }), ['Archived (plain)'])
+  const stale = (status) => stateTags({ ...p('x', { status }), stale: true }).map((t) => t.text)
+  assert.deepEqual([stale('active'), stale('paused')], [['No recent changes'], ['Paused']]) // a paused plan is quiet on purpose
 })

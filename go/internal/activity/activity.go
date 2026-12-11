@@ -241,7 +241,11 @@ func (d *describer) plan() bool {
 		if from, to := str(r.Before, "status"), str(r.After, "status"); from != to {
 			verb := map[string]string{
 				string(plan.PlanCompleted): "closed the plan ", string(plan.PlanArchived): "archived the plan ", string(plan.PlanActive): "made the plan active again: ",
+				string(plan.PlanPaused): "paused the plan ",
 			}[to]
+			if from == string(plan.PlanPaused) && to == string(plan.PlanActive) {
+				verb = "resumed the plan "
+			}
 			if verb == "" {
 				verb = "changed the status of the plan "
 			}

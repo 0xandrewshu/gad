@@ -28,7 +28,7 @@ type PageSame struct {
 	Open bool   `json:"open"`
 }
 
-func closed(p plan.Plan) bool { return p.Status != "" && p.Status != plan.PlanActive }
+func closed(p plan.Plan) bool { return p.Status.Closed() }
 
 // refuseClosed refuses a write to a plan that's closed.
 func refuseClosed(p plan.Plan) error {

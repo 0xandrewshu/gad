@@ -1,5 +1,5 @@
 usage: gad tasks list [<plan>] [--phase p] [--status s] [--kind task|todo|all] [--blocked]
-                      [--ready] [--fields] [--plan-status active|completed|archived|all]
+                      [--ready] [--fields] [--plan-status active|paused|completed|archived|all]
                       [--all-repos]
 
 List a plan's tasks in plan order (to-dos last with --kind all). With no <plan>, every active
@@ -11,7 +11,7 @@ plan's of the git repo you're in, plan by plan in plans list order.
   --ready     only ⬜ and ⌛ tasks
   --fields    add the Task Breakdown fields (design, relevant_files, unknowns,
               verification); get always has them
-  --plan-status   with no <plan>: the plans to cover (default active)
+  --plan-status   with no <plan>: the plans to cover (default active, so not paused ones)
   --all-repos     with no <plan>: every repo's plans
 --status, --blocked and --ready don't combine.
 The output is a delete body: gad tasks list <plan> --status todo | gad tasks delete

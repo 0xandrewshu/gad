@@ -301,8 +301,15 @@ func RepoName(s string) (string, error) {
 // WithStatus sets the saved plan's status, the one thing a save leaves alone, and returns the
 // result with it.
 func WithStatus(ctx context.Context, tx *store.Tx, res store.SaveResult, status plan.PlanStatus) (store.SaveResult, error) {
+	if was := res.Doc.Plan.Status; status == plan.PlanPaused && was.Closed() {
+		// Pausing it would reopen it unnoticed, and a closed plan is reopened on purpose.
+		return res, fmt.Errorf(`plan %s is %s: only an open plan is paused. Reopen it first: gad plans update %s '{"status": "active"}'`, res.Doc.Plan.Slug, was, res.Doc.Plan.Slug)
+	}
 	if _, err := tx.SetPlanStatus(ctx, res.Doc.Plan.ID, status); err != nil {
 		return res, err
+	}
+	if status == plan.PlanPaused && res.Doc.Plan.Status != plan.PlanPaused {
+		warnInProgress(tx, res.Doc)
 	}
 	if status == plan.PlanArchived {
 		if err := WarnPointing(ctx, tx, res.Doc.Plan); err != nil {
@@ -311,6 +318,21 @@ func WithStatus(ctx context.Context, tx *store.Tx, res store.SaveResult, status 
 	}
 	res.Doc.Plan.Status = status
 	return res, nil
+}
+
+// warnInProgress warns that a plan just paused has tasks in progress, whose agents pausing doesn't stop.
+func warnInProgress(tx *store.Tx, doc plan.Document) {
+	var slugs []string
+	for _, t := range doc.Tasks {
+		if t.Status == plan.StatusInProgress {
+			slugs = append(slugs, t.Slug)
+		}
+	}
+	if len(slugs) == 0 {
+		return
+	}
+	tx.Warn("%s is paused with tasks in progress: %s. Pausing doesn't stop the agents working them. To resume it: gad plans update %s '{\"status\": \"active\"}'",
+		doc.Plan.Slug, strings.Join(slugs, ", "), doc.Plan.Slug)
 }
 
 // UpdateWholePlan replaces a stored plan's contents with a full document, as a re-import does:

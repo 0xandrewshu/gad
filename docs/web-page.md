@@ -4,8 +4,11 @@
 [CLI reference](cli.md).
 
 `gad serve` lists the plans in a web page at http://127.0.0.1:8989, on this machine only, until
-Ctrl-C. Active, completed and archived plans each have a section, the most recently changed first, and clicking a column's
-heading sorts them all by it (again for the other way round). Click a plan to read it at `/plans/<slug>`: the plan's markdown as a page, with where it stands
+Ctrl-C. The plans are grouped by state: Active, split into Waiting on you, In progress and Finished, not closed;
+then Paused; then the closed ones (completed and archived), folded until opened or searched. Each group folds, and
+the page keeps what's folded in its address. Within each, the most recently changed come first, and clicking a column's
+heading sorts them all by it (again for the other way round). Picking plans shows a bar to change their state (Pause or
+Resume, Close, Reopen) or manage their tasks (Update, Combine, Spin off). Click a plan to read it at `/plans/<slug>`: the plan's markdown as a page, with where it stands
 at the top, its contents on the left and its tasks on the right. The page groups the Work Log by phase,
 which the markdown doesn't. The pages show the database, so an edited file shows after `gad sync push`.
 
@@ -107,6 +110,10 @@ address opens one. It's the only part of the page that changes the plan:
   another changes that task, and Reset deletes it, until an agent starts on it.
 - **Copy prompt** is for a blocker that isn't a question, so the button doesn't send it. It copies a request to explain
   it, to paste into any agent, and saves nothing.
+
+**Pause** at the top of a plan's page sets it aside without closing it: it leaves the Inbox, and agents don't start
+its tasks. One already working isn't stopped. Its questions work as on an active plan: answers and comments go to
+agents as usual. **Resume** puts it back. Pausing from the Plans page asks first when a plan has a task in progress.
 
 **A plan that's completed or archived takes no answers.** Its Blockers tab can only be read, and an answer from a page that
 was still open is refused, with what you picked and wrote kept in sight until you leave the page. The page links to the plan it goes on in, and to the

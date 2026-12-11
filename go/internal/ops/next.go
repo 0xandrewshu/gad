@@ -21,7 +21,7 @@ type NextInput struct {
 // pick the next task"): the first ⌛ task, else the first ⬜ by priority, in Task List order. A
 // question that the user sent back comes before a ⬜ task. It passes over ⏸️ and 🚫 tasks, any task
 // with an open blocker, and what another session started and hasn't finished, and lists them.
-// It's a write: it first brings 🚫 statuses up to date in every plan, which the store reports.
+// A paused plan is refused. It's a write: it first brings 🚫 statuses up to date in every plan, which the store reports.
 // A blocker satisfied only because its task was ⏩ skipped is warned about.
 func Next(ctx context.Context, tx *store.Tx, _ Deps, in NextInput) (plan.NextTask, error) {
 	if _, err := tx.Unblock(ctx); err != nil {
@@ -29,6 +29,9 @@ func Next(ctx context.Context, tx *store.Tx, _ Deps, in NextInput) (plan.NextTas
 	}
 	doc, err := LoadPlan(ctx, tx, in.PlanID)
 	if err != nil {
+		return plan.NextTask{}, err
+	}
+	if err := refusePaused(doc.Plan); err != nil {
 		return plan.NextTask{}, err
 	}
 	return Pick(ctx, tx, doc)
@@ -42,7 +45,8 @@ type NextAllInput struct {
 
 // NextAll is Next for each plan of in.Repos with status in.PlanStatus, in `plans list` order: one
 // pick per plan, not one across them, since priority ranks tasks only within a plan
-// . A plan with nothing picked and nothing passed over is left out.
+// . A plan with nothing picked and nothing passed over is left out, and so is a paused
+// one, whose tasks don't start: a pick there would read as the next work.
 func NextAll(ctx context.Context, tx *store.Tx, _ Deps, in NextAllInput) (plan.NextAll, error) {
 	var all plan.NextAll
 	if _, err := tx.Unblock(ctx); err != nil {
@@ -53,6 +57,9 @@ func NextAll(ctx context.Context, tx *store.Tx, _ Deps, in NextAllInput) (plan.N
 		return all, err
 	}
 	for _, doc := range docs {
+		if doc.Plan.Status == plan.PlanPaused {
+			continue
+		}
 		n, err := Pick(ctx, tx, doc)
 		if err != nil {
 			return all, err

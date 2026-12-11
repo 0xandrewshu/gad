@@ -68,7 +68,7 @@ type PulledPlan struct {
 // PullAnswer answers GET /api/v1/sync/pull.
 type PullAnswer struct {
 	Plans  []PulledPlan `json:"plans"`
-	Closed int          `json:"closed"` // with all=1, the completed or archived plans left out
+	Closed int          `json:"closed"` // with all=1, the paused, completed or archived plans left out
 }
 
 // encodedPlan is a plan document as gad writes it.

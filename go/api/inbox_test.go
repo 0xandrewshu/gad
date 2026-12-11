@@ -10,16 +10,19 @@ import (
 	"gad/internal/plan"
 )
 
-// TestInbox: the Inbox gets every active plan's tasks, questions and actions, and nothing of a completed plan.
+// TestInbox: the Inbox gets every active plan's tasks, questions and actions, and nothing of a completed or a paused
+// plan, though both have open questions.
 func TestInbox(t *testing.T) {
 	f := newFixture(t)
-	done, _, err := mdplan.Parse([]byte(demo), "done", plan.NewID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done.Plan.Status = plan.PlanCompleted
-	if _, err := f.st.Save(context.Background(), done); err != nil {
-		t.Fatal(err)
+	for slug, status := range map[string]plan.PlanStatus{"done": plan.PlanCompleted, "held": plan.PlanPaused} {
+		doc, _, err := mdplan.Parse([]byte(demo), slug, plan.NewID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Plan.Status = status
+		if _, err := f.st.Save(context.Background(), doc); err != nil {
+			t.Fatal(err)
+		}
 	}
 	w := request(f.h, "GET", "/api/inbox", "localhost")
 	if w.Code != http.StatusOK {
@@ -30,7 +33,7 @@ func TestInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got.Plans) != 1 || got.Plans[0].Slug != "demo" || got.Plans[0].Title != "Demo" {
-		t.Fatalf("plans = %+v; want only the active demo plan", got.Plans)
+		t.Fatalf("plans = %+v; want only the active demo plan, not done (completed) or held (paused)", got.Plans)
 	}
 	p, want := got.Plans[0], f.page()
 	if p.Summaries[want.Questions[0].Slug] != "Why." {

@@ -164,6 +164,9 @@ func startTask(ctx context.Context, tx *store.Tx, id string, takeOver bool) (str
 	}
 	t := &doc.Tasks[i]
 	name := doc.Plan.Slug + ":" + t.Slug
+	if err := refusePaused(doc.Plan); err != nil {
+		return "", err
+	}
 	switch {
 	case !t.Kind.InTaskList():
 		return "", fmt.Errorf("%s is a to-do: make it a task first (gad tasks update %s, with a phase_id and kind task)", name, name)
@@ -192,6 +195,16 @@ func startTask(ctx context.Context, tx *store.Tx, id string, takeOver bool) (str
 		return "", fmt.Errorf("%s can't start yet: it's blocked. See gad blockers list %s --open", name, doc.Plan.Slug)
 	}
 	return id, nil
+}
+
+// refusePaused refuses to start a task on a paused plan: the user set it aside, so its agents stop rather than retry,
+// and only the user resumes it. A task already in progress may still be finished, and its questions are still worked
+// on (gad runs start), since pausing only hides the plan.
+func refusePaused(p plan.Plan) error {
+	if p.Status != plan.PlanPaused {
+		return nil
+	}
+	return fmt.Errorf(`plan %s is paused, so no work on it starts: stop here, and don't retry. It goes on once the user resumes it (gad plans update %s '{"status": "active"}')`, p.Slug, p.Slug)
 }
 
 func startQuestion(ctx context.Context, tx *store.Tx, id string, takeOver bool) (string, error) {
@@ -373,6 +386,9 @@ func finishTask(ctx context.Context, tx *store.Tx, d Deps, id, log string, takeO
 		return out, "", err
 	}
 	out.Task = Stored(WithoutFields(doc.Tasks[i]), stamps)
+	if doc.Plan.Status == plan.PlanPaused { // nothing next: tasks start would refuse it
+		return out, fmt.Sprintf("%s is paused: stop here, and don't start another task. It goes on once the user resumes it", doc.Plan.Slug), nil
+	}
 	n, err := Pick(ctx, tx, doc)
 	if err != nil {
 		return out, "", err

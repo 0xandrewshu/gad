@@ -84,7 +84,7 @@ type ListInProgressRow struct {
 	PlanSlug string
 }
 
-// Every task in progress, in plans that aren't completed or archived, with its plan's slug.
+// Every task in progress, in plans being worked (active: not paused, completed or archived), with its plan's slug.
 func (q *Queries) ListInProgress(ctx context.Context) ([]ListInProgressRow, error) {
 	rows, err := q.db.QueryContext(ctx, listInProgress)
 	if err != nil {

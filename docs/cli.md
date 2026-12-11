@@ -262,7 +262,7 @@ Both take the flags of the single-plan form, applied to every plan, and print
 - **Push** takes each `<slug>.md` directly in the directory, except `README.md`, `AGENTS.md` and
   `CLAUDE.md`. A plan is stored before the ones that wait on its tasks, whatever their names, and blockers
   between the plans stay linked.
-- **Pull** leaves out completed and archived plans, even when you name a directory. It covers the plans
+- **Pull** leaves out paused, completed and archived plans, even when you name a directory. It covers the plans
   `gad plans list` does: in a git repo, that repo's and any with no repo recorded; outside one, every repo's.
 
 ## Writing without a file: markdown on stdin
@@ -329,6 +329,21 @@ gad sync pull <plan-id> --dir /tmp/plans                # a closed plan needs --
 
 `sync pull` of a completed or archived plan without `--dir` is refused, so a closed plan's file
 doesn't come back into `plans/` by accident.
+
+A plan can also be `paused`: set aside without being closed, for one you mean to come back to. A
+paused plan leaves the Inbox and the lists of active plans (`tasks list`, `tasks next` and
+`sync pull --all` with no plan named, and `plans list --status active`), and `tasks start` and `tasks next` refuse to start work on it,
+telling the agent to stop. An agent already on one of its tasks isn't stopped: pausing warns which
+tasks are in progress, and their agents can still finish them. Pausing only hides the plan: its
+questions and actions take answers and comments, which go to agents as on an active plan (Send,
+`gad runs start` on a question). Only an open plan is paused (a closed one is reopened first), and
+making it `active` resumes it:
+
+```sh
+gad plans update <plan-id> '{"status": "paused"}'   # set it aside
+gad plans update <plan-id> '{"status": "active"}'   # take it up again
+gad plans list --status paused                       # the plans set aside
+```
 
 ## Plan tags
 

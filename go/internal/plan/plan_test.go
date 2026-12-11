@@ -325,3 +325,19 @@ func TestOldDatesAndDecisions(t *testing.T) {
 		t.Errorf("blockers %v; want the external one and the question", kinds)
 	}
 }
+
+// TestPlanStatusClosedWorked: a paused plan is neither closed nor worked, and
+// the status a document from a file leaves unset ("") counts as worked.
+func TestPlanStatusClosedWorked(t *testing.T) {
+	for s, want := range map[PlanStatus][2]bool{
+		"": {false, true}, PlanActive: {false, true}, PlanPaused: {false, false},
+		PlanCompleted: {true, false}, PlanArchived: {true, false},
+	} {
+		if got := [2]bool{s.Closed(), s.Worked()}; got != want {
+			t.Errorf("%q: Closed, Worked = %v, want %v", s, got, want)
+		}
+	}
+	if !PlanPaused.Valid() {
+		t.Error("paused isn't a valid plan status")
+	}
+}

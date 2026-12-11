@@ -83,7 +83,7 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 	if err != nil {
 		return err
 	}
-	closed := plan.PlanStatus(stored.Status) != plan.PlanActive
+	closed := plan.PlanStatus(stored.Status).Closed()
 	if !t.force {
 		for i, tk := range doc.Tasks {
 			id := sv.taskIDs[tk.ID]

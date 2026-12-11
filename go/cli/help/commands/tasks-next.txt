@@ -1,4 +1,4 @@
-usage: gad tasks next [<plan>] [--dry-run] [--plan-status active|completed|archived|all]
+usage: gad tasks next [<plan>] [--dry-run] [--plan-status active|paused|completed|archived|all]
                       [--all-repos]
 
 Print {"task", "question", "skipped"}: the task to work on next, and the ones passed over with
@@ -15,10 +15,11 @@ changes), then
   gad blockers update <plan>:<number> '{"outcome": null, "updated_at": "<as read>"}'
 With no <plan>, one pick per active plan of the git repo you're in:
 {"plans": [{"plan_id", "slug", "task", "question", "skipped"}]}, leaving out plans
-with nothing to report.
+with nothing to report, and paused plans, whose tasks don't start.
+A paused plan is refused: stop there, and don't retry; it goes on once the user resumes it.
 It first brings 🚫 statuses up to date in every plan, so it writes and needs a session.
   --dry-run       show the result; save nothing
-  --plan-status   with no <plan>: the plans to cover (default active)
+  --plan-status   with no <plan>: the plans to cover (default active, so not paused ones)
   --all-repos     with no <plan>: every repo's plans
 
 example:

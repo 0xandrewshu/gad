@@ -4,6 +4,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -111,6 +112,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc(agentsPattern, c.getAgents)
 	mux.HandleFunc(requestAgentPattern, c.getRequestAgent)
 	mux.HandleFunc("POST /api/plans/{slug}/agent", c.startAgents)
+	mux.HandleFunc("POST /api/plans/{slug}/status", c.setPlanStatus)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent", c.stopAgents)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent/{number}", c.stopAgents)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -213,6 +215,30 @@ type ListedPlan struct {
 	AgentAt      *string           `json:"agent_at"`      // when, if so
 	Request      *ListedReq        `json:"request"`       // its unfinished request, if any
 	CreatedTime  *string           `json:"created_time"`  // the moment it was made, from its ID, when that's on its Created day; else null
+	// Substate is where an active plan stands, which the Plans page groups it by under its status: SubstateWaitingOnYou,
+	// SubstateFinished or SubstateInProgress. "" (left out) for a paused or closed plan.
+	Substate string `json:"substate,omitempty"`
+}
+
+// The sub-states of an active plan, in the order the Plans page shows them.
+const (
+	SubstateWaitingOnYou = "waiting_on_you"      // it has a question or an action for the user now
+	SubstateInProgress   = "in_progress"         // neither of the others
+	SubstateFinished     = "finished_not_closed" // every task is done or skipped, and nothing waits on the user
+)
+
+// substate is a listed plan's Substate.
+func substate(l ListedPlan) string {
+	switch {
+	case l.Status != plan.PlanActive:
+		return ""
+	case len(l.Yours) > 0:
+		return SubstateWaitingOnYou
+	case l.Counts.Total > 0 && l.Counts.Done == l.Counts.Total:
+		return SubstateFinished
+	default:
+		return SubstateInProgress
+	}
 }
 
 // ListedReq is a plan's unfinished request, for its tag on the Plans page.
@@ -287,6 +313,7 @@ func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPl
 				l.AgentWorking, l.AgentAt = true, &s.AgentAt
 			}
 		}
+		l.Substate = substate(l)
 		out = append(out, l)
 	}
 	return out, nil
@@ -338,6 +365,9 @@ func (c Config) pageIn(ctx context.Context, tx *store.Tx, slug string, origin pl
 		return Page{}, err
 	}
 	page := newPage(p, away.on(c.Agents.page(doc, origin, c.Agents.checkout(ctx, tx, origin))), started, next, doc, origin, inserted)
+	if page.PausedAt, err = pausedAt(ctx, tx, doc.Plan.ID, doc.Plan.Status, updated); err != nil {
+		return page, err
+	}
 	page.Workspaces, err = planWorkspaces(ctx, tx, c.Now(), doc.Plan.ID)
 	return page, err
 }
@@ -357,6 +387,8 @@ type Page struct {
 	UpdatedAt   string  `json:"updated_at"`
 	// Workspaces are where agents started or finished its tasks, the latest first, each with its machine.
 	Workspaces []ListedWorkspace `json:"workspaces"`
+	// PausedAt is when a paused plan was paused (RFC 3339, UTC); null for one that isn't.
+	PausedAt *string `json:"paused_at"`
 }
 
 // newPage puts a plan's page together. inserted is when gad inserted the plan (Tx.PlanInsertedAt), or "".
@@ -365,7 +397,18 @@ func newPage(p mdplan.Page, agent PageAgent, started []PageStarted, next *PageNe
 	if inserted == "" {
 		created = createdTime(doc.Plan, time.Local)
 	}
-	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt, []ListedWorkspace{}}
+	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt, []ListedWorkspace{}, nil}
+}
+
+// pausedAt is when a paused plan was paused, for Page.PausedAt: its history says, or in the transaction that paused it,
+// which the history has only once it ends, the plan's updated_at, which that change set.
+func pausedAt(ctx context.Context, tx *store.Tx, planID string, status plan.PlanStatus, updated string) (*string, error) {
+	if status != plan.PlanPaused {
+		return nil, nil
+	}
+	since, err := tx.PausedSince(ctx, planID)
+	since = cmp.Or(since, updated)
+	return &since, err
 }
 
 // createdTime is when a plan was made, from its ID, if that's on the day its Created line says (in loc).

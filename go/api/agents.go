@@ -477,76 +477,21 @@ func (c Config) getAgents(w http.ResponseWriter, r *http.Request) {
 	writeValue(w, http.StatusOK, away.on(c.Agents.page(doc, origin, dir)))
 }
 
-// refused is a question of a batch that wasn't sent.
-type refused struct {
-	Task  string `json:"task"`
-	Error string `json:"error"`
-}
-
 // startAgents is POST /api/plans/{slug}/agent: a batch of questions for agents, each with its
 // updated_at, as read. One that changed since is refused by itself, and the others still start.
 func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Questions []struct {
-			Task      string `json:"task"`
-			UpdatedAt string `json:"updated_at"`
-			TakeOver  bool   `json:"take_over"` // the user knows that another agent started on it
-		} `json:"questions"`
+		Questions []toSend `json:"questions"`
 	}
 	if err := readBody(w, r, &in); err != nil {
 		writeRefusal(w, err, Page{})
 		return
 	}
-	slug := r.PathValue("slug")
-	origin, err := c.origin(r.Context(), slug)
-	if err != nil {
-		writeRefusal(w, err, Page{})
-		return
-	}
-	no := []refused{}
-	var asked []asked
-	off := "" // why no agent starts here; the questions are sent all the same
-	page, err := c.change(r.Context(), slug, func(tx *store.Tx, doc *plan.Document, page mdplan.Page) error {
-		off, _ = c.Agents.off(origin, c.Agents.checkout(r.Context(), tx, origin))
+	page, no, err := c.send(r.Context(), r.PathValue("slug"), func(*store.Tx, *plan.Document, mdplan.Page) ([]toSend, error) {
 		if len(in.Questions) == 0 {
-			return refuse(http.StatusBadRequest, "questions is empty")
+			return nil, refuse(http.StatusBadRequest, "questions is empty")
 		}
-		for _, q := range in.Questions {
-			ask, err := c.ask(r.Context(), tx, doc, page, q.Task, q.UpdatedAt, q.TakeOver)
-			var why refusal
-			if errors.As(err, &why) {
-				no = append(no, refused{q.Task, why.msg})
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if err := c.dispatch(r.Context(), tx, doc.Plan.ID, origin, off, &ask); err != nil {
-				return err
-			}
-			asked = append(asked, ask)
-		}
-		return nil
-	}, func() {
-		tasks := []string{}
-		for i := range asked {
-			if asked[i].request = requestID(r.Context()); asked[i].request == "" {
-				asked[i].request = plan.NewID()
-			}
-			tasks = append(tasks, asked[i].number)
-		}
-		if c.Agents == nil {
-			return // this server starts none
-		}
-		c.Agents.Log.Info("Blockers submitted", "request_id", requestID(r.Context()), "plan", slug,
-			"blockers", len(in.Questions), "sent", len(asked), "refused", len(no), "tasks", strings.Join(tasks, ","))
-		for _, q := range asked {
-			if off != "" || q.elsewhere || q.what == mdplan.SubmitChanges {
-				continue
-			}
-			q.failed = func() { c.handBack(q) }
-			c.Agents.start(q, func(ctx context.Context, started string) error { return c.answerAsked(ctx, q, started) })
-		}
+		return in.Questions, nil
 	})
 	if err != nil {
 		writeRefusal(w, err, page)
@@ -556,6 +501,77 @@ func (c Config) startAgents(w http.ResponseWriter, r *http.Request) {
 		Page    Page      `json:"page"`
 		Refused []refused `json:"refused"`
 	}{page, no})
+}
+
+// toSend is a question or an action to send to an agent, by its number, with its updated_at as read.
+type toSend struct {
+	Task      string `json:"task"`
+	UpdatedAt string `json:"updated_at"`
+	TakeOver  bool   `json:"take_over"` // the user knows that another agent started on it
+}
+
+// send sends the questions that pick names to agents, as Send on the page does, and starts their runs once that's
+// saved. One that can't be sent is refused by itself, and the others still go.
+func (c Config) send(ctx context.Context, slug string, pick func(*store.Tx, *plan.Document, mdplan.Page) ([]toSend, error)) (Page, []refused, error) {
+	origin, err := c.origin(ctx, slug)
+	if err != nil {
+		return Page{}, nil, err
+	}
+	no := []refused{}
+	var asked []asked
+	off := "" // why no agent starts here; the questions are sent all the same
+	sent := 0
+	page, err := c.change(ctx, slug, func(tx *store.Tx, doc *plan.Document, page mdplan.Page) error {
+		off, _ = c.Agents.off(origin, c.Agents.checkout(ctx, tx, origin))
+		qs, err := pick(tx, doc, page)
+		if err != nil {
+			return err
+		}
+		sent = len(qs)
+		for _, q := range qs {
+			ask, err := c.ask(ctx, tx, doc, page, q.Task, q.UpdatedAt, q.TakeOver)
+			var why refusal
+			if errors.As(err, &why) {
+				no = append(no, refused{q.Task, why.msg})
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if err := c.dispatch(ctx, tx, doc.Plan.ID, origin, off, &ask); err != nil {
+				return err
+			}
+			asked = append(asked, ask)
+		}
+		return nil
+	}, func() {
+		tasks := []string{}
+		for i := range asked {
+			if asked[i].request = requestID(ctx); asked[i].request == "" {
+				asked[i].request = plan.NewID()
+			}
+			tasks = append(tasks, asked[i].number)
+		}
+		if c.Agents == nil {
+			return // this server starts none
+		}
+		c.Agents.Log.Info("Blockers submitted", "request_id", requestID(ctx), "plan", slug,
+			"blockers", sent, "sent", len(asked), "refused", len(no), "tasks", strings.Join(tasks, ","))
+		for _, q := range asked {
+			if off != "" || q.elsewhere || q.what == mdplan.SubmitChanges {
+				continue
+			}
+			q.failed = func() { c.handBack(q) }
+			c.Agents.start(q, func(ctx context.Context, started string) error { return c.answerAsked(ctx, q, started) })
+		}
+	})
+	return page, no, err
+}
+
+// refused is a question of a batch that wasn't sent.
+type refused struct {
+	Task  string `json:"task"`
+	Error string `json:"error"`
 }
 
 // asked is a question as it was when it was sent to an agent.

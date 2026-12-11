@@ -1,40 +1,42 @@
-import { useRef, useState, type CSSProperties, type HTMLAttributes } from 'react'
+import { useRef, useState, type CSSProperties, type HTMLAttributes, type RefObject } from 'react'
 import { LABEL, TURN } from './states'
 import { Button } from './components/Button'
 import { CopyIcon } from './components/CopyIcon'
 import { LocalDay } from './components/LocalDay'
 import { DataTable, type Column as TableColumn } from './components/DataTable'
+import { Drawer } from './components/Drawer'
 import { RequestDrawer } from './components/RequestDrawer'
-import { Tag, type Tone } from './components/Tag'
-import { ActionBar, madePath, RequestDialog, type Action } from './PlanActions'
+import { Tag } from './components/Tag'
+import { ActionBar, changeStatus, madePath, PauseDialog, RequestDialog, type Action } from './PlanActions'
 import { useGet } from './api'
+import { PauseMark } from './Pause'
 import { useNow } from './Agents'
 import {
-  closed,
   filterPlans,
-  finished,
+  isOpen,
   machinesOf,
   nextSort,
   NO_FILTERS,
-  onYou,
   pickable,
   readFilters,
   readSort,
   sections,
   sortPlans,
+  stateTags,
   tagsOf,
+  toggleFold,
   workspaceName,
   workspacesOf,
   writeQuery,
   type Column,
   type Filters,
   type Plan,
+  type Section,
   type Sort,
 } from './planOrder'
 import { lookupPrompt, startPrompt } from './needs'
-import { machineNames, onMachine } from './machinesData'
 import { RequestForm } from './RequestForm'
-import { freshness } from './time'
+import { freshness, isoMinute } from './time'
 import { requestPath } from './requestsData'
 import { Stale } from './Stale'
 import { PlanTags, TagFilter } from './TagFilter'
@@ -59,13 +61,21 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   const [filters, setFilters] = useState(() => readFilters(location.search))
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const [asking, setAsking] = useState<Action>()
-  const [showClosed, setShowClosed] = useState(false)
+  const [pausing, setPausing] = useState(false) // asking before pausing plans with a task in progress
+  const [refused, setRefused] = useState<string[]>([]) // the plans gad didn't pause or resume, and why
   const [form, setForm] = useState<{ action: string; plans: string[]; n: number }>()
+  const [where, setWhere] = useState<string>() // the slug of the plan whose workspaces the drawer shows
   // The button the drawer was opened with, for the focus to go back to.
   const opener = useRef<HTMLElement>(null)
   function openForm(action: string, plans: string[]) {
     opener.current = document.activeElement as HTMLElement
+    setWhere(undefined)
     setForm({ action, plans, n: Date.now() })
+  }
+  function showWorkspaces(p: Plan) {
+    opener.current = document.activeElement as HTMLElement
+    setForm(undefined)
+    setWhere(p.slug)
   }
   const head = (
     <div className="list-head">
@@ -92,6 +102,9 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
       {form && <RequestForm key={form.n} plans={plans ?? []} action={form.action} picked={form.plans} made={(r) => location.assign(requestPath(r.slug))} autoFocus />}
     </RequestDrawer>
   )
+  // Looked up in the list each time, so that what the list polls shows in the open drawer too.
+  const shown = where === undefined ? undefined : plans?.find((p) => p.slug === where)
+  const workspaces = shown && <WorkspacesDrawer p={shown} close={() => setWhere(undefined)} opener={opener} />
   return (
     <>
       {head}
@@ -107,6 +120,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
         list(plans)
       )}
       {drawer}
+      {workspaces}
     </>
   )
 
@@ -134,6 +148,13 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
         else next.delete(s)
       }
       setPicked(next)
+    }
+    /** Pauses or resumes the picked plans; the list shows it once gad has, and the picks are cleared. */
+    async function setStatus(to: 'paused' | 'active') {
+      const failed = await changeStatus(chosen, to)
+      setRefused(failed)
+      setPausing(false)
+      if (!failed.length) setPicked(new Set())
     }
     const shown = filterPlans(plans, filters)
     const filtered = filters.q || filters.repo || filters.workspace || filters.machine || filters.state || filters.tags.length > 0
@@ -175,9 +196,19 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
           )}
           <select aria-label="State" value={filters.state} onChange={(e) => change({ state: e.target.value as Filters['state'] })}>
             <option value="">Any state</option>
-            <option value="you">Waiting on you</option>
-            <option value="finished">Finished, not closed</option>
-            <option value="working">An agent is working</option>
+            <optgroup label="Active">
+              <option value="active">All active</option>
+              <option value="you">Waiting on you</option>
+              <option value="progress">In progress</option>
+              <option value="finished">Finished, not closed</option>
+              <option value="working">An agent is working</option>
+            </optgroup>
+            <optgroup label="Paused">
+              <option value="paused">All paused</option>
+            </optgroup>
+            <optgroup label="Closed">
+              <option value="closed">All closed</option>
+            </optgroup>
           </select>
           {(tags.length > 0 || filters.tags.length > 0) && <TagFilter all={tags} tags={filters.tags} tagMode={filters.tagMode} change={change} />}
           {filtered && (
@@ -194,8 +225,15 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
           clear={() => setPicked(new Set())}
           open={setAsking}
           form={(action) => openForm(action, chosen.map((p) => p.slug))}
+          pause={(to) => (to === 'paused' && chosen.some((p) => p.counts.in_progress > 0) ? setPausing(true) : setStatus(to))}
         />
+        {refused.length > 0 && (
+          <p role="alert" className="failed">
+            {refused.join('\n')}
+          </p>
+        )}
         {asking && <RequestDialog action={asking} picked={chosen} close={() => setAsking(undefined)} done={(made) => location.assign(madePath(made))} />}
+        {pausing && <PauseDialog picked={chosen} close={() => setPausing(false)} pause={() => setStatus('paused')} />}
         {shown.length === 0 && (
           <p>
             No plans match.{' '}
@@ -205,22 +243,52 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
           </p>
         )}
         {sections(shown, filters.group, filters.workspace).map((s) => {
-          // The closed plans are many and rarely wanted, so that section folds, like a Notion toggle. A search opens it.
-          const folds = filters.group === 'status' && s.title === 'Closed'
-          const open = !folds || showClosed || filters.q !== ''
+          const table = (of: Section) => (
+            <PlanTable plans={sortPlans(of.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={of.title} filters={filters} toggleTag={toggleTag} showWorkspaces={showWorkspaces} />
+          )
+          if (filters.group !== 'status') {
+            return (
+              <section key={s.title + (s.directory ?? '')} aria-label={`${s.title} plans`}>
+                <h2>
+                  {s.title} {s.directory && <small className="soft">in <code>{s.directory}</code></small>} <span className="num">{s.plans.length}</span>
+                </h2>
+                {table(s)}
+              </section>
+            )
+          }
+          // Grouped by status: each state is a band, with its sub-states under it, and every one folds.
+          // While searching every group is open, so the arrows give way to blanks that keep the titles in line.
+          const fold = (key: string, title: string) =>
+            filters.q.trim() !== '' ? (
+              <span className="fold-toggle" aria-hidden="true" />
+            ) : (
+              <button type="button" className="fold-toggle" aria-expanded={isOpen(key, filters)} aria-label={`${isOpen(key, filters) ? 'Collapse' : 'Expand'} ${title} plans`} onClick={() => change(toggleFold(key, filters))}>
+                <span aria-hidden="true">{isOpen(key, filters) ? '▾' : '▸'}</span>
+              </button>
+            )
           return (
-            <section key={s.title + (s.directory ?? '')} aria-label={`${s.title} plans`}>
-              <h2>
-                {folds && filters.q === '' && (
-                  <button type="button" className="fold-toggle" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${s.title} plans`} onClick={() => setShowClosed(!open)}>
-                    <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-                  </button>
-                )}
-                {s.title} {s.directory && <small className="soft">in <code>{s.directory}</code></small>} <span className="num">{s.plans.length}</span>
-              </h2>
-              {open && (
-                <PlanTable plans={sortPlans(s.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={s.title} filters={filters} toggleTag={toggleTag} />
-              )}
+            <section key={s.key} className="state" aria-label={`${s.title} plans`}>
+              <div className={`band band-${s.key}`}>
+                <h2>
+                  {fold(s.key, s.title)}
+                  <StateMark state={s.key} />
+                  {s.title} <span className="num">{s.plans.length}</span>
+                </h2>
+                <p>{bandNote(s)}</p>
+              </div>
+              {isOpen(s.key, filters) &&
+                (s.subs
+                  ? s.subs.map((sub) => (
+                      <section key={sub.key} className="substate" aria-label={`${s.title}: ${sub.title}`}>
+                        <h3>
+                          {fold(sub.key, sub.title)}
+                          {sub.title} <span className="num">{sub.plans.length}</span>
+                          {SUB_NOTES[sub.key] && <small className="soft">{SUB_NOTES[sub.key]}</small>}
+                        </h3>
+                        {isOpen(sub.key, filters) && table(sub)}
+                      </section>
+                    ))
+                  : table(s))}
             </section>
           )
         })}
@@ -229,7 +297,7 @@ function PlanList({ plans, error }: { plans?: Plan[]; error?: string }) {
   }
 }
 
-function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, toggleTag }: {
+function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, toggleTag, showWorkspaces }: {
   plans: Plan[]
   all: Plan[]
   sort: Sort
@@ -239,6 +307,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
   group: string
   filters: Filters
   toggleTag: (tag: string) => void
+  showWorkspaces: (p: Plan) => void
 }) {
   const can = plans.filter(pickable).map((p) => p.slug)
   const now = useNow(60_000) // the cells' blue fades as time passes, even when no plan changes
@@ -277,11 +346,11 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
     },
     {
       key: 'repo',
-      label: 'Repository, workspace',
+      label: 'Repository, latest workspace',
       cell: (p) => (
         <>
-          {p.repo ? <span title={p.repo}>{p.repo.split('/').pop()}</span> : <span className="soft">None</span>}
-          <Where p={p} />
+          {p.repo ? <span title={p.repo}>{p.repo.split('/').pop()}</span> : <span className="soft">No repository</span>}
+          <Where p={p} show={() => showWorkspaces(p)} />
         </>
       ),
     },
@@ -315,7 +384,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
       // As on a plan's own page: only where there's work an agent could start on.
       cell: (p) => (
         <>
-          {!closed(p) && p.counts.done < p.counts.total && <CopyIcon icon="play" text={startPrompt(p, location.origin)} label={`Copy the prompt to start an agent on ${p.title}`} />}
+          {p.status === 'active' && p.counts.done < p.counts.total && <CopyIcon icon="play" text={startPrompt(p, location.origin)} label={`Copy the prompt to start an agent on ${p.title}`} />}
           <CopyIcon icon="search" text={lookupPrompt(p, location.origin)} label={`Copy the prompt to look up ${p.title} in gad and summarize it`} />
         </>
       ),
@@ -334,15 +403,68 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
   )
 }
 
-/** How many workspaces agents worked on it in, and on which machines. Every row says it, so the rows are the same height. */
-function Where({ p }: { p: Plan }) {
-  const n = p.workspaces.length
-  const on = machineNames(p.workspaces)
+/** A state's mark in its band: the pause bars for Paused. Active and Closed have none, so their sub-states' titles line
+ * up with their own. */
+const StateMark = ({ state }: { state: string }) => (state === 'paused' ? <PauseMark /> : null)
+
+/** What a state's band says it means, with its sub-states' counts. */
+function bandNote(s: Section): string {
+  const counts = s.subs?.map((sub) => `${sub.plans.length} ${sub.title.charAt(0).toLowerCase()}${sub.title.slice(1)}`).join(', ')
+  switch (s.key) {
+    case 'active':
+      return `Agents work on these.${counts ? ` ${counts}.` : ''}`
+    case 'paused':
+      return 'Not in the Inbox, and agents don’t start their tasks. Pick one and choose Resume to put it back.'
+    default:
+      return 'Nobody works on these.'
+  }
+}
+
+/** The line beside a sub-state's heading, when it needs one. */
+const SUB_NOTES: Record<string, string> = { 'active.finished_not_closed': 'Every task is done or skipped: close it, or add work.' }
+
+/** The latest workspace agents worked on it in: its folder, then the machine and how many others, which opens them all
+ * in a drawer. Every row says something here ("0 workspaces"), so the rows are the same height. */
+function Where({ p, show }: { p: Plan; show: () => void }) {
+  const [latest] = p.workspaces
+  if (!latest) return <small className="sub">0 workspaces</small>
+  const more = p.workspaces.length - 1
+  const on = [latest.machine ? `on ${latest.machine.name}` : 'on a machine gad doesn’t know', more > 0 && `+${more} ${more === 1 ? 'workspace' : 'workspaces'}`].filter(Boolean).join('. ')
   return (
-    <small className="sub" title={p.workspaces.map((w) => onMachine(w.machine, w.branch ?? 'detached')).join('; ') || undefined}>
-      {n} {n === 1 ? 'workspace' : 'workspaces'}
-      {on ? `, on ${on}` : ''}
-    </small>
+    <>
+      <code className="folder" title={`Last used ${isoMinute(latest.last_at)}, branch ${latest.branch ?? 'detached'}`}>
+        {latest.directory}
+      </code>
+      <button type="button" className="link sub" aria-label={`Workspaces of ${p.title}: ${on}`} onClick={show}>
+        {on}
+      </button>
+    </>
+  )
+}
+
+/** Every workspace agents worked on a plan in, the latest first. */
+function WorkspacesDrawer({ p, close, opener }: { p: Plan; close: () => void; opener: RefObject<HTMLElement | null> }) {
+  const n = p.workspaces.length
+  return (
+    <Drawer open close={close} opener={opener} title="Workspaces" description={p.title} closeLabel="Close the workspaces">
+      <p className="soft drawer-note">
+        {n} {n === 1 ? 'workspace' : 'workspaces'}, the latest first. A workspace is a folder on a machine where an agent started or finished one of its tasks.
+      </p>
+      <ul className="workspaces">
+        {p.workspaces.map((w, i) => (
+          <li key={w.slug}>
+            <div className="ws-head">
+              <b>{w.machine?.name ?? 'A machine gad doesn’t know'}</b>
+              {i === 0 && <span className="soft">Latest</span>}
+            </div>
+            <code>{w.directory}</code>
+            <div className="soft">
+              Branch <code>{w.branch ?? 'detached'}</code> · last used {isoMinute(w.last_at)}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Drawer>
   )
 }
 
@@ -358,31 +480,15 @@ function CopyOf({ slug, all }: { slug: string; all: Plan[] }) {
 
 /** What's going on in the plan, as tags. */
 function StateTags({ p }: { p: Plan }) {
-  const tags: [string, Tone, string?][] = []
   const r = p.request
   const req = r && (
     <Tag key="request" href={requestPath(r.slug)} tone={r.status === 'review' ? 'run' : 'you'}>
       {KIND_WORD[r.kind] ?? r.kind}: {LABEL[TURN[r.status as keyof typeof TURN]].toLowerCase()}
     </Tag>
   )
-  if (onYou(p)) {
-    const [first] = p.yours
-    const what =
-      p.yours.length > 1
-        ? `${p.yours.length} for you`
-        : first.kind === 'user_question'
-          ? 'Question for you'
-          : 'Action for you'
-    tags.push([what, 'you', p.yours.map((y) => `${y.number}: ${y.title}`).join('\n')])
-  }
-  if (p.agent_working && !closed(p)) tags.push(['Agent working', 'run'])
-  if (finished(p)) tags.push(['Finished, not closed', 'plain'])
-  if (p.stale && !closed(p)) tags.push(['No recent changes', 'plain'])
-  if (p.status === 'completed') tags.push(['Completed', 'ok'])
-  if (p.status === 'archived') tags.push(['Archived', 'plain'])
   return [
     req,
-    ...tags.map(([text, tone, title]) => (
+    ...stateTags(p).map(({ text, tone, title }) => (
       <Tag key={text} tone={tone} title={title}>
         {text}
       </Tag>

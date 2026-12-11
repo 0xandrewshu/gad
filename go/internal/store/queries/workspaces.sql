@@ -20,7 +20,7 @@ INSERT INTO workspaces (id, slug, host, machine_id, repo, directory, branch, cre
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListInProgress :many
--- Every task in progress, in plans that aren't completed or archived, with its plan's slug.
+-- Every task in progress, in plans being worked (active: not paused, completed or archived), with its plan's slug.
 SELECT t.id, t.plan_id, t.slug, p.slug AS plan_slug FROM tasks t
 JOIN plans p ON p.id = t.plan_id
 WHERE t.status = 'in_progress' AND p.status = 'active';

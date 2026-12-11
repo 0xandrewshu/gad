@@ -2,7 +2,11 @@ usage: gad plans update <plan> [json] [--force]
 
   a whole document   replaces the stored plan; rows are matched by id, then slug
   header fields      a partial object such as {"title": "New"} changes just those fields
-  {"status": …}      active, completed or archived: the only way a plan's status changes
+  {"status": …}      active, paused, completed or archived: the only way a plan's status
+                     changes. paused sets an open plan aside: out of the Inbox and the active
+                     lists, and no task of it starts, though its questions go to agents as
+                     usual; active resumes it. Pausing warns of tasks in progress, whose
+                     agents aren't stopped. A closed plan isn't paused: reopen it first
   repo, branch,      where the plan belongs (github.com/acme/shop or a remote's URL, a branch,
   worktree           a checkout); null clears one
   {"tags": […]}      the plan's whole list of tags; [] clears it (to add one: gad plans tag)
@@ -14,5 +18,6 @@ id and plan_id can't change. Prints the plan as get does.
 
 example:
   gad plans update 2026-12-01-demo '{"status": "completed"}'
+  gad plans update 2026-12-01-demo '{"status": "paused"}'
 
 see also: gad help json-input · session

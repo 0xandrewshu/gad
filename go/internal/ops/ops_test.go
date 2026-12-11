@@ -232,6 +232,40 @@ func TestFinishTask(t *testing.T) {
 	}
 }
 
+// TestPausedPlan: on a paused plan, tasks next, tasks start and runs start on a
+// task are refused with how it's resumed (a question's run still starts: Task 2.9), and a task in progress may still be finished, which then says to stop rather than
+// naming a next task.
+func TestPausedPlan(t *testing.T) {
+	st := basic(t)
+	ctx := context.Background()
+	if err := st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.SetPlanStatus(ctx, basicPlan, plan.PlanPaused)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.SetChange(store.Change{Actor: "test", Command: "tasks start", Session: "s1"})
+	const todo = "00000000-0000-7000-8000-000000000006" // 2B.1
+	resume := `plan basic is paused, so no work on it starts: stop here, and don't retry. It goes on once the user resumes it (gad plans update basic '{"status": "active"}')`
+	if _, err := update(t, st, ops.Deps{}, ops.Next, ops.NextInput{PlanID: basicPlan}); err == nil || err.Error() != resume {
+		t.Errorf("tasks next: %v; want %q", err, resume)
+	}
+	if _, err := update(t, st, ops.Deps{}, ops.StartTask, ops.TaskStartInput{ID: todo}); err == nil || err.Error() != resume {
+		t.Errorf("tasks start: %v; want %q", err, resume)
+	}
+	if _, err := update(t, st, ops.Deps{}, ops.StartRun, ops.RunStartInput{ID: todo}); err == nil || err.Error() != resume {
+		t.Errorf("runs start: %v; want %q", err, resume)
+	}
+	st.SetChange(store.Change{Actor: "test", Command: "tasks finish", Session: "s1"})
+	out, err := update(t, st, ops.Deps{}, ops.FinishTask, ops.TaskFinishInput{ID: basicTask, Log: "Done before the pause."})
+	if err != nil || out.Finished.Task.Status != plan.StatusCompleted {
+		t.Fatalf("tasks finish on a paused plan: %+v, %v; want 1.2 completed", out.Finished.Task, err)
+	}
+	if out.Finished.Next.Task != nil || out.Say != "basic is paused: stop here, and don't start another task. It goes on once the user resumes it" {
+		t.Errorf("finish's next: %+v, %q; want none, and to stop", out.Finished.Next.Task, out.Say)
+	}
+}
+
 func TestTaskWorkedIn(t *testing.T) {
 	st := basic(t)
 	const done = "00000000-0000-7000-8000-000000000003" // 1.1, completed

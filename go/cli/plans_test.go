@@ -425,14 +425,14 @@ func TestPlanStatus(t *testing.T) {
 	if !strings.Contains(got, `"status": "active"`) {
 		t.Errorf("a new plan isn't active:\n%s", got)
 	}
-	for _, s := range []string{"archived", "active", "completed"} {
+	for _, s := range []string{"paused", "archived", "active", "completed"} { // a closed plan isn't paused
 		out := mustRun(t, "plans", "update", f.PlanID, `{"status": "`+s+`"}`, "--db", db)
 		checkSchema(t, "plan.v1.json", out)
 		if !strings.Contains(out, `"status": "`+s+`"`) {
 			t.Errorf("update to %s:\n%s", s, out)
 		}
 	}
-	if code, _, stderr := runWith("", "plans", "update", f.PlanID, `{"status": "done"}`, "--db", db); code != ExitUsage || !strings.Contains(stderr, "want active, completed or archived") {
+	if code, _, stderr := runWith("", "plans", "update", f.PlanID, `{"status": "done"}`, "--db", db); code != ExitUsage || !strings.Contains(stderr, "want active, paused, completed or archived") {
 		t.Errorf("unknown status: exit %d, %s", code, stderr)
 	}
 	mustRunIn(t, basicJSON, "plans", "create", "--db", db)
@@ -471,6 +471,40 @@ func TestPlanStatus(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "archive")
 	if out := mustRun(t, "sync", "pull", f.PlanID, "--dir", other, "--db", db); filesOf(t, out).Markdown != filepath.Join(other, "2026-12-01-demo.md") {
 		t.Errorf("pull --dir: %s", out)
+	}
+}
+
+// TestPauseWarnsOfTasksInProgress: pausing a plan with a task in progress
+// warns, naming the task and how to resume, since its agent goes on; pausing one with none, or a paused one again,
+// doesn't.
+func TestPauseWarnsOfTasksInProgress(t *testing.T) {
+	md, db := syncDir(t)
+	f, _ := pushOK(t, md, db)
+	pause := func() string {
+		code, out, stderr := runWith("", "plans", "update", f.PlanID, `{"status": "paused"}`, "--db", db)
+		if code != ExitOK || !strings.Contains(out, `"status": "paused"`) {
+			t.Fatalf("pause: exit %d\n%s\n%s", code, out, stderr)
+		}
+		return stderr
+	}
+	if stderr := pause(); strings.Contains(stderr, "in progress") {
+		t.Errorf("paused with no task in progress, it warns: %s", stderr)
+	}
+	mustRun(t, "plans", "update", f.PlanID, `{"status": "active"}`, "--db", db)
+	mustRun(t, "tasks", "update", f.PlanID+":1.1", `{"status": "in_progress"}`, "--db", db)
+	want := `2026-12-01-demo is paused with tasks in progress: 1.1. Pausing doesn't stop the agents working them. ` +
+		`To resume it: gad plans update 2026-12-01-demo '{"status": "active"}'`
+	if stderr := pause(); !strings.Contains(stderr, want) {
+		t.Errorf("pause with 1.1 in progress: want %q in\n%s", want, stderr)
+	}
+	if stderr := pause(); strings.Contains(stderr, "in progress") {
+		t.Errorf("pausing a paused plan warns again: %s", stderr)
+	}
+	// Pausing a closed plan would reopen it unnoticed.
+	mustRun(t, "plans", "update", f.PlanID, `{"status": "archived"}`, "--db", db)
+	code, _, stderr := runWith("", "plans", "update", f.PlanID, `{"status": "paused"}`, "--db", db)
+	if code == ExitOK || !strings.Contains(stderr, "plan 2026-12-01-demo is archived: only an open plan is paused. Reopen it first") {
+		t.Errorf("an archived plan paused: exit %d, %s", code, stderr)
 	}
 }
 

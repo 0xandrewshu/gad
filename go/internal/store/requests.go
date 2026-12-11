@@ -159,10 +159,10 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 		if slices.ContainsFunc(plans, func(o db.Plan) bool { return o.ID == p.ID }) {
 			return Request{}, fmt.Errorf("plan %s is given twice", p.Slug)
 		}
-		// A reopen is about closed plans; a request in words, about any; the others, about active ones.
-		switch active := p.Status == string(plan.PlanActive); {
+		// A reopen is about closed plans; a request in words, about any; the others, about open ones (active or paused).
+		switch active := !plan.PlanStatus(p.Status).Closed(); {
 		case in.Kind == RequestReopen && active:
-			return Request{}, fmt.Errorf("plan %s is active: only a completed or archived plan is reopened", p.Slug)
+			return Request{}, fmt.Errorf("plan %s is %s: only a completed or archived plan is reopened", p.Slug, p.Status)
 		case !active && in.Kind != RequestReopen && in.Kind != RequestUpdate && in.Kind != RequestGeneral:
 			return Request{}, fmt.Errorf("plan %s is %s already", p.Slug, p.Status)
 		}

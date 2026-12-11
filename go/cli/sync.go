@@ -372,7 +372,7 @@ func runSyncPull(env Env, args []string) int {
 		}
 		p = ps[0]
 	}
-	if status := p.doc.Plan.Status; status != plan.PlanActive && status != "" && !flagSet(fs, "dir") {
+	if status := p.doc.Plan.Status; status.Closed() && !flagSet(fs, "dir") {
 		// A closed plan isn't worked on: don't write it into plans/ by accident.
 		return fail(env, "plan %s is %s, and isn't written to %s. To write it anyway, name the directory: gad sync pull %s --dir <dir>",
 			p.doc.Plan.Slug, status, *dir, pos[0])
@@ -408,7 +408,7 @@ func pullAll(env Env, dbPath, dir string, discard bool) int {
 		for _, p := range list {
 			switch {
 			case !store.InRepo(p.Repo, repos):
-			case p.Status != plan.PlanActive && p.Status != "":
+			case !p.Status.Worked():
 				closed++
 			default:
 				ids = append(ids, p.ID)
@@ -417,8 +417,8 @@ func pullAll(env Env, dbPath, dir string, discard bool) int {
 		if ps, err = loadPulls(st, ids); err != nil {
 			return fail(env, "%v", err)
 		}
-		ps = slices.DeleteFunc(ps, func(p *pull) bool { // completed or archived since the list was read
-			done := p.doc.Plan.Status != plan.PlanActive && p.doc.Plan.Status != ""
+		ps = slices.DeleteFunc(ps, func(p *pull) bool { // closed or paused since the list was read
+			done := !p.doc.Plan.Status.Worked()
 			if done {
 				closed++
 			}
@@ -431,7 +431,7 @@ func pullAll(env Env, dbPath, dir string, discard bool) int {
 		fmt.Fprintf(env.Stderr, "gad: no active plans to pull from %s\n", dbPath) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	if closed > 0 {
-		fmt.Fprintf(env.Stderr, "gad: left out %d completed or archived; to write one: gad sync pull <plan> --dir <dir>\n", closed) //nolint:errcheck // stderr: nowhere left to report a failed write
+		fmt.Fprintf(env.Stderr, "gad: left out %d paused, completed or archived; to write one: gad sync pull <plan>, with --dir <dir> for a completed or archived one\n", closed) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	refused := 0
 	for _, p := range ps {

@@ -1,78 +1,154 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { Button } from './components/Button'
 import { Dialog } from './components/Dialog'
-import { get, send } from './api'
+import { get, send, setPlanStatus } from './api'
 import type { Page } from './plan'
-import { closed, type Plan } from './planOrder'
+import { actionBar, type BarButton, type Plan } from './planOrder'
 import { requestPath } from './requestsData'
 
 export type Action = 'close' | 'combine' | 'spin_off'
 
-/** The bar under the filters once plans are picked: what can be asked of them. Update
- * and Close open the request form, filled in for that action; Combine and
- * Spin off keep their dialog, which names the new plan and picks the tasks. */
+/** The bar under the filters once plans are picked: what can be asked of them, in two groups
+ *. Change state pauses or resumes them at once, and Close and
+ * Reopen open the request form, filled in for that action; Manage tasks has Update, which does the same, and Combine
+ * and Spin off, which keep their dialog, which names the new plan and picks the tasks. Closed plans can only be
+ * reopened. */
 export function ActionBar({
   picked,
   clear,
   open,
   form,
+  pause,
 }: {
   picked: Plan[]
   clear: () => void
   open: (a: Action) => void
   form: (action: string) => void
+  pause: (to: 'paused' | 'active') => void
 }) {
   const [why, setWhy] = useState(false)
   if (!picked.length) return null
   const repos = new Set(picked.map((p) => p.repo)).size
-  const shut = picked.filter(closed).length
-  if (shut > 0)
-    return (
-      <div className="action-bar" role="toolbar" aria-label="Ask about the plans you picked">
-        <b>{picked.length} selected</b>
-        {shut === picked.length ? (
-          <Button onClick={() => form('Reopen')}>
-            Reopen
-          </Button>
-        ) : (
-          <small role="status" className="soft">
-            {shut} of them {shut === 1 ? 'is' : 'are'} closed: pick only closed plans to reopen them, or only open ones for the rest.
-          </small>
-        )}
-        <Button variant="text" onClick={clear}>
-          Clear
-        </Button>
-      </div>
-    )
+  const { state, note, tasks } = actionBar(picked)
+  const button: Record<BarButton, ReactNode> = {
+    pause: <Button onClick={() => pause('paused')}>Pause</Button>,
+    resume: <Button onClick={() => pause('active')}>Resume</Button>,
+    close: <Button onClick={() => form('Close')}>Close</Button>,
+    reopen: <Button onClick={() => form('Reopen')}>Reopen</Button>,
+    update: <Button onClick={() => form('Update')}>Update</Button>,
+    spin_off: <Button onClick={() => open('spin_off')}>Spin off tasks</Button>,
+    combine: (
+      <Button aria-disabled={repos > 1} onClick={() => (repos > 1 ? setWhy(true) : open('combine'))}>
+        Combine
+      </Button>
+    ),
+  }
+  const each = (bs: BarButton[]) => bs.map((b) => <Fragment key={b}>{button[b]}</Fragment>)
   return (
     <div className="action-bar" role="toolbar" aria-label="Ask about the plans you picked">
       <b>{picked.length} selected</b>
-      <Button onClick={() => form('Update')}>
-        Update
-      </Button>
-      <Button onClick={() => form('Close')}>
-        Close
-      </Button>
-      {picked.length === 1 ? (
-        <Button onClick={() => open('spin_off')}>
-          Spin off tasks
-        </Button>
-      ) : (
-        <Button aria-disabled={repos > 1} onClick={() => (repos > 1 ? setWhy(true) : open('combine'))}>
-          Combine
-        </Button>
+      <Group label="Change state">
+        {each(state)}
+        {note && (
+          <small role="status" className="soft">
+            {note}
+          </small>
+        )}
+      </Group>
+      {tasks.length > 0 && (
+        <Group label="Manage tasks">
+          {each(tasks)}
+          {tasks.includes('combine') && repos > 1 && (
+            <small role="status" className={why ? 'why' : 'soft'}>
+              Plans from different repositories can't be combined.
+            </small>
+          )}
+        </Group>
       )}
-      <Button variant="text" onClick={clear}>
+      <Button variant="text" className="clear" onClick={clear}>
         Clear
       </Button>
-      {repos > 1 && (
-        <small role="status" className={why ? 'why' : 'soft'}>
-          Plans from different repositories can't be combined.
-        </small>
-      )}
     </div>
   )
 }
+
+/** A labelled group of the bar's buttons, after a divider. */
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <span className="divider" aria-hidden="true" />
+      <span className="group" role="group" aria-label={label}>
+        <span className="group-label" aria-hidden="true">
+          {label}
+        </span>
+        {children}
+      </span>
+    </>
+  )
+}
+
+/** Pauses or resumes each plan, and says which ones gad refused, if any. */
+export async function changeStatus(plans: Plan[], to: 'paused' | 'active'): Promise<string[]> {
+  const failed: string[] = []
+  for (const p of plans) {
+    try {
+      await setPlanStatus(p.slug, to)
+    } catch (err) {
+      failed.push(`${p.title}: ${(err as Error).message}`)
+    }
+  }
+  return failed
+}
+
+/** Asks before pausing plans with a task in progress: pausing doesn't stop the agent on it. */
+export function PauseDialog({ picked, close, pause }: { picked: Plan[]; close: () => void; pause: () => Promise<void> }) {
+  const busyOnes = picked.filter((p) => p.counts.in_progress > 0)
+  const [working, setWorking] = useState<{ plan: Plan; tasks: string[] }[]>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    Promise.all(
+      busyOnes.map((plan) =>
+        get<Page>(`/api/plans/${encodeURIComponent(plan.slug)}`).then((page) => ({
+          plan,
+          tasks: page.phases.flatMap((ph) => ph.tasks.filter((t) => t.kind === 'task' && t.status === 'in_progress').map((t) => t.slug)),
+        })),
+      ),
+    ).then(setWorking, (err: Error) => setError(err.message))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the plans picked when it opened
+  }, [])
+  const n = picked.length
+  return (
+    <Dialog className="ask" title={n === 1 ? `Pause ${picked[0].title}?` : `Pause ${n} plans?`} close={close}>
+      <p>{n === 1 ? 'It leaves' : 'They leave'} the Inbox, and agents don’t start {n === 1 ? 'its' : 'their'} tasks. Their questions and comments still go to agents as usual.</p>
+      {working?.map(({ plan, tasks }) => (
+        <p key={plan.id} className="in-progress">
+          {tasks.length === 1 ? 'Task' : 'Tasks'} {andList(tasks)}
+          {n > 1 && ` of ${plan.title}`} {tasks.length === 1 ? 'is' : 'are'} in progress: {tasks.length === 1 ? 'its agent' : 'their agents'} can still finish {tasks.length === 1 ? 'it' : 'them'}.
+        </p>
+      ))}
+      {!working && !error && <p className="soft">Looking up the tasks in progress…</p>}
+      {error && <p className="failed">Can’t load the tasks in progress: {error}</p>}
+      <div className="actions">
+        <Button
+          variant="go"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true)
+            await pause()
+            setBusy(false)
+          }}
+        >
+          Pause
+        </Button>
+        <Button onClick={close}>Cancel</Button>
+      </div>
+    </Dialog>
+  )
+}
+
+/** "2.3", "2.3 and 2.4", "2.3, 2.4 and 3.1". */
+const andList = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)
 
 const WORDS: Record<Action, { verb: string; why: string; checks: string[]; ask: (n: number) => string }> = {
   close: {

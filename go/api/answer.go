@@ -375,6 +375,7 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 	var page mdplan.Page
 	var doc plan.Document
 	var dir, inserted string
+	var paused *string
 	var next *PageNext
 	started := []PageStarted{}
 	var away elsewhere
@@ -395,6 +396,9 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if inserted, origin.UpdatedAt, err = tx.PlanTimes(ctx, doc.Plan.ID); err != nil {
 			return err
 		}
+		if paused, err = pausedAt(ctx, tx, doc.Plan.ID, doc.Plan.Status, origin.UpdatedAt); err != nil {
+			return err
+		}
 		if err := refuseClosed(doc.Plan); err != nil {
 			return err
 		}
@@ -407,6 +411,9 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if _, origin.UpdatedAt, err = tx.PlanTimes(ctx, doc.Plan.ID); err != nil { // fn's change
 			return err
 		}
+		if paused, err = pausedAt(ctx, tx, doc.Plan.ID, page.Status, origin.UpdatedAt); err != nil { // page has fn's status
+			return err
+		}
 		if away, err = c.elsewhere(ctx, tx, doc.Plan.ID, origin); err != nil {
 			return err
 		}
@@ -416,7 +423,9 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 	if err == nil && saved != nil {
 		saved()
 	}
-	return newPage(page, away.on(c.Agents.page(doc, origin, dir)), started, next, doc, origin, inserted), err
+	p := newPage(page, away.on(c.Agents.page(doc, origin, dir)), started, next, doc, origin, inserted)
+	p.PausedAt = paused
+	return p, err
 }
 
 func writeRefusal(w http.ResponseWriter, err error, page Page) {

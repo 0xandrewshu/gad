@@ -171,6 +171,42 @@ func (q *Queries) ListAgentSaves(ctx context.Context, since string) ([]ListAgent
 	return items, nil
 }
 
+const listPlanStatuses = `-- name: ListPlanStatuses :many
+SELECT CAST(COALESCE(json_extract(row, '$.status'), '') AS TEXT) AS status, created_at FROM change_items
+WHERE plan_id = ? AND entity = 'plans' AND row_id = plan_id
+ORDER BY change_id DESC, id DESC
+`
+
+type ListPlanStatusesRow struct {
+	Status    string
+	CreatedAt string
+}
+
+// A plan's status after each change to its row, newest first, with when: Tx.PausedSince. The plan's own rows are a
+// few of its items, which change_items_plan_change finds by plan_id.
+func (q *Queries) ListPlanStatuses(ctx context.Context, planID string) ([]ListPlanStatusesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPlanStatuses, planID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlanStatusesRow{}
+	for rows.Next() {
+		var i ListPlanStatusesRow
+		if err := rows.Scan(&i.Status, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlanWorkspaces = `-- name: ListPlanWorkspaces :many
 SELECT plan_id, workspace_id, CAST(MAX(at) AS TEXT) AS last_at FROM (
   SELECT r.plan_id AS plan_id, r.workspace_id AS workspace_id, r.created_at AS at FROM runs r

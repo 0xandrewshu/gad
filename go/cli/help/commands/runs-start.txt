@@ -8,8 +8,8 @@ on the same thing:
   another session's, unfinished  refused, with who, where and when, and nothing is saved:
     at most 5 minutes ago        leave it, and take something else: gad tasks next <plan>
     longer ago                   stop, and ask the user if you should take it over
-A task that's blocked, paused or done can't be started. For a task, gad tasks start does the same
-and prints what to do.
+A task that's blocked, paused or done can't be started, nor a task of a paused plan; a question
+of a paused plan can. For a task, gad tasks start does the same and prints what to do.
   --take-over   start anyway. Only when the user said so
   --dry-run     run every check and print the result; save nothing
 Prints {"run": {…}}.

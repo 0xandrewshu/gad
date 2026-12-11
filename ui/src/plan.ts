@@ -20,6 +20,7 @@ export type Page = {
   created_time: string | null // the moment, when gad knows it: from the plan's ID, if that's on created_at's day
   updated_at: string // when it or any of its rows last changed
   workspaces: PlanWorkspace[] // where agents worked on it, the latest first
+  paused_at: string | null // when a paused plan was paused; null for one that isn't
 }
 
 /** A machine that runs gad, by its name now (plan.Machine in go/internal/plan). */
@@ -171,8 +172,13 @@ export type Option = { key: string; name_html: string; detail_html: string; cost
 
 export type Status = 'completed' | 'skipped' | 'in_progress' | 'blocked' | 'paused' | 'todo'
 
-/** Whether the plan is completed or archived. gad then takes no answers for it. */
-export const isClosed = (page: Page) => page.status !== 'active'
+/** Whether the plan is completed or archived. gad then takes no answers for it. A paused plan isn't: its answers go to
+ * agents as on an active plan. */
+export const isClosed = (page: Page) => page.status === 'completed' || page.status === 'archived'
+
+/** Whether the plan is paused: set aside, still open. It isn't in the Inbox and agents don't start its tasks, but its
+ * questions go to agents as usual. */
+export const isPaused = (page: Page) => page.status === 'paused'
 
 export const isDone = (t: Task) => t.status === 'completed' || t.status === 'skipped'
 

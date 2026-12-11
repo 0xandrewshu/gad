@@ -4,8 +4,9 @@ Begin a task, before you work on it. Puts it in progress, logs that you have it,
 there is on it, with the steps to take: {"task", "notes", "artifacts", "waited_on", "steps"}.
 waited_on are the tasks it waits on: their worked_in has the branch and commit where each was
 finished, the code this one builds on. Starting your own again prints the same.
-It's refused, with what to do, when the task is blocked, paused or done, and when another session
-started on it and hasn't finished (gad runs start --help has the rules, and starts a question).
+It's refused, with what to do, when the task is blocked, paused or done, when its plan is paused
+(stop there: it goes on once the user resumes it), and when another session started on it and
+hasn't finished (gad runs start --help has the rules, and starts a question).
   --take-over   start though another session has it. Only when the user said so
   --dry-run     run every check and print the result; save nothing
 

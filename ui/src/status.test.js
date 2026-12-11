@@ -54,6 +54,16 @@ test('a plan that is closed takes no answers', () => {
   assert.equal(countOnYou(p, blockers), 0)
 })
 
+test('a paused plan takes answers and sends them, as an active one does', () => {
+  const seen = (planStatus) => {
+    const p = { ...page([q('1.1'), q('1.2', answered)]), status: planStatus }
+    const blockers = blockersOf(p)
+    return { open: status(p, '1.1'), toSend: toSubmit(p, blockers).map((b) => b.key), sends: sends(p, blockers) }
+  }
+  assert.deepEqual(seen('paused'), seen('active'))
+  assert.deepEqual(seen('paused').toSend, ['1.2'])
+})
+
 test('a question that another session has', () => {
   const elsewhere = [{ task: '1.1', where: '~/code/shop on main', started_at: '2026-12-03T09:00:00Z' }]
   const taken = (what, runs) => page([q('1.1', what)], runs, '', elsewhere)

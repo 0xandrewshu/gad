@@ -71,21 +71,32 @@ func TagProblem(tag string) string {
 	return fmt.Sprintf("tag %q isn't 1 to 32 lower-case letters, digits and hyphens, starting with a letter or digit", tag)
 }
 
-// PlanStatus is a plan's status: active while it's worked, completed or archived once
-// /plan-complete has closed it and moved its file.
+// PlanStatus is a plan's status: active while it's worked, paused while it's set aside but still open, and completed
+// or archived once /plan-complete has closed it. Ask Closed or Worked
+// rather than comparing with PlanActive, so that each check says which of the two it means for a paused plan.
 type PlanStatus string
 
 const (
 	PlanActive    PlanStatus = "active"
+	PlanPaused    PlanStatus = "paused"
 	PlanCompleted PlanStatus = "completed"
 	PlanArchived  PlanStatus = "archived"
 )
 
 // PlanStatuses lists the plan statuses, for messages.
-var PlanStatuses = []PlanStatus{PlanActive, PlanCompleted, PlanArchived}
+var PlanStatuses = []PlanStatus{PlanActive, PlanPaused, PlanCompleted, PlanArchived}
 
 // Valid reports whether s is a plan status.
 func (s PlanStatus) Valid() bool { return slices.Contains(PlanStatuses, s) }
+
+// Closed reports whether the plan is done with: completed, or archived with tasks still open. A paused plan isn't: its
+// questions still take answers, which go to agents as on an active plan, and its file still belongs in plans/.
+func (s PlanStatus) Closed() bool { return s == PlanCompleted || s == PlanArchived }
+
+// Worked reports whether agents work the plan now: active, or "" for a document read from a file, which has no status
+// line and is active once saved. A paused plan isn't: it's left out of the Inbox and the lists of work, and no task of it
+// starts. Its questions aren't held: what the user answers on it goes to agents as on an active plan.
+func (s PlanStatus) Worked() bool { return s == PlanActive || s == "" }
 
 // Phase is a phase row of the Task List.
 type Phase struct {

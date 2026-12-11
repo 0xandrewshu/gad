@@ -159,10 +159,10 @@ func TestAcrossPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Four copies of basic.md (1.1 ✅, 1.2 ⌛, 2B.1 ⬜, 2B.1B ⏩), each with its own IDs.
+	// Five copies of basic.md (1.1 ✅, 1.2 ⌛, 2B.1 ⬜, 2B.1B ⏩), each with its own IDs.
 	ids := map[string]map[string]string{} // plan slug -> task slug -> task ID
 	planID := map[string]string{}
-	for i, name := range []string{"a-working", "b-todo-only", "c-done", "d-completed"} {
+	for i, name := range []string{"a-working", "b-todo-only", "c-done", "d-completed", "e-paused"} {
 		file := filepath.Join(dir, name+".md")
 		if err := os.WriteFile(file, src, 0o644); err != nil {
 			t.Fatal(err)
@@ -186,6 +186,7 @@ func TestAcrossPlans(t *testing.T) {
 	set("c-done", "1.2", "completed")
 	set("c-done", "2B.1", "completed")
 	mustRun(t, "plans", "update", planID["d-completed"], `{"status": "completed"}`, "--db", db)
+	mustRun(t, "plans", "update", planID["e-paused"], `{"status": "paused"}`, "--db", db) // with 1.2 in progress
 
 	slugs := func(out string) string {
 		var l plan.TaskList
@@ -203,7 +204,8 @@ func TestAcrossPlans(t *testing.T) {
 		want string
 	}{
 		{[]string{"--status", "in_progress"}, "101:1.2"},
-		{[]string{"--status", "in_progress", "--plan-status", "all"}, "101:1.2 401:1.2"},
+		{[]string{"--status", "in_progress", "--plan-status", "all"}, "101:1.2 401:1.2 501:1.2"},
+		{[]string{"--status", "in_progress", "--plan-status", "paused"}, "501:1.2"},
 		{[]string{"--status", "in_progress", "--plan-status", "completed"}, "401:1.2"},
 		{[]string{"--ready"}, "101:1.2 101:2B.1 201:2B.1"},
 	} {
@@ -246,10 +248,14 @@ func TestAcrossPlans(t *testing.T) {
 		got = append(got, p.Slug+":"+pick)
 	}
 	if want := "a-working:1.2 b-todo-only:2B.1"; strings.Join(got, " ") != want {
-		t.Errorf("tasks next = %v, want %s (c-done has nothing; d-completed isn't active)", got, want)
+		t.Errorf("tasks next = %v, want %s (c-done has nothing; d-completed and e-paused aren't active)", got, want)
 	}
 	if out := mustRun(t, "tasks", "next", "--plan-status", "completed", "--db", db); !strings.Contains(out, `"slug": "d-completed"`) {
 		t.Errorf("--plan-status completed: %s", out)
+	}
+	// A paused plan's tasks don't start, so even asked for, it has no pick.
+	if out := mustRun(t, "tasks", "next", "--plan-status", "paused", "--dry-run", "--db", db); strings.Contains(out, `"slug": "e-paused"`) || strings.Contains(out, `"slug": "a-working"`) {
+		t.Errorf("--plan-status paused: %s", out)
 	}
 	// No database: empty results, and no database created.
 	none := filepath.Join(dir, "none.db")

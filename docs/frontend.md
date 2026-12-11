@@ -9,6 +9,11 @@ check the existing ones against them when one changes.
   (`+ New plan`, `+ New request`) is clicked, and opens in a drawer on the right.
 - Pages use the full width, and a page's two sidebars are the same width.
 - Pages that show the same kind of thing look the same: a headed section and table for each group.
+- A list grouped in two levels, such as plans by state and then sub-state, shows each top group as a
+  band (a shaded bar with its count and a line on what it means) and its sub-groups as smaller
+  headings indented under it. Every group folds with an arrow before its name, which carries
+  `aria-expanded`; what's folded is kept in the address, and a search opens every group.
+- A group that's rarely wanted (closed plans) starts folded.
 
 ## Tables
 
@@ -26,7 +31,7 @@ check the existing ones against them when one changes.
 
 - Keep row heights consistent. Show a row's second line on every row ("0 workspaces",
   "1 workspace"), not only when there's more than one.
-- Alternate row colors, on every table.
+- Alternate row colors, on every table, starting with the first row.
 - Hovering highlights the whole row.
 - A click anywhere on a row opens it, where there's something to open. A check box, an icon or another
   link in the row does its own thing.

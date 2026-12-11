@@ -52,8 +52,9 @@ const (
 )
 
 // submit is what Send does with a question or action: one with a reply that no review has closed goes to the agents.
+// That holds on a paused plan too, which only hides the plan; a closed one sends nothing.
 func (b *pageBuilder) submit(q plan.Blocker) string {
-	if s := b.doc.Plan.Status; s != "" && s != plan.PlanActive || !q.Replied() {
+	if b.doc.Plan.Status.Closed() || !q.Replied() {
 		return ""
 	}
 	if !q.SentBack() {

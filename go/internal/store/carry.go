@@ -336,13 +336,15 @@ func (c *carry) make(p Proposed) (string, error) {
 			return "", fmt.Errorf("the plan %s was made by this request: it stays active", d.Plan.Slug)
 		}
 		// Any request may close or archive a plan it's about: its kind is what the user asked first, and the check may
-		// find, and ask, otherwise.
+		// find, and ask, otherwise. It may also pause an open plan, or resume one.
 		want := plan.PlanStatus(p.Status)
 		switch {
-		case want == plan.PlanActive && d.Plan.Status == plan.PlanActive:
-			return "", fmt.Errorf("the plan %s is active already", d.Plan.Slug)
-		case want != plan.PlanCompleted && want != plan.PlanArchived && want != plan.PlanActive:
-			return "", fmt.Errorf("a plan's status can become completed, archived or active (to reopen it), not %q", p.Status)
+		case !want.Valid():
+			return "", fmt.Errorf("a plan's status can become completed, archived, paused, or active (to resume or reopen it), not %q", p.Status)
+		case want == d.Plan.Status && !want.Closed():
+			return "", fmt.Errorf("the plan %s is %s already", d.Plan.Slug, want)
+		case want == plan.PlanPaused && d.Plan.Status.Closed():
+			return "", fmt.Errorf("the plan %s is %s: only an open plan is paused. To take it up again, make it active", d.Plan.Slug, d.Plan.Status)
 		}
 		c.status[d.Plan.ID] = want // after the save, which doesn't set it
 		return fmt.Sprintf("%s: status %s → %s", d.Plan.Slug, d.Plan.Status, want), nil

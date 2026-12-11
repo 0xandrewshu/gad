@@ -8,6 +8,7 @@ import { blockersOf, dropPicks, type Drafts } from './needs'
 import { useLatest } from './latest'
 import { NewRequest, RequestsTab } from './PlanRequests'
 import { PlanTab } from './PlanTab'
+import { PauseButton } from './Pause'
 import { PlanMeta } from './Summary'
 import type { Page } from './plan'
 import type { Plan as ListedPlan } from './planOrder'
@@ -103,6 +104,7 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
           </div>
           <div className="head-side">
             <PlanMeta page={page} />
+            <PauseButton live={live} />
             <NewRequest slug={page.slug} plans={plans ?? []} sent={onSent} />
           </div>
         </div>

@@ -128,7 +128,7 @@ func badReply(format string, a ...any) error {
 // askedQuestion loads a question that was sent to an agent, in its plan, if it's as it was then.
 func askedQuestion(ctx context.Context, tx *store.Tx, q asked) (plan.Document, *plan.Blocker, error) {
 	doc, err := tx.LoadByID(ctx, q.plan)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && doc.Plan.Status != "" && doc.Plan.Status != plan.PlanActive) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && doc.Plan.Status.Closed()) { // a paused plan's questions go on
 		return doc, nil, errChanged
 	}
 	if err != nil {

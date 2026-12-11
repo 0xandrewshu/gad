@@ -28,7 +28,7 @@ func (c Config) getInbox(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = c.Store.View(r.Context(), func(tx *store.Tx) error {
 			for _, p := range plans {
-				if p.Status != plan.PlanActive {
+				if !p.Status.Worked() {
 					continue
 				}
 				doc, page, err := c.loadPage(r.Context(), tx, p.Slug, p)

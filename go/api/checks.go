@@ -608,7 +608,7 @@ func openPlans(b *strings.Builder, listed []plan.StoredPlan) {
 	b.WriteString("\n# The open plans gad keeps\n\nThe ones attached to the request are in full below.\n\n")
 	n := 0
 	for _, p := range listed {
-		if p.Status == plan.PlanCompleted || p.Status == plan.PlanArchived {
+		if p.Status.Closed() {
 			continue
 		}
 		if n++; n > maxOpenPlans {
@@ -827,6 +827,8 @@ Work out what they ask, from their words and the plans, and do it:
 - To make a plan: one new_plan (its title is the user's, when they gave one), then a task for each of its tasks, with
   plan set to the new plan's slug. Give it phases by the tasks' numbers (1.1, 1.2, 2.1).
 - To close or archive a plan: plan_status completed or archived, with the steps below.
+- To set a plan aside without closing it: plan_status paused, which takes it out of the Inbox and the lists of work;
+  plan_status active resumes it. A paused plan is still open.
 When you propose changes, write a note titled "What changes, plan by plan": for each plan, a heading with its slug and a
 ` + "```diff" + ` block of its markdown lines that change, - for a line that goes and + for one that comes. The user reads it
 before gad makes them. When something is unclear, ask (a question for the user) rather than guess. Link (links, below) the
@@ -894,7 +896,7 @@ const checkSchema = `{
           "op": {"enum": ["undo", "plan_status", "task_status", "note", "todo", "task", "edit", "new_plan", "move_task", "link", "blocker"]},
           "plan": {"type": "string", "description": "The plan's slug."},
           "task": {"type": "string", "description": "task_status, move_task, blocker: a task, as <plan>:<number>. edit: the task whose text changes; leave it out to change the plan's own text."},
-          "status": {"type": "string", "description": "plan_status: completed, archived, or active to reopen a closed plan. task_status: completed, skipped, or todo to take it up again (blocked while a blocker is open). undo: later keeps the later edits, old puts the old text back over them."},
+          "status": {"type": "string", "description": "plan_status: completed, archived, paused to set an open plan aside, or active to resume a paused plan or reopen a closed one. task_status: completed, skipped, or todo to take it up again (blocked while a blocker is open). undo: later keeps the later edits, old puts the old text back over them."},
           "title": {"type": "string", "description": "note, todo, task, new_plan: its title."},
           "body": {"type": "string", "description": "note, todo: its text, as markdown. todo: what to do, with the files and lines. task: its design, as markdown. new_plan: its objective."},
           "slug": {"type": "string", "description": "new_plan: its slug, such as 2026-12-04-cli-follow-ups; use the same in plan and to_plan. move_task, task: the task's number, such as 1.1; leave it out to take the next number in the phase (move_task: of its old number; task: the plan's last)."},

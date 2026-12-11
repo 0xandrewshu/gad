@@ -221,9 +221,9 @@ tr > :first-child {
   padding-left: 0.5rem;
 }
 /* DataTable marks its own striped rows; a plan's markdown tables and the server's label lists count here.
-   Both come before a picked or linked row's colour, which wins. */
+   Both stripe the first row, then every other one, and come before a picked or linked row's colour, which wins. */
 tr.alt > *,
-table:not(.data) tbody tr:nth-child(even) > * {
+table:not(.data) tbody tr:nth-child(odd) > * {
   background: var(--stripe);
 }
 /* The row under the mouse, with its second line: laid over a stripe or a picked row's colour. Not a header
@@ -329,6 +329,66 @@ h2 small {
 }
 .state-narrow {
   display: none;
+}
+/* The Plans page's latest workspace: its folder, cut short with its full path on hover, then a link to the rest. */
+code.folder,
+ul.workspaces li > code {
+  background: none;
+  padding: 0;
+}
+code.folder {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.82em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.link {
+  all: unset;
+  cursor: pointer;
+  color: var(--link);
+}
+button.link.sub {
+  display: block;
+  font-size: 0.88em;
+}
+button.link:hover,
+button.link:focus-visible {
+  text-decoration: underline;
+}
+
+/* The Workspaces drawer on the Plans page: a card for each workspace. */
+.drawer-note {
+  margin: 0.8rem 0 1rem;
+  font-size: 0.9rem;
+}
+ul.workspaces {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+ul.workspaces li {
+  margin-bottom: 0.6rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  line-height: 1.55;
+}
+ul.workspaces .ws-head {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+ul.workspaces .ws-head b {
+  flex-grow: 1;
+}
+ul.workspaces li > code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+ul.workspaces .soft {
+  font-size: 0.88em;
 }
 
 /* The list of plans: a table for each section, with the same column widths so they line up. */
@@ -1510,6 +1570,30 @@ ins {
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* The bar's groups of buttons, each after a divider, and Clear at the end of the line. */
+.action-bar .divider {
+  align-self: stretch;
+  width: 1px;
+  min-height: 1.9rem;
+  margin: 0 0.25rem;
+  background: var(--line);
+}
+.action-bar .group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.action-bar .group-label {
+  color: var(--soft);
+  font-size: 0.82rem;
+}
+.action-bar .clear {
+  margin-left: auto;
+}
+.dialog.ask .in-progress {
+  color: var(--you);
+}
 .action-bar .why {
   color: var(--you);
   font-weight: 600;
@@ -1975,6 +2059,44 @@ a.plan-tag:hover {
 .plan-meta .st-closed {
   color: var(--soft);
 }
+.plan-meta .st-paused {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+/* Pause and Resume, beside + New request (Pause.tsx). */
+.pause {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+}
+.pause-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--link);
+  border-color: var(--link);
+}
+.pause .error {
+  color: var(--bad);
+  font-size: 0.85rem;
+  max-width: 20rem;
+}
+/* A paused plan's note at the top of its summary (Summary.tsx). */
+.paused-note {
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+.paused-note p {
+  margin: 0;
+}
+.paused-note p + p {
+  margin-top: 0.35rem;
+}
 /* The Server page: label and value rows. */
 .fields th.c-from {
   width: 14rem;
@@ -2011,7 +2133,7 @@ a.plan-tag:hover {
   font-weight: 600;
 }
 
-/* The toggle in front of a section heading that folds (the closed plans on the Plans page). */
+/* The toggle in front of a section heading that folds (the states and sub-states on the Plans page). */
 .fold-toggle {
   all: unset;
   cursor: pointer;
@@ -2024,6 +2146,72 @@ a.plan-tag:hover {
 .fold-toggle:hover,
 .fold-toggle:focus-visible {
   color: inherit;
+}
+/* A state's arrow and its sub-states' arrows are one column, at the band's inner edge, the same width whatever the
+   heading's size, so a sub-state's title starts where its state's does. */
+.band .fold-toggle,
+section.substate .fold-toggle {
+  width: 1.6rem;
+  margin-left: 0;
+}
+
+/* The Plans page grouped by status: a band for each state, with its sub-states indented under it (Plans.tsx). */
+.band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 2rem 0 0.25rem;
+  padding: 0.6rem 1rem;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+section.state:first-of-type .band {
+  margin-top: 1rem;
+}
+.band h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.band p {
+  margin: 0;
+  flex: 1 1 18rem;
+  text-align: right;
+  color: var(--soft);
+  font-size: 0.95rem;
+}
+.band-paused svg {
+  color: var(--soft);
+}
+section.substate,
+section.state > .scroll,
+section.state > table {
+  margin-left: calc(1rem + 1px); /* the band's padding and border */
+}
+section.substate h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin: 1.25rem 0 0.25rem;
+}
+section.substate h3 small {
+  font-weight: 400;
+}
+/* On a narrow window the titles need the width more than the indent does. */
+@media (max-width: 819.98px) {
+  section.substate,
+  section.state > .scroll,
+  section.state > table {
+    margin-left: 0;
+  }
+  section.substate h3 {
+    margin-left: calc(1rem + 1px);
+  }
 }
 
 /* A plan's header: its status, and + New request (PlanRequests.tsx). */

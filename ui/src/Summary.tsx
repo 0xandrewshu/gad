@@ -2,17 +2,18 @@ import { CopyPrompt } from './CopyPrompt'
 import { Bits, Html } from './Html'
 import { blockersOf, headline, startPrompt, stateOf, workOf } from './needs'
 import { machineHref, onMachine } from './machinesData'
-import { isClosed, isDone, taskHref, type Page } from './plan'
+import { PauseMark } from './Pause'
+import { isClosed, isDone, isPaused, taskHref, type Page, type Task } from './plan'
 import { isoMinute, when } from './time'
 
 /** Where the plan stands: its status, its counts, what would get it going, and what's in progress. */
 export function Summary({ page }: { page: Page }) {
   const tasks = workOf(page)
-  const closedLine = isClosed(page) && (
+  const closedLine = (isClosed(page) && (
     <p className="soft">
       <GoesOn page={page} /> To take it up again, pick it on the Plans page and choose Reopen.
     </p>
-  )
+  )) || (isPaused(page) && <Paused page={page} doing={tasks.filter((t) => t.status === 'in_progress')} />)
   if (tasks.length + page.questions.length === 0) {
     // Its tasks may be gone, but where they were worked on is still worth showing.
     if (page.workspaces.length === 0) return closedLine || null
@@ -70,6 +71,24 @@ export function Summary({ page }: { page: Page }) {
   )
 }
 
+/** What a paused plan says at the top of its summary: since when, what that means, and what an agent may still finish. */
+function Paused({ page, doing }: { page: Page; doing: Task[] }) {
+  return (
+    <div className="paused-note">
+      <p>
+        <strong>Paused{page.paused_at && <span title={page.paused_at}> on {isoMinute(page.paused_at)}</span>}.</strong> It isn’t in the Inbox, and agents don’t start its tasks. Its questions and comments still go to agents as
+        usual.
+      </p>
+      {doing.length > 0 && (
+        <p className="soft">
+          {doing.length === 1 ? `Task ${doing[0].slug} is` : `Tasks ${doing.map((t) => t.slug).join(', ')} are`} in progress, so {doing.length === 1 ? 'its agent' : 'their agents'} may still finish{' '}
+          {doing.length === 1 ? 'it' : 'them'}.
+        </p>
+      )}
+    </div>
+  )
+}
+
 /** Where agents worked on the plan, the latest first: each workspace's machine, folder and branch. */
 function Workspaces({ page }: { page: Page }) {
   return (
@@ -113,13 +132,18 @@ export function PlanMeta({ page }: { page: Page }) {
       ? ['st-answered', 'Completed']
       : page.status === 'archived'
         ? ['st-closed', 'Archived']
-        : tasks.length > 0 && tasks.every(isDone)
-          ? ['st-you', 'Finished, not closed']
-          : ['st-agent', 'Active']
+        : page.status === 'paused'
+          ? ['st-paused', 'Paused']
+          : tasks.length > 0 && tasks.every(isDone)
+            ? ['st-you', 'Finished, not closed']
+            : ['st-agent', 'Active']
   return (
     <div className="plan-meta">
       <span>Status</span>
-      <span className={`st ${cls}`}>{text}</span>
+      <span className={`st ${cls}`}>
+        {page.status === 'paused' && <PauseMark />}
+        {text}
+      </span>
       {page.created_at && (
         <>
           <span>Created</span>

@@ -514,7 +514,7 @@ type Pulled struct {
 	Version string
 }
 
-// PullOut is the plans to write, and with All, how many it left out as completed or archived.
+// PullOut is the plans to write, and with All, how many it left out as paused, completed or archived.
 type PullOut struct {
 	Plans  []Pulled
 	Closed int
@@ -533,7 +533,7 @@ func PullPlans(ctx context.Context, tx *store.Tx, _ Deps, in PullInput) (PullOut
 		for _, p := range list {
 			switch {
 			case !store.InRepo(p.Repo, in.Repos):
-			case p.Status != plan.PlanActive && p.Status != "":
+			case !p.Status.Worked():
 				out.Closed++
 			default:
 				ids = append(ids, p.ID)

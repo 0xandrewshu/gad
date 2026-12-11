@@ -148,6 +148,9 @@ const post = <T>(slug: string, path: string, body: object) =>
 /** Saves part of a plan, and returns the plan as it is afterwards. */
 export const save = (slug: string, path: string, body: object) => post<Page>(slug, path, body)
 
+/** Pauses a plan, or resumes a paused one, and returns it as it is afterwards. */
+export const setPlanStatus = (slug: string, status: 'paused' | 'active') => post<Page>(slug, 'status', { status })
+
 /** Sends questions to agents. The ones that can't be sent are in refused: with take_over, one that another agent started on can be. */
 export const submit = (slug: string, questions: { task: string; updated_at: string; take_over?: boolean }[]) =>
   post<{ page: Page; refused: { task: string; error: string }[] }>(slug, 'agent', { questions })

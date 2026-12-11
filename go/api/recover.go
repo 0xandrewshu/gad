@@ -149,7 +149,7 @@ func (c Config) recoverRun(ctx context.Context, r store.CutOffRun, since time.Ti
 		stored, what := submitted(page, b)
 		giveBack := true
 		switch {
-		case doc.Plan.Status != "" && doc.Plan.Status != plan.PlanActive:
+		case doc.Plan.Status.Closed():
 			did = "the plan is closed, so it gave the question back to you."
 		case what == "" || what == mdplan.SubmitChanges:
 			did = "nothing in the question is left for an agent, so it gave it back to you."

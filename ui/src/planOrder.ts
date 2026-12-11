@@ -9,7 +9,7 @@ export type Plan = {
   created_at: string | null
   created_time?: string | null // the moment, when gad knows it
   updated_at: string
-  counts: { completed: number; skipped: number; done: number; total: number }
+  counts: { completed: number; skipped: number; done: number; total: number; in_progress: number }
   open_blockers: number
   stale: boolean
   repo: string | null
@@ -17,8 +17,13 @@ export type Plan = {
   workspaces: Workspace[]
   yours: { number: string; kind: 'user_question' | 'user_action'; title: string }[]
   agent_working: boolean
+  substate?: Substate // an active plan's, from the server; none for a paused or closed one
   request?: { slug: string; kind: string; status: string; step?: string | null; holds: boolean; in_words?: boolean } | null // its unfinished request
 }
+
+/** Where an active plan stands, which the server works out (ListedPlan.Substate in go/api/server.go), in the order the
+ * Plans page shows them. */
+export type Substate = 'waiting_on_you' | 'in_progress' | 'finished_not_closed'
 
 /** Where agents worked on a plan, the latest first. */
 export type Workspace = { slug: string; host: string; machine: Machine | null; directory: string; branch: string | null; last_at: string }
@@ -59,13 +64,27 @@ export function sortPlans(plans: Plan[], { column, down }: Sort): Plan[] {
 // Finding, filtering and grouping. All of it is in the address, as the sort
 // is, so the list is the same on coming back from a plan.
 
-export type State = '' | 'you' | 'finished' | 'working'
+/** The State filter: a status, a sub-state of active, or an agent at work on an active plan. */
+export type State = '' | 'active' | 'you' | 'progress' | 'finished' | 'working' | 'paused' | 'closed'
 export type Group = 'status' | 'repo' | 'workspace'
 /** What the picked tags do: let through only the plans with some of them, or every plan but those. */
 export type TagMode = 'only' | 'except'
-export type Filters = { q: string; repo: string; workspace: string; machine: string; state: State; group: Group; tags: string[]; tagMode: TagMode }
+/** folded and opened are the sections, by key, folded or opened by hand, away from how they start: every one starts open
+ * but Closed. */
+export type Filters = {
+  q: string
+  repo: string
+  workspace: string
+  machine: string
+  state: State
+  group: Group
+  tags: string[]
+  tagMode: TagMode
+  folded: string[]
+  opened: string[]
+}
 
-const STATES: State[] = ['', 'you', 'finished', 'working']
+const STATES: State[] = ['', 'active', 'you', 'progress', 'finished', 'working', 'paused', 'closed']
 const GROUPS: Group[] = ['status', 'repo', 'workspace']
 const TAG_MODES: TagMode[] = ['only', 'except']
 
@@ -73,17 +92,19 @@ const TAG_MODES: TagMode[] = ['only', 'except']
 export const NO_FILTERS = { q: '', repo: '', workspace: '', machine: '', state: '', tags: [] } satisfies Partial<Filters>
 
 export const closed = (p: Plan) => p.status === 'completed' || p.status === 'archived'
-/** It has a question or an action for the user now. */
-export const onYou = (p: Plan) => !closed(p) && p.yours.length > 0
+export const paused = (p: Plan) => p.status === 'paused'
+/** It's active, with a question or an action for the user now. */
+export const onYou = (p: Plan) => p.substate === 'waiting_on_you'
 /** It can be picked for a request: it has no open request. A closed one can be reopened. */
 export const pickable = (p: Plan) => !p.request?.holds
-/** Every task is done or dropped, and the plan isn't closed. */
-export const finished = (p: Plan) => !closed(p) && p.counts.total > 0 && p.counts.done === p.counts.total
+/** It's active, every task is done or dropped, and nothing waits on the user. */
+export const finished = (p: Plan) => p.substate === 'finished_not_closed'
 
 /** The filters an address asks for; what it doesn't name, or names wrong, is left out. */
 export function readFilters(search: string): Filters {
   const q = new URLSearchParams(search)
   const pick = <T extends string>(key: string, from: T[]) => from.find((v) => v === (q.get(key) ?? '')) ?? from[0]
+  const list = (key: string) => [...new Set((q.get(key) ?? '').split(',').map((t) => t.trim()).filter(Boolean))]
   return {
     q: q.get('q') ?? '',
     repo: q.get('repo') ?? '',
@@ -91,21 +112,25 @@ export function readFilters(search: string): Filters {
     machine: q.get('machine') ?? '',
     state: pick('state', STATES),
     group: pick('group', GROUPS),
-    tags: [...new Set((q.get('tags') ?? '').split(',').map((t) => t.trim()).filter(Boolean))],
+    tags: list('tags'),
     tagMode: pick('tag_mode', TAG_MODES),
+    folded: list('folded'),
+    opened: list('opened'),
   }
 }
 
 /** The address of a sort and filters, without what's left at its default. The tags are one comma list, and their mode is
- * left out with no tags. */
+ * left out with no tags; so are the folds. */
 export function writeQuery(sort: Sort, f: Filters): string {
   const q = new URLSearchParams(writeSort(sort))
-  const { tags, tagMode, ...rest } = f
+  const { tags, tagMode, folded, opened, ...rest } = f
   for (const [k, v] of Object.entries(rest)) if (v && !(k === 'group' && v === 'status')) q.set(k, v)
   if (tags.length > 0) {
     q.set('tags', tags.join(','))
     if (tagMode !== 'only') q.set('tag_mode', tagMode)
   }
+  if (folded.length > 0) q.set('folded', folded.join(','))
+  if (opened.length > 0) q.set('opened', opened.join(','))
   return '?' + q.toString().replaceAll('%2C', ',')
 }
 
@@ -132,9 +157,30 @@ export function filterPlans(plans: Plan[], f: Filters): Plan[] {
       (!f.repo || p.repo === f.repo) &&
       (!f.workspace || p.workspaces.some((w) => w.slug === f.workspace)) &&
       (!f.machine || p.workspaces.some((w) => w.machine?.id === f.machine)) &&
-      (f.state === '' || (f.state === 'you' ? onYou(p) : f.state === 'finished' ? finished(p) : p.agent_working && !closed(p))) &&
+      inState(p, f.state) &&
       tagged(p, f),
   )
+}
+
+/** Whether the plan is in the State filter's state. */
+function inState(p: Plan, s: State): boolean {
+  switch (s) {
+    case '':
+      return true
+    case 'active':
+    case 'paused':
+      return p.status === s
+    case 'closed':
+      return closed(p)
+    case 'you':
+      return onYou(p)
+    case 'progress':
+      return p.substate === 'in_progress'
+    case 'finished':
+      return finished(p)
+    case 'working':
+      return p.status === 'active' && p.agent_working
+  }
 }
 
 /** Every workspace that worked on one of the plans, once, by slug. */
@@ -154,27 +200,102 @@ export function machinesOf(plans: Plan[]): Machine[] {
 /** A workspace's name: its branch, and the folder of its checkout. */
 export const workspaceName = (w: Workspace) => `${w.branch ?? 'detached'} in ${w.directory.split('/').pop()}`
 
-export type Section = { title: string; plans: Plan[]; directory?: string }
+/** A section of the page: a group of plans with its own table, or, grouped by status, a state whose sub-states are
+ * sections of their own (subs), shown under it. key names it in the address's folds. */
+export type Section = { key: string; title: string; plans: Plan[]; directory?: string; subs?: Section[] }
 
-/** The page's sections, without the empty ones. By status: what waits on the user, then what's going on, then what's
- * finished and not closed, then what's closed. A plan that several workspaces worked on is under each of them. */
+/** The states the page groups by, in order, with their sub-states: Active's
+ * come from the server's substate; Paused has none, and Closed none yet. */
+const STATE_SECTIONS: { key: string; title: string; has: (p: Plan) => boolean; subs?: { key: Substate; title: string }[] }[] = [
+  {
+    key: 'active',
+    title: 'Active',
+    has: (p) => p.status === 'active',
+    subs: [
+      { key: 'waiting_on_you', title: 'Waiting on you' },
+      { key: 'in_progress', title: 'In progress' },
+      { key: 'finished_not_closed', title: 'Finished, not closed' },
+    ],
+  },
+  { key: 'paused', title: 'Paused', has: paused },
+  { key: 'closed', title: 'Closed', has: closed },
+]
+
+/** The page's sections, without the empty ones at either level. By status: Active, with what waits on the user, then
+ * what's going on, then what's finished and not closed; then Paused; then Closed. A plan that several workspaces worked
+ * on is under each of them. */
 export function sections(plans: Plan[], group: Group = 'status', workspace = ''): Section[] {
   let out: Section[]
   if (group === 'repo') {
     const repos = [...new Set(plans.map((p) => p.repo ?? ''))].sort((a, b) => (a && b ? a.localeCompare(b) : a ? -1 : 1))
-    out = repos.map((r) => ({ title: r || 'No repository', plans: plans.filter((p) => (p.repo ?? '') === r) }))
+    out = repos.map((r) => ({ key: r, title: r || 'No repository', plans: plans.filter((p) => (p.repo ?? '') === r) }))
   } else if (group === 'workspace') {
     out = workspacesOf(plans)
       .filter((w) => !workspace || w.slug === workspace)
-      .map((w) => ({ title: w.branch ?? 'detached', directory: w.directory, plans: plans.filter((p) => p.workspaces.some((x) => x.slug === w.slug)) }))
-    out.push({ title: 'No workspace recorded', plans: plans.filter((p) => p.workspaces.length === 0) })
+      .map((w) => ({ key: w.slug, title: w.branch ?? 'detached', directory: w.directory, plans: plans.filter((p) => p.workspaces.some((x) => x.slug === w.slug)) }))
+    out.push({ key: '', title: 'No workspace recorded', plans: plans.filter((p) => p.workspaces.length === 0) })
   } else {
-    out = [
-      { title: 'Waiting on you', plans: plans.filter(onYou) },
-      { title: 'In progress', plans: plans.filter((p) => !closed(p) && !onYou(p) && !finished(p)) },
-      { title: 'Finished, not closed', plans: plans.filter((p) => finished(p) && !onYou(p)) },
-      { title: 'Closed', plans: plans.filter(closed) },
-    ]
+    out = STATE_SECTIONS.map((st) => {
+      const of = plans.filter(st.has)
+      const subs = st.subs?.map((s) => ({ key: `${st.key}.${s.key}`, title: s.title, plans: of.filter((p) => p.substate === s.key) })).filter((s) => s.plans.length > 0)
+      return { key: st.key, title: st.title, plans: of, subs }
+    })
   }
   return out.filter((s) => s.plans.length > 0)
+}
+
+/** The sections that start folded: Closed, as its plans are many and rarely wanted. */
+const FOLDED = new Set(['closed'])
+
+/** Whether a section shows its plans: as it starts, unless it was folded or opened by hand. A search opens every one. */
+export const isOpen = (key: string, f: Pick<Filters, 'q' | 'folded' | 'opened'>) =>
+  f.q.trim() !== '' || (FOLDED.has(key) ? f.opened.includes(key) : !f.folded.includes(key))
+
+/** The folds after a click on a section's arrow. */
+export function toggleFold(key: string, f: Pick<Filters, 'q' | 'folded' | 'opened'>): Pick<Filters, 'folded' | 'opened'> {
+  const flip = (keys: string[]) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key])
+  return FOLDED.has(key) ? { folded: f.folded, opened: flip(f.opened) } : { folded: flip(f.folded), opened: f.opened }
+}
+
+/** The buttons of the bar over picked plans (ActionBar in PlanActions.tsx), by group. */
+export type BarButton = 'pause' | 'resume' | 'close' | 'reopen' | 'update' | 'combine' | 'spin_off'
+export type Bar = { state: BarButton[]; note?: string; tasks: BarButton[] }
+
+/** What the bar offers for the picked plans. Change state: Pause for active ones, Resume for paused ones, Close for
+ * either, and only Reopen for closed ones. Manage tasks: Update, and Spin off for one plan or Combine for several; none
+ * for closed plans. Picks that mix states say which button they leave out, and why. */
+export function actionBar(picked: Plan[]): Bar {
+  const n = picked.length
+  const shut = picked.filter(closed).length
+  if (shut > 0)
+    return shut === n
+      ? { state: ['reopen'], tasks: [] }
+      : { state: [], note: `${shut} of them ${shut === 1 ? 'is' : 'are'} closed: pick only closed plans to reopen them, or only open ones for the rest.`, tasks: [] }
+  const held = picked.filter(paused).length
+  const state: BarButton[] = held === 0 ? ['pause', 'close'] : held === n ? ['resume', 'close'] : ['close']
+  const note = held > 0 && held < n ? `${held} ${held === 1 ? 'is' : 'are'} paused: pick only paused plans to resume, or only active ones to pause.` : undefined
+  return { state, note, tasks: ['update', n === 1 ? 'spin_off' : 'combine'] }
+}
+
+/** A tag in the State column: its text, its tone (components/Tag.tsx) and what it says on hover. */
+export type StateTag = { text: string; tone: 'plain' | 'you' | 'run' | 'ok'; title?: string }
+
+/** What's going on in a plan, as the State column's tags, besides its request's. */
+export function stateTags(p: Plan): StateTag[] {
+  const tags: StateTag[] = []
+  const list = p.yours.map((y) => `${y.number}: ${y.title}`).join('\n')
+  if (onYou(p) || (paused(p) && p.yours.length > 0)) { // a paused plan's questions go on as usual
+    const [first] = p.yours
+    const text = p.yours.length > 1 ? `${p.yours.length} for you` : first.kind === 'user_question' ? 'Question for you' : 'Action for you'
+    tags.push({ text, tone: 'you', title: list })
+  }
+  if (paused(p)) {
+    tags.push({ text: 'Paused', tone: 'plain', title: 'Not in the Inbox, and agents don’t start its tasks' })
+  }
+  if (p.agent_working && !closed(p)) tags.push({ text: 'Agent working', tone: 'run' })
+  if (finished(p)) tags.push({ text: 'Finished, not closed', tone: 'plain' })
+  if (p.stale && p.status === 'active') tags.push({ text: 'No recent changes', tone: 'plain' })
+  if (p.status === 'completed') tags.push({ text: 'Completed', tone: 'ok' })
+  if (p.status === 'archived') tags.push({ text: 'Archived', tone: 'plain' })
+  return tags
 }

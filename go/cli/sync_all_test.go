@@ -157,6 +157,27 @@ func TestSyncPullAll(t *testing.T) {
 	}
 }
 
+// TestSyncPullPaused: sync pull --all leaves a paused plan out, as it does a
+// closed one, and counts it on stderr; named, a paused plan is written into plans/ without --dir, since it's still open.
+func TestSyncPullPaused(t *testing.T) {
+	dir, db := allDir(t)
+	mustRun(t, "sync", "push", "--all", dir, "--db", db)
+	mustRun(t, "plans", "update", "b", `{"status": "paused"}`, "--db", db)
+	mustRun(t, "plans", "update", "c", `{"status": "completed"}`, "--db", db)
+	other := filepath.Join(t.TempDir(), "plans")
+	code, out, stderr := runWith("", "sync", "pull", "--all", "--dir", other, "--db", db)
+	if code != ExitOK || fileSlugs(allOf(t, out)) != "a" || !strings.Contains(stderr, "left out 2 paused, completed or archived") {
+		t.Errorf("pull --all: exit %d, %s\n%s", code, out, stderr)
+	}
+	t.Chdir(filepath.Dir(dir))
+	if got := filesOf(t, mustRun(t, "sync", "pull", "b", "--db", db)).Markdown; got != filepath.Join("plans", "b.md") && got != filepath.Join(dir, "b.md") {
+		t.Errorf("pull of a paused plan wrote %s", got)
+	}
+	if got := runErr(t, "", "sync", "pull", "c", "--db", db); !strings.Contains(got, "is completed, and isn't written to") {
+		t.Errorf("pull of a completed plan: %s", got)
+	}
+}
+
 func TestSyncAllUsage(t *testing.T) {
 	t.Parallel()
 	dir, db := allDir(t)

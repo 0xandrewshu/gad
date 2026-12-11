@@ -34,8 +34,8 @@ type Props<R, K extends string> = {
 export function DataTable<R, K extends string>({ className, columns, rows, groups, rowKey, rowProps, sort, onSort, under, indent }: Props<R, K>) {
   const body = (rs: R[]) =>
     rs.map((r, i) => {
-      // Every other row is striped, with its second line: nth-child would count the two apart.
-      const alt = i % 2 === 1 && 'alt'
+      // Every other row is striped, from the first, with its second line: nth-child would count the two apart.
+      const alt = i % 2 === 0 && 'alt'
       const second = under?.(r)
       const has = second !== undefined && second !== null && second !== false
       const { id, className: own } = rowProps?.(r) ?? {}
