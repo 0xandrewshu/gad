@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -37,9 +38,10 @@ type RequestPage struct {
 // ListedRequest is a request in the list, with how many issues it has and how many are open.
 type ListedRequest struct {
 	store.Request
-	Issues   int    `json:"issues"`
-	Open     int    `json:"open"`
-	UndoneBy string `json:"undone_by"` // the request whose undo took it back, or ""
+	Issues       int    `json:"issues"`
+	Open         int    `json:"open"`
+	OpenBlockers int    `json:"open_blockers"` // the ones not settled yet, whoever's turn it is, as on GET /api/plans; 0 once it's finished
+	UndoneBy     string `json:"undone_by"`     // the request whose undo took it back, or ""
 }
 
 // listRequests is GET /api/requests: every request, by number, with its issues counted.
@@ -57,14 +59,20 @@ func (c Config) listRequests(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
-			if x.Status == store.StatusOpen || x.Status == store.StatusReady {
-				issues, err := tx.Issues(r.Context(), x.ID)
+			if store.OpenRequest(x.Status) {
+				blockers, err := tx.RequestBlockers(r.Context(), x.ID) // its issues are its blockers
 				if err != nil {
 					return err
 				}
-				l.Issues = len(issues)
-				for _, i := range issues {
-					if i.Status == store.StatusOpen { // not one sent back: that's with an agent
+				for _, b := range blockers {
+					if b.Open() {
+						l.OpenBlockers++
+					}
+					if x.Status == store.StatusReview {
+						continue
+					}
+					l.Issues++
+					if b.Status == store.StatusOpen { // not one sent back: that's with an agent
 						l.Open++
 					}
 				}
@@ -80,27 +88,34 @@ func (c Config) listRequests(w http.ResponseWriter, r *http.Request) {
 	writeValue(w, http.StatusOK, map[string]any{"requests": all})
 }
 
-// createRequest is POST /api/requests: {"kind", "plans", "tasks", "body", "check_only", "new_title", "folders"}, with plans by slug
+// createRequest is POST /api/requests: {"kind", "plans", "tasks", "body", "check_only", "new_title", "folders", "priority"}, with plans by slug
 // and tasks by number, as the Plans page's dialogs make them. One request: the page sends one for each plan to close.
 func (c Config) createRequest(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Kind      string   `json:"kind"` // "" for the kind of the action
-		Action    *string  `json:"action"`
-		Title     string   `json:"title"`
-		Plans     []string `json:"plans"`
-		Tasks     []string `json:"tasks"`
-		Body      *string  `json:"body"`
-		CheckOnly bool     `json:"check_only"`
-		NewTitle  *string  `json:"new_title"`
-		Folders   []string `json:"folders"`
+		Kind      string        `json:"kind"` // "" for the kind of the action
+		Action    *string       `json:"action"`
+		Title     string        `json:"title"`
+		Plans     []string      `json:"plans"`
+		Tasks     []string      `json:"tasks"`
+		Body      *string       `json:"body"`
+		CheckOnly bool          `json:"check_only"`
+		NewTitle  *string       `json:"new_title"`
+		Folders   []string      `json:"folders"`
+		Priority  plan.Priority `json:"priority"` // "" for medium
 	}
 	if err := readBody(w, r, &in); err != nil {
 		writeRefusal(w, err, Page{})
 		return
 	}
+	if in.Priority != "" {
+		if err := checkPriority(in.Priority); err != nil {
+			writeRefusal(w, err, Page{})
+			return
+		}
+	}
 	var made store.Request
 	err := c.Store.Update(r.Context(), func(tx *store.Tx) error {
-		n := store.NewRequest{Kind: in.Kind, Title: strings.TrimSpace(in.Title), Action: in.Action, CheckOnly: in.CheckOnly, NewTitle: in.NewTitle}
+		n := store.NewRequest{Kind: in.Kind, Title: strings.TrimSpace(in.Title), Action: in.Action, CheckOnly: in.CheckOnly, NewTitle: in.NewTitle, Priority: in.Priority}
 		for _, f := range in.Folders {
 			folder, err := Folder(f)
 			if err != nil {
@@ -334,14 +349,24 @@ func (c Config) answerIssue(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sendBackRequestBlocker is POST /api/requests/{number}/blockers/{id}/send_back, with what to clarify or change: the
-// blocker goes to the agent at the next check.
+// sendBackRequestBlocker is POST /api/requests/{number}/blockers/{id}/send_back, with what to clarify or change, or
+// with other, what to do instead of deciding it ("Something else instead"): the blocker goes to the agent at the next
+// check.
 func (c Config) sendBackRequestBlocker(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Comment string `json:"comment"`
+		Other   bool   `json:"other"`
 	}
 	c.requestWrite(w, r, &in, func(tx *store.Tx, req store.Request, b store.RequestBlocker) error {
-		_, err := tx.SendBackRequestBlocker(r.Context(), req.ID, b.ID, in.Comment)
+		body := in.Comment
+		if in.Other {
+			line, _, err := mdplan.OtherLine(body)
+			if err != nil {
+				return refuse(http.StatusBadRequest, "%s", err)
+			}
+			body = line
+		}
+		_, err := tx.SendBackRequestBlocker(r.Context(), req.ID, b.ID, body)
 		return err
 	})
 }

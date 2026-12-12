@@ -239,7 +239,7 @@ table.data tbody tr:has(> .primary a) + tr.under,
 table:not(.data) tbody tr:has(> :first-child a) {
   cursor: pointer;
 }
-/* gad's pages, above the list of plans. */
+/* gad's pages, above every page. It scrolls away; a plan's and a request's own header stays. */
 .top {
   display: flex;
   flex-wrap: wrap;
@@ -412,6 +412,9 @@ ul.workspaces .soft {
 .plans th.c-title {
   width: auto;
 }
+.plans th.c-priority {
+  width: 7rem;
+}
 .plans th.c-repo {
   width: 14%;
 }
@@ -494,6 +497,7 @@ ul.workspaces .soft {
   }
   .plans .c-created,
   .plans .c-updated,
+  .plans .c-priority,
   .plans .c-repo {
     display: none;
   }
@@ -513,6 +517,10 @@ ul.workspaces .soft {
 }
 .task-list td.c-task {
   min-width: 18rem;
+}
+/* As wide as its widest level, so that changing one doesn't move the other columns. */
+.task-list td.c-priority {
+  min-width: 6.3rem;
 }
 .task-list td.c-needs {
   min-width: 12rem;
@@ -940,12 +948,60 @@ tbody tr:target > td {
 .pick small i {
   font-style: normal;
 }
+/* Proposals in a blocker's Conversation that wait on the user (BlockersTab's PickNote). */
+.pick .pill {
+  grid-column: 2;
+  justify-self: start;
+  margin-top: 0.2rem;
+  padding: 0 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--you) 45%, transparent);
+  border-radius: 999px;
+  background: var(--you-bg);
+  color: var(--you);
+  font-size: 0.78em;
+  font-weight: 700;
+}
+/* Under a blocker's status line, while something waits (BlockersTab's Banner). */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.8rem;
+  margin: 0.5rem 0 0;
+  padding: 0.55rem 0.8rem;
+  border-radius: 6px;
+  font-size: 0.95em;
+}
+.banner.busy {
+  background: color-mix(in srgb, var(--link) 10%, var(--bg));
+}
+.banner.you {
+  background: var(--you-bg);
+}
+.banner .grow {
+  flex: 1 1 15rem;
+}
+.banner .dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--link);
+  animation: agent-pulse 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .banner .dot {
+    animation: none;
+  }
+}
 /* Whose turn it is (status.ts). */
 .turn {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   gap: 0.2rem 1.5rem;
+}
+.turn .blocker-priority {
+  margin-left: auto;
 }
 :is(.pick, .turn, .requests-list) .st {
   font-weight: 600;
@@ -1265,6 +1321,75 @@ textarea {
 }
 .reply {
   margin-left: 1.75rem;
+}
+/* What an agent changed, proposed or didn't change: an entry of the Conversation, beside the comments (Thread.tsx). */
+.entry {
+  margin-top: 1rem;
+  padding: 0.7rem 1rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: break-word;
+}
+.entry.ask {
+  border-color: color-mix(in srgb, var(--you) 55%, transparent);
+  background: color-mix(in srgb, var(--you-bg) 50%, var(--bg));
+}
+.entry > header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.1rem 1rem;
+}
+.entry > header span {
+  color: var(--soft);
+  font-size: 0.93em;
+}
+.entry .kind {
+  margin-right: 0.5rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--soft);
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  vertical-align: 0.12em;
+}
+.entry .kind.ask {
+  border-color: color-mix(in srgb, var(--you) 50%, transparent);
+  background: var(--you-bg);
+  color: var(--you);
+}
+.entry :is(p, ul) {
+  margin: 0.45rem 0 0;
+}
+.entry ul {
+  padding: 0;
+  list-style: none;
+}
+.entry li {
+  padding: 0.3rem 0;
+  border-top: 1px solid var(--line);
+}
+.entry li:first-child {
+  border-top: 0;
+}
+.entry .taken-back li {
+  color: var(--soft);
+  text-decoration: line-through;
+}
+.entry .tag {
+  display: inline-block;
+  margin-top: 0.3rem;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  background: var(--you-bg);
+  color: var(--you);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.entry .actions {
+  margin-top: 0.7rem;
 }
 .agent.from {
   margin-bottom: 1.5rem;
@@ -1733,6 +1858,9 @@ ins {
 .inbox .c-priority {
   width: 7rem;
 }
+.inbox .c-type {
+  width: 8rem;
+}
 .inbox .c-holds,
 .inbox .c-status {
   width: 9rem;
@@ -1758,12 +1886,41 @@ ins {
   color: var(--soft);
   font-size: 0.9em;
 }
+/* The least useful columns go first, so that the title keeps its room. */
+@media (max-width: 1000px) {
+  .inbox .c-holds {
+    display: none;
+  }
+  /* The line under a row still spans the hidden columns, which would share the spare width with the title's. */
+  .inbox .c-title {
+    width: 100%;
+  }
+  .inbox .c-plan {
+    width: 65%;
+  }
+}
 @media (max-width: 760px) {
   .inbox {
     min-width: 0;
   }
-  .inbox .c-at {
+  .inbox .c-at,
+  .inbox .c-kind,
+  .inbox .c-type {
     display: none;
+  }
+}
+@media (max-width: 560px) {
+  .inbox .c-plan {
+    display: none;
+  }
+  .inbox .c-priority {
+    width: 6.6rem;
+  }
+  .inbox .c-status {
+    width: 7rem;
+  }
+  .inbox .c-number {
+    width: 3.2rem;
   }
 }
 
@@ -1782,10 +1939,16 @@ ins {
   width: 3.5rem;
 }
 .requests-list th.c-plans {
-  width: 28%;
+  width: 24%;
 }
 .requests-list th.c-status {
-  width: 22%;
+  width: 20%;
+}
+.requests-list th.c-blockers {
+  width: 6rem;
+}
+.requests-list th.c-priority {
+  width: 7.5rem;
 }
 .requests-list th.c-created,
 .requests-list th.c-updated {
@@ -1798,6 +1961,20 @@ ins {
 .requests-list td.c-plans {
   overflow-wrap: anywhere;
 }
+@media (max-width: 1000px) {
+  .requests-list .c-created {
+    display: none;
+  }
+  .requests-list th.c-plans {
+    width: 18%;
+  }
+  .requests-list th.c-status {
+    width: 8rem;
+  }
+  .requests-list th.c-blockers {
+    width: 5rem;
+  }
+}
 @media (max-width: 760px) {
   .requests-list {
     min-width: 0;
@@ -1808,7 +1985,13 @@ ins {
     display: none;
   }
   .requests-list th.c-status {
-    width: 40%;
+    width: 30%;
+  }
+}
+@media (max-width: 560px) {
+  .requests-list .c-blockers,
+  .requests-list .c-number {
+    display: none;
   }
 }
 
@@ -1859,6 +2042,15 @@ ins {
   min-width: 1.75rem;
   min-height: 1.75rem;
   color: var(--soft);
+}
+.request-form .with-priority {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  margin-top: 1.4rem;
+}
+.request-form .with-priority .head {
+  margin: 0;
 }
 .request-form .actions {
   margin-top: 1.4rem;
@@ -2306,14 +2498,14 @@ section.substate h3 small {
   min-width: 0;
 }
 @media (max-width: 560px) {
-  .requests-list.plan-requests .c-number {
-    display: none;
-  }
   .requests-list.plan-requests th.c-status {
-    width: 34%;
+    width: 27%;
+  }
+  .requests-list.plan-requests th.c-priority {
+    width: 6.4rem;
   }
   .requests-list.plan-requests th.c-link {
-    width: 5.5rem;
+    width: 4.5rem;
   }
 }
 
@@ -2497,4 +2689,124 @@ the editor, in the Tags menu's popup. */
   display: flex;
   gap: 0.4rem;
   align-items: center;
+}
+
+/* A priority: a marker, and as a button the menu that changes it. Its height is a row's
+   line, so a table's rows stay as high as without it. */
+:root {
+  --raised: light-dark(#a3330b, #f29a72);
+  --lowered: light-dark(#2f6497, #8fbbe6);
+}
+.p-highest,
+.p-high {
+  color: var(--raised);
+}
+.p-medium {
+  color: var(--soft);
+}
+.p-low,
+.p-lowest {
+  color: var(--lowered);
+}
+.p-highest,
+.p-lowest {
+  font-weight: 650;
+}
+.priority {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+.priority svg,
+.priority-menu svg {
+  flex: none;
+}
+button.priority {
+  margin: -0.2rem 0 -0.2rem -0.4rem;
+  padding: 0.15rem 0.35rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+}
+button.priority:hover,
+button.priority[data-popup-open] {
+  border-color: var(--line);
+  background: var(--bg);
+}
+button.priority .caret {
+  color: var(--soft);
+  font-size: 0.75em;
+  font-weight: 400;
+}
+.priority-error {
+  display: block;
+  color: var(--bad);
+  font-size: 0.87em;
+  font-weight: 400;
+  white-space: normal;
+}
+.priority-menu [role^='menuitem'] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.priority-menu .grow {
+  flex: 1;
+}
+.priority-menu [data-checked] {
+  background: var(--pick);
+}
+.priority-menu [data-highlighted] {
+  background: var(--hover);
+}
+.priority-menu [data-checked][data-highlighted] {
+  background: linear-gradient(var(--hover), var(--hover)), var(--pick);
+}
+.priority-menu .soft,
+.priority-menu kbd {
+  color: var(--soft);
+  font-weight: 400;
+}
+.priority-menu kbd {
+  padding: 0 0.35rem;
+  font: 0.8em system-ui, sans-serif;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.priority-menu p {
+  margin: 0.25rem 0 0;
+  padding: 0.4rem 0.55rem 0.2rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.8em;
+}
+/* A blocker's priority, beside what it holds up or whose turn it is. */
+.blocker-priority {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.blocker-priority button.priority {
+  margin-left: 0;
+}
+.blockers li .soft {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 1.5rem;
+}
+.pick .priority {
+  vertical-align: -0.15em;
+}
+details.waits > summary {
+  cursor: pointer;
+}
+table.waits td.c-priority {
+  min-width: 6.3rem;
 }

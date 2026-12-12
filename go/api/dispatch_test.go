@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
@@ -181,9 +183,9 @@ func TestPollAndReply(t *testing.T) {
 	}
 	st.SetChange(store.Change{Actor: "user", Command: "serve", Session: "human"})
 	poll(`{"running": [], "free": 2}`) // the daemon is up
-	send := func(n string) {
+	sendAs := func(n string, prepare func()) {
 		t.Helper()
-		f.clarify(n)
+		prepare()
 		body := fmt.Sprintf(`{"questions": [{"task": %q, "updated_at": %q}]}`, n, f.task(n).Question.UpdatedAt)
 		r := httptest.NewRequest(http.MethodPost, "http://localhost/api/plans/demo/agent", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -193,6 +195,7 @@ func TestPollAndReply(t *testing.T) {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
 	}
+	send := func(n string) { t.Helper(); sendAs(n, func() { f.clarify(n) }) }
 	state := func() (open, failed int) {
 		t.Helper()
 		if err := st.DB().QueryRow(`SELECT count(*) FILTER (WHERE ended_at IS NULL), count(*) FILTER (WHERE error IS NOT NULL) FROM agent_jobs`).Scan(&open, &failed); err != nil {
@@ -248,6 +251,56 @@ func TestPollAndReply(t *testing.T) {
 	var why string
 	if err := st.DB().QueryRow(`SELECT error FROM agent_jobs ORDER BY id DESC LIMIT 1`).Scan(&why); err != nil || !strings.Contains(why, "stopped answering") {
 		t.Errorf("after 2 minutes of silence: %q %v", why, err)
+	}
+
+	// One review of a plan at a time: the second is handed out once the first is
+	// saved, with the question it filed in its prompt.
+	now = time.Time{}
+	for _, n := range []string{"1.1", "1.9"} {
+		sendAs(n, func() { f.answer(n, "B", "") })
+	}
+	work = poll(`{"running": [], "free": 2}`).Work
+	if len(work) != 1 || work[0].Kind != "review" {
+		t.Fatalf("two reviews of one plan handed out at once: %+v", work)
+	}
+	first := work[0]
+	if again := poll(`{"running": ["` + first.ID + `"], "free": 1}`); len(again.Work) != 0 {
+		t.Errorf("the second review while the first runs: %+v", again.Work)
+	}
+	// Waiting past its claim deadline isn't missing it: the deadline counts from when the first one ends.
+	now = time.Now().Add(ClaimDeadline + time.Second)
+	if err := c.expireJobs(ctx, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	now = time.Time{}
+	raisedOne := `{"output": {"verdict": "concern", "settled": false, "reply": "See a.go.", "questions": [{"title": "Which copy?", "design": ` + strconv.Quote(raised) + `, "tasks": []}]}, "session": "claude-2"}`
+	if got := call(JobPath+first.ID, raisedOne); !strings.Contains(got, `"used":true`) {
+		t.Fatalf("reply: %s", got)
+	}
+	work = poll(`{"running": [], "free": 2}`).Work
+	if len(work) != 1 || work[0].Kind != "review" || work[0].ID == first.ID || !strings.Contains(work[0].Prompt, "Which copy? (open)") {
+		t.Fatalf("the second review: %+v", work)
+	}
+	call(JobPath+work[0].ID, `{"output": {"verdict": "fine", "settled": true, "reply": "Fine."}, "session": "claude-3"}`)
+
+	// Something else instead: a job of its own kind, whose changes the
+	// server makes when the daemon replies.
+	sendAs("1.2", func() { f.answer("1.2", mdplan.OptionOther, "Add a to-do to compare the versions instead") })
+	work = poll(`{"running": [], "free": 2}`).Work
+	if len(work) != 1 || work[0].Kind != mdplan.SubmitOther || work[0].Schema != otherSchema || !strings.Contains(work[0].Prompt, "compare the versions") {
+		t.Fatalf("the Other job: %+v", work)
+	}
+	other := `{"output": {"reply": "Added.", "result": "done", "changes": [{"op": "todo", "plan": "demo", "title": "Compare the versions", ` +
+		`"asked": "add a to-do to compare the versions instead", "why": "your note"}]}, "session": "claude-4"}`
+	if got := call(JobPath+work[0].ID, other); !strings.Contains(got, `"used":true`) {
+		t.Fatalf("reply: %s", got)
+	}
+	var made int
+	if err := st.DB().QueryRow(`SELECT count(*) FROM tasks WHERE title = 'Compare the versions'`).Scan(&made); err != nil || made != 1 {
+		t.Errorf("%d to-dos made, %v", made, err)
+	}
+	if b := stored(demoDoc(t, st), "1.2"); b.ResolvedAt == nil {
+		t.Errorf("1.2 wasn't let go: %+v", b)
 	}
 }
 

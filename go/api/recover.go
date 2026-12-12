@@ -151,7 +151,7 @@ func (c Config) recoverRun(ctx context.Context, r store.CutOffRun, since time.Ti
 		switch {
 		case doc.Plan.Status.Closed():
 			did = "the plan is closed, so it gave the question back to you."
-		case what == "" || what == mdplan.SubmitChanges:
+		case what == "" || mdplan.ForNextAgent(what):
 			did = "nothing in the question is left for an agent, so it gave it back to you."
 		case strings.HasPrefix(r.Session, "serve-"+recoverPrefix):
 			did = "it had sent the question again after an earlier stop, so it gave it back to you rather than send it a " +

@@ -12,6 +12,8 @@ usage: gad plans update <plan> [json] [--force]
   {"tags": […]}      the plan's whole list of tags; [] clears it (to add one: gad plans tag)
   add_tags,          tags to add to the plan's, or take off them, in the same update, so a
   remove_tags        concurrent change of its tags isn't lost
+  {"priority": …}    highest, high, medium, low or lowest: how much the plan matters beside the
+                     others. For you and the user to read: no task of it starts sooner
   --force            keep task statuses that disagree with their blockers
   created_at         the Created date, YYYY-MM-DD
 id and plan_id can't change. Prints the plan as get does.

@@ -1,11 +1,14 @@
 import { useRef, useState } from 'react'
-import { send, useGet } from './api'
+import { send, setRequestPriority, useGet } from './api'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
 import { RequestDrawer } from './components/RequestDrawer'
+import { useLatest } from './latest'
 import type { Plan } from './planOrder'
+import { PriorityControl } from './Priority'
+import type { Priority } from './priority'
 import { RequestForm } from './RequestForm'
-import { cancellable, eachPlan, groups, reopenable, requestPath, statusOf, turnOf, type Listed } from './requestsData'
+import { cancellable, eachPlan, groups, nextSort, readSort, reopenable, requestPath, sortOf, sortRequests, statusOf, turnOf, writeSort, type Listed, type Sort, type SortColumn } from './requestsData'
 import { Stale } from './Stale'
 import { LocalDay } from './components/LocalDay'
 import { TopBar } from './TopBar'
@@ -18,6 +21,8 @@ const NEW = 'new'
 export function Requests() {
   const list = useGet<{ requests: Listed[] }>('/api/requests')
   const all = list.data?.requests
+  const latest = useLatest(all)
+  const [sort, setSort] = useState(() => readSort(location.search))
   const plans = useGet<{ plans: Plan[] }>('/api/plans').data?.plans ?? []
   const [asking, setAsking] = useState(() => location.pathname === requestPath(NEW))
   const opener = useRef<HTMLElement>(null)
@@ -26,7 +31,17 @@ export function Requests() {
   const [said, setSaid] = useState('')
   function close() {
     setAsking(false)
-    history.replaceState(null, '', '/requests')
+    history.replaceState(null, '', `/requests${sort ? writeSort(sort) : ''}`)
+  }
+  function sortBy(now: Sort, column: SortColumn) {
+    const next = nextSort(now, column)
+    setSort(next)
+    history.replaceState(null, '', writeSort(next))
+  }
+  /** Saves a request's priority, and shows it in the list. It throws the reason when gad refuses. */
+  async function savePriority(number: string, priority: Priority) {
+    const { request } = await setRequestPriority(number, priority)
+    list.set({ requests: (latest.current ?? []).map((r) => (r.slug === number ? { ...r, ...request } : r)) }, 'saved')
   }
   // A request that can be closed, or one that has finished and can be reopened, can be picked. One that has moved on
   // since drops out of the pick.
@@ -98,14 +113,25 @@ export function Requests() {
           <p>No requests yet.</p>
         ) : (
           // A table for each, as on the Plans page.
-          groups(all).map(([title, rows]) => (
-            <section key={title} aria-label={`${title} requests`}>
-              <h2>
-                {title} <span className="num">{rows.length}</span>
-              </h2>
-              <DataTable className="requests-list" columns={columns(rows, can, picked, pick)} rows={rows} rowKey={(r) => r.slug} rowProps={(r) => ({ className: picked.has(r.slug) && can.has(r.slug) ? 'on' : undefined })} />
-            </section>
-          ))
+          groups(all).map(([title, rows]) => {
+            const now = sortOf(rows, sort)
+            return (
+              <section key={title} aria-label={`${title} requests`}>
+                <h2>
+                  {title} <span className="num">{rows.length}</span>
+                </h2>
+                <DataTable
+                  className="requests-list"
+                  columns={columns(rows, can, picked, pick, savePriority)}
+                  rows={sortRequests(rows, now)}
+                  rowKey={(r) => r.slug}
+                  rowProps={(r) => ({ className: picked.has(r.slug) && can.has(r.slug) ? 'on' : undefined })}
+                  sort={now}
+                  onSort={(key) => sortBy(now, key as SortColumn)} // only the sortable columns call it
+                />
+              </section>
+            )
+          })
         )}
         {all && <Stale error={list.error} />}
         <RequestDrawer open={asking} close={close} opener={opener}>
@@ -116,7 +142,7 @@ export function Requests() {
   )
 }
 
-const columns = (rows: Listed[], can: Set<string>, picked: Set<string>, pick: (numbers: string[], on: boolean) => void): Column<Listed>[] => [
+const columns = (rows: Listed[], can: Set<string>, picked: Set<string>, pick: (numbers: string[], on: boolean) => void, savePriority: (number: string, p: Priority) => Promise<void>): Column<Listed>[] => [
   {
     key: 'pick',
     label: (() => {
@@ -132,7 +158,7 @@ const columns = (rows: Listed[], can: Set<string>, picked: Set<string>, pick: (n
         <input type="checkbox" aria-label={`Select request ${r.slug}`} checked={picked.has(r.slug)} onChange={(e) => pick([r.slug], e.target.checked)} />
       ),
   },
-  { key: 'number', label: '#', cell: (r) => r.slug, td: () => ({ className: 'num' }) },
+  { key: 'number', label: '#', sortable: true, cell: (r) => r.slug, td: () => ({ className: 'num' }) },
   { key: 'title', label: 'Request', primary: true, cell: (r) => <a href={requestPath(r.slug)}>{r.title}</a> },
   {
     key: 'plans',
@@ -159,6 +185,13 @@ const columns = (rows: Listed[], can: Set<string>, picked: Set<string>, pick: (n
       )
     },
   },
-  { key: 'created', label: 'Created', cell: (r) => <LocalDay time={r.created_at} />, td: () => ({ className: 'nowrap' }) },
-  { key: 'updated', label: 'Updated', cell: (r) => <LocalDay time={r.updated_at} />, td: () => ({ className: 'nowrap' }) },
+  { key: 'blockers', label: 'Blockers', sortable: true, cell: (r) => r.open_blockers, td: (r) => ({ className: r.open_blockers ? undefined : 'soft' }) },
+  {
+    key: 'priority',
+    label: 'Priority',
+    sortable: true,
+    cell: (r) => <PriorityControl value={r.priority} of={`request ${r.slug}`} foot="Saved at once." save={(p) => savePriority(r.slug, p)} />,
+  },
+  { key: 'created', label: 'Created', sortable: true, cell: (r) => <LocalDay time={r.created_at} />, td: () => ({ className: 'nowrap' }) },
+  { key: 'updated', label: 'Updated', sortable: true, cell: (r) => <LocalDay time={r.updated_at} />, td: () => ({ className: 'nowrap' }) },
 ]

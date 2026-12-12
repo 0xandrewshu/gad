@@ -22,6 +22,10 @@ UPDATE plans SET status = ?, updated_at = ? WHERE id = ?;
 -- Tx.SetPlanTags, for `gad plans update` with tags and `gad plans tag`; a save never changes them.
 UPDATE plans SET tags = ?, updated_at = ? WHERE id = ?;
 
+-- name: SetPlanPriority :exec
+-- Tx.SetPlanPriority, for `gad plans update` with a priority and the page's control; a save never changes it.
+UPDATE plans SET priority = ?, updated_at = ? WHERE id = ?;
+
 -- name: SetPlanOrigin :exec
 -- Where the plan was first stored: set once, so a plan that has a repo keeps it. updated_at stays, since the
 -- plan's contents didn't change.

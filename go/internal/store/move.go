@@ -88,9 +88,14 @@ func (tx *Tx) MoveTask(ctx context.Context, newID func() string, id, phaseID, sl
 		if string(b.TaskID) != id || b.ResolvedAt != nil {
 			continue
 		}
+		priority := b.Priority
+		if b.Kind == plan.BlockerTask && (slices.ContainsFunc(dst.Blockers, func(o plan.Blocker) bool { return o.BlockingTaskID == b.BlockingTaskID }) ||
+			slices.ContainsFunc(dst.Waits, func(w plan.Wait) bool { return w.BlockingTaskID == b.BlockingTaskID })) {
+			priority = "" // a task or a question of the plan waits on that task already, with a priority of its own
+		}
 		dst.Blockers = append(dst.Blockers, plan.Blocker{
 			ID: newID(), PlanID: dst.Plan.ID, TaskID: plan.NullID(cp.ID), BlockingTaskID: b.BlockingTaskID,
-			Title: b.Title, Kind: b.Kind,
+			Title: b.Title, Kind: b.Kind, Priority: priority,
 		})
 		now, outcome := tx.Now(), "moved to "+to
 		b.ResolvedAt, b.Outcome = &now, &outcome
@@ -213,7 +218,7 @@ func (tx *Tx) MoveQuestion(ctx context.Context, from, id, to string) (string, er
 	tx.AllowBlockerChange(id) // it moves as it is, so nothing is let go
 	cp := plan.Blocker{
 		ID: tx.newID(), PlanID: dst.Plan.ID, Title: b.Title, Kind: b.Kind, Body: b.Body, RelevantFiles: b.RelevantFiles,
-		Outcome: b.Outcome,
+		Outcome: b.Outcome, Priority: b.Priority,
 	}
 	dst.Blockers = append(dst.Blockers, cp)
 

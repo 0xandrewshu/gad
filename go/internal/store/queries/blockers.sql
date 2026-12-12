@@ -29,6 +29,10 @@ SELECT * FROM open_blockers WHERE plan_id = CAST(sqlc.arg(plan_id) AS TEXT) ORDE
 -- What holds up a plan's tasks: its own open blockers, and questions and actions in other plans.
 SELECT o.* FROM open_blockers o JOIN tasks t ON t.id = o.task_id WHERE t.plan_id = ? ORDER BY o.created_at, o.id, o.task_id;
 
+-- name: TaskHasOpenBlocker :one
+-- Whether something still holds up a task, by the rule in the open_blockers view.
+SELECT CAST(EXISTS (SELECT 1 FROM open_blockers WHERE task_id = CAST(sqlc.arg(task_id) AS TEXT)) AS INTEGER) AS held;
+
 -- name: ListOpenBlockersByKind :many
 -- Open blockers of one kind across every plan, with a row for each task that one holds up.
 SELECT * FROM open_blockers WHERE kind = ? ORDER BY created_at, id;
@@ -44,6 +48,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 -- A blocker's slug, which the store recomputes at the end of every save. A label, not a content
 -- change, so updated_at stays.
 UPDATE blockers SET slug = ? WHERE id = ?;
+
+-- name: SetBlockerPriority :exec
+-- A blocker's priority, which can change at any time, also once a question is asked. updated_at stays: it guards what
+-- the blocker says, and ranking a question mustn't refuse an answer being written or an agent's reply to it.
+UPDATE blockers SET priority = ? WHERE id = ?;
 
 -- name: UpdateBlocker :exec
 -- plan_id, request_id and watched_task_id never change (deleting the task does, in a trigger), and the slug is set by

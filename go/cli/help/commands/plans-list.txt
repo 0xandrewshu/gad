@@ -1,14 +1,15 @@
 usage: gad plans list [--status active|paused|completed|archived] [--stale] [--stale-days N]
-                      [--tag t,…] [--not-tag t,…] [--all-repos]
+                      [--tag t,…] [--not-tag t,…] [--priority p,…] [--all-repos]
 
 List the plans of the git repo you're in, oldest first; outside a repo, every plan. Each has the
-header (id, slug, title, objective, created_at, status, tags), then repo, branch, worktree,
-updated_at, counts, open_blockers and stale.
+header (id, slug, title, objective, created_at, status, tags, priority), then repo, branch,
+worktree, updated_at, counts, open_blockers and stale.
   --status       only plans with this status; paused is an open plan set aside
   --stale        only stale plans
   --stale-days   call a plan stale after N days for this run
   --tag          only plans with any of these tags (repeat it, or a comma list)
   --not-tag      without plans with any of these tags
+  --priority     only plans with any of these: highest, high, medium, low or lowest (a comma list)
   --all-repos    every repo's plans
 repo, branch and worktree are where the plan was first stored; a plan with no repo is in every list.
 counts has a number per task status, total, and done (completed + skipped); Future to-dos
@@ -17,3 +18,4 @@ updated_at is at least plans.stale_after_days old (default 14).
 
 example:
   gad plans list --status active --stale
+  gad plans list --status active --priority highest,high

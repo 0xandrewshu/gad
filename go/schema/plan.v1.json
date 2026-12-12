@@ -257,6 +257,17 @@
             "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
           },
           "uniqueItems": true
+        },
+        "priority": {
+          "title": "how much the plan matters beside the others",
+          "description": "For the user and agents to read: it doesn't change which plan an agent takes. Medium until someone changes it. Always present on output. Optional on input: left out, a save keeps the stored priority (a new plan is medium). In markdown it's the header's - **Priority**: line, which a medium plan doesn't have; plans update sets it too.",
+          "enum": [
+            "highest",
+            "high",
+            "medium",
+            "low",
+            "lowest"
+          ]
         }
       }
     },
@@ -388,9 +399,11 @@
         "priority": {
           "title": "how soon to take it",
           "enum": [
+            "highest",
             "high",
             "medium",
-            "low"
+            "low",
+            "lowest"
           ]
         },
         "comments": {
@@ -689,6 +702,17 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "priority": {
+          "title": "highest, high, medium, low or lowest",
+          "description": "How much the blocker matters, whatever the tasks it holds up have. For the user and agents to read. Medium until someone changes it, which they can at any time, also once a question is asked. Everything in a plan that waits on one task shares that task's blocker, and so its priority. Always present on output. Optional on input: left out, a save keeps the stored priority (a new blocker is medium). In markdown it's a question's or an action's **Priority**: line, which a medium one doesn't have; the table's rows don't show it.",
+          "enum": [
+            "highest",
+            "high",
+            "medium",
+            "low",
+            "lowest"
           ]
         },
         "blocking_task_ref": {

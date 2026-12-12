@@ -28,6 +28,12 @@ type Blocker struct {
 	Outcome        *string     `json:"outcome"`                  // how it was resolved: a question's answer. On an open question or action, the user's reply, until a review closes it
 	ResolvedAt     *string     `json:"resolved_at"`              // when someone resolved it (RFC 3339, UTC)
 
+	// Priority is how much the blocker matters, whatever the tasks it holds up have, so that the user can rank what
+	// waits on them. A document left without it ("") keeps the stored one, and a new
+	// blocker is PriorityMedium. Everything in a plan that waits on one task shares that task's blocker, and so its
+	// priority. Loaded blockers always have it.
+	Priority Priority `json:"priority,omitempty"`
+
 	// BlockingTaskRef is "<plan-slug>:<task-slug>" for a blocking task in another plan. gad
 	// fills it when it loads the plan, so render can name the task without the database, and
 	// saving ignores it. A plan converted from markdown has it without blocking_task_id: then the
@@ -63,19 +69,37 @@ func (k BlockerKind) OnUser() bool { return k == BlockerQuestion || k == Blocker
 const (
 	MarkClarify = "Clarify:"         // the question isn't clear: rewrite it
 	MarkChanges = "Request changes:" // not approved: make the changes, then ask again
+	// MarkOther is "Something else instead": don't decide this, do what the note says, such as drop it because
+	// another question covers it. Also on an action, the only mark one takes.
+	MarkOther = "Other:"
 )
 
 // MarkDropped starts the outcome of a question or an action that's resolved because nobody needs it anymore.
 const MarkDropped = "Dropped:"
 
-// SentBack reports whether b is a question that the user sent back.
+// SentBack reports whether b is a question or action that the user sent back.
 func (b Blocker) SentBack() bool {
-	return b.Kind == BlockerQuestion && b.ResolvedAt == nil && b.Outcome != nil && IsSendBack(*b.Outcome)
+	return b.ResolvedAt == nil && b.Outcome != nil && SendsBack(b.Kind, *b.Outcome)
 }
 
 // IsSendBack reports whether an outcome sends a question back. It's the one place that reads the marks.
 func IsSendBack(outcome string) bool {
-	return strings.HasPrefix(outcome, MarkClarify) || strings.HasPrefix(outcome, MarkChanges)
+	return strings.HasPrefix(outcome, MarkClarify) || strings.HasPrefix(outcome, MarkChanges) || IsOther(outcome)
+}
+
+// IsOther reports whether an outcome is "Something else instead" (MarkOther).
+func IsOther(outcome string) bool { return strings.HasPrefix(outcome, MarkOther) }
+
+// SendsBack reports whether an outcome sends a blocker of this kind back: any mark on a question, and only MarkOther on
+// an action, which has nothing to clarify or change.
+func SendsBack(kind BlockerKind, outcome string) bool {
+	switch kind {
+	case BlockerQuestion:
+		return IsSendBack(outcome)
+	case BlockerAction:
+		return IsOther(outcome)
+	}
+	return false
 }
 
 // Dropped reports whether b was resolved because nobody needs it anymore.
@@ -292,6 +316,9 @@ func (d Document) refs(add func(string, ...any), checkID func(where, id string),
 			}
 		default:
 			add("%s: unknown kind %q (want task, user_question, user_action or external)", where, b.Kind)
+		}
+		if b.Priority != "" && !b.Priority.Valid() {
+			add("%s: unknown priority %q (want %s)", where, b.Priority, PriorityNames)
 		}
 		if b.Kind != BlockerTask && b.BlockingTaskID != "" {
 			add("%s: only a task blocker has blocking_task_id", where)

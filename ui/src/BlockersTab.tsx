@@ -1,27 +1,29 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './components/Button'
-import { Agents, Clock, MachineLine, onLine, RunBox, StartedBox, useNow } from './Agents'
+import { Agents, Clock, MachineLine, onLine, RunBox, StartedBox, stopAgents, useNow } from './Agents'
 import { Refused, save } from './api'
-import { Holds, numberOf, titleOf } from './BlockersSection'
+import { BlockerPriority, Holds, numberOf, titleOf } from './BlockersSection'
 import { Columns, type Open } from './Columns'
 import { CommentBox, type Box } from './CommentBox'
 import { CopyPrompt } from './CopyPrompt'
 import { Bits, capital, Html } from './Html'
 import type { Live } from './live'
-import { allTasks, blockerHref, blockersOf, findTask, isOpen, isWaiting, labelOf, list, named, promptFor, stateOf, stillNeeds, taskLink, tasksAfter, waitsFor, type Bit, type Blocker, type Blockers, type Draft, type Drafts, type Outside, type Yours } from './needs'
+import { allTasks, blockerHref, blockersOf, findTask, isOpen, isWaiting, labelOf, list, named, priorityOf, promptFor, stateOf, stillNeeds, taskLink, tasksAfter, waitsFor, type Bit, type Blocker, type Blockers, type Draft, type Drafts, type Outside, type Yours } from './needs'
+import { PriorityIcon } from './Priority'
 import { justClosed } from './states'
 import { useCurrentInView } from './Sidebars'
 import { GoesOn } from './Summary'
-import { groupsOf, isLive, lastSaid, MARK, replyTo, runOf, startedOn, statusOf } from './status'
+import { groupsOf, isLive, lastSaid, MARK, noteResult, repliesOf, replyTo, runOf, startedOn, statusOf, waitingProposals } from './status'
 import { AnswerBox, OptionCard } from './OptionCard'
 import { From, Thread } from './Thread'
-import { when } from './time'
+import { dated, when } from './time'
 import { isClosed, isDone, type Action, type Page, type Question, type Task } from './plan'
 
 // Picks that aren't one of the question's options; the server has the same. WORDS is the answer to a
 // question without options, and RESET takes back what was saved.
 const NEW = 'new'
 const CLARIFY = 'clarify'
+const OTHER = 'other' // "Something else instead": not an answer, what to do in its place
 const WORDS = ''
 const RESET = 'reset'
 const CHECK = 'check' // only for a blocker outside the plan
@@ -100,8 +102,10 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
       <p className="soft turn">
         <span>{yours ? `${yours.kind === 'ask' ? 'For you to do, ' : 'Question '}${you.indexOf(yours) + 1} of ${you.length}` : b.kind === 'outside' ? 'Outside this plan' : shut ? 'For you' : 'Yours to answer later'}</span>
         {b.kind !== 'outside' && <TurnNow page={page} b={b} />}
+        <BlockerPriority live={live} b={b} />
       </p>
       {!shut && onLine(runOf(page, b.key)) && <MachineLine live={live} run={runOf(page, b.key)!} />}
+      {!shut && b.kind !== 'outside' && <Banner live={live} b={b} />}
       {shut && <Shut page={page} b={b} draft={draft} noted={!box.post} />}
       {!shut && (!yours || (b.kind === 'question' && isWaiting(b.task))) && <Later page={page} b={b} />}
       {b.kind === 'question' && b.task.question && <From page={page} comments={b.task.question.replies} />}
@@ -114,7 +118,7 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
         ) : (
           <>
             <CommentBox key={b.key} {...box} />
-            <Thread page={page} comments={b.task.question!.replies} />
+            <Thread live={live} page={page} comments={b.task.question!.replies} />
           </>
         ))}
       {b.kind === 'ask' && <Todo a={b.waits} />}
@@ -123,13 +127,13 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
         <>
           {!shut && yours?.kind === 'ask' && <Settle key={b.key} live={live} b={yours} draft={draft} change={(d) => change(b.key, d)} />}
           <CommentBox key={`${b.key} comment`} {...box} />
-          <Thread page={page} comments={besidesOutcome(b.waits)} />
+          <Thread live={live} page={page} comments={besidesOutcome(b.waits)} />
         </>
       )}
       {b.kind === 'outside' && (
         <>
           {!shut ? <Ask key={b.key} live={live} b={b} draft={draft} change={(d) => change(b.key, d)} box={box} /> : <CommentBox key={b.key} {...box} />}
-          <Thread page={page} comments={b.waits.replies} />
+          <Thread live={live} page={page} comments={b.waits.replies} />
         </>
       )}
       <Steps all={all} at={all.indexOf(b)} />
@@ -166,7 +170,9 @@ function Group({ title, items, at, page }: { title: string; items: Blocker[]; at
       {items.map((b) => (
         <a key={b.key} className={`pick${justClosed(statusOf(page, b).closed ?? '', now) ? ' fresh' : ''}`} href={blockerHref(b.key)} aria-current={b.key === at || undefined}>
           <span className="num">{numberOf(b)}</span>
-          <Html as="span" html={titleOf(b)} />
+          <span>
+            <Html as="span" html={titleOf(b)} /> <PriorityIcon value={priorityOf(b)} />
+          </span>
           <PickNote page={page} b={b} />
         </a>
       ))}
@@ -190,11 +196,19 @@ function TurnNow({ page, b }: { page: Page; b: Blocker }) {
   const { turn } = statusOf(page, b)
   if (turn === 'outside') return null
   const said = b.kind === 'question' ? lastSaid(b.task.question!) : undefined
-  const what = replyTo(said) ? 'See the agent’s reply' : runOf(page, b.key)?.state === 'failed' ? 'See what went wrong' : ''
-  const jump = () => {
-    const replies = document.querySelectorAll('.thread > .reply')
-    replies[0]?.scrollIntoView({ block: 'center' })
-  }
+  const note = noteResult(repliesOf(b))?.entry?.kind
+  const what =
+    note === 'changed' && (turn === 'dropped' || turn === 'done')
+      ? 'See what changed'
+      : note === 'unchanged' && turn === 'you'
+        ? 'See why'
+        : replyTo(said)
+          ? 'See the agent’s reply'
+          : runOf(page, b.key)?.state === 'failed'
+            ? 'See what went wrong'
+            : ''
+  const entry = what === 'See what changed' || what === 'See why' ? noteResult(repliesOf(b))?.entry : undefined
+  const jump = () => (entry ? toEntry(entry.id) : document.querySelector('.thread > .reply')?.scrollIntoView({ block: 'center' }))
   return (
     <span>
       <span className={`st st-${turn}`}>
@@ -212,8 +226,72 @@ function TurnNow({ page, b }: { page: Page; b: Blocker }) {
   )
 }
 
+/** Scrolls to a Conversation entry, by its comment's ID (EntryBox). */
+const toEntry = (id: string) => document.getElementById(`entry-${id}`)?.scrollIntoView({ block: 'center' })
+
+/** Under the status line, only while something waits: the agent at work on a note for Something else instead (with
+ * Stop), proposals that wait on the user, or why a note came back. The Conversation keeps them all. */
+function Banner({ live, b }: { live: Live; b: Yours }) {
+  const [error, setError] = useState('')
+  const page = live.page
+  const cs = repliesOf(b)
+  const run = runOf(page, b.kind === 'ask' ? b.waits.number : b.key)
+  const { turn } = statusOf(page, b)
+  const back = b.kind === 'question' ? b.task.question!.sent_back : b.waits.sent_back
+  const proposals = waitingProposals(cs)
+  const came = noteResult(cs)?.entry
+  const conv = () => proposals.length > 0 && toEntry(proposals[proposals.length - 1].id) // the newest
+  if (turn === 'review' && back === 'other' && run?.state === 'running' && !onLine(run))
+    return (
+      <div className="banner busy" role="status">
+        <span className="dot" aria-hidden="true" />
+        <span className="grow">
+          An agent started on your note on {dated(run.started_at)}, on this server.
+          {b.holds.length > 0 && <> The {b.holds.length === 1 ? 'task' : 'tasks'} it holds up wait until it’s done.</>}
+          {error && <small role="alert"> {error}</small>}
+        </span>
+        <Button onClick={() => stopAgents(live, run.task).catch((err: Error) => setError(`Not stopped: ${err.message}`))}>Stop</Button>
+      </div>
+    )
+  if (proposals.length > 0)
+    return (
+      <div className="banner you">
+        <span className="grow">
+          <b>
+            {proposals.length} {proposals.length === 1 ? 'proposal waits' : 'proposals wait'} on you
+          </b>
+          , since {dated(proposals[0].created_at)}: an agent proposed {proposals.length === 1 ? 'it' : 'them'} in a reply, and nothing changes until you apply {proposals.length === 1 ? 'it' : 'them'}.
+        </span>
+        <Button onClick={conv}>Review {proposals.length === 1 ? 'it' : 'them'}</Button>
+      </div>
+    )
+  if (turn === 'you' && came?.kind === 'unchanged')
+    return (
+      <div className="banner you">
+        <span className="grow">
+          On {dated(came.created_at)}, an agent handed this back, and nothing changed. Your note is in the Conversation below: pick Something else instead again with a new note, or pick an option.
+        </span>
+      </div>
+    )
+  return null
+}
+
 /** The line under a blocker in the list. It's inside a link, so it has none of its own. */
 function PickNote({ page, b }: { page: Page; b: Blocker }) {
+  const proposals = b.kind === 'outside' ? 0 : waitingProposals(repliesOf(b)).length
+  return (
+    <>
+      <PickLine page={page} b={b} />
+      {proposals > 0 && (
+        <span className="pill">
+          {proposals} {proposals === 1 ? 'proposal' : 'proposals'} for you
+        </span>
+      )}
+    </>
+  )
+}
+
+function PickLine({ page, b }: { page: Page; b: Blocker }) {
   const { turn } = statusOf(page, b)
   const line = (mark: string, text: ReactNode, className?: string) => (
     <small className={className}>
@@ -315,7 +393,9 @@ function Later({ page, b }: { page: Page; b: Blocker }) {
 function Shut({ page, b, draft, noted }: { page: Page; b: Blocker; draft: Draft; noted: boolean }) {
   const same = page.next?.same[b.key]
   const note = [noted ? draft.comment : '', ...Object.values(draft.details ?? {})].map((t) => t?.trim()).filter(Boolean).join('\n\n')
-  const pick = draft.pick && ({ [NEW]: 'New option', [RESET]: 'Reset', [CLARIFY]: b.kind === 'outside' ? 'Clarify' : 'No decision - please clarify', [CHECK]: 'Check now' }[draft.pick] ?? draft.pick)
+  const pick =
+    draft.pick &&
+    ({ [NEW]: 'New option', [RESET]: 'Reset', [CLARIFY]: b.kind === 'outside' ? 'Clarify' : 'No decision - please clarify', [CHECK]: 'Check now', [OTHER]: 'Something else instead' }[draft.pick] ?? draft.pick)
   return (
     <>
       <div className="agent warn">
@@ -462,6 +542,7 @@ function PickForm({ page, b, draft, change, saver, stored, answer, needsNote, hi
   )
   const box = pick !== undefined && (
     <AnswerBox
+      label={pick === OTHER ? 'What to do instead' : undefined}
       value={text}
       onChange={(t) => change({ pick, details: { [pick]: t } })}
       placeholder={hint(pick)}
@@ -523,9 +604,10 @@ function Answer({ live, b, draft, change, box }: FormProps<AskedBlocker>) {
   const other = startedOn(page, b.key)
   const thread = (
     <Thread
+      live={live}
       page={page}
       comments={q.replies}
-      run={other ? <StartedBox live={live} started={other} task={b.task} /> : run && !onLine(run) && <RunBox live={live} run={run} back={!q.answer || q.sent_back !== ''} waiting={waiting} />}
+      run={other ? <StartedBox live={live} started={other} task={b.task} /> : run && !onLine(run) && <RunBox live={live} run={run} back={!q.answer || q.sent_back !== ''} waiting={waiting} other={q.sent_back === 'other'} />}
     />
   )
 
@@ -553,6 +635,7 @@ function Answer({ live, b, draft, change, box }: FormProps<AskedBlocker>) {
       [NEW]: 'Describe your option (required)',
       [CLARIFY]: 'Say what’s unclear (optional)',
       [WORDS]: 'Say what you decided, or how it went (required)',
+      [OTHER]: 'Say what to do instead (required)',
     })[pick] ?? (isChanges(pick) ? 'Say what to change (required)' : 'Add a condition or anything the agent should know (optional)')
 
   return (
@@ -565,10 +648,10 @@ function Answer({ live, b, draft, change, box }: FormProps<AskedBlocker>) {
         change={change}
         saver={saver}
         verb={['Save answer', 'Save answer']}
-        done={statusOf(page, b).turn === 'review' && !isLive(run) ? 'Saved, not submitted to the agent.' : 'Saved.'}
+        done={(statusOf(page, b).turn === 'review' && !isLive(run)) || (q.sent_back === 'other' && q.status === 'ready') ? 'Saved, not submitted to the agent.' : 'Saved.'}
         stored={state === 'completed' || q.sent_back !== ''}
         answer={q.answer}
-        needsNote={(o) => o === NEW || o === WORDS || isChanges(o)}
+        needsNote={(o) => o === NEW || o === WORDS || o === OTHER || isChanges(o)}
         hint={hint}
         options={(picks) => (
           <>
@@ -586,6 +669,10 @@ function Answer({ live, b, draft, change, box }: FormProps<AskedBlocker>) {
             <fieldset className="options" aria-label="Rejection options">
               {q.options.length > 0 && !waiting && <Plain value={NEW} {...picks} name="New option" what="None of these. Describe what you want, and that becomes your answer." />}
               <Plain value={CLARIFY} {...picks} name="No decision - please clarify" what="The question goes back to an agent, and the tasks it holds up keep waiting." />
+            </fieldset>
+            <h3>Manage this blocker</h3>
+            <fieldset className="options" aria-label="Manage this blocker">
+              <Plain value={OTHER} {...picks} name="Something else instead" what={OTHER_WHAT} />
             </fieldset>
           </>
         )}
@@ -677,6 +764,7 @@ function Ask({ live, b, draft, change, box }: FormProps<Outside>) {
 }
 
 type Picks = { pick?: string; saved?: string; set: (v: string) => void; box: ReactNode }
+const OTHER_WHAT = 'Don’t decide this. Say what to do instead, such as close it because another question covers it, or skip a task it holds up. An agent does it when you submit.'
 type Sent = { option: string; note: string }
 const isChanges = (option?: string) => option?.toLowerCase() === 'request changes'
 /** A comment as the server saves it. */
@@ -694,7 +782,7 @@ function Settle({ live, b, draft, change }: Omit<FormProps<Extract<Yours, { kind
     setError('')
     try {
       live.put(await save(page.slug, `blockers/${b.key}/outcome`, { ...body, updated_at: a.updated_at }))
-      if ('outcome' in body) change({ details: { done: undefined } })
+      if ('outcome' in body) change({ pick: undefined, details: 'other' in body ? { other: undefined } : { done: undefined } })
     } catch (err) {
       setError(`Not saved: ${(err as Error).message}`)
       if (err instanceof Refused && err.page) live.put(err.page)
@@ -724,15 +812,68 @@ function Settle({ live, b, draft, change }: Omit<FormProps<Extract<Yours, { kind
       </>
     )
   }
+  const choice = draft.pick ?? (a.sent_back === 'other' ? OTHER : 'done')
+  const instead = draft.details?.other ?? ''
+  const doneBox = (
+    <AnswerBox label="How it went" value={note} onChange={(t) => change({ details: { done: t } })} placeholder="Say how it went (required to say it’s done)" readOnly={saving}>
+      <Button variant={note.trim() ? 'go' : 'default'} disabled={!note.trim() || saving} onClick={() => send({ outcome: note })}>
+        {saving ? 'Saving…' : 'It’s done'}
+      </Button>
+    </AnswerBox>
+  )
+  // Saved, the note stays as it was sent until it's taken back: an agent may be doing it already.
+  const otherBox =
+    a.sent_back === 'other' ? (
+      <div className="option-answer">
+        <div className="saved said">
+          <Html html={a.sent_back_html} />
+        </div>
+        <div className="actions">
+          <Button disabled={saving || isLive(runOf(page, a.number))} onClick={() => send({ reset: true })}>
+            Take it back
+          </Button>
+          {a.status === 'open' && a.step === 'failed' ? (
+            <span className="failed" role="status">
+              The agent didn’t finish{runOf(page, a.number)?.detail ? `: ${runOf(page, a.number)!.detail}` : ''}. Your note is kept.
+            </span>
+          ) : (
+            <span className="soft" role="status">
+              {a.status === 'ready' ? 'Saved, not submitted to the agent.' : isLive(runOf(page, a.number)) ? 'An agent is doing what you asked.' : 'Sent.'}
+            </span>
+          )}
+        </div>
+      </div>
+    ) : (
+      <AnswerBox label="What to do instead" value={instead} onChange={(t) => change({ pick: OTHER, details: { other: t } })} placeholder="Say what to do instead (required)" readOnly={saving}>
+        <Button variant={instead.trim() ? 'go' : 'default'} disabled={!instead.trim() || saving} onClick={() => send({ other: true, outcome: instead })}>
+          {saving ? 'Saving…' : 'Save answer'}
+        </Button>
+      </AnswerBox>
+    )
+  const name = `settle-${a.id}`
   return (
     <>
       {error && <Failed error={error} />}
-      <AnswerBox label="How it went" value={note} onChange={(t) => change({ details: { done: t } })} placeholder="Say how it went (required to say it’s done)" readOnly={saving}>
-        <Button variant={note.trim() ? 'go' : 'default'} disabled={!note.trim() || saving} onClick={() => send({ outcome: note })}>
-          {saving ? 'Saving…' : 'It’s done'}
-        </Button>
-      </AnswerBox>
-      <CopyPrompt prompt={promptFor(page, b, note)}>{null}</CopyPrompt>
+      <form onSubmit={(e) => e.preventDefault()}>
+        <h3>How did it go?</h3>
+        <fieldset className="options" aria-label="How did it go?">
+          <OptionCard name={name} checked={choice === 'done'} onPick={() => change({ pick: 'done' })} answer={doneBox}>
+            <b>Done, or how it went</b>
+            <span className="what">Say what happened. An agent checks what it can, then frees the tasks it holds up.</span>
+          </OptionCard>
+        </fieldset>
+        <h3>Manage this blocker</h3>
+        <fieldset className="options" aria-label="Manage this blocker">
+          <OptionCard name={name} checked={choice === OTHER} onPick={() => change({ pick: OTHER })} answer={otherBox}>
+            <b>
+              Something else instead
+              {a.sent_back === 'other' && <em className="ok">Your answer</em>}
+            </b>
+            <span className="what">You won’t do this. Say what to do instead, such as drop it because a task no longer needs it. An agent does it when you submit.</span>
+          </OptionCard>
+        </fieldset>
+      </form>
+      <CopyPrompt prompt={promptFor(page, b, choice === OTHER ? instead : note)}>{null}</CopyPrompt>
     </>
   )
 }
@@ -895,7 +1036,13 @@ function Saved({ page, b, q }: { page: Page; b: AskedBlocker; q: Question }) {
   const held = b.holds.filter((t) => !isDone(t))
   return (
     <p>
-      {q.sent_back === 'changes' ? (
+      {q.sent_back === 'other' ? (
+        isLive(run) ? (
+          'An agent is doing what you asked. It does all of it, or nothing and gives this back to you. '
+        ) : (
+          <>An agent does what you asked when you submit it: all of it, or nothing and it gives this back to you. {!page.agent.off && q.submit && 'Use the button under the list. '}</>
+        )
+      ) : q.sent_back === 'changes' ? (
         'This needs an agent that can change files. The next one on this plan does it, and then it’s yours again. '
       ) : isLive(run) || startedOn(page, b.key) ? (
         'An agent has it, and then it’s yours again. '
@@ -939,12 +1086,15 @@ const Started = ({ tasks }: { tasks: Task[] }) => (
 function About({ page, b }: { page: Page; b: Blocker }) {
   const q = b.kind === 'question' ? b.task.question! : undefined
   const shut = isClosed(page)
-  const answered = shut || (b.kind !== 'outside' && ['ready', 'review', 'done', 'dropped'].includes(statusOf(page, b).turn))
+  const turn = statusOf(page, b).turn
+  const answered = shut || (b.kind !== 'outside' && ['ready', 'review', 'done', 'dropped'].includes(turn))
+  // A note for Something else instead decides nothing: what it holds up waits for the agent, or for the user again.
+  const other = !shut && (q ? q.sent_back : b.kind === 'ask' ? b.waits.sent_back : '') === 'other' && (turn === 'ready' || turn === 'review')
   const more = tasksAfter(page, b.holds).length
   return (
     <div className="about">
       <section>
-        <h3>{b.kind === 'outside' ? 'Holds up' : answered ? 'What this held up' : 'If you answer this'}</h3>
+        <h3>{b.kind === 'outside' ? 'Holds up' : other ? 'What it holds up' : answered ? 'What this held up' : 'If you answer this'}</h3>
         {b.holds.length === 0 && <p>It doesn’t hold up a task in this plan.</p>}
         <ul className="plain">
           {b.holds.map((t) => (

@@ -47,7 +47,7 @@ func stderrLine(w http.ResponseWriter, line string) {
 	}
 }
 
-// GET /api/v1/plans?status=&stale_days=&stale=1&repo=…&tag=…&not_tag=…: gad plans list. The client sends the repos to keep (its cwd's,
+// GET /api/v1/plans?status=&stale_days=&stale=1&repo=…&tag=…&not_tag=…&priority=…: gad plans list. The client sends the repos to keep (its cwd's,
 // or none with --all-repos) and the stale threshold of its config.
 func (c Config) v1ListPlans(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
@@ -60,7 +60,7 @@ func (c Config) v1ListPlans(w http.ResponseWriter, r *http.Request) {
 	}
 	in := ops.PlansListInput{
 		Repos: r.Form["repo"], Status: r.Form.Get("status"), StaleDays: days, StaleOnly: r.Form.Get("stale") == "1",
-		Tags: r.Form["tag"], NotTags: r.Form["not_tag"],
+		Tags: r.Form["tag"], NotTags: r.Form["not_tag"], Priorities: r.Form["priority"],
 	}
 	viewV1(c, w, r, func(*ops.Lookup) (ops.PlansListInput, error) { return in, nil }, ops.ListPlans,
 		func(out io.Writer, res ops.PlansListOut) error {

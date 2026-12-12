@@ -4,7 +4,7 @@ plans (a whole plan as one document):
   create [json]                             {"title", …} from the template, a document, or markdown
   copy <plan> <new-slug>                    a copy to try something in
   replace <plan> [json] [--all]             a few words of its text
-  update <plan> [json]                      a whole document, or header fields (status, tags)
+  update <plan> [json]                      a whole document, or header fields (status, priority)
   tag <plan> <tag>… [--remove]              add tags to a plan, or take them off
   tags                                      the tags in use, with counts
   delete <plan>…                            with its phases, tasks and the rest

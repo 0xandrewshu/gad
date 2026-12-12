@@ -37,6 +37,7 @@ const (
 	StepChanged   = "changed"   // done
 	StepUnchanged = "unchanged" // done
 	StepClarify   = "clarify"   // a blocker's ready or review: the reply sends it back
+	StepOther     = "other"     // a request blocker's ready or review: the reply asks for something else instead (plan.MarkOther)
 )
 
 func deref(s *string) string {

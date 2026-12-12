@@ -51,6 +51,9 @@ func CreatePlan(ctx context.Context, tx *store.Tx, doc plan.Document, name strin
 	if err == nil && len(doc.Plan.Tags) > 0 { // a save leaves tags alone, so a new plan's are set after it, as by plans copy
 		res, err = WithTags(ctx, tx, res, doc.Plan.Tags)
 	}
+	if err == nil && doc.Plan.Priority != "" { // nor does it store a priority: a new plan is medium
+		res, err = WithPriority(ctx, tx, res, doc.Plan.Priority)
+	}
 	return res, err
 }
 
@@ -79,7 +82,7 @@ func SaveSummary(res store.SaveResult) string {
 func UpdatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, obj Object, name string) (store.SaveResult, error) {
 	// updated_at, counts, open_blockers and stale are `plans list`'s snapshots: accepted, so a list item goes back in,
 	// and ignored, since they change as agents work and days pass. copy_of is refused when changed.
-	if err := obj.CheckKeys("id", "slug", "title", "objective", "created_at", "status", "tags", "add_tags", "remove_tags", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree", "copy_of"); err != nil {
+	if err := obj.CheckKeys("id", "slug", "title", "objective", "created_at", "status", "tags", "add_tags", "remove_tags", "priority", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree", "copy_of"); err != nil {
 		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
 	}
 	p := &stored.Plan
@@ -143,6 +146,15 @@ func UpdatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, o
 	if err != nil {
 		return store.SaveResult{}, err
 	}
+	priority, setPriority, err := obj.Str("priority")
+	if err != nil {
+		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
+	}
+	if setPriority {
+		if err := CheckPriority(priority, name); err != nil { // before the save, as for a status
+			return store.SaveResult{}, err
+		}
+	}
 	res, err := tx.Save(ctx, stored)
 	if err != nil {
 		return res, err
@@ -160,7 +172,12 @@ func UpdatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, o
 		}
 	}
 	if setTags {
-		return WithTags(ctx, tx, res, tags)
+		if res, err = WithTags(ctx, tx, res, tags); err != nil {
+			return res, err
+		}
+	}
+	if setPriority {
+		return WithPriority(ctx, tx, res, plan.Priority(priority))
 	}
 	return res, nil
 }
@@ -212,6 +229,26 @@ func WithTags(ctx context.Context, tx *store.Tx, res store.SaveResult, tags []st
 	}
 	res.Changed = res.Changed || changed
 	res.Doc.Plan.Tags = plan.SortTags(tags)
+	return res, nil
+}
+
+// CheckPriority refuses a priority that isn't one of plan.Priorities, as a usage error.
+func CheckPriority(priority, name string) error {
+	if plan.Priority(priority).Valid() {
+		return nil
+	}
+	return Usage(fmt.Sprintf("%s: priority %q: want %s", name, priority, plan.PriorityNames))
+}
+
+// WithPriority sets the saved plan's priority, which a save leaves alone as it does the status, and returns the result
+// with it. The caller checks it's one of plan.Priorities.
+func WithPriority(ctx context.Context, tx *store.Tx, res store.SaveResult, priority plan.Priority) (store.SaveResult, error) {
+	changed, err := tx.SetPlanPriority(ctx, res.Doc.Plan.ID, priority)
+	if err != nil {
+		return res, err
+	}
+	res.Changed = res.Changed || changed
+	res.Doc.Plan.Priority = priority
 	return res, nil
 }
 
@@ -386,6 +423,9 @@ func UpdateWholePlan(ctx context.Context, tx *store.Tx, stored plan.Document, da
 	}
 	if err == nil && doc.Plan.Tags != nil {
 		res, err = WithTags(ctx, tx, res, doc.Plan.Tags) // and its tags, [] clearing them
+	}
+	if err == nil && doc.Plan.Priority != "" {
+		res, err = WithPriority(ctx, tx, res, doc.Plan.Priority)
 	}
 	return res, err
 }

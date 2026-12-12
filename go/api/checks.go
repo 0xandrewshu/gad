@@ -524,6 +524,13 @@ func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r stor
 			for _, c := range x.Thread {
 				switch c.Kind {
 				case plan.CommentSendBack:
+					if note, ok := strings.CutPrefix(c.Body, plan.MarkOther); ok {
+						fmt.Fprintf(&b, "\nThe user didn't decide this, and asked for something else instead: do it through your "+
+							"changes, and don't ask it again unless you can't. A plan question it names by number, such as "+
+							"<plan>:B3, may be dropped or replaced, or a task it holds up freed (drop_question, replace_question, "+
+							"free_task). Their note: %s\n", strings.TrimSpace(note))
+						continue
+					}
 					fmt.Fprintf(&b, "\nThe user sent it back: %s\n", c.Body)
 				case plan.CommentPlain:
 					fmt.Fprintf(&b, "\nComment (%s): %s\n", c.Actor, c.Body)
@@ -823,7 +830,9 @@ const wordsSteps = `
 Work out what they ask, from their words and the plans, and do it:
 - To explain something: answer in a note (notes, below), with the files, lines and commits it rests on. Change nothing.
 - To change plans: propose the changes (task_status, task, edit, todo, note, link, blocker, move_task, plan_status).
-  To reword what a plan or task already says, use edit, not a new task or note that corrects it.
+  To reword what a plan or task already says, use edit, not a new task or note that corrects it. A plan's question or
+  action is dropped (drop_question), replaced (replace_question) or stops holding up a task (free_task) only when nobody
+  has written on it, or the user's own note on it, or an "Other:" note of theirs that names it, asks for that.
 - To make a plan: one new_plan (its title is the user's, when they gave one), then a task for each of its tasks, with
   plan set to the new plan's slug. Give it phases by the tasks' numbers (1.1, 1.2, 2.1).
 - To close or archive a plan: plan_status completed or archived, with the steps below.
@@ -853,7 +862,25 @@ plan they asked to close whose work was never done, ask them, and propose what t
 the exception: it ends the plan as completed or archived, as its own steps say, without asking.
 `
 
-// checkSchema is the reply's JSON schema. The kinds of change are the ones gad knows how to make.
+// changeProps are the properties of one change, in a check's reply and in every other agent's (replyChanges). The kinds
+// of change are the ones gad knows how to make.
+const changeProps = `
+          "op": {"enum": ["undo", "plan_status", "task_status", "note", "todo", "task", "edit", "new_plan", "move_task", "link", "blocker", "drop_question", "replace_question", "free_task"]},
+          "plan": {"type": "string", "description": "The plan's slug."},
+          "task": {"type": "string", "description": "task_status, move_task, blocker, free_task: a task, as <plan>:<number>. edit: the task whose text changes; leave it out to change the plan's own text."},
+          "question": {"type": "string", "description": "drop_question, replace_question, free_task: a plan's open question or action, as <plan>:<number> (my-plan:B3)."},
+          "status": {"type": "string", "description": "plan_status: completed, archived, paused to set an open plan aside, or active to resume a paused plan or reopen a closed one. task_status: completed, skipped, or todo to take it up again (blocked while a blocker is open). undo: later keeps the later edits, old puts the old text back over them."},
+          "title": {"type": "string", "description": "note, todo, task, new_plan, replace_question (the new question): its title."},
+          "body": {"type": "string", "description": "note, todo: its text, as markdown. todo: what to do, with the files and lines. task: its design, as markdown. new_plan: its objective. replace_question: the new question's body, with its options."},
+          "slug": {"type": "string", "description": "new_plan: its slug, such as 2026-12-04-cli-follow-ups; use the same in plan and to_plan. move_task, task: the task's number, such as 1.1; leave it out to take the next number in the phase (move_task: of its old number; task: the plan's last)."},
+          "to_plan": {"type": "string", "description": "move_task, link: the other plan's slug."},
+          "kind": {"type": "string", "description": "link: origin or related. replace_question: user_question or user_action; leave it out to keep the old one's."},
+          "waits_on": {"type": "string", "description": "blocker: the task that task waits on, as <plan>:<number>."},
+          "old": {"type": "string", "description": "edit: the text there is, copied exactly, with enough around it to be there only once. It's within one field: a title, an objective, a section's body, or a task's brief comments, design, relevant files, unknowns or verification, without the markdown's label (**Design**:), heading or table marks. A status, a blocker or a link isn't text to edit."},
+          "new": {"type": "string", "description": "edit: the text to put in old's place; empty takes old out."},
+          "why": {"type": "string", "description": "Why gad should make it. drop_question: required, why nobody needs it anymore. replace_question: required."}`
+
+// checkSchema is the reply's JSON schema.
 const checkSchema = `{
   "type": "object",
   "additionalProperties": false,
@@ -893,19 +920,7 @@ const checkSchema = `{
         "additionalProperties": false,
         "required": ["op"],
         "properties": {
-          "op": {"enum": ["undo", "plan_status", "task_status", "note", "todo", "task", "edit", "new_plan", "move_task", "link", "blocker"]},
-          "plan": {"type": "string", "description": "The plan's slug."},
-          "task": {"type": "string", "description": "task_status, move_task, blocker: a task, as <plan>:<number>. edit: the task whose text changes; leave it out to change the plan's own text."},
-          "status": {"type": "string", "description": "plan_status: completed, archived, paused to set an open plan aside, or active to resume a paused plan or reopen a closed one. task_status: completed, skipped, or todo to take it up again (blocked while a blocker is open). undo: later keeps the later edits, old puts the old text back over them."},
-          "title": {"type": "string", "description": "note, todo, task, new_plan: its title."},
-          "body": {"type": "string", "description": "note, todo: its text, as markdown. todo: what to do, with the files and lines. task: its design, as markdown. new_plan: its objective."},
-          "slug": {"type": "string", "description": "new_plan: its slug, such as 2026-12-04-cli-follow-ups; use the same in plan and to_plan. move_task, task: the task's number, such as 1.1; leave it out to take the next number in the phase (move_task: of its old number; task: the plan's last)."},
-          "to_plan": {"type": "string", "description": "move_task, link: the other plan's slug."},
-          "kind": {"type": "string", "description": "link: origin or related."},
-          "waits_on": {"type": "string", "description": "blocker: the task that task waits on, as <plan>:<number>."},
-          "old": {"type": "string", "description": "edit: the text there is, copied exactly, with enough around it to be there only once. It's within one field: a title, an objective, a section's body, or a task's brief comments, design, relevant files, unknowns or verification, without the markdown's label (**Design**:), heading or table marks. A status, a blocker or a link isn't text to edit."},
-          "new": {"type": "string", "description": "edit: the text to put in old's place; empty takes old out."},
-          "why": {"type": "string", "description": "Why gad should make it."}
+` + changeProps + `
         }
       }
     },

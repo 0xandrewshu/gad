@@ -711,7 +711,7 @@ func applyTaskFields(obj Object, doc plan.Document, t *plan.Task) error {
 		return err
 	} else if ok {
 		if !plan.Priority(p).Valid() {
-			return fmt.Errorf("unknown priority %q (want high, medium or low)", p)
+			return fmt.Errorf("unknown priority %q (want %s)", p, plan.PriorityNames)
 		}
 		t.Priority = plan.Priority(p)
 	}

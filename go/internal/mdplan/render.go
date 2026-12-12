@@ -46,11 +46,11 @@ func (r renderer) document(version string, artifacts bool) []byte {
 		parts = append(parts, *doc.Plan.Objective)
 	}
 	if h := r.untitled(plan.NoteHeader); h != "" {
-		parts = append(parts, withTags(fillHeader(h, doc), doc.Plan.Tags))
+		parts = append(parts, withPlanItems(fillHeader(h, doc), doc.Plan))
 	} else if doc.Plan.CreatedAt != nil {
-		parts = append(parts, withTags("- **Created**: "+*doc.Plan.CreatedAt, doc.Plan.Tags))
-	} else if len(doc.Plan.Tags) > 0 {
-		parts = append(parts, withTags("", doc.Plan.Tags))
+		parts = append(parts, withPlanItems("- **Created**: "+*doc.Plan.CreatedAt, doc.Plan))
+	} else if items := withPlanItems("", doc.Plan); items != "" {
+		parts = append(parts, items)
 	}
 	parts = append(parts, r.sections(artifacts)...)
 	parts = append(parts, renderAppendices(doc, today()))
@@ -391,12 +391,6 @@ var statusCell = map[plan.Status]string{
 	plan.StatusBlocked:    "🚫 Blocked",
 }
 
-var priorityCell = map[plan.Priority]string{
-	plan.PriorityHigh:   "High",
-	plan.PriorityMedium: "Medium",
-	plan.PriorityLow:    "Low",
-}
-
 // table renders the Task List table: each phase row, then its tasks.
 func (r renderer) table() string {
 	var b strings.Builder
@@ -413,7 +407,7 @@ func (r renderer) table() string {
 				comments = cell(c) + " "
 			}
 			b.WriteString("\n| " + t.Slug + " | " + cell(t.Title) + " | " + statusCell[t.Status] + " | " +
-				priorityCell[t.Priority] + " | " + comments + idComment(idTask, t.ID) + " |")
+				t.Priority.Label() + " | " + comments + idComment(idTask, t.ID) + " |")
 		}
 	}
 	return b.String()

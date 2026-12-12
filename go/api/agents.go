@@ -68,6 +68,34 @@ type Agents struct {
 	queue   []*run
 	runs    map[runKey]*run // the last run for each question, until it's done or the question is answered
 	sends   map[runKey]int  // how often each question was sent, so that an older run's failure isn't saved
+	remote  map[string]bool // plans with a review or Other job a client daemon has taken (setRemote)
+}
+
+// setRemote says which plans have a review or Other job that a client daemon has taken: a run of those here waits
+// for it (reviewing). Runs that waited for one that ended start.
+func (a *Agents) setRemote(plans map[string]bool) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.remote = plans
+	a.next()
+}
+
+// busyOn reports whether a review or an Other run of the plan runs here: a client daemon's waits for it.
+func (a *Agents) busyOn(planID string) bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, o := range a.runs {
+		if o.state == runRunning && changesPlan(o.what) && o.plan == planID {
+			return true
+		}
+	}
+	return false
 }
 
 // send counts that a question is sent, and returns which time it is. It's called in the transaction that sends it.
@@ -209,9 +237,13 @@ func (a *Agents) start(q asked, do func(context.Context, string) error) {
 
 // next starts waiting runs while there's room. The caller holds mu.
 func (a *Agents) next() {
-	for a.running < maxRuns && len(a.queue) > 0 {
-		r := a.queue[0]
-		a.queue = a.queue[1:]
+	for a.running < maxRuns {
+		i := slices.IndexFunc(a.queue, func(r *run) bool { return !a.reviewing(r) })
+		if i < 0 {
+			return
+		}
+		r := a.queue[i]
+		a.queue = slices.Delete(a.queue, i, i+1)
 		r.state, r.started = runRunning, time.Now()
 		a.running++
 		a.Log.Info("Agent request sent", r.attrs()...)
@@ -220,6 +252,24 @@ func (a *Agents) next() {
 			a.finish(r, err)
 		})
 	}
+}
+
+// reviewing reports whether r is a review or an Other run of a plan that another of those is under way on. It waits
+// until that one is saved, so that its prompt has what that one changed: two reviews side by side each filed the same
+// question. The caller holds mu.
+func (a *Agents) reviewing(r *run) bool {
+	if !changesPlan(r.what) {
+		return false
+	}
+	if a.remote[r.plan] { // a client daemon's
+		return true
+	}
+	for _, o := range a.runs {
+		if o != r && o.state == runRunning && changesPlan(o.what) && o.plan == r.plan {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Agents) finish(r *run, err error) {
@@ -558,7 +608,7 @@ func (c Config) send(ctx context.Context, slug string, pick func(*store.Tx, *pla
 		c.Agents.Log.Info("Blockers submitted", "request_id", requestID(ctx), "plan", slug,
 			"blockers", sent, "sent", len(asked), "refused", len(no), "tasks", strings.Join(tasks, ","))
 		for _, q := range asked {
-			if off != "" || q.elsewhere || q.what == mdplan.SubmitChanges {
+			if off != "" || q.elsewhere || mdplan.ForNextAgent(q.what) {
 				continue
 			}
 			q.failed = func() { c.handBack(q) }
@@ -578,7 +628,7 @@ type refused struct {
 type asked struct {
 	plan, id     string // the plan's ID and the question's
 	slug, number string // what they're called
-	what         string // mdplan.SubmitClarify or SubmitReview
+	what         string // mdplan.SubmitClarify, SubmitReview or SubmitOther
 	updatedAt    string // the question's: if it's another one later, the reply isn't used
 	comment      string // the ID of what the user wrote, which the reply is to
 	request      string // the ID of the HTTP request that sent it
@@ -647,7 +697,7 @@ func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page 
 }
 
 // submitted is what the page says of a question or an action: its updated_at, and what sending it to an agent does
-// (mdplan.SubmitClarify, SubmitReview or SubmitChanges), "" when there's nothing for one to do.
+// (mdplan.SubmitClarify, SubmitReview, SubmitChanges or SubmitOther), "" when there's nothing for one to do.
 func submitted(page mdplan.Page, b plan.Blocker) (updatedAt, what string) {
 	if q := findTask(page, b.Slug).Question; q != nil {
 		return q.UpdatedAt, q.Submit
@@ -662,7 +712,7 @@ func submitted(page mdplan.Page, b plan.Blocker) (updatedAt, what string) {
 // polling and has the repo; else this server, if it can run it (off is ""); else the question goes back to the user as
 // failed, with why. With no daemons at all the first step is skipped.
 func (c Config) dispatch(ctx context.Context, tx *store.Tx, planID string, origin plan.StoredPlan, off string, q *asked) error {
-	if q.what == mdplan.SubmitChanges {
+	if mdplan.ForNextAgent(q.what) {
 		return nil
 	}
 	used, err := tx.AnyDaemon(ctx)

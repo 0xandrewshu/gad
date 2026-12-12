@@ -76,7 +76,7 @@ func runDaemonPoll(env Env, args []string) int {
 	}
 	env.Logger.Info("Polling for agent runs", "server", c.ServerURL, "every", poller.Every.String())
 	poller.Run(ctx, poller.Config{
-		URL: c.ServerURL, Token: token, Runner: agent.Claude{Gad: env.exe(), Server: c.Server, Home: c.GlobalDir, Log: env.Logger}, Checkout: env.checkoutIn,
+		URL: c.ServerURL, Token: token, Runner: agent.Claude{Gad: env.exe(), Server: c.Server, Home: c.GlobalDir, Env: env.shellEnv(), Log: env.Logger}, Checkout: env.checkoutIn,
 		ReadDirs: c.ReadDirs, Log: env.Logger, Polled: save,
 	})
 	return ExitOK

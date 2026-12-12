@@ -7,8 +7,9 @@ Add something a task waits on. An open blocker marks its task 🚫.
   {"holds": […], "kind": "user_action", "title", "body"}     something only the user can do
   {"task_id", "kind": "external", "title"}          anything else
   {"request_id", "kind": "user_question" or "user_action", "title", "body"}
-                   on a request ("16" or "r16"): numbered B1, B2 within it; prints the request
-  --dry-run   run every check and print the result; save nothing
+                   on a request ("16" or "r16"): its own B1, B2; prints the request
+Each can have its own "priority": highest, high, medium (the default), low or lowest.
+  --dry-run   check it and print the result; save nothing
 A question or an action can have:
   holds            the tasks that wait on it, in any plan; with none, give plan_id
   waits_on         the tasks and blockers (B1) it waits on itself, before it's the user's turn
@@ -16,10 +17,10 @@ A question or an action can have:
                    "- A: <option>. Cost: <cost>" for each option, then "Recommendation: A, …"
   relevant_files   what to look at first, as markdown
   replaces, why    the open one this takes the place of, and why that one is no longer right. It
-                   takes over what that one holds up and waits on, and that one is dropped. Ask
-                   the user first; once they've written on it, send user_asked: their words
-gad numbers both B1, B2 and so on, for good. The others' slugs are derived (task_2.1_1.1).
-Prints the blocker as get does.
+                   takes over its holds and waits_on, and that one is dropped. Ask the user
+                   first; once they wrote on it, send user_asked: their words
+gad numbers both B1, B2 and so on. The others' slugs are derived (task_2.1_1.1).
+Prints it as get does.
 
 example:
   gad blockers create '{"task_id": "<plan>:2.1", "kind": "task", "blocking_task_id": "1.1"}'

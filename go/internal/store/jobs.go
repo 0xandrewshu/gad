@@ -281,3 +281,8 @@ func (t *Tx) Attempts(ctx context.Context, entity, rowID, sentUpdatedAt string) 
 	}
 	return out, nil
 }
+
+// LastPlanJobEnd is when the last of a plan's jobs of these kinds ended, "" for none.
+func (t *Tx) LastPlanJobEnd(ctx context.Context, planID string, kinds ...string) (string, error) {
+	return t.q.LastPlanJobEnd(ctx, db.LastPlanJobEndParams{PlanID: sql.NullString{String: planID, Valid: true}, Kinds: kinds})
+}

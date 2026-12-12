@@ -20,7 +20,7 @@ completes it with its Work Log entry. Change the plan with gad too, never in a f
 - **Work Log.** Then add an entry, labeled with the task number: problems, errors, design decisions, tradeoffs. A fix that
   failed and was reverted goes in as a named non-fix ("Tried X: reverted, do not retry").
 - **Next.** Finish an in-progress task first, unless it's waiting on something. Then take open tasks by priority,
-  High first from any phase, then Medium, then Low, highest in the Task List first. Skip a task that's
+  Highest first from any phase, then High, Medium, Low and Lowest, highest in the Task List first. Skip a task that's
   paused, blocked, or waiting on what its Brief comments name (`Waits on 2.1, B1`).
 - **What a task waits on** is in its Brief comments and in the table in `## Blockers`: another task (`2.1`, or `plan-b:1.1` in
   another plan; kind `task`), a day (`2026-12-04`, kind `date`), or anything else (`—`, kind `external`, with a Note). Its

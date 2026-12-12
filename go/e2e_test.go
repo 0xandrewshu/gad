@@ -336,13 +336,17 @@ func TestCLIOnlyPlan(t *testing.T) {
 	}
 }
 
-// asStored is a plan document as gad prints a stored plan: with the plan's status, which a
-// document from markdown or a fixture leaves out.
+// asStored is a plan document as gad prints a stored plan: with the plan's status and the priority of it and its blockers,
+// which a document from markdown or a fixture leaves out.
 func asStored(doc string) string {
-	return statusRe.ReplaceAllString(doc, "$1,\n    \"status\": \"active\"\n  },")
+	doc = blockerRe.ReplaceAllString(doc, "$1,\n      \"priority\": \"medium\"$2")
+	return statusRe.ReplaceAllString(doc, "$1,\n    \"status\": \"active\",\n    \"priority\": \"medium\"\n  },")
 }
 
 var statusRe = regexp.MustCompile(`(?m)^(    "created_at": (?:"[0-9-]+"|null))\n  },`)
+
+// blockerRe is the last field that every blocker in a document has; its priority comes after it, unless it's there already.
+var blockerRe = regexp.MustCompile(`(?m)^(      "resolved_at": (?:"[^"]+"|null))(,\n      "blocking_|\n    })`)
 
 // TestHandover runs the built gad as if installed, in a repo whose .config/gad/config.toml names its own
 // binary (a script) and also has a key this gad doesn't know.

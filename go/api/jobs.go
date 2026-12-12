@@ -146,8 +146,15 @@ func (c Config) poll(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		claimed := map[string]bool{} // in this poll
 		for _, j := range live {
 			if _, ok := mine[j.ID]; !ok || j.ClaimedAt != "" || len(out.Work) >= in.Free {
+				continue
+			}
+			// One review or Other run of a plan at a time, on any machine and here, as Agents.reviewing does.
+			if changesPlan(j.Kind) && (c.Agents.busyOn(j.PlanID) || slices.ContainsFunc(live, func(o store.SentJob) bool {
+				return o.ID != j.ID && o.PlanID == j.PlanID && changesPlan(o.Kind) && (o.ClaimedAt != "" || claimed[o.ID])
+			})) {
 				continue
 			}
 			work, ok, err := c.claim(ctx, tx, j, listed)
@@ -156,6 +163,7 @@ func (c Config) poll(w http.ResponseWriter, r *http.Request) {
 			}
 			if ok {
 				out.Work = append(out.Work, work)
+				claimed[j.ID] = true
 			}
 		}
 		return nil
@@ -163,6 +171,9 @@ func (c Config) poll(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		opError(w, err)
 		return
+	}
+	if len(out.Work) > 0 {
+		c.syncRemote(ctx)
 	}
 	writeValue(w, http.StatusOK, out)
 }
@@ -201,11 +212,7 @@ func (c Config) claim(ctx context.Context, tx *store.Tx, j store.SentJob, listed
 	if err != nil {
 		return Work{}, false, err
 	}
-	if j.Kind == mdplan.SubmitReview {
-		work.Prompt, work.Schema = c.reviewPrompt(doc, b, "", thread), reviewSchema
-	} else {
-		work.Prompt, work.Schema = c.clarifyPrompt(doc, b, "", thread), clarifySchema
-	}
+	work.Prompt, work.Schema = c.runPrompt(j.Kind, doc, b, "", thread)
 	return work, true, tx.ClaimJob(ctx, j.ID)
 }
 
@@ -284,10 +291,7 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 		said := plan.Comment{ParentID: plan.NullID(j.CommentID), StartedAt: &j.ClaimedAt}
 		reply := agent.Reply{Output: in.Output, Session: in.Session}
 		used = true
-		if j.Kind == mdplan.SubmitReview {
-			return remote.saveReview(ctx, tx, doc, b, reply, said)
-		}
-		return remote.saveRewrite(ctx, tx, doc, b, reply, said)
+		return remote.saveRun(ctx, j.Kind, tx, doc, b, reply, said)
 	})
 	var bad *agent.Error
 	if errors.As(err, &bad) { // a reply that doesn't fit: nothing was saved, and the question goes back
@@ -307,6 +311,7 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 		opError(w, err)
 		return
 	}
+	c.syncRemote(ctx)
 	c.startHere(here)
 	writeValue(w, http.StatusOK, JobDone{Used: used})
 }
@@ -368,8 +373,8 @@ func (c Config) giveBack(ctx context.Context, tx *store.Tx, j store.SentJob, by 
 func (c Config) expireJobs(ctx context.Context, since time.Time) error {
 	now := c.Now()
 	starting := now.Sub(since) < store.DaemonSilence
-	// due says what to do with a job now, and with which machine's name: "" for nothing.
-	due := func(tx *store.Tx, j store.SentJob) (name, why string, err error) {
+	// due says what to do with a job now, and with which machine's name: "" for nothing. live are all the live jobs.
+	due := func(tx *store.Tx, j store.SentJob, live []store.SentJob) (name, why string, err error) {
 		name, quiet, err := tx.Silent(ctx, j, now)
 		switch {
 		case err != nil:
@@ -378,7 +383,24 @@ func (c Config) expireJobs(ctx context.Context, since time.Time) error {
 			return name, name + " stopped answering.", nil
 		case quiet && !starting:
 			return name, "its daemon stopped answering", nil
-		case j.ClaimedAt == "" && j.CreatedAt < now.Add(-ClaimDeadline).UTC().Format("2006-01-02T15:04:05.000000Z07:00"):
+		case j.ClaimedAt != "":
+			return "", "", nil
+		}
+		// A review or Other run that waits for another of its plan's (poll) has its deadline from when that one ended.
+		since := j.CreatedAt
+		if changesPlan(j.Kind) {
+			if slices.ContainsFunc(live, func(o store.SentJob) bool {
+				return o.ID != j.ID && o.PlanID == j.PlanID && changesPlan(o.Kind) && o.ClaimedAt != ""
+			}) {
+				return "", "", nil // it waits
+			}
+			ended, err := tx.LastPlanJobEnd(ctx, j.PlanID, mdplan.SubmitReview, mdplan.SubmitOther)
+			if err != nil {
+				return "", "", err
+			}
+			since = max(since, ended)
+		}
+		if since < now.Add(-ClaimDeadline).UTC().Format("2006-01-02T15:04:05.000000Z07:00") {
 			return name, "it didn't take the job within " + ClaimDeadline.String(), nil
 		}
 		return "", "", nil
@@ -390,7 +412,7 @@ func (c Config) expireJobs(ctx context.Context, since time.Time) error {
 			return err
 		}
 		for _, j := range live {
-			if _, why, err := due(tx, j); err != nil || why != "" {
+			if _, why, err := due(tx, j, live); err != nil || why != "" {
 				needed = true
 				return err
 			}
@@ -411,7 +433,7 @@ func (c Config) expireJobs(ctx context.Context, since time.Time) error {
 			return err
 		}
 		for _, j := range live {
-			name, why, err := due(tx, j)
+			name, why, err := due(tx, j, live)
 			if err != nil || why == "" {
 				if err != nil {
 					return err
@@ -441,6 +463,30 @@ func (c Config) expireJobs(ctx context.Context, since time.Time) error {
 	return err
 }
 
+// syncRemote tells the agents here which plans a client daemon runs a review or an Other run of (Agents.setRemote).
+func (c Config) syncRemote(ctx context.Context) {
+	if c.Agents == nil {
+		return
+	}
+	plans := map[string]bool{}
+	err := c.Store.View(ctx, func(tx *store.Tx) error {
+		live, err := tx.LiveJobs(ctx)
+		for _, j := range live {
+			if j.ClaimedAt != "" && changesPlan(j.Kind) {
+				plans[j.PlanID] = true
+			}
+		}
+		return err
+	})
+	if err != nil {
+		if c.Log != nil && ctx.Err() == nil {
+			c.Log.Error("Can't read the jobs client daemons have", "error", err)
+		}
+		return
+	}
+	c.Agents.setRemote(plans)
+}
+
 // WatchJobs looks every few seconds for jobs whose daemon went silent, until ctx is done.
 func (c Config) WatchJobs(ctx context.Context) {
 	if c.Now == nil {
@@ -457,6 +503,7 @@ func (c Config) WatchJobs(ctx context.Context) {
 			if err := c.expireJobs(ctx, since); err != nil && ctx.Err() == nil && c.Log != nil {
 				c.Log.Error("Can't look for silent daemons", "error", err)
 			}
+			c.syncRemote(ctx)
 		}
 	}
 }

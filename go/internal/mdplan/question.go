@@ -26,9 +26,9 @@ type PageQuestion struct {
 	ResolvedAt         string        `json:"resolved_at"`         // when it was closed; "" while it's open
 	Status             string        `json:"status"`              // as a stored blocker's: open, ready (not sent), review, done, ...
 	Step               string        `json:"step"`                // failed, clarify, changes or ""
-	SentBack           string        `json:"sent_back"`           // OptionClarify or "changes", when the user sent it back instead of answering
+	SentBack           string        `json:"sent_back"`           // OptionClarify, "changes" or OptionOther, when the user sent it back instead of answering
 	SentBackHTML       string        `json:"sent_back_html"`      // what they wrote
-	Submit             string        `json:"submit"`              // what Send does with it: SubmitClarify, SubmitReview, SubmitChanges, or "" for nothing
+	Submit             string        `json:"submit"`              // what Send does with it: SubmitClarify, SubmitReview, SubmitChanges, SubmitOther, or "" for nothing
 	LookHTML           string        `json:"look_html"`           // the artifacts among its relevant files, as list items
 	Answer             *PageAnswer   `json:"answer"`              // what the user picked, or null: see savedAnswer
 	BackgroundHTML     string        `json:"background_html"`     // the whole body, if it has no options
@@ -49,7 +49,12 @@ const (
 	SubmitClarify = "clarify" // answer what the user asked about it, in its thread; change it only if it has to
 	SubmitReview  = "review"
 	SubmitChanges = "changes" // sent to the next agent on the plan: the page starts none  // look for what's wrong with the user's answer, or left open by it
+	SubmitOther   = "other"   // do what the user's note says instead of deciding it: a run's changes, all or nothing
 )
+
+// ForNextAgent reports whether what Send does (submit) waits for the next terminal agent on the plan, which gad tasks
+// next hands it to: the page starts no run for it.
+func ForNextAgent(what string) bool { return what == SubmitChanges }
 
 // submit is what Send does with a question or action: one with a reply that no review has closed goes to the agents.
 // That holds on a paused plan too, which only hides the plan; a closed one sends nothing.
@@ -60,8 +65,11 @@ func (b *pageBuilder) submit(q plan.Blocker) string {
 	if !q.SentBack() {
 		return SubmitReview
 	}
-	if strings.HasPrefix(*q.Outcome, plan.MarkClarify) {
+	switch {
+	case strings.HasPrefix(*q.Outcome, plan.MarkClarify):
 		return SubmitClarify
+	case plan.IsOther(*q.Outcome):
+		return SubmitOther
 	}
 	return SubmitChanges
 }
@@ -95,6 +103,7 @@ const (
 	OptionNew     = "new"     // none of these: the note says what instead
 	OptionClarify = "clarify" // no answer: the question goes back to an agent
 	OptionReset   = "reset"   // takes back what was saved, so the question is open again
+	OptionOther   = "other"   // "Something else instead": no answer; the note says what to do instead (plan.MarkOther)
 )
 
 // optionApprove is the key of an approval's answer.
@@ -105,7 +114,7 @@ const optionApprove = "Approve"
 const optionChanges = "Request changes"
 
 // AnswerLine is the line that records the user's answer: the option in words, then their note. option is
-// an option's key, OptionNew, OptionClarify, or "" for a question that has no options. open reports
+// an option's key, OptionNew, OptionClarify, OptionOther, or "" for a question that has no options. open reports
 // that the question stays open, with the line saying why (plan.Blocker.SentBack).
 func (q PageQuestion) AnswerLine(option, note string) (line string, open bool, err error) {
 	note = strings.Join(strings.Fields(note), " ")
@@ -115,6 +124,9 @@ func (q PageQuestion) AnswerLine(option, note string) (line string, open bool, e
 		}
 		return plan.MarkClarify + " " + note, true, nil
 	}
+	if option == OptionOther {
+		return OtherLine(note)
+	}
 	if strings.EqualFold(option, optionChanges) {
 		if note == "" {
 			return "", false, errors.New("say what to change")
@@ -123,6 +135,15 @@ func (q PageQuestion) AnswerLine(option, note string) (line string, open bool, e
 	}
 	line, err = q.answer(option, note)
 	return line, false, err
+}
+
+// OtherLine is the outcome of "Something else instead", on a question or an action: the note is required. open is
+// always true: it's sent back.
+func OtherLine(note string) (line string, open bool, err error) {
+	if note = strings.Join(strings.Fields(note), " "); note == "" {
+		return "", false, errors.New("say what to do instead")
+	}
+	return plan.MarkOther + " " + note, true, nil
 }
 
 func (q PageQuestion) answer(option, note string) (string, error) {
@@ -168,6 +189,9 @@ func (q PageQuestion) savedAnswer(b plan.Blocker) *PageAnswer {
 	}
 	line := strings.TrimSpace(*b.Outcome)
 	if b.SentBack() {
+		if note, ok := strings.CutPrefix(line, plan.MarkOther); ok {
+			return &PageAnswer{OptionOther, strings.TrimSpace(note)}
+		}
 		if note, ok := strings.CutPrefix(line, plan.MarkChanges); ok {
 			for _, o := range q.Options {
 				if strings.EqualFold(o.Key, optionChanges) {
@@ -680,16 +704,10 @@ func (b *pageBuilder) question(bl plan.Blocker, title string) (*PageQuestion, er
 	var files *string
 	p.LookHTML, files = b.lookAt(bl)
 	if bl.SentBack() {
-		p.SentBack = OptionClarify
-		note, ok := strings.CutPrefix(*bl.Outcome, plan.MarkClarify)
-		if !ok {
-			p.SentBack, note = "changes", strings.TrimPrefix(note, plan.MarkChanges)
-		}
-		s, err := fieldInline(strings.TrimSpace(note), b.pages)
-		if err != nil {
+		var err error
+		if p.SentBack, p.SentBackHTML, err = b.sentBack(bl); err != nil {
 			return nil, err
 		}
-		p.SentBackHTML = s
 	}
 	var err error
 	if p.FilesHTML, err = fieldHTML(files, b.pages); err != nil {
@@ -790,4 +808,19 @@ func (b *pageBuilder) passages(line string) ([]PagePassage, error) {
 		}
 	}
 	return out, nil
+}
+
+// sentBack is what the user sent a question or action back for: OptionClarify, "changes" or OptionOther, and their note.
+func (b *pageBuilder) sentBack(bl plan.Blocker) (string, string, error) {
+	what, note := OptionClarify, *bl.Outcome
+	switch {
+	case plan.IsOther(note):
+		what, note = OptionOther, strings.TrimPrefix(note, plan.MarkOther)
+	case strings.HasPrefix(note, plan.MarkClarify):
+		note = strings.TrimPrefix(note, plan.MarkClarify)
+	default:
+		what, note = "changes", strings.TrimPrefix(note, plan.MarkChanges)
+	}
+	s, err := fieldInline(strings.TrimSpace(note), b.pages)
+	return what, s, err
 }

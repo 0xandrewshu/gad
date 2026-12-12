@@ -184,6 +184,26 @@ func TestReviewRaises(t *testing.T) {
 	}
 }
 
+// TestReviewsOneAtATime: two answers of one plan are reviewed one after the other, so that the second review sees
+// the question the first one filed. A clarify isn't held up.
+func TestReviewsOneAtATime(t *testing.T) {
+	f := newAgentFixture(t)
+	f.answer("1.1", "B", "")
+	f.answer("1.6", "A", "")
+	f.clarify("1.7")
+	f.send("1.1", "1.6", "1.7")
+	f.wait("1.1 running, 1.6 waiting, 1.7 running")
+	f.runOf("1.7").reply(map[string]any{"reply": "So."})
+	f.wait("1.1 running, 1.6 waiting")
+	f.runOf("1.1").reply(review("concern", question("Which copy?", raised, "1.3")))
+	second := f.runOf("1.6")
+	if !strings.Contains(second.req.Prompt, "Question B2: Which copy? (open)") {
+		t.Errorf("the second review doesn't see the first one's question:\n%s", second.req.Prompt)
+	}
+	second.reply(review("fine"))
+	f.wait("")
+}
+
 // TestReviewStarted: a new question doesn't stop a task that has started, and the review says so.
 func TestReviewStarted(t *testing.T) {
 	f := newAgentFixture(t)

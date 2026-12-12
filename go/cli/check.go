@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"time"
 
 	"gad/internal/gitrepo"
 	"gad/internal/ops"
 	"gad/internal/plan"
+	"gad/internal/shellenv"
 )
 
 // `gad tasks check`: whether a finished task's code reached main. It only reports: a task that's
@@ -76,7 +78,7 @@ func runCheckTask(env Env, args []string) int {
 		prs = env.MergedPRs
 		if prs == nil {
 			prs = func(ctx context.Context, branch string) ([]gitrepo.PR, error) {
-				return ghMergedPRs(ctx, r.Worktree, branch)
+				return ghMergedPRs(ctx, r.Worktree, branch, nil)
 			}
 		}
 	}
@@ -91,9 +93,13 @@ func runCheckTask(env Env, args []string) int {
 	return output(env, encodeIndented(out))
 }
 
-// ghMergedPRs lists a branch's merged PRs, with gh, in the repo of dir.
-func ghMergedPRs(ctx context.Context, dir, branch string) ([]gitrepo.PR, error) {
-	bin, err := exec.LookPath("gh")
+// ghMergedPRs lists a branch's merged PRs, with gh, in the repo of dir. environ is gh's environment, where it's also
+// looked for; nil is this process's own.
+func ghMergedPRs(ctx context.Context, dir, branch string, environ []string) ([]gitrepo.PR, error) {
+	if environ == nil {
+		environ = os.Environ()
+	}
+	bin, err := shellenv.LookPath("gh", environ)
 	if err != nil {
 		return nil, errors.New("gh, GitHub's CLI, isn't installed")
 	}
@@ -101,7 +107,7 @@ func ghMergedPRs(ctx context.Context, dir, branch string) ([]gitrepo.PR, error) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "pr", "list", "--head", branch, "--state", "merged", "--limit", "50", //nolint:gosec // gh, with gad's own arguments
 		"--json", "number,url,mergedAt,headRefOid")
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, environ
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

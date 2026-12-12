@@ -198,6 +198,9 @@ func (sv *saver) saveBlockers(ctx context.Context, planID string, blockers []pla
 		default:
 			err = sv.saveUserBlocker(ctx, planID, id, title, kind, b, blockers, st, ok)
 		}
+		if err == nil && b.Priority != "" && (kind != plan.BlockerTask || b.ResolvedAt == nil) {
+			err = sv.saveBlockerPriority(ctx, planID, id, blocking, b.Priority, st, ok)
+		}
 		if err != nil {
 			return fmt.Errorf("blocker %s: %w", b.Slug, err)
 		}
@@ -211,6 +214,39 @@ func (sv *saver) saveBlockers(ctx context.Context, planID string, blockers []pla
 	}
 	sv.pending = nil
 	return nil
+}
+
+// saveBlockerPriority sets the priority of the blocker that a document's row is, once the row is saved: the plan's
+// blocker for the task blocking, or the row's own. A row that has the stored priority changes nothing, since another
+// that waits on the same task may have the new one. One that waits on another task now brings its priority along, unless
+// something waited on that task already, or an earlier row of this save does now.
+func (sv *saver) saveBlockerPriority(ctx context.Context, planID, id, blocking string, p plan.Priority, st docBlocker, ok bool) error {
+	moved, rowID := ok && st.BlockingTaskID.String != blocking, id
+	if ok && !moved && string(p) == st.Priority {
+		return nil
+	}
+	var err error
+	if blocking != "" {
+		if id, err = sv.watchedBlocker(ctx, planID, blocking); err != nil {
+			return err
+		}
+	} else if ok {
+		id = st.blockerID
+	}
+	row, err := sv.q.GetBlockerByID(ctx, id)
+	if err != nil || row.Priority == string(p) {
+		return err
+	}
+	if moved && string(p) == st.Priority {
+		if slices.ContainsFunc(sv.pending, func(w pendingWait) bool { return w.on == id && w.id != rowID }) {
+			return nil // saveBlockers adds that row's wait later
+		}
+		if waits, err := sv.q.ListWaitsOnBlocker(ctx, id); err != nil || len(waits) > 0 {
+			return err
+		}
+	}
+	sv.changed = true
+	return sv.q.SetBlockerPriority(ctx, db.SetBlockerPriorityParams{Priority: string(p), ID: id})
 }
 
 // freeBlockerID makes way for a row of another kind under id, the ID of st, a task's wait that's gone now. When the blockers row it waited on has that ID too (an external blocker's, or a task blocker that migration
@@ -246,6 +282,9 @@ func (sv *saver) freeBlockerID(ctx context.Context, id string, st docBlocker, r 
 		ID: b.ID, PlanID: b.PlanID, RequestID: b.RequestID, WatchedTaskID: b.WatchedTaskID, Slug: b.Slug, Title: b.Title, Kind: b.Kind,
 		Body: b.Body, RelevantFiles: b.RelevantFiles, Outcome: b.Outcome, ResolvedAt: b.ResolvedAt, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
 	}); err != nil {
+		return err
+	}
+	if err := sv.q.SetBlockerPriority(ctx, db.SetBlockerPriorityParams{Priority: b.Priority, ID: moved}); err != nil {
 		return err
 	}
 	for _, w := range waits {
@@ -511,7 +550,7 @@ func buildRefs(d *plan.Document, blockers []db.Blocker, waits []db.BlockerWait, 
 		d.Blockers = append(d.Blockers, plan.Blocker{
 			ID: b.ID, PlanID: b.PlanID, TaskID: plan.NullID(b.TaskID.String), BlockingTaskID: plan.NullID(b.BlockingTaskID.String),
 			Slug: b.Slug, Title: b.Title, Kind: plan.BlockerKind(b.Kind), Body: strPtr(b.Body), RelevantFiles: strPtr(b.RelevantFiles),
-			Outcome: strPtr(b.Outcome), ResolvedAt: strPtr(b.ResolvedAt),
+			Outcome: strPtr(b.Outcome), ResolvedAt: strPtr(b.ResolvedAt), Priority: plan.Priority(b.Priority),
 		})
 	}
 	d.Waits = make([]plan.Wait, 0, len(ws))

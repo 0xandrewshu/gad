@@ -29,6 +29,10 @@ func autoMachine(t *testing.T, version string) *machine {
 func (m *machine) settled(done func(release.State) bool) release.State {
 	m.t.Helper()
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		// Not the lock first: an update that starts while this has it gives up, as if another gad were updating.
+		if !done(release.LoadState(m.home)) {
+			continue
+		}
 		unlock, err := release.Lock(m.home, m.exe)
 		if err != nil {
 			continue

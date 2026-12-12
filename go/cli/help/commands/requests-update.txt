@@ -1,0 +1,16 @@
+usage: gad requests update <number> <json> [--dry-run]
+
+Change a request's priority, or its blockers'. Nothing else of a request changes by hand. Give a
+JSON object, inline or on stdin:
+  priority   highest, high, medium, low or lowest: how much the request matters beside the others,
+             for you and the user to read. Agents don't check it sooner. Open or finished
+  blockers   its questions and actions to rank, by number or ID, each with a priority of its own:
+             [{"slug": "B1", "priority": "low"}]. Only while the request is open
+A check under way goes on. Requests have no history, so gad changes undo can't take this back.
+  --dry-run   run every check and print the result; save nothing
+Prints {"request": {…}}.
+
+example:
+  gad requests update 12 '{"priority": "high"}'
+
+see also: gad requests get --help · gad schema request

@@ -47,6 +47,11 @@ type Plan struct {
 	// matches TagRule, sorted and each once (SortTags). A document left without them (nil) keeps the stored ones, as it
 	// does the status: plans update, plans tag, and a markdown header's **Tags** line set them. Left out when none.
 	Tags []string `json:"tags,omitempty"`
+	// Priority is how much the plan matters beside the others, for the user and agents to
+	// read: it doesn't change which plan an agent takes. A document left without it ("") keeps the stored one, as it
+	// does the status, and a new plan is PriorityMedium: plans update, and a markdown header's **Priority** line, set
+	// it. Loaded plans always have it.
+	Priority Priority `json:"priority,omitempty"`
 }
 
 // TagRule is what a tag may be: lower-case letters, digits and hyphens, 1 to 32 characters, starting with a letter
@@ -285,22 +290,41 @@ func (s Status) Symbol() string {
 	return string(s)
 }
 
-// Priority is a task's priority.
+// Priority says how much something matters: a task, a plan, a blocker or a request. Each is PriorityMedium until
+// someone changes it.
 type Priority string
 
 const (
-	PriorityHigh   Priority = "high"
-	PriorityMedium Priority = "medium"
-	PriorityLow    Priority = "low"
+	PriorityHighest Priority = "highest"
+	PriorityHigh    Priority = "high"
+	PriorityMedium  Priority = "medium"
+	PriorityLow     Priority = "low"
+	PriorityLowest  Priority = "lowest"
 )
 
+// Priorities are the Priority constants, highest first.
+var Priorities = []Priority{PriorityHighest, PriorityHigh, PriorityMedium, PriorityLow, PriorityLowest}
+
+// PriorityNames lists them for an error: "want " + PriorityNames.
+const PriorityNames = "highest, high, medium, low or lowest"
+
 // Valid reports whether p is one of the Priority constants.
-func (p Priority) Valid() bool {
-	switch p {
-	case PriorityHigh, PriorityMedium, PriorityLow:
-		return true
+func (p Priority) Valid() bool { return slices.Contains(Priorities, p) }
+
+// Rank orders priorities: 0 for the highest. One that isn't valid comes after the lowest.
+func (p Priority) Rank() int {
+	if i := slices.Index(Priorities, p); i >= 0 {
+		return i
 	}
-	return false
+	return len(Priorities)
+}
+
+// Label is p as a plan's markdown writes it: "Highest".
+func (p Priority) Label() string {
+	if p == "" {
+		return ""
+	}
+	return strings.ToUpper(string(p[:1])) + string(p[1:])
 }
 
 var (
@@ -387,6 +411,9 @@ func (d Document) Validate() error {
 	}
 	if p.CreatedAt != nil && !dateRe.MatchString(*p.CreatedAt) {
 		add("plan: created_at %q is not YYYY-MM-DD", *p.CreatedAt)
+	}
+	if p.Priority != "" && !p.Priority.Valid() {
+		add("plan: priority %q isn't one of %s", p.Priority, PriorityNames)
 	}
 	for _, tag := range p.Tags {
 		if msg := TagProblem(tag); msg != "" {

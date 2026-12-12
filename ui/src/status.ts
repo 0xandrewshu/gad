@@ -1,8 +1,9 @@
 // Whose turn it is on each blocker, for the Blockers tab. No React here, so that Node's test runner can run
 // it (status.test.js).
 
-import { isWaiting, type Blocker, type Blockers, type Yours } from './needs.ts'
+import { isWaiting, priorityOf, type Blocker, type Blockers, type Yours } from './needs.ts'
 import { isClosed, type Comment, type Page, type Question, type Run, type Started } from './plan.ts'
+import { byPriority } from './priority.ts'
 import { closedWords, LABEL, lastClosedFirst, MARK, TURN, words, type StateTurn } from './states.ts'
 import { clock } from './time.ts'
 
@@ -28,6 +29,54 @@ export function newestFirst<C extends { actor: string; created_at: string; updat
   return [...cs].reverse().sort((a, b) => (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0))
 }
 
+/** A thread as the Conversation shows it: the entries that say what an agent changed, proposed or didn't change come
+ * out from under the note they answer, to stand on their own beside the comments, in time. */
+export function conversation<C extends { entry: unknown; replies: C[] }>(cs: C[]): C[] {
+  const out: C[] = []
+  // An entry shows no replies: one written under it stands beside it too.
+  const take = (e: C) => {
+    const s = strip(e)
+    out.push({ ...s, replies: [] }, ...s.replies)
+  }
+  const strip = (c: C): C => ({ ...c, replies: c.replies.filter((r) => (r.entry ? (take(r), false) : true)).map(strip) })
+  const kept = cs.filter((c) => (c.entry ? (take(c), false) : true)).map(strip)
+  return [...kept, ...out]
+}
+
+/** A Conversation's comments, with an Undone entry for each change taken back since: dated when it was undone, by
+ * whoever undid it. The change's own entry stays, struck through. */
+export function withUndos<C extends { id: string; kind: string; actor: string; created_at: string; updated_at: string; entry: { undone_at: string; undone_by: string } | null }>(cs: C[]): C[] {
+  const undos = cs
+    .filter((c) => c.kind === 'changed' && c.entry?.undone_at)
+    .map((c) => ({ ...c, id: `${c.id}:undone`, kind: 'undone', actor: c.entry!.undone_by, created_at: c.entry!.undone_at, updated_at: c.entry!.undone_at }))
+  return [...cs, ...undos]
+}
+
+type Said = { kind: string; actor: string; sent_back: string; created_at: string; entry: { request: { status: string; step: string } | null } | null; replies: Said[] }
+
+/** The proposals in a thread that wait on the user: drafts nobody has applied or discarded yet. */
+export function waitingProposals<C extends Said>(cs: C[]): C[] {
+  const out: C[] = []
+  const walk = (cs: C[]) =>
+    cs.forEach((c) => {
+      if (c.kind === 'proposed' && c.entry?.request?.status === 'open' && c.entry.request.step === 'draft') out.push(c)
+      walk(c.replies as C[])
+    })
+  walk(cs)
+  return out
+}
+
+/** What came of what the user wrote last, when it was a note they picked Something else instead for: the entry its run
+ * left, changed or unchanged, if it has finished. */
+export function noteResult<C extends Said>(cs: C[]): { note: C; entry?: C } | undefined {
+  const note = cs.findLast((c) => c.actor === 'user' && (c.kind === 'answer' || c.kind === 'send_back'))
+  if (note?.sent_back !== 'other') return undefined
+  return { note, entry: (note.replies as C[]).findLast((r) => r.kind === 'changed' || r.kind === 'unchanged') }
+}
+
+/** What the user and agents wrote on a blocker of the plan. */
+export const repliesOf = (b: Blocker): Comment[] => (b.kind === 'question' ? b.task.question!.replies : b.waits.replies)
+
 export const lastSaid = (q: Question): Comment | undefined => q.replies.findLast((c) => c.kind === 'answer' || c.kind === 'send_back')
 
 /** The agent's reply to that: a rewrite or a review, or to a question sent back, the plain reply it saves when it
@@ -51,26 +100,30 @@ function activeStatus(page: Page, b: Blocker): Status {
   const turn: StateTurn = isLive(run) ? 'review' : TURN[status]
   const closed = turn === 'done' || turn === 'dropped' ? (b.kind === 'ask' ? b.waits : q!).resolved_at || undefined : undefined
   const at = (more = '', since?: string): Status => ({ turn, text: closed ? closedWords(turn, closed, more) : words(turn, more), since, closed })
-  const back = q?.sent_back
+  const back = q ? q.sent_back : b.kind === 'ask' ? b.waits.sent_back : ''
+  const note = noteResult(repliesOf(b))?.entry?.kind // what came of a note for Something else instead
   switch (turn) {
     case 'review':
-      if (run?.state === 'running') return at(back ? 'being answered' : 'being checked', run.started_at)
+      if (run?.state === 'running') return at(back === 'other' ? 'an agent is doing what you asked' : back ? 'being answered' : 'being checked', run.started_at)
       if (run?.state === 'waiting') return at('queued')
       if (other) return at('an agent has it')
       return at(back === 'changes' || page.agent.off || !submit ? 'for the next agent' : '')
     case 'ready':
-      return at(back === 'clarify' ? 'asked to clarify' : back === 'changes' ? 'changes asked' : '')
+      return at(back === 'clarify' ? 'asked to clarify' : back === 'changes' ? 'changes asked' : back === 'other' ? 'something else asked' : '')
     case 'you': {
       // A question on a paused task can't be answered yet.
       if (b.kind === 'question' && isWaiting(b.task)) return { turn: 'later', text: words('later') }
       if (step === 'failed') return at('agent failed')
+      if (note === 'unchanged') return at('an agent changed nothing')
       if (!q) return at()
       const said = lastSaid(q)
       return at(run?.state === 'changed' ? 'changed' : replyTo(said)?.kind === 'rewrite' ? 'rewritten' : !said && q.replies.some((c) => c.kind === 'raised') ? 'new' : '')
     }
+    case 'dropped':
+      return at(note === 'changed' ? 'for your note' : '')
     case 'done': {
       const check = q && replyTo(lastSaid(q))
-      if (check?.kind !== 'review') return at()
+      if (check?.kind !== 'review') return at(note === 'changed' ? 'for your note' : '')
       return at(check.questions.length > 0 ? `raised ${check.questions.join(' and ')}` : check.verdict === 'concern' ? 'concern' : '')
     }
   }
@@ -82,17 +135,19 @@ export const statusText = (s: Status, now = Date.now()) => s.text + (s.since ? `
 
 export type Group = { title: string; items: Blocker[] }
 
-/** How many blockers wait for a reply now: as many as the list has under "Ready for you". */
-export const countOnYou = (page: Page, { you }: Blockers) => you.filter((b) => ['you', 'ready'].includes(statusOf(page, b).turn)).length
+/** How many blockers wait for a reply now: as many as the list has under "Ready for you", and those with a proposal
+ * that waits on the user. */
+export const countOnYou = (page: Page, { you, later }: Blockers) =>
+  [...you, ...later].filter((b) => ['you', 'ready'].includes(statusOf(page, b).turn) || waitingProposals(repliesOf(b)).length > 0).length
 
-/** The list, by state: the done and dropped ones with the last closed first. A group with nothing in it is left out. */
+/** The list, by state, with the highest priority first, and the done and dropped ones with the last closed first. A group with nothing in it is left out. */
 export function groupsOf(page: Page, { you, later, outside }: Blockers): Group[] {
   const all = [...you, ...later, ...outside]
   const turns: Turn[] = ['you', 'ready', 'review', 'later', 'outside', 'done', 'dropped', 'closed']
   const title = (t: Turn) => (t === 'outside' ? 'Outside this plan' : t === 'closed' ? 'Closed' : LABEL[t])
   const status = new Map(all.map((b) => [b, statusOf(page, b)]))
   const closed = (b: Blocker) => status.get(b)!.closed ?? ''
-  const of = (turn: Turn) => all.filter((b) => status.get(b)!.turn === turn).sort((a, b) => lastClosedFirst(closed(a), closed(b)))
+  const of = (turn: Turn) => all.filter((b) => status.get(b)!.turn === turn).sort((a, b) => lastClosedFirst(closed(a), closed(b)) || byPriority(priorityOf(a), priorityOf(b)))
   return turns.map((turn) => ({ title: title(turn), items: of(turn) })).filter((g) => g.items.length > 0)
 }
 
@@ -116,12 +171,13 @@ export const submitLabel = (n: number) => (n === 0 ? 'Submit to agent' : `Submit
 export function sends(page: Page, blockers: Blockers): { label: string; text: string } {
   const all = toSubmit(page, blockers)
   const of = (what: Question['submit']) => all.filter((b) => stored(b).submit === what).map((b) => stored(b).number)
-  const [rewrite, check] = [[...of('clarify'), ...of('changes')], of('review')]
+  const [rewrite, check, other] = [[...of('clarify'), ...of('changes')], of('review'), of('other')]
   const label = submitLabel(all.length)
   if (all.length === 0) return { label, text: `There’s nothing ${page.agent.runs.some(isLive) ? 'more ' : ''}to send.` }
   const text = [
     rewrite.length > 0 && `An agent replies to ${rewrite.length > 2 ? `${rewrite.length} questions` : and(rewrite)}.`,
     check.length > 0 && `An agent checks your ${check.length > 1 ? 'answers' : 'answer'} to ${and(check)}, and the work that waits starts once it has.`,
+    other.length > 0 && `An agent does what you asked on ${and(other)}.`,
     page.agent.off ? 'It goes to the next agent on this plan.' : 'Uses your Claude plan’s limits.',
   ]
   return { label, text: text.filter((t) => t !== false).join(' ') }

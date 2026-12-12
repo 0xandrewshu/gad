@@ -1,23 +1,134 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { send } from './api'
+import { Button } from './components/Button'
 import { Bits, Html } from './Html'
+import type { Live } from './live'
 import { blockerHref, findTask, list, named } from './needs'
 import { isDone, type Comment, type Page, type Task } from './plan'
-import { newestFirst } from './status.ts'
+import { conversation, newestFirst, withUndos } from './status.ts'
 import { took, when } from './time'
+import { UndoDialog } from './UndoDialog'
 
-/** What the user and the agents wrote on a blocker, newest first, with each reply under what it's about.
- * run is what an agent is doing about what the user wrote last. */
-export function Thread({ page, comments: all, run }: { page: Page; comments: Comment[]; run?: ReactNode }) {
-  const comments = all.filter((c) => c.kind !== 'raised') // From shows it
+/** A blocker's Conversation: what the user and the agents wrote on it, newest first, with each reply under what it's
+ * about, and beside them what agents changed, proposed or didn't change. run is
+ * what an agent is doing about what the user wrote last. live, for the entries' buttons. */
+export function Thread({ page, comments: all, run, live }: { page: Page; comments: Comment[]; run?: ReactNode; live?: Live }) {
+  const comments = withUndos(conversation(all.filter((c) => c.kind !== 'raised'))) // From shows a raised one
   const last = comments.findLast((c) => c.kind === 'answer' || c.kind === 'send_back')
   return (
     comments.length > 0 && (
-      <section className="thread" aria-label="What you and the agents wrote">
-        {newestFirst(comments).map((c, i) => (
-          <Said key={c.id || i} page={page} c={c} now={c === last} run={c === last && run} />
-        ))}
+      <section className="thread" aria-label="Conversation">
+        {newestFirst(comments).map((c, i) => (c.entry ? <EntryBox key={c.id} c={c} reload={live?.reload} /> : <Said key={c.id || i} page={page} c={c} now={c === last} run={c === last && run} />))}
       </section>
     )
+  )
+}
+
+const changes = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`
+const who = (actor: string) => (actor === 'user' || actor === 'human' ? 'You' : actor === 'agent' ? 'An agent' : actor === 'gad' ? 'gad' : 'Someone')
+
+/** What an agent changed, proposed or didn't change, with what can still be done about it: Undo a change, Apply or
+ * Discard a proposal. Its state is the change's or the request's now, so an undo made anywhere shows here. reload
+ * shows the page as it is after one of those; without it there are no buttons. A plan's Conversation and a
+ * request's both use it. */
+export function EntryBox({ c, reload }: { c: Comment; reload?: () => Promise<void> | void }) {
+  const e = c.entry!
+  const [undoing, setUndoing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false) // applied or discarded, though the page didn't show it yet
+  const [error, setError] = useState('')
+  const undone = c.kind === 'changed' && e.undone_at !== ''
+  const r = e.request
+  const draft = c.kind === 'proposed' && r?.status === 'open' && r.step === 'draft' && !done
+  const kind = { changed: 'Changed', proposed: 'Proposed', unchanged: 'No change', undone: 'Undone' }[c.kind as 'changed' | 'proposed' | 'unchanged' | 'undone']
+  const title = {
+    changed: e.elsewhere ? `${who(c.actor)} changed it elsewhere` : `An agent made ${changes(e.count)}`,
+    proposed: `An agent proposed ${changes(e.count)}`,
+    unchanged: 'An agent changed nothing',
+    undone: `${who(e.undone_by)} undid ${changes(e.count)}`,
+  }[c.kind as 'changed' | 'proposed' | 'unchanged' | 'undone']
+  if (c.kind === 'undone')
+    return (
+      <section className="entry" aria-label={kind}>
+        <header>
+          <b>
+            <span className="kind">{kind}</span>
+            {title}
+          </b>
+          <span>{when(c.created_at)}</span>
+        </header>
+        <p>{e.count === 1 ? 'It is' : 'They are'} struck through below, in what the agent made.</p>
+      </section>
+    )
+  async function act(what: 'apply' | 'discard') {
+    setBusy(true)
+    setError('')
+    try {
+      await send(`/api/requests/${encodeURIComponent(r!.slug)}/${what}`, { updated_at: r!.updated_at })
+    } catch (err) {
+      setError(`Not ${what === 'apply' ? 'applied' : 'discarded'}: ${(err as Error).message}`)
+      setBusy(false)
+      return
+    }
+    try {
+      await reload?.()
+    } catch {
+      setError(`${what === 'apply' ? 'Applied' : 'Discarded'}, but the page didn't refresh: reload it to see what changed.`)
+      setDone(true)
+    }
+    setBusy(false)
+  }
+  const proposal = c.kind === 'proposed' && r && !draft && !done && (
+    <p className="soft">
+      {r.status === 'done' ? 'Applied' : r.status === 'dropped' ? 'Discarded' : `Request ${r.slug} has it now`}:{' '}
+      <a href={`/requests/${encodeURIComponent(r.slug)}`}>request {r.slug}</a>.
+    </p>
+  )
+  return (
+    <section id={`entry-${c.id}`} className={`entry${draft ? ' ask' : ''}`} aria-label={kind}>
+      <header>
+        <b>
+          <span className={`kind${draft ? ' ask' : ''}`}>{kind}</span>
+          {title}
+        </b>
+        <span>{when(c.created_at)}</span>
+      </header>
+      <Html html={c.body_html} className={undone ? 'taken-back' : undefined} />
+      {undone && <p className="tag">undone at {when(e.undone_at)}</p>}
+      {proposal}
+      {error && (
+        <p className="failed" role="alert">
+          {error}
+        </p>
+      )}
+      {reload && ((c.kind === 'changed' && !undone && e.id) || draft) && (
+        <div className="actions">
+          {c.kind === 'changed' ? (
+            <Button onClick={() => setUndoing(true)}>{e.count === 1 ? 'Undo it' : `Undo these ${e.count}`}</Button>
+          ) : (
+            <>
+              <Button variant="go" disabled={busy} onClick={() => void act('apply')}>
+                Apply
+              </Button>
+              <Button disabled={busy} onClick={() => void act('discard')}>
+                Discard
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {undoing && (
+        <UndoDialog
+          changes={[e.id]}
+          title={`Undo: ${title.replace(/^An agent made/, 'what an agent made,')}`}
+          close={() => setUndoing(false)}
+          done={() => {
+            setUndoing(false)
+            void reload?.()
+          }}
+        />
+      )}
+    </section>
   )
 }
 
@@ -86,7 +197,7 @@ const Said = ({ page, c, now, run }: { page: Page; c: Comment; now: boolean; run
   <>
     {c.actor === 'user' ? (
       <div className="saved said">
-        <Head title={c.kind === 'send_back' ? 'You sent it back' : c.kind === 'answer' ? 'You answered' : 'You wrote'} at={when(c.updated_at)} />
+        <Head title={c.sent_back === 'other' ? 'You picked Something else instead' : c.kind === 'send_back' ? 'You sent it back' : c.kind === 'answer' ? 'You answered' : 'You wrote'} at={when(c.updated_at)} />
         <Html html={c.body_html} />
       </div>
     ) : (
@@ -122,4 +233,8 @@ const titleOf = (c: Comment) =>
     answer: 'An agent answered',
     send_back: 'An agent sent it back',
     comment: 'An agent wrote',
+    changed: 'An agent made changes',
+    proposed: 'An agent proposed changes',
+    unchanged: 'An agent changed nothing',
+    undone: 'Undone',
   })[c.kind]

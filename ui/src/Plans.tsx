@@ -8,10 +8,11 @@ import { Drawer } from './components/Drawer'
 import { RequestDrawer } from './components/RequestDrawer'
 import { Tag } from './components/Tag'
 import { ActionBar, changeStatus, madePath, PauseDialog, RequestDialog, type Action } from './PlanActions'
-import { editTags, useGet } from './api'
+import { editTags, setPlansPriority, useGet } from './api'
 import { PauseMark } from './Pause'
 import { useNow } from './Agents'
 import {
+  closed,
   filterPlans,
   isOpen,
   machinesOf,
@@ -41,7 +42,11 @@ import { Stale } from './Stale'
 import { PlanTags, TagFilter } from './TagFilter'
 import { BulkTagEditor, RowTagEditor, type SaveTags } from './TagEditor'
 import { inOrder, withTags } from './tagEdit'
+import { PriorityControl, PriorityMark, PriorityMenu } from './Priority'
+import { PRIORITIES, priorityLabel, type Priority } from './priority'
 import { TopBar } from './TopBar'
+
+type SavePriority = (slugs: string[], priority: Priority) => Promise<void>
 
 export function Plans() {
   const { data, error, set, hold } = useGet<{ plans: Plan[] }>('/api/plans')
@@ -62,11 +67,20 @@ export function Plans() {
       return out
     })
   }
+  /** Sets the priority of some plans in one change, and shows it in the list. It throws the reason when gad refuses. */
+  const savePriority: SavePriority = async (slugs, priority) => {
+    const saving = queue(() => setPlansPriority(slugs, priority))
+    hold(saving)
+    const now = new Map((await saving).plans.map((p) => [p.slug, p.priority]))
+    if (!latest.current) return
+    latest.current = { ...latest.current, plans: latest.current.plans.map((p) => ({ ...p, priority: now.get(p.slug) ?? p.priority })) }
+    set(latest.current)
+  }
   return (
     <>
       <TopBar at="plans" />
       <main className="page">
-        <PlanList plans={data?.plans} error={error} saveTags={saveTags} />
+        <PlanList plans={data?.plans} error={error} saveTags={saveTags} savePriority={savePriority} />
         {data && <Stale error={error} />}
       </main>
     </>
@@ -74,7 +88,7 @@ export function Plans() {
 }
 
 /** Find, filter and group the plans, each section sorted the same way. All of it is kept in the address. */
-function PlanList({ plans, error, saveTags }: { plans?: Plan[]; error?: string; saveTags: SaveTags }) {
+function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; error?: string; saveTags: SaveTags; savePriority: SavePriority }) {
   const [sort, setSort] = useState(() => readSort(location.search))
   const [filters, setFilters] = useState(() => readFilters(location.search))
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
@@ -175,7 +189,7 @@ function PlanList({ plans, error, saveTags }: { plans?: Plan[]; error?: string; 
       if (!failed.length) setPicked(new Set())
     }
     const shown = filterPlans(plans, filters)
-    const filtered = filters.q || filters.repo || filters.workspace || filters.machine || filters.state || filters.tags.length > 0
+    const filtered = filters.q || filters.repo || filters.workspace || filters.machine || filters.state || filters.priority || filters.tags.length > 0
     const machines = machinesOf(plans)
     const tags = tagsOf(plans)
     function toggleTag(tag: string) {
@@ -228,6 +242,14 @@ function PlanList({ plans, error, saveTags }: { plans?: Plan[]; error?: string; 
               <option value="closed">All closed</option>
             </optgroup>
           </select>
+          <select aria-label="Priority" value={filters.priority} onChange={(e) => change({ priority: e.target.value as Filters['priority'] })}>
+            <option value="">Any priority</option>
+            {PRIORITIES.map((p) => (
+              <option key={p} value={p}>
+                {priorityLabel(p)}
+              </option>
+            ))}
+          </select>
           {(tags.length > 0 || filters.tags.length > 0) && <TagFilter all={tags} tags={filters.tags} tagMode={filters.tagMode} change={change} />}
           {filtered && (
             <Button variant="text" onClick={() => change(NO_FILTERS)}>
@@ -245,6 +267,25 @@ function PlanList({ plans, error, saveTags }: { plans?: Plan[]; error?: string; 
           open={setAsking}
           form={(action) => openForm(action, chosen.map((p) => p.slug))}
           pause={(to) => (to === 'paused' && chosen.some((p) => p.counts.in_progress > 0) ? setPausing(true) : setStatus(to))}
+          priority={
+            <PriorityMenu
+              trigger={
+                <Button>
+                  Priority{' '}
+                  <span aria-hidden="true" className="caret">
+                    ▾
+                  </span>
+                </Button>
+              }
+              label="Priority of the picked plans"
+              counts={Object.fromEntries(PRIORITIES.map((p) => [p, chosen.filter((c) => c.priority === p).length || undefined]))}
+              foot="Sets all the picked plans at once. Undo it on Activity."
+              pick={(p) => {
+                setRefused([])
+                savePriority(chosen.map((c) => c.slug), p).catch((err: Error) => setRefused([`Priority not changed: ${err.message}`]))
+              }}
+            />
+          }
         />
         {refused.length > 0 && (
           <p role="alert" className="failed">
@@ -263,7 +304,7 @@ function PlanList({ plans, error, saveTags }: { plans?: Plan[]; error?: string; 
         )}
         {sections(shown, filters.group, filters.workspace).map((s) => {
           const table = (of: Section) => (
-            <PlanTable plans={sortPlans(of.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={of.title} filters={filters} toggleTag={toggleTag} tags={tags} saveTags={saveTags} showWorkspaces={showWorkspaces} />
+            <PlanTable plans={sortPlans(of.plans, sort)} all={plans} sort={sort} sortBy={sortBy} picked={picked} pick={pick} group={of.title} filters={filters} toggleTag={toggleTag} tags={tags} saveTags={saveTags} savePriority={savePriority} showWorkspaces={showWorkspaces} />
           )
           if (filters.group !== 'status') {
             return (
@@ -316,7 +357,7 @@ function PlanList({ plans, error, saveTags }: { plans?: Plan[]; error?: string; 
   }
 }
 
-function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, toggleTag, tags, saveTags, showWorkspaces }: {
+function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, toggleTag, tags, saveTags, savePriority, showWorkspaces }: {
   plans: Plan[]
   all: Plan[]
   sort: Sort
@@ -328,6 +369,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
   toggleTag: (tag: string) => void
   tags: { tag: string; count: number }[]
   saveTags: SaveTags
+  savePriority: SavePriority
   showWorkspaces: (p: Plan) => void
 }) {
   const can = plans.map((p) => p.slug)
@@ -362,6 +404,12 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
           </div>
         </>
       ),
+    },
+    {
+      key: 'priority',
+      label: 'Priority',
+      sortable: true,
+      cell: (p) => (closed(p) ? <PriorityMark value={p.priority} /> : <PriorityControl value={p.priority} of={p.title} save={(to) => savePriority([p.slug], to)} />),
     },
     {
       key: 'repo',

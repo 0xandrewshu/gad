@@ -61,6 +61,7 @@ type Request struct {
 	Body         *string         `json:"body"`
 	Action       *string         `json:"action"` // the user's words for what to do: "Update", "New plan"
 	CheckOnly    bool            `json:"check_only"`
+	Priority     plan.Priority   `json:"priority"` // shown and sorted by: gad works through requests in their own order
 	NewTitle     *string         `json:"new_title"`
 	Folders      []string        `json:"folders,omitempty"` // more folders its agent reads, with the home directory as ~
 	UndoOfID     *string         `json:"undo_of_id"`
@@ -101,6 +102,7 @@ type NewRequest struct {
 	Body      *string // what the user asked, in their words
 	Action    *string
 	CheckOnly bool
+	Priority  plan.Priority // "" for medium
 	NewTitle  *string
 	Plans     []string
 	Tasks     []string
@@ -146,6 +148,12 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 		return Request{}, errors.New("only spin_off takes tasks")
 	case in.NewTitle != nil && in.Kind != RequestCombine && in.Kind != RequestSpinOff && in.Kind != RequestNewPlan:
 		return Request{}, errors.New("only combine, spin_off and new_plan make a plan, with new_title")
+	}
+	if in.Priority == "" {
+		in.Priority = plan.PriorityMedium
+	}
+	if !in.Priority.Valid() {
+		return Request{}, fmt.Errorf("priority %q: want %s", in.Priority, plan.PriorityNames)
 	}
 	var plans []db.Plan
 	for _, id := range in.Plans {
@@ -238,6 +246,7 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 	err = t.q.InsertRequest(ctx, db.InsertRequestParams{
 		ID: r.ID, Slug: slug, Title: title, Kind: in.Kind, Status: StatusReview, Step: nullStr(nonEmpty(StepQueued)), Body: nullStr(in.Body), Action: nullStr(in.Action), CheckOnly: boolInt(in.CheckOnly),
 		NewTitle: nullStr(in.NewTitle), Folders: folders, Actor: actor, Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
+		Priority: string(in.Priority),
 	})
 	if err != nil {
 		return Request{}, err
@@ -357,6 +366,7 @@ func (t *Tx) Requests(ctx context.Context) ([]Request, error) {
 	for _, r := range rows {
 		q := Request{
 			ID: r.ID, Slug: r.Slug, Title: r.Title, Kind: r.Kind, Status: r.Status, Step: strPtr(r.Step), Body: strPtr(r.Body), Action: strPtr(r.Action), CheckOnly: r.CheckOnly != 0,
+			Priority: plan.Priority(r.Priority),
 			NewTitle: strPtr(r.NewTitle), UndoOfID: strPtr(r.UndoOfID), Error: strPtr(r.Error), Actor: r.Actor, Session: strPtr(r.Session),
 			CheckSession: strPtr(r.CheckSession), FinishedAt: strPtr(r.FinishedAt), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 			Plans: []RequestPlan{},
@@ -404,6 +414,15 @@ func (t *Tx) Request(ctx context.Context, ref string) (Request, error) {
 		return r, err
 	}
 	return r, nil
+}
+
+// SetRequestPriority sets a request's priority, also once it's finished, and reports whether it changed. The request's
+// updated_at stays, so a check under way is still saved. The caller checks it's one of plan.Priorities.
+func (t *Tx) SetRequestPriority(ctx context.Context, r Request, priority plan.Priority) (bool, error) {
+	if r.Priority == priority {
+		return false, nil
+	}
+	return true, t.q.SetRequestPriority(ctx, db.SetRequestPriorityParams{Priority: string(priority), ID: r.ID})
 }
 
 // CancelRequest drops a request that isn't finished, and the blockers on it that nobody closed.
@@ -515,7 +534,7 @@ func (t *Tx) UndoRequest(ctx context.Context, ids []string, resolve UndoResolve,
 	id := t.newID()
 	in := db.InsertRequestParams{
 		ID: id, Slug: slug, Title: title, Kind: RequestUndo, Status: StatusReview, Step: nullStr(nonEmpty(StepQueued)), Actor: actor,
-		Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
+		Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now, Priority: string(plan.PriorityMedium),
 	}
 	if len(of) == 1 {
 		in.UndoOfID = of[0]
@@ -714,7 +733,7 @@ func (t *Tx) Issues(ctx context.Context, id string) ([]Issue, error) {
 		if b.Body != nil {
 			x.Body += "\n\n" + *b.Body
 		}
-		if b.Status != StatusOpen && deref(b.Step) != StepClarify && (b.Outcome != nil || b.ResolvedAt != nil) {
+		if b.Status != StatusOpen && deref(b.Step) != StepClarify && deref(b.Step) != StepOther && (b.Outcome != nil || b.ResolvedAt != nil) {
 			for i := len(b.Thread) - 1; i >= 0; i-- {
 				if b.Thread[i].Kind == plan.CommentAnswer {
 					a := b.Thread[i]

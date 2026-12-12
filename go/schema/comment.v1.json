@@ -80,14 +80,17 @@
         },
         "kind": {
           "title": "what it's for",
-          "description": "From the user: answer, or send_back (clarify or change the question first). From an agent: rewrite (how it rewrote the question), review (of the answer it replies to), raised (on a new question: the review it replies to filed it), or answer (to a question the user asked). From either: comment.",
+          "description": "From the user: answer, or send_back (clarify or change the question first). From an agent: rewrite (how it rewrote the question), review (of the answer it replies to), raised (on a new question: the review it replies to filed it), or answer (to a question the user asked). From either: comment. From gad, as a Conversation entry: changed, proposed or unchanged (what an agent's reply changed, proposed or left as it was; comments create takes these only to restore a deleted one).",
           "enum": [
             "answer",
             "send_back",
             "rewrite",
             "review",
             "raised",
-            "comment"
+            "comment",
+            "changed",
+            "proposed",
+            "unchanged"
           ]
         },
         "verdict": {

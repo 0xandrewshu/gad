@@ -24,6 +24,8 @@ type PlansListInput struct {
 	StaleOnly bool
 	Tags      []string // only plans with any of these tags; none for every plan
 	NotTags   []string // without plans with any of these tags
+	// Priorities keeps only plans with any of these priorities; none for every plan.
+	Priorities []string
 }
 
 // PlansListOut is the plans, and the line for stderr when the repo has none but others do.
@@ -46,7 +48,7 @@ func ListPlans(ctx context.Context, tx *store.Tx, d Deps, in PlansListInput) (Pl
 	if in.Status != "" {
 		out.List.Plans = slices.DeleteFunc(out.List.Plans, func(p plan.StoredPlan) bool { return string(p.Status) != in.Status })
 	}
-	out.List.Plans = KeepTagged(out.List.Plans, in.Tags, in.NotTags)
+	out.List.Plans = KeepPriorities(KeepTagged(out.List.Plans, in.Tags, in.NotTags), in.Priorities)
 	now := time.Now
 	if d.Now != nil {
 		now = d.Now
@@ -70,6 +72,17 @@ func KeepTagged(plans []plan.StoredPlan, tags, notTags []string) []plan.StoredPl
 	}
 	return slices.DeleteFunc(plans, func(p plan.StoredPlan) bool {
 		return (len(tags) > 0 && !hasAny(p, tags)) || hasAny(p, notTags)
+	})
+}
+
+// KeepPriorities leaves out of plans those without any of priorities, when there are some. A plan without a priority, from
+// a server older than them, is medium.
+func KeepPriorities(plans []plan.StoredPlan, priorities []string) []plan.StoredPlan {
+	if len(priorities) == 0 {
+		return plans
+	}
+	return slices.DeleteFunc(plans, func(p plan.StoredPlan) bool {
+		return !slices.Contains(priorities, string(cmp.Or(p.Priority, plan.PriorityMedium)))
 	})
 }
 

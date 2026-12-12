@@ -176,6 +176,7 @@ func (r ChangeRow) ByUser() bool {
 const (
 	CommandBaseline = "baseline"     // the first change of all: every row that was stored before history was kept
 	CommandUndo     = "changes undo" // it undid others
+	CommandOutside  = "outside gad"  // writes that something made to the database without gad, found at the next command
 )
 
 // undone reports whether a change was undone, and that undo wasn't.

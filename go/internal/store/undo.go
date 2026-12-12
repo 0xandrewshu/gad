@@ -355,6 +355,9 @@ func (u *undo) load(ctx context.Context, ids []string) error {
 			if i.Entity == "tasks" && it.row["kind"] == nil {
 				it.row["kind"] = string(plan.KindTask)
 			}
+			if (i.Entity == "plans" || i.Entity == "blockers") && it.row["priority"] == nil { // before 00022
+				it.row["priority"] = string(plan.PriorityMedium)
+			}
 			if _, ok := it.row["machine_id"]; i.Entity == "comments" && !ok {
 				// Recorded before 00017, which gave each live comment the machine of its host: a comment an undo brings
 				// back whole, such as one deleted then, gets the same. A newer snapshot keeps the machine_id it has.

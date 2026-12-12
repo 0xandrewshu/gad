@@ -160,7 +160,7 @@ func (p *parser) task(start int, cells []string, planID, phaseID string) (plan.T
 	case pr.Valid():
 		t.Priority = pr
 	default:
-		p.fail(start, "task %s: unknown priority %q (want High, Medium or Low)", t.Slug, cells[3])
+		p.fail(start, "task %s: unknown priority %q (want Highest, High, Medium, Low or Lowest)", t.Slug, cells[3])
 		ok = false
 	}
 	if cells[4] != "" {

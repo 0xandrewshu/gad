@@ -1,14 +1,14 @@
 import { useGet } from './api'
 import { Tag } from './components/Tag'
-import { blockerRows, type InboxPlan } from './inboxData'
+import { blockerRows, proposalRows, type InboxData } from './inboxData'
 import { yours, type Listed } from './requestsData'
 
-/** gad's pages. The counts after Inbox and Requests are what waits on the user: its blockers, and its requests. */
+/** gad's pages. The counts after Inbox and Requests are what waits on the user: plans' and requests' blockers, and requests. */
 export function TopBar({ at }: { at: 'plans' | 'inbox' | 'requests' | 'activity' | 'machines' | 'server' }) {
   const { data } = useGet<{ requests: Listed[] }>('/api/requests')
-  const inbox = useGet<{ plans: InboxPlan[] }>('/api/inbox').data
+  const inbox = useGet<InboxData>('/api/inbox').data
   const n = data ? yours(data.requests) : 0
-  const blockers = inbox ? blockerRows(inbox.plans).length : 0
+  const blockers = inbox ? blockerRows(inbox).length + proposalRows(inbox.plans).length : 0
   return (
     <nav className="top" aria-label="gad">
       <b>gad</b>

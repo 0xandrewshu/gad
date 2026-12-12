@@ -178,7 +178,9 @@ if the project has one. Otherwise use this rule:
 
 - **Priority.** High for research, mockups and migrations, since they're unknowns that can change
   the tasks after them (a migration that drops old tables or columns, or a backfill, is Medium).
-  Low when optional, meaning the plan's main objective doesn't need it. Medium otherwise.
+  Low when optional, meaning the plan's main objective doesn't need it. Medium otherwise. Highest (the user said
+  it comes first, or the user or another plan is stuck until it's done) and Lowest (an idea kept so it isn't lost)
+  are rare. Leave a priority that the user set.
 - **Placement.** New tasks go in a new phase at the end, unless an open task, merge or rollout
   step needs them first. When an open task needs them, put them in an inserted phase right before
   the first phase with an open task that needs them; their Brief comments name that task

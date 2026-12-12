@@ -31,9 +31,10 @@ conventions win if they have their own):
   migrations (a sketch, or a migration that adds tables, columns or indexes). Low: optional, not
   needed for the plan's main objective; a question that affects no task in this plan is an
   exploration, and is Low. Medium: everything else, including a backfill and a step that drops
-  old tables or columns.
+  old tables or columns. Highest (the user said it comes first, or the user or another plan is
+  stuck until it's done) and Lowest (an idea kept so it isn't lost) are rare. One that the user set stays.
 - **Next task.** Finish an ⌛ In Progress task first unless it's waiting on something; then open
-  tasks High first, from any phase, then Medium, then Low, and within a priority the one highest
+  tasks Highest first, from any phase, then High, Medium, Low and Lowest, and within a priority the one highest
   in the Task List. Skip a task that's ⏸️ Paused, 🚫 Blocked, or waiting on another task, the
   user, a review or a date.
 - **Placement.** In a plan under way, a new task goes in a new phase at the end, unless an open
@@ -318,8 +319,8 @@ risky part while there's time to change course):
 |-------|---------|-----------|------------------|------------|
 
 - **Order** follows the next-task rule (Task priority and placement, above): in-progress work
-  first unless it's waiting on something, then open tasks High first, from any phase, then
-  Medium, then Low. A task waiting on another task, the user, a review or a date comes after the
+  first unless it's waiting on something, then open tasks Highest first, from any phase,
+  then High, Medium, Low and Lowest. A task waiting on another task, the user, a review or a date comes after the
   work it waits for.
 - **Waiting on** is `Me` (nothing blocks it), `You: question 2` or `You: <action>`, or another
   task by ID and name.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { blockersOf, dropPicks, headline, inline, lookupPrompt, needsOf, promptFor, startPrompt, stateOf, stillNeeds, tasksAfter } from './needs.ts'
+import { awaitedOf, blockersOf, dropPicks, headline, inline, lookupPrompt, needsOf, promptFor, startPrompt, stateOf, stillNeeds, tasksAfter } from './needs.ts'
 
 // Tasks are written short: t('1.2', { waits: ['1.1', 'user: say yes', 'plan-b:2.1', 'ext: a release'] }).
 const t = (slug, { waits = [], ...more } = {}) => ({
@@ -168,4 +168,30 @@ test('a pick is dropped when its question changed, and the comment stays', () =>
   assert.deepEqual(dropPicks(drafts, at('a', 'a'), at('b', 'a')), { ...drafts, 1.1: { pick: undefined, comment: 'if cheap' } })
   assert.deepEqual(dropPicks(drafts, at('a', 'a'), at('a', 'a', 'b')), { ...drafts, '2.1-0': { pick: undefined } })
   assert.deepEqual(dropPicks(drafts, at('a', 'a'), page([])), { 1.1: { pick: undefined, comment: 'if cheap' }, 1.2: { pick: undefined }, '2.1-0': { pick: undefined } })
+})
+
+test('the blockers come highest first', () => {
+  const p = page([q('1.1'), q('1.2', { priority: 'high' }), q('1.3', { priority: 'lowest' }), t('2.1', { waits: ['user: say yes', 'ext: a release', 'ext: a quote'] })])
+  p.actions[0].priority = 'highest'
+  Object.assign(p.phases[0].tasks[0].waits_on[1], { priority: 'low' })
+  Object.assign(p.phases[0].tasks[0].waits_on[2], { priority: 'medium' })
+  const b = blockersOf(p)
+  assert.deepEqual(b.you.map((x) => (x.kind === 'ask' ? x.waits.number : x.key)), ['B1', '1.2', '1.1', '1.3'])
+  assert.deepEqual(b.outside.map((x) => x.waits.text), ['a quote', 'a release'])
+})
+
+test('one thing that several tasks wait on has the highest of their priorities', () => {
+  const p = page([t('1.1', { waits: ['ext: a release'] }), t('1.2', { waits: ['ext: a release'] }), t('1.3', { waits: ['ext: a quote'] })])
+  const [one, two, three] = p.phases[0].tasks.map((x) => x.waits_on[0])
+  Object.assign(one, { priority: 'low' })
+  Object.assign(two, { priority: 'highest' })
+  Object.assign(three, { priority: 'medium' })
+  assert.deepEqual(blockersOf(p).outside.map((b) => [b.waits.text, b.waits.priority, b.holds.length]), [['a release', 'highest', 2], ['a quote', 'medium', 1]])
+  assert.equal(one.priority, 'low', 'the page stays as it was')
+})
+
+test('the tasks that others wait on, once each', () => {
+  const tasks = [t('1.1'), t('1.2'), t('2.1', { waits: ['1.1', '1.2'] }), t('2.2', { waits: ['1.1', 'ext: a release'] }), t('2.3', { waits: ['1.2'], status: 'completed' })]
+  for (const x of tasks) for (const w of x.waits_on) if (w.task) w.priority = w.task === '1.2' ? 'high' : 'medium'
+  assert.deepEqual(awaitedOf(page(tasks)).map((w) => [w.task.slug, w.priority, w.holds.map((x) => x.slug)]), [['1.2', 'high', ['2.1']], ['1.1', 'medium', ['2.1', '2.2']]])
 })

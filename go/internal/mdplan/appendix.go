@@ -1,6 +1,7 @@
 package mdplan
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -393,13 +394,44 @@ func cutTags(lines []string) ([]string, []string) {
 	return out, plan.SortTags(tags)
 }
 
-// withTags puts the plan's **Tags** item in the header: after Related Plans, else Origin, else Created, else at its
-// end. A plan without tags gets none, so its markdown is as it was before plans had them.
-func withTags(header string, tags []string) string {
-	if len(tags) == 0 {
+// priorityRe matches the header's **Priority** item when its value is a priority. Any other
+// value is the plan's own text, so it stays in the note.
+var priorityRe = regexp.MustCompile(`^[-*+] \*\*Priority\*\*:\s*(?i:(highest|high|medium|low|lowest))\s*$`)
+
+// cutPriority takes the **Priority** item out of the header's lines, and returns the priority it names. With several, the
+// first one counts and the rest go too: one left in the note would be read as the priority once the plan is medium again.
+// No item gives "": the stored priority stays, since a document without one keeps it. To put it back to medium in a file,
+// write Medium.
+func cutPriority(lines []string) ([]string, plan.Priority) {
+	var out []string
+	var p plan.Priority
+	fence := fences(lines) // a Priority line in a code block is an example
+	for i := range lines {
+		l, _ := cutID(lines[i])
+		if m := priorityRe.FindStringSubmatch(l); m != nil && !fence[i] {
+			p = cmp.Or(p, plan.Priority(strings.ToLower(m[1])))
+			continue
+		}
+		out = append(out, lines[i])
+	}
+	return out, p
+}
+
+// withPlanItems puts the plan's **Priority** and **Tags** items in the header: after Related Plans, else Origin, else
+// Created, else at its end. A medium plan gets no Priority and one without tags no Tags, so the markdown of a plan with
+// neither is as it was before plans had them.
+func withPlanItems(header string, p plan.Plan) string {
+	var items []string
+	if p.Priority != "" && p.Priority != plan.PriorityMedium {
+		items = append(items, "- **Priority**: "+p.Priority.Label())
+	}
+	if len(p.Tags) > 0 {
+		items = append(items, "- **Tags**: "+strings.Join(p.Tags, ", "))
+	}
+	if len(items) == 0 {
 		return header
 	}
-	item := "- **Tags**: " + strings.Join(tags, ", ")
+	item := strings.Join(items, "\n")
 	lines := strings.Split(header, "\n")
 	fence := fences(lines) // never after a line in a code block, which would put the item inside it
 	after := -1

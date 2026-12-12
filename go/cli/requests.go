@@ -83,7 +83,7 @@ func runGetRequest(env Env, args []string) int {
 }
 
 // requestFields are the keys of create's input (schema/request.v1.json, $defs/create).
-var requestFields = []string{"kind", "action", "plans", "tasks", "title", "body", "check_only", "new_title", "folders"}
+var requestFields = []string{"kind", "action", "plans", "tasks", "title", "body", "check_only", "new_title", "folders", "priority"}
 
 // runCreateRequest stores a request, queued for an agent to check.
 func runCreateRequest(env Env, args []string) int {
@@ -177,6 +177,9 @@ func decodeRequest(data []byte) (in store.NewRequest, plans, tasks []string, err
 			return in, nil, nil, errors.New("check_only: want true or false")
 		}
 	}
+	if in.Priority, _, err = priorityOf(o, "requests create"); err != nil {
+		return in, nil, nil, err
+	}
 	folders, _, err := o.List("folders")
 	if err != nil {
 		return in, nil, nil, err
@@ -189,6 +192,130 @@ func decodeRequest(data []byte) (in store.NewRequest, plans, tasks []string, err
 		in.Folders = append(in.Folders, folder)
 	}
 	return in, plans, tasks, nil
+}
+
+// priorityOf reads the "priority" of an input, if it has one.
+func priorityOf(o ops.Object, name string) (plan.Priority, bool, error) {
+	p, ok, err := o.Str("priority")
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return plan.Priority(p), true, ops.CheckPriority(p, name)
+}
+
+// requestUpdate is update's input (schema/request.v1.json, $defs/update): the priorities to set, the request's ("" for
+// none) and its blockers', by number or ID.
+type requestUpdate struct {
+	priority plan.Priority
+	blockers []blockerPriority
+}
+
+type blockerPriority struct {
+	ref      string
+	priority plan.Priority
+}
+
+// runUpdateRequest changes a request's priority, open or finished, and its blockers' while it's open. Nothing else of a
+// request changes by hand.
+func runUpdateRequest(env Env, args []string) int {
+	fs := newFlagSet(env, "gad requests update")
+	dbPath := dbFlag(env, fs)
+	dryRun := dryRunFlag(fs)
+	pos, code, done := env.parseFlags(fs, args)
+	if done {
+		return code
+	}
+	if len(pos) < 1 || len(pos) > 2 {
+		return usageError(env, "requests update: want <number> and one JSON object, inline or on stdin")
+	}
+	data, _, err := readInput(env, argAt(pos, 1))
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	in, err := decodeRequestUpdate(data)
+	if err != nil {
+		return failOp(env, err)
+	}
+	return refsCommand(env, *dbPath, *dryRun, "request", pos[0], "to see it: gad requests get "+pos[0],
+		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
+			r, err := tx.Request(ctx, pos[0])
+			if err != nil {
+				return nil, err
+			}
+			if in.priority != "" {
+				if _, err := tx.SetRequestPriority(ctx, r, in.priority); err != nil {
+					return nil, err
+				}
+			}
+			if len(in.blockers) > 0 && !store.OpenRequest(r.Status) {
+				return nil, fmt.Errorf("request %s is %s, so its blockers stay as they are", r.Slug, r.Status)
+			}
+			for i, b := range in.blockers {
+				k := slices.IndexFunc(r.Blockers, func(x store.RequestBlocker) bool { return x.Slug == b.ref || x.ID == b.ref })
+				if k < 0 {
+					return nil, fmt.Errorf("blockers[%d]: request %s has no blocker %s", i, r.Slug, b.ref)
+				}
+				if _, err := tx.SetBlockerPriority(ctx, r.Blockers[k].ID, b.priority); err != nil {
+					return nil, err
+				}
+			}
+			if r, err = tx.Request(ctx, r.ID); err != nil {
+				return nil, err
+			}
+			return encodeIndented(map[string]any{"request": r}), nil
+		})
+}
+
+func decodeRequestUpdate(data []byte) (in requestUpdate, err error) {
+	const name = "requests update"
+	o, err := ops.DecodeObject(data)
+	if err != nil {
+		return in, fmt.Errorf("%s: %w", name, err)
+	}
+	if err := o.CheckKeys("priority", "blockers"); err != nil {
+		return in, fmt.Errorf("%s: %w", name, err)
+	}
+	if in.priority, _, err = priorityOf(o, name); err != nil {
+		return in, err
+	}
+	if raw, ok := o["blockers"]; ok {
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return in, fmt.Errorf(`%s: blockers: want [{"slug": "B1", "priority": "high"}]`, name)
+		}
+		for i, item := range items {
+			at := fmt.Sprintf("%s: blockers[%d]", name, i)
+			b, err := ops.DecodeObject(item)
+			if err != nil {
+				return in, fmt.Errorf("%s: %w", at, err)
+			}
+			if err := b.CheckKeys("slug", "id", "priority"); err != nil {
+				return in, fmt.Errorf("%s: %w", at, err)
+			}
+			ref, ok, err := b.Str("slug")
+			if err == nil && !ok {
+				ref, ok, err = b.Str("id")
+			}
+			if err != nil {
+				return in, fmt.Errorf("%s: %w", at, err)
+			}
+			if !ok {
+				return in, fmt.Errorf(`%s: want its "slug" ("B1") or "id"`, at)
+			}
+			p, ok, err := priorityOf(b, at)
+			if err != nil {
+				return in, err
+			}
+			if !ok {
+				return in, fmt.Errorf(`%s: want its "priority": %s`, at, plan.PriorityNames)
+			}
+			in.blockers = append(in.blockers, blockerPriority{ref, p})
+		}
+	}
+	if in.priority == "" && len(in.blockers) == 0 {
+		return in, ops.Usage(name + `: give "priority", "blockers" or both`)
+	}
+	return in, nil
 }
 
 // txPlanRef loads a plan by its slug or ID.

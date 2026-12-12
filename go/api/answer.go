@@ -35,7 +35,7 @@ func refuse(status int, format string, a ...any) error {
 }
 
 // answerQuestion is POST /api/plans/{slug}/questions/{number}/answer. option is an option's key,
-// mdplan.OptionNew, OptionClarify or OptionReset, or "" when the question has no options; updated_at is
+// mdplan.OptionNew, OptionClarify, OptionOther or OptionReset, or "" when the question has no options; updated_at is
 // the question's, as read. started has the numbers of the tasks that rely on the saved answer and that the
 // user knows have started: an answer isn't replaced under any other, since its agent isn't told.
 func (c Config) answerQuestion(w http.ResponseWriter, r *http.Request) {
@@ -56,8 +56,8 @@ func (c Config) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		if err := unchanged(shown.Question.UpdatedAt, in.UpdatedAt, "question"); err != nil {
 			return err
 		}
-		// What it's about may not exist yet, but it can be unclear already.
-		if len(shown.WaitsOn) > 0 && in.Option != mdplan.OptionClarify && (in.Option != mdplan.OptionReset || !q.SentBack()) {
+		// What it's about may not exist yet, but it can be unclear already, or not needed ("Something else instead").
+		if len(shown.WaitsOn) > 0 && in.Option != mdplan.OptionClarify && in.Option != mdplan.OptionOther && (in.Option != mdplan.OptionReset || !q.SentBack()) {
 			return refuse(http.StatusConflict, "%s can't be answered yet: it waits on something else", number)
 		}
 		if q.Dropped() {
@@ -107,6 +107,7 @@ func (c Config) resolveBlocker(w http.ResponseWriter, r *http.Request) {
 		Outcome   string `json:"outcome"`
 		UpdatedAt string `json:"updated_at"`
 		Reset     bool   `json:"reset"`
+		Other     bool   `json:"other"` // "Something else instead": outcome is the note, what to do instead of the action
 	}
 	c.save(w, r, &in, func(tx *store.Tx, doc *plan.Document, page mdplan.Page) error {
 		id := r.PathValue("id")
@@ -130,7 +131,13 @@ func (c Config) resolveBlocker(w http.ResponseWriter, r *http.Request) {
 			return refuse(http.StatusConflict, "this was already answered")
 		}
 		outcome := strings.Join(strings.Fields(in.Outcome), " ")
-		if outcome == "" {
+		kind := plan.CommentAnswer
+		if in.Other {
+			if outcome, _, err = mdplan.OtherLine(outcome); err != nil {
+				return refuse(http.StatusBadRequest, "%s", err)
+			}
+			kind = plan.CommentSendBack
+		} else if outcome == "" {
 			return refuse(http.StatusBadRequest, "write an answer")
 		}
 		b.Outcome = &outcome
@@ -141,7 +148,7 @@ func (c Config) resolveBlocker(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		said := c.User
-		said.BlockerID, said.Kind, said.Body = plan.NullID(id), plan.CommentAnswer, outcome
+		said.BlockerID, said.Kind, said.Body = plan.NullID(id), kind, outcome
 		_, err = tx.AddComment(r.Context(), said)
 		return err
 	}, nil)
@@ -217,9 +224,10 @@ func reopenAction(ctx context.Context, tx *store.Tx, doc plan.Document, page mdp
 	if err := tx.ReopenAction(ctx, doc, b.ID); err != nil {
 		return err
 	}
-	// What the user wrote with it goes too, as with a question, unless someone has replied.
+	// What the user wrote with it goes too, how it went or what to do instead, as with a question, unless someone has
+	// replied.
 	for _, c := range comments {
-		if string(c.BlockerID) == b.ID && c.ParentID == "" && c.Kind == plan.CommentAnswer && b.Outcome != nil && c.Body == *b.Outcome &&
+		if string(c.BlockerID) == b.ID && c.ParentID == "" && (c.Kind == plan.CommentAnswer || c.Kind == plan.CommentSendBack) && b.Outcome != nil && c.Body == *b.Outcome &&
 			!slices.ContainsFunc(comments, func(r plan.Comment) bool { return string(r.ParentID) == c.ID }) {
 			if _, err := tx.DeleteComments(ctx, []string{c.ID}); err != nil {
 				return err

@@ -22,8 +22,8 @@ func (q *Queries) ClearRequestProposal(ctx context.Context, id string) error {
 }
 
 const insertRequest = `-- name: InsertRequest :exec
-INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at, step)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at, step, priority)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertRequestParams struct {
@@ -43,6 +43,7 @@ type InsertRequestParams struct {
 	CreatedAt string
 	UpdatedAt string
 	Step      sql.NullString
+	Priority  string
 }
 
 func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) error {
@@ -63,6 +64,7 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) er
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.Step,
+		arg.Priority,
 	)
 	return err
 }
@@ -341,7 +343,7 @@ func (q *Queries) ListRequestTasks(ctx context.Context, requestID string) ([]Req
 }
 
 const listRequests = `-- name: ListRequests :many
-SELECT id, undo_of_id, slug, title, kind, status, body, check_only, new_title, proposal, error, actor, session, check_session, finished_at, created_at, updated_at, "action", folders, step FROM requests ORDER BY CAST(slug AS INTEGER)
+SELECT id, undo_of_id, slug, title, kind, status, body, check_only, new_title, proposal, error, actor, session, check_session, finished_at, created_at, updated_at, "action", folders, step, priority FROM requests ORDER BY CAST(slug AS INTEGER)
 `
 
 // Every request, by number.
@@ -375,6 +377,7 @@ func (q *Queries) ListRequests(ctx context.Context) ([]Request, error) {
 			&i.Action,
 			&i.Folders,
 			&i.Step,
+			&i.Priority,
 		); err != nil {
 			return nil, err
 		}
@@ -558,6 +561,21 @@ func (q *Queries) SetRequestPlanVersion(ctx context.Context, arg SetRequestPlanV
 		arg.RequestID,
 		arg.PlanID,
 	)
+	return err
+}
+
+const setRequestPriority = `-- name: SetRequestPriority :exec
+UPDATE requests SET priority = ? WHERE id = ?
+`
+
+type SetRequestPriorityParams struct {
+	Priority string
+	ID       string
+}
+
+// Leaves updated_at alone: it guards a check under way, which a new priority doesn't make stale. DataVersion has it instead.
+func (q *Queries) SetRequestPriority(ctx context.Context, arg SetRequestPriorityParams) error {
+	_, err := q.db.ExecContext(ctx, setRequestPriority, arg.Priority, arg.ID)
 	return err
 }
 

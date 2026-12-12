@@ -500,3 +500,50 @@ func TestFoldersInCheckout(t *testing.T) {
 		t.Errorf("an ignored folder: settings lack %s: %s", want, b)
 	}
 }
+
+// TestEnv: with Env, claude is found on the PATH it gives for the checkout, not this process's, and runs with its
+// variables, gad's own bin first on that PATH, and still without those that would tie it to another session.
+func TestEnv(t *testing.T) {
+	saw, bin := t.TempDir(), t.TempDir()
+	script := "#!/bin/sh\nenv > \"$SAW/env\"\necho '" + good + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil { //nolint:gosec // a test's program
+		t.Fatal(err)
+	}
+	dir := checkout(t)
+	t.Setenv("PATH", "/usr/bin:/bin") // no claude here
+	var asked []string
+	c := Claude{Gad: "/opt/gad", DB: "/data/gad.db", Env: func(_ context.Context, d string) []string {
+		asked = append(asked, d)
+		return []string{"PATH=" + bin + ":/usr/bin:/bin", "SAW=" + saw, "FROM_SHELL=yes", "CLAUDE_SESSION=old", "GIT_DIR=/x"}
+	}}
+	if !c.Installed() {
+		t.Error("not installed, with claude on Env's PATH")
+	}
+	if (Claude{}).Installed() {
+		t.Error("installed, without claude on this process's PATH")
+	}
+	if _, err := c.Run(context.Background(), Request{Dir: dir, Prompt: "p", Schema: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	if home, _ := os.UserHomeDir(); !slices.Equal(asked, []string{home, dir}) {
+		t.Errorf("Env was asked for %q, want the home folder, then %s", asked, dir)
+	}
+	b, err := os.ReadFile(filepath.Join(saw, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if !slices.Contains(env, "FROM_SHELL=yes") {
+		t.Errorf("FROM_SHELL isn't there: %q", env)
+	}
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "CLAUDE_SESSION=") || strings.HasPrefix(kv, "GIT_DIR=") {
+			t.Errorf("%s is there", kv)
+		}
+		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+			if first, rest, _ := strings.Cut(p, ":"); filepath.Base(first) != "bin" || rest != bin+":/usr/bin:/bin" {
+				t.Errorf("PATH = %s, want gad's bin, then Env's PATH", p)
+			}
+		}
+	}
+}

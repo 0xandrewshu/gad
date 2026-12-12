@@ -54,7 +54,7 @@ func (t *Tx) AddComment(ctx context.Context, c plan.Comment) (plan.Comment, erro
 	if strings.TrimSpace(c.Body) == "" {
 		return plan.Comment{}, errors.New("body is empty")
 	}
-	if !c.Kind.Valid() {
+	if !c.Kind.Valid() && !c.Kind.Entry() { // the CLI refuses entries before this: they're gad's
 		return plan.Comment{}, fmt.Errorf("unknown comment kind %q", c.Kind)
 	}
 	if isReview := c.Kind == plan.CommentReview; isReview != (c.Verdict != nil) ||

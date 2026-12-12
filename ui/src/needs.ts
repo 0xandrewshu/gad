@@ -2,6 +2,7 @@
 // Node's test runner can run it (needs.test.js).
 
 import { isDone, taskHref, type Action, type Page, type Task, type WaitsOn } from './plan.ts'
+import { byPriority, type Priority } from './priority.ts'
 
 /** Where a task stands, for the user: a question is theirs unless something has to happen first. */
 export type State = 'completed' | 'skipped' | 'in_progress' | 'you' | 'back' | 'ready' | 'blocked' | 'paused'
@@ -104,7 +105,7 @@ const join = (clauses: Bit[][], by: string): Bit[] => clauses.flatMap((c, i) => 
 export function needsOf(page: Page, t: Task): Bit[] {
   if (isDone(t)) return []
   const state = stateOf(t)
-  if (state === 'back') return [t.question!.sent_back === 'changes' ? 'After an agent makes the changes' : 'After an agent clarifies it']
+  if (state === 'back') return [{ changes: 'After an agent makes the changes', other: 'After an agent does what you asked' }[t.question!.sent_back as string] ?? 'After an agent clarifies it']
   if (state === 'you') return []
   if (t.question && t.waits_on.length > 0) {
     const approval = t.question.options[0]?.key.toLowerCase() === 'approve'
@@ -119,6 +120,7 @@ export type Outside = { key: string; kind: 'outside'; waits: WaitsOn; holds: Tas
 export type Yours = { key: string; kind: 'question'; task: Task; holds: Task[] } | { key: string; kind: 'ask'; waits: Action; holds: Task[] }
 
 export type Blockers = {
+  // Each with the highest priority first.
   you: Yours[] // questions and actions, with those answered, sent back or dropped
   later: Blocker[] // questions and actions that wait on something else first
   outside: Outside[] // another plan, a date, or anything else
@@ -148,6 +150,8 @@ export function blockersOf(page: Page): Blockers {
         // The comments of every row show on the one blocker, whichever row they were written on.
         if (same) {
           same.holds.push(t)
+          // Their rows can have different priorities, set from the CLI: the highest counts.
+          if (byPriority(w.priority, same.waits.priority) < 0) same.waits = { ...same.waits, priority: w.priority }
           const had = new Set(same.waits.replies.map((c) => c.id))
           const more = w.replies.filter((c) => !had.has(c.id))
           if (more.length) same.waits = { ...same.waits, replies: [...same.waits.replies, ...more].sort((a, b) => a.created_at.localeCompare(b.created_at)) }
@@ -160,7 +164,32 @@ export function blockersOf(page: Page): Blockers {
   out.later.push(...asks.filter(later))
   out.outside.push(...outside.values())
   out.open += asks.filter((b) => isOpen(b) || isUnsent(b)).length + outside.size
+  for (const bs of [out.you, out.later, out.outside]) bs.sort(highestFirst)
   return out
+}
+
+/** A blocker's own priority; undefined for another plan's question or action, which has it there. */
+export const priorityOf = (b: Blocker) => (b.kind === 'question' ? b.task : b.waits).priority
+
+const highestFirst = (a: Blocker, b: Blocker) => byPriority(priorityOf(a), priorityOf(b))
+
+/** A task that others in the plan wait on. Their waits on it share one priority. */
+export type Awaited = { id: string; task: Task; holds: Task[]; priority: Priority }
+
+/** The tasks of the plan that other open tasks wait on, the highest first. */
+export function awaitedOf(page: Page): Awaited[] {
+  const out = new Map<string, Awaited>()
+  for (const t of workOf(page)) {
+    if (isDone(t)) continue
+    for (const w of t.waits_on) {
+      const on = w.kind === 'task' && w.task && w.priority ? findTask(page, w.task) : undefined
+      if (!on) continue
+      const had = out.get(on.slug)
+      if (had) had.holds.push(t)
+      else out.set(on.slug, { id: w.id, task: on, holds: [t], priority: w.priority! })
+    }
+  }
+  return [...out.values()].sort((a, b) => byPriority(a.priority, b.priority))
 }
 
 /** Whether the user can answer b now. */
@@ -198,8 +227,6 @@ export function stillNeeds(page: Page, t: Task, b: Blocker): Bit[] {
   return capped(join(waitClauses(page, rest), '; ')).map((bit, i) => (i === 0 && typeof bit === 'string' ? `Also ${bit[0].toLowerCase()}${bit.slice(1)}` : bit))
 }
 
-const RANK = { high: 0, medium: 1, low: 2 }
-
 /** Whether an agent can start anything, and the fewest answers that would free the next task. Empty for
  * a plan that isn't active, or where nothing waits on the user. */
 export function headline(page: Page): Bit[] {
@@ -235,7 +262,7 @@ export function headline(page: Page): Bit[] {
     .filter((t) => !t.question && stateOf(t) === 'blocked' && t.waits_on.length > 0)
     .map((task) => ({ task, ...split(page, task.waits_on) }))
     .filter((n) => n.rest.length === 0)
-    .sort((a, b) => a.answers.length + a.asks.length - (b.answers.length + b.asks.length) || RANK[a.task.priority] - RANK[b.task.priority])[0]
+    .sort((a, b) => a.answers.length + a.asks.length - (b.answers.length + b.asks.length) || byPriority(a.task.priority, b.task.priority))[0]
   if (!next) {
     const holds = open.some((b) => b.holds.some((t) => !isDone(t)))
     const your = plural(open.length, 'answer')

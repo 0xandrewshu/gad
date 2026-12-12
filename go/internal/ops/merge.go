@@ -80,6 +80,11 @@ func MergeMarkdown(ctx context.Context, tx *store.Tx, d Deps, name string, doc *
 			return m, fmt.Errorf("%s: %w", name, err)
 		}
 	}
+	if save.Plan.Priority != "" { // and its **Priority** line
+		if r, err = WithPriority(ctx, tx, r, save.Plan.Priority); err != nil {
+			return m, fmt.Errorf("%s: %w", name, err)
+		}
+	}
 	m.Saved = r.Doc
 	return m, nil
 }

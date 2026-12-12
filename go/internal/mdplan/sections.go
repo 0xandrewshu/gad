@@ -116,6 +116,7 @@ func (p *parser) sections(lines []string, fence []bool, objEnd int, d *plan.Docu
 		hl, id := blockID(trimBlank(lines[objEnd:end]))
 		// The **Tags** item is the plan's tags, which render writes from them: the note keeps no line for it.
 		hl, d.Plan.Tags = cutTags(hl)
+		hl, d.Plan.Priority = cutPriority(hl) // and so is the **Priority** item its priority
 		hl = trimBlank(hl)
 		if p.slots {
 			first := objEnd

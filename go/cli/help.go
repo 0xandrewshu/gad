@@ -47,7 +47,7 @@ var nounDescriptions = map[string]string{
 	"workspaces": "Checkouts gad ran in.",
 	"machines":   "Computers gad ran on.",
 	"runs":       "What agents began.",
-	"requests":   "Close, archive, merge, split.",
+	"requests":   "Close, merge, split.",
 	"config":     "Settings.",
 	"db":         "Backups, checkout DBs.",
 	"daemon":     "Runs gad serve.",

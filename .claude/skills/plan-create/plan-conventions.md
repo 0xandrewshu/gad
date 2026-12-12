@@ -40,6 +40,8 @@ This is the one rule for prioritizing, placing and numbering tasks, and for choo
 it.
 
 - **Priority.** Every task gets one in the Task List's Priority column:
+  - **Highest**: rare. The user said it comes first, or work in another plan, or the user, is stuck until it's
+    done. Never for a task that's only important: that's High or Medium.
   - **High**: research, mockups and migrations. They're unknowns that can change the tasks after
     them.
     - **Research** is a task whose output is an answer or decision that affects another task in
@@ -48,16 +50,19 @@ it.
       expand step of a change. A step that drops old tables or columns runs after the deploy that
       stops using them (expand/contract), so it's Medium, and so is a backfill.
   - **Low**: optional, meaning the plan's main objective doesn't need it.
+  - **Lowest**: an idea kept so it isn't lost, done only if everything else is.
   - **Medium**: every other task.
+  - **One the user set stays.** The user changes priorities too. Don't put one back to what this rule says: ask
+    first, when it seems wrong.
 - **Choosing the next task.**
   1. Finish a ⌛ In Progress task first, unless it's waiting on something or another agent has it.
-  2. Then take the open tasks by priority: High first, from any phase, then Medium, then Low.
+  2. Then take the open tasks by priority: Highest first, from any phase, then High, Medium, Low and Lowest.
      Within a priority, take the one highest in the Task List.
   3. Skip a task that's ⏸️ Paused or 🚫 Blocked, or that's waiting on something: another open task,
      the user, a review or a date. Its Brief comments say what (`Waits on 6.4`, `Waits on B1`,
      `Waits on 2026-11-24`), and each is open in `## Blockers`.
 - **Placement.**
-  - In a new plan, the High tasks go in Phase 1.
+  - In a new plan, the Highest and High tasks go in Phase 1.
   - In a plan under way, a new task goes in a new phase at the end, unless an open task, merge or
     rollout step needs it done first (research, mockups and migrations always do).
   - When an open task needs it, put it in a new phase right before the first phase with an open

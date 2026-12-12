@@ -2,8 +2,8 @@ usage: gad tasks next [<plan>] [--dry-run] [--plan-status active|paused|complete
                       [--all-repos]
 
 Print {"task", "question", "skipped"}: the task to work on next, and the ones passed over with
-what holds them. The next task is the first ⌛, else the first ⬜ by priority (high, then medium,
-then low), in Task List order, passing over ⏸️, 🚫, tasks with an open blocker, and what another
+what holds them. The next task is the first ⌛, else the first ⬜ by priority (highest first,
+lowest last), in Task List order, passing over ⏸️, 🚫, tasks with an open blocker, and what another
 session started and hasn't finished. It only looks: begin the task with gad tasks start <task>.
 "question" is set, and "task" null, when the user's reply to a question or action is in review and
 no task is ⌛. Check an answer, then close it, or ask again (once) with what's wrong:
@@ -13,6 +13,8 @@ One whose outcome starts with "Clarify:" or "Request changes:" was sent back: re
 comment (or on the question, if there's none), change the body only if needed (or make the
 changes), then
   gad blockers update <plan>:<number> '{"outcome": null, "updated_at": "<as read>"}'
+"Other:" asks for something else instead: do all it says, or nothing, as the steps printed on
+stderr say, then close it with an outcome "Dropped: …", or ask it again as above.
 With no <plan>, one pick per active plan of the git repo you're in:
 {"plans": [{"plan_id", "slug", "task", "question", "skipped"}]}, leaving out plans
 with nothing to report, and paused plans, whose tasks don't start.

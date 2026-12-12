@@ -16,6 +16,7 @@ import { requestPath, requestsOfPlan, yours, type Listed, type Request } from '.
 import { Stale } from './Stale'
 import { countOnYou } from './status'
 import { useStickyHead } from './stickyHead'
+import { TopBar } from './TopBar'
 import { setUnsaved } from './Updated'
 
 export function PlanPage({ slug }: { slug: string }) {
@@ -27,15 +28,19 @@ export function PlanPage({ slug }: { slug: string }) {
   if (page)
     return (
       <>
+        <TopBar at="plans" />
         <Plan page={page} setPage={set} hold={hold} drafts={drafts} setDrafts={setDrafts} />
         <Stale error={error} />
       </>
     )
   return (
-    <main className="page">
-      <Crumb slug={slug} />
-      {error ? <p role="alert">Can't load this plan: {error}</p> : <p>Loading…</p>}
-    </main>
+    <>
+      <TopBar at="plans" />
+      <main className="page">
+        <Crumb slug={slug} />
+        {error ? <p role="alert">Can't load this plan: {error}</p> : <p>Loading…</p>}
+      </main>
+    </>
   )
 }
 
@@ -92,7 +97,7 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
   function onSent(r: Request) {
     setSent(r)
     const now = latest.current // the list may have changed while the request was sent
-    if (now && !now.some((x) => x.slug === r.slug)) requests.set({ requests: [...now, { ...r, issues: 0, open: 0 }] }, 'saved')
+    if (now && !now.some((x) => x.slug === r.slug)) requests.set({ requests: [...now, { ...r, issues: 0, open: 0, open_blockers: 0 }] }, 'saved')
   }
   return (
     <>
@@ -103,7 +108,7 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
             <Html as="h1" html={page.title_html} />
           </div>
           <div className="head-side">
-            <PlanMeta page={page} />
+            <PlanMeta live={live} />
             <PauseButton live={live} />
             <NewRequest slug={page.slug} plans={plans ?? []} sent={onSent} />
           </div>
@@ -132,7 +137,7 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
       ) : onBlockers ? (
         <BlockersTab live={live} at={key} blockers={blockers} drafts={drafts} setDrafts={setDrafts} open={open} setOpen={setOpen} />
       ) : (
-        <PlanTab page={page} anchor={anchor} open={open} setOpen={setOpen} />
+        <PlanTab live={live} anchor={anchor} open={open} setOpen={setOpen} />
       )}
     </>
   )

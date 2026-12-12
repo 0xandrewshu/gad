@@ -220,3 +220,61 @@ func TestMoveTasks(t *testing.T) {
 		t.Errorf("move without phase_id: %v; want phase_id is required", err)
 	}
 }
+
+// A moved task's wait takes the priority the other plan's question already gave its wait on the same task, and doesn't
+// bring its own.
+func TestMoveTaskKeepsWaitPriority(t *testing.T) {
+	st := basic(t)
+	ctx := context.Background()
+	const awaited = "00000000-0000-7000-8000-000000000003" // 1.1
+	data, err := os.ReadFile("../../testdata/plans/basic.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.ReplaceAll(data, []byte("-8000-000000000"), []byte("-8000-000000001"))
+	data = bytes.Replace(data, []byte(`"slug": "basic"`), []byte(`"slug": "other"`), 1)
+	other, err := plan.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID := ids()
+	asked := newID()
+	other.Blockers = append(other.Blockers, plan.Blocker{ID: asked, PlanID: otherPlan, Slug: "B1", Title: "Ready?", Kind: plan.BlockerQuestion})
+	other.Waits = append(other.Waits, plan.Wait{ID: newID(), PlanID: otherPlan, BlockerID: plan.NullID(asked), BlockingTaskID: awaited})
+	if _, err := st.Save(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`UPDATE blockers SET priority = 'high' WHERE plan_id = ? AND watched_task_id = ?`, otherPlan, awaited); err != nil {
+		t.Fatal(err)
+	}
+	m, err := ops.MoveItem(items(t, `{"id": "`+basicTask+`", "phase_id": "`+otherPh+`"}`).Items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		doc, err := tx.Load(ctx, "basic")
+		if err != nil {
+			return err
+		}
+		doc.Blockers = append(doc.Blockers, plan.Blocker{ID: newID(), PlanID: doc.Plan.ID, TaskID: basicTask, BlockingTaskID: awaited, Kind: plan.BlockerTask, Priority: plan.PriorityLow})
+		_, err = tx.Save(ctx, doc)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, _, err := ops.MoveTasks(ctx, tx, items(t, `{"id": "`+basicTask+`"}`), newID, []ops.TaskMove{m})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := st.DB().QueryRow(`SELECT priority FROM blockers WHERE plan_id = ? AND watched_task_id = ?`, otherPlan, awaited).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "high" {
+		t.Errorf("the other plan's wait is %s after the move, want high", got)
+	}
+}

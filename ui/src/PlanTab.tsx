@@ -6,10 +6,12 @@ import { Contents, Outline } from './Sidebars'
 import { headBottom } from './stickyHead'
 import { Summary } from './Summary'
 import { TaskList } from './TaskList'
+import type { Live } from './live'
 import type { Page, Section } from './plan'
 
 /** The whole plan, with its headings on the left and its tasks on the right. */
-export function PlanTab({ page, anchor, open, setOpen }: { page: Page; anchor: string; open: Open; setOpen: (o: Open) => void }) {
+export function PlanTab({ live, anchor, open, setOpen }: { live: Live; anchor: string; open: Open; setOpen: (o: Open) => void }) {
+  const { page } = live
   const at = useReading(page)
   // The address can name a place in the plan, which wasn't there yet when the browser looked for it.
   useLayoutEffect(() => {
@@ -34,13 +36,13 @@ export function PlanTab({ page, anchor, open, setOpen }: { page: Page; anchor: s
         <Summary page={page} />
       </section>
       {page.sections.map((s) => (
-        <SectionView key={s.anchor} section={s} page={page} />
+        <SectionView key={s.anchor} section={s} live={live} />
       ))}
     </Columns>
   )
 }
 
-const SectionView = memo(({ section: s, page }: { section: Section; page: Page }) => {
+const SectionView = memo(({ section: s, live }: { section: Section; live: Live }) => {
   // The workflow section is instructions for agents, the same in every plan, so it starts folded.
   if (s.kind === 'workflow') {
     return (
@@ -55,8 +57,8 @@ const SectionView = memo(({ section: s, page }: { section: Section; page: Page }
   return (
     <section>
       <h2 id={s.anchor}>{s.title}</h2>
-      {s.anchor === 'section_blockers' ? <BlockersSection page={page} html={s.html} /> : <Html html={s.html} />}
-      {s.kind === 'task_list' && <TaskList page={page} />}
+      {s.anchor === 'section_blockers' ? <BlockersSection live={live} html={s.html} /> : <Html html={s.html} />}
+      {s.kind === 'task_list' && <TaskList live={live} />}
       {s.after_html && <Html html={s.after_html} />}
     </section>
   )

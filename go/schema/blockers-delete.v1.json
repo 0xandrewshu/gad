@@ -94,6 +94,10 @@
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/resolved_at",
           "description": "When it was resolved; null opens it again (and drops the outcome, unless one is sent)."
         },
+        "priority": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/priority",
+          "description": "Ignored. Accepted so that get and list output can be sent back."
+        },
         "blocking_task_ref": {
           "type": [
             "string",

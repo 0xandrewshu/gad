@@ -191,11 +191,11 @@ func fillDocument(env Env, data []byte, name string) (plan.Document, error) {
 	return res.Doc, nil
 }
 
-// planFromTitle builds a new plan from a header object, {"title", "objective"?, "slug"?, "tags"?}: the
+// planFromTitle builds a new plan from a header object, {"title", "objective"?, "slug"?, "tags"?, "priority"?}: the
 // embedded /plan-create template with the title, objective and today's date (UTC) filled in,
 // parsed like a plan file. The slug defaults to YYYY-MM-DD-<title in kebab case>.
 func planFromTitle(env Env, obj ops.Object, name string) (plan.Document, error) {
-	if err := obj.CheckKeys("title", "objective", "slug", "tags"); err != nil {
+	if err := obj.CheckKeys("title", "objective", "slug", "tags", "priority"); err != nil {
 		return plan.Document{}, fmt.Errorf("%s: %w. A header object starts a plan from the template; add phases and tasks afterward with gad phases create and gad tasks create, or send a whole plan document (with a \"plan\" key)", name, err)
 	}
 	title, ok, err := obj.Str("title")
@@ -235,9 +235,18 @@ func planFromTitle(env Env, obj ops.Object, name string) (plan.Document, error) 
 	if err := ops.CheckTags(tags, name); err != nil {
 		return plan.Document{}, err
 	}
+	priority, setPriority, err := obj.Str("priority")
+	if err != nil {
+		return plan.Document{}, fmt.Errorf("%s: %w", name, err)
+	}
+	if setPriority {
+		if err := ops.CheckPriority(priority, name); err != nil {
+			return plan.Document{}, err
+		}
+	}
 	src := mdplan.Template(title, objective, date)
 	doc, warnings, err := mdplan.Parse([]byte(src), slug, env.newID)
-	doc.Plan.Tags = plan.SortTags(tags)
+	doc.Plan.Tags, doc.Plan.Priority = plan.SortTags(tags), plan.Priority(priority)
 	if err == nil && len(warnings) > 0 {
 		err = fmt.Errorf("line %d: %s", warnings[0].Line, warnings[0].Message)
 	}
@@ -458,6 +467,11 @@ func runUpdatePlan(env Env, args []string) int {
 	if s, ok, err := obj.Str("status"); err == nil && ok && !plan.PlanStatus(s).Valid() {
 		return usageError(env, "plans update: status %q: want %s", s, joinStatuses())
 	}
+	if p, ok, err := obj.Str("priority"); err == nil && ok {
+		if err := ops.CheckPriority(p, "plans update"); err != nil {
+			return usageError(env, "%v", err)
+		}
+	}
 	for _, key := range []string{"tags", "add_tags", "remove_tags"} {
 		if tags, _, err := obj.List(key); err != nil {
 			return usageError(env, "plans update: %v", err)
@@ -558,7 +572,8 @@ func runListPlans(env Env, args []string) int {
 	staleOnly := fs.Bool("stale", false, "only stale plans: updated_at at least the stale threshold old")
 	staleDays := fs.Int("stale-days", -1, "the stale threshold in days for this run (default: plans.stale_after_days, else 14)")
 	allRepos := allReposFlag(fs)
-	var tags, notTags listValue
+	var tags, notTags, priorities listValue
+	fs.Var(&priorities, "priority", "only plans with any of these priorities: "+plan.PriorityNames+" (repeat it, or a comma list)")
 	fs.Var(&tags, "tag", "only plans with any of these tags (repeat it, or a comma list)")
 	fs.Var(&notTags, "not-tag", "without plans with any of these tags (repeat it, or a comma list)")
 	pos, code, done := env.parseFlags(fs, args)
@@ -570,6 +585,11 @@ func runListPlans(env Env, args []string) int {
 	}
 	for flag, list := range map[string]listValue{"--tag": tags, "--not-tag": notTags} {
 		if err := ops.CheckTags(list, "plans list: "+flag); err != nil {
+			return usageError(env, "%v", err)
+		}
+	}
+	for _, p := range priorities {
+		if err := ops.CheckPriority(p, "plans list: --priority"); err != nil {
 			return usageError(env, "%v", err)
 		}
 	}
@@ -586,19 +606,19 @@ func runListPlans(env Env, args []string) int {
 		}
 		days = *staleDays
 	}
-	in := ops.PlansListInput{Repos: env.repoNames(*allRepos), Status: *status, StaleDays: days, StaleOnly: *staleOnly, Tags: tags, NotTags: notTags}
+	in := ops.PlansListInput{Repos: env.repoNames(*allRepos), Status: *status, StaleDays: days, StaleOnly: *staleOnly, Tags: tags, NotTags: notTags, Priorities: priorities}
 	if env.remoteFor(*dbPath) {
-		q := url.Values{"status": {*status}, "stale_days": {strconv.Itoa(days)}, "stale": {boolQuery(*staleOnly)}, "repo": in.Repos, "tag": tags, "not_tag": notTags}
+		q := url.Values{"status": {*status}, "stale_days": {strconv.Itoa(days)}, "stale": {boolQuery(*staleOnly)}, "repo": in.Repos, "tag": tags, "not_tag": notTags, "priority": priorities}
 		c := call{method: http.MethodGet, path: "/api/v1/plans", query: q}
-		if len(tags)+len(notTags) > 0 {
-			// A server older than tags ignores tag and not_tag, and lists every plan; its plans have no tags, so
-			// filtering here again gives the right answer from either.
+		if len(tags)+len(notTags)+len(priorities) > 0 {
+			// A server older than tags or priorities ignores them and lists every plan; its plans have no tags and
+			// are all medium, so filtering here again gives the right answer from either.
 			c.reshape = func(body []byte) ([]byte, error) {
 				var list plan.List
 				if err := json.Unmarshal(body, &list); err != nil {
 					return nil, fmt.Errorf("the server's plans: %w", err)
 				}
-				list.Plans = ops.KeepTagged(list.Plans, tags, notTags)
+				list.Plans = ops.KeepPriorities(ops.KeepTagged(list.Plans, tags, notTags), priorities)
 				var b bytes.Buffer
 				err := plan.EncodeList(&b, list)
 				return b.Bytes(), err

@@ -7,7 +7,7 @@ Add a task.
   "kind": "todo"    a to-do (Future to-dos) instead: {"kind": "todo", "plan_id", "title"}
   slug              default: the phase's next number (1.3 after 1.2)
   status            todo (default), in_progress, completed, skipped, paused, blocked
-  priority          medium (default), high, low
+  priority          medium (default), highest, high, low, lowest
   comments          the Task List's Brief comments
   design, relevant_files, unknowns, verification
                     the Task Breakdown fields (markdown, with no headings and no line

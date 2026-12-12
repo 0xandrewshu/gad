@@ -91,3 +91,28 @@ func TestUndoDeletedReply(t *testing.T) {
 		t.Fatalf("restored: %s", b.Status)
 	}
 }
+
+// "Other:" sends a question or an action back: it stays open, a review
+// can't close it, and the agent clears it with {"outcome": null} once it has done what the note says.
+func TestOtherIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	db := basicCopies(t, "basic")
+	run := func(args ...string) string { return mustRun(t, append(args, "--db", db)...) }
+	q := blockerOf(t, run("blockers", "create", `{"kind": "user_question", "holds": ["basic:1.2"], "title": "Keep it?"}`))
+	a := blockerOf(t, run("blockers", "create", `{"kind": "user_action", "holds": ["basic:1.2"], "title": "Turn it on"}`))
+	for _, b := range []plan.StoredBlocker{q, a} {
+		run("blockers", "update", b.ID, `{"outcome": "Other: not needed, 1.3 covers it"}`)
+		got := blockerOf(t, run("blockers", "get", b.ID))
+		if got.Status != "review" || got.ResolvedAt != nil || !got.SentBack() {
+			t.Fatalf("%s: %+v", b.Kind, got)
+		}
+		code, _, stderr := runWithIDs("", plan.NewID, "blockers", "update", b.ID, `{"review": "done"}`, "--db", db)
+		if code != ExitError || !strings.Contains(stderr, "sent it back") {
+			t.Errorf("%s reviewed: exit %d, %s", b.Kind, code, stderr)
+		}
+		run("blockers", "update", b.ID, `{"outcome": null, "updated_at": "`+got.UpdatedAt+`"}`)
+		if got := blockerOf(t, run("blockers", "get", b.ID)); got.Status != "open" || got.Outcome != nil {
+			t.Errorf("%s asked again: %+v", b.Kind, got)
+		}
+	}
+}

@@ -101,6 +101,7 @@ func Describe(rows []store.ActivityRow, names Names) (Description, error) {
 	if !added {
 		d.phases()
 		d.answers()
+		d.priorities()
 		d.tasks()
 		d.files()
 		d.notes()
@@ -225,6 +226,12 @@ func (d *describer) task(id string) plan.Task {
 // str is a column's text, "" for NULL.
 func str(row map[string]any, col string) string { s, _ := row[col].(string); return s }
 
+// priorityOf is the priority in a plan's or a blocker's row. One recorded before they had priorities is medium, as
+// they all became.
+func priorityOf(row map[string]any) plan.Priority {
+	return cmp.Or(plan.Priority(str(row, "priority")), plan.PriorityMedium)
+}
+
 // plan handles the plan's own row. It reports whether the entry added or deleted the whole plan, which says
 // everything else too.
 func (d *describer) plan() bool {
@@ -258,6 +265,10 @@ func (d *describer) plan() bool {
 			d.changed("Status", from, to)
 		}
 		d.tags(r, title)
+		if from, to := priorityOf(r.Before), priorityOf(r.After); from != to {
+			d.say(KindPlan, text("set the priority of the plan "), title, text(" to "), bold(to.Label()))
+			d.changed("Priority", from.Label(), to.Label())
+		}
 		for _, f := range [][2]string{{"title", "Title"}, {"objective", "Objective"}, {"slug", "Name"}} {
 			if from, to := str(r.Before, f[0]), str(r.After, f[0]); from != to {
 				d.changed("Plan "+strings.ToLower(f[1]), from, to)
@@ -481,6 +492,28 @@ func (d *describer) answers() {
 	}
 	for _, v := range verbs {
 		d.say(KindAnswer, append([]Part{text(v)}, named(did[v], map[bool]string{true: "action", false: "question"}[actions[v]])...)...)
+	}
+}
+
+// priorities says which blockers of any kind got another priority.
+func (d *describer) priorities() {
+	for _, r := range d.rows {
+		if r.Entity != "blockers" || r.Before == nil || r.After == nil {
+			continue
+		}
+		from, to := priorityOf(r.Before), priorityOf(r.After)
+		if from == to {
+			continue
+		}
+		on, what, as := plan.Task{ID: r.ID, Title: str(r.After, "title")}, "the priority of ", KindTask
+		switch kind := plan.BlockerKind(str(r.After, "kind")); {
+		case kind.OnUser():
+			on.Slug, as = str(r.After, "slug"), KindAnswer
+		case kind == plan.BlockerTask:
+			on, what = d.task(str(r.After, "watched_task_id")), "the priority of the wait on "
+		}
+		d.say(as, append(append([]Part{text("set " + what)}, name(on)...), text(" to "), bold(to.Label()))...)
+		d.changed(strings.TrimSpace(on.Slug+" priority"), from.Label(), to.Label())
 	}
 }
 

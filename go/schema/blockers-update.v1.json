@@ -100,6 +100,10 @@
           "$ref": "plan.v1.json#/$defs/blockerFields/properties/resolved_at",
           "description": "When it was resolved; null opens it again (and drops the outcome, unless one is sent)."
         },
+        "priority": {
+          "$ref": "plan.v1.json#/$defs/blockerFields/properties/priority",
+          "description": "Any kind, at any time: also once a question is asked, and it isn't a change to what the question says. A task wait shares its priority with everything else in the plan that waits on that task."
+        },
         "blocking_task_ref": {
           "type": [
             "string",

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"gad/internal/plan"
 	"gad/internal/store/db"
 )
 
@@ -70,7 +71,7 @@ func (t *Tx) AskUndo(ctx context.Context, ids []string, title string) (Request, 
 	id := t.newID()
 	in := db.InsertRequestParams{
 		ID: id, Slug: slug, Title: title, Kind: RequestUndo, Status: StatusReview, Step: nullStr(nonEmpty(StepQueued)), Actor: actor,
-		Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
+		Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now, Priority: string(plan.PriorityMedium),
 	}
 	if len(of) == 1 {
 		in.UndoOfID = of[0]

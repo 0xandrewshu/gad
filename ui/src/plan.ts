@@ -1,12 +1,15 @@
 // GET /api/plans/{slug}: mdplan.Page in go/internal/mdplan/page.go, and a question's parts in
 // question.go. Every *_html is safe to insert: the server turns a plan's own HTML into text.
 
+import type { Priority } from './priority.ts'
+
 export type Page = {
   slug: string
   title: string
   title_html: string
   status: string
   tags?: string[] // left out when it has none
+  priority: Priority
   intro_html: string
   sections: Section[]
   phases: Phase[]
@@ -62,7 +65,7 @@ export type Task = {
   title_html: string
   kind: 'task' | 'question'
   status: Status
-  priority: 'high' | 'medium' | 'low'
+  priority: Priority
   comments_html: string
   anchor: string
   breakdown: string[]
@@ -90,6 +93,7 @@ export type WaitsOn = {
   id: string
   updated_at: string
   kind: 'task' | 'user_question' | 'user_action' | 'external'
+  priority?: Priority // left out for another plan's question or action, and for what a question waits on
   yours: boolean // it's one of the page's actions
   task: string
   text: string
@@ -105,6 +109,7 @@ export type Action = {
   updated_at: string
   asked_at: string // when it was filed
   number: string
+  priority: Priority
   text: string
   text_html: string
   body_html: string // the steps to take
@@ -115,6 +120,8 @@ export type Action = {
   status: BlockerStatus
   step: string
   submit: Submit
+  sent_back: '' | 'other' // 'other' when the user picked "Something else instead", which leaves it open
+  sent_back_html: string // their note
   done_at: string // when it was done or dropped
   resolved_at: string // when it was closed; "" while it's open
   outcome_html: string // how it went, or why nobody needs it anymore
@@ -125,7 +132,7 @@ export type Action = {
 export type Request = { task: string; updated_at: string; status: Status; option: string; note: string }
 
 export type BlockerStatus = 'not_ready' | 'open' | 'ready' | 'review' | 'done' | 'dropped'
-export type Submit = '' | 'clarify' | 'review' | 'changes'
+export type Submit = '' | 'clarify' | 'review' | 'changes' | 'other'
 
 /** A question's text in parts, any of which may be empty. */
 export type Question = {
@@ -133,7 +140,7 @@ export type Question = {
   updated_at: string
   asked_at: string // when the blocker was filed
   resolved_at: string // when it was closed; "" while it's open
-  sent_back: '' | 'clarify' | 'changes'
+  sent_back: '' | 'clarify' | 'changes' | 'other'
   sent_back_html: string
   status: BlockerStatus
   step: string
@@ -157,7 +164,7 @@ export type Question = {
  * wrote some other way than on the page has no id and no times. */
 export type Comment = {
   id: string
-  kind: 'answer' | 'send_back' | 'rewrite' | 'review' | 'raised' | 'comment'
+  kind: 'answer' | 'send_back' | 'rewrite' | 'review' | 'raised' | 'comment' | 'changed' | 'proposed' | 'unchanged' | 'undone' // undone: made by the page (withUndos), never stored
   verdict: '' | 'fine' | 'concern'
   actor: string
   body_html: string
@@ -166,6 +173,20 @@ export type Comment = {
   updated_at: string
   questions: string[] // those a review filed. On a raised one, the question whose review filed it
   replies: Comment[]
+  sent_back: '' | 'clarify' | 'changes' | 'other' // a send-back's mark
+  entry: ConvEntry | null // what a Conversation entry (changed, proposed, unchanged) is about
+}
+
+/** What a Conversation entry reports (ConvEntry in go/internal/mdplan): a change, or the request that keeps a
+ * proposal, as it is now. */
+export type ConvEntry = {
+  what: '' | 'change' | 'proposal'
+  id: string
+  count: number // the changes it lists
+  undone_at: string // a change taken back since; "" while it's in effect
+  undone_by: string
+  request: { slug: string; status: string; step: string; updated_at: string } | null
+  elsewhere: boolean // a change made to it from the CLI, a terminal agent, a request's check or a reply on another blocker
 }
 
 export type Option = { key: string; name_html: string; detail_html: string; cost_html: string; then_html: string }

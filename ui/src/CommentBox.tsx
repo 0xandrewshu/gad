@@ -7,7 +7,8 @@ export type Box = {
   post?: (body: string) => Promise<void> // without it, the blocker takes no comments
 }
 
-/** A blocker's comments: the next message of its thread, which is under it, newest first. A comment answers nothing. */
+/** The top of a blocker's Conversation: the next message of its thread, which is under it, newest first. A comment
+ * answers nothing. */
 export function CommentBox({ value, onChange, post }: Box) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -26,7 +27,7 @@ export function CommentBox({ value, onChange, post }: Box) {
   }
   return (
     <div className="add-comment">
-      <h3 id={label}>Comments</h3>
+      <h3 id={label}>Conversation</h3>
       <textarea aria-labelledby={label} value={value} readOnly={busy} placeholder="Ask or note something. This doesn’t answer anything." onChange={(e) => onChange(e.target.value)} />
       {error && (
         <p className="failed" role="alert">

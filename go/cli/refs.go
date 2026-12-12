@@ -405,7 +405,7 @@ func createRequestBlockers(env Env, dbPath string, dryRun bool, in ops.BulkInput
 		func(ctx context.Context, tx *store.Tx) (func(io.Writer) error, error) {
 			var r store.Request
 			for i, obj := range in.Items {
-				if err := obj.CheckKeys("request_id", "kind", "title", "body"); err != nil {
+				if err := obj.CheckKeys("request_id", "kind", "title", "body", "priority"); err != nil {
 					return nil, in.ItemErr(i, err)
 				}
 				ref, ok, err := obj.Str("request_id")
@@ -424,6 +424,11 @@ func createRequestBlockers(env Env, dbPath string, dryRun bool, in ops.BulkInput
 				if b.Body, _, err = obj.Nullable("body"); err != nil {
 					return nil, in.ItemErr(i, err)
 				}
+				priority, _, err := obj.Str("priority")
+				if err != nil {
+					return nil, in.ItemErr(i, err)
+				}
+				b.Priority = plan.Priority(priority)
 				made, err := tx.AddRequestBlocker(ctx, ref, b)
 				if err != nil {
 					return nil, in.ItemErr(i, err)

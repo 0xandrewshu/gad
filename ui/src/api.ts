@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { keepPlace } from './place'
 import type { Undone } from './activityData'
 import type { Page, PageAgent } from './plan'
+import type { Priority } from './priority'
+import type { RequestPage } from './requestsData'
 
 /** A request that gad refused, with the plan as it is now when that's why. */
 export class Refused extends Error {
@@ -150,6 +152,26 @@ export const save = (slug: string, path: string, body: object) => post<Page>(slu
 
 /** Pauses a plan, or resumes a paused one, and returns it as it is afterwards. */
 export const setPlanStatus = (slug: string, status: 'paused' | 'active') => post<Page>(slug, 'status', { status })
+
+/** Changes a plan's priority, and returns the plan as it is afterwards. */
+export const setPlanPriority = (slug: string, priority: Priority) => post<Page>(slug, 'priority', { priority })
+
+/** Sets the priority of several plans in one change, and returns each one's. */
+export const setPlansPriority = (plans: string[], priority: Priority) => send<{ plans: { slug: string; priority: Priority }[] }>('/api/plans/priority', { plans, priority })
+
+/** Changes a task's priority, and returns the plan as it is afterwards. */
+export const setTaskPriority = (slug: string, task: string, priority: Priority) => post<Page>(slug, `tasks/${encodeURIComponent(task)}/priority`, { priority })
+
+/** Changes the priority of a blocker, by its ID or a question's or an action's number, and returns the plan as it is
+ * afterwards. */
+export const setBlockerPriority = (slug: string, blocker: string, priority: Priority) => post<Page>(slug, `blockers/${encodeURIComponent(blocker)}/priority`, { priority })
+
+/** Changes a request's priority, open or finished, and returns the request as it is afterwards. */
+export const setRequestPriority = (number: string, priority: Priority) => send<RequestPage>(`/api/requests/${encodeURIComponent(number)}/priority`, { priority })
+
+/** Changes the priority of a request's blocker, by its number, and returns the request as it is afterwards. */
+export const setRequestBlockerPriority = (number: string, blocker: string, priority: Priority) =>
+  send<RequestPage>(`/api/requests/${encodeURIComponent(number)}/blockers/${encodeURIComponent(blocker)}/priority`, { priority })
 
 /** Sends questions to agents. The ones that can't be sent are in refused: with take_over, one that another agent started on can be. */
 export const submit = (slug: string, questions: { task: string; updated_at: string; take_over?: boolean }[]) =>

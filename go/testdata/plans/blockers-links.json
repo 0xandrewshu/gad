@@ -5,7 +5,8 @@
     "title": "Blockers and links",
     "objective": "Every kind of blocker and link, with targets in this plan, in another plan, and outside gad.",
     "created_at": "2026-11-30",
-    "status": "active"
+    "status": "active",
+    "priority": "medium"
   },
   "phases": [
     {
@@ -181,7 +182,8 @@
       "title": "",
       "kind": "task",
       "outcome": null,
-      "resolved_at": null
+      "resolved_at": null,
+      "priority": "medium"
     },
     {
       "id": "00000000-0000-7000-8000-000000000011",
@@ -194,7 +196,8 @@
       "body": "1. Open the branch.\n2. Read `schema.sql`, and say yes or no.",
       "relevant_files": "- `schema.sql`: the tables",
       "outcome": null,
-      "resolved_at": null
+      "resolved_at": null,
+      "priority": "medium"
     },
     {
       "id": "00000000-0000-7000-8000-000000000012",
@@ -206,6 +209,7 @@
       "kind": "task",
       "outcome": null,
       "resolved_at": null,
+      "priority": "medium",
       "blocking_task_ref": "plan-b:1.1",
       "blocking_task_status": "in_progress"
     },
@@ -218,7 +222,8 @@
       "title": "Not before 2026-12-04",
       "kind": "external",
       "outcome": null,
-      "resolved_at": null
+      "resolved_at": null,
+      "priority": "medium"
     },
     {
       "id": "00000000-0000-7000-8000-000000000014",
@@ -229,7 +234,8 @@
       "title": "prod deploy + 7 days",
       "kind": "external",
       "outcome": "soak passed",
-      "resolved_at": "2026-11-30T18:00:00.123456Z"
+      "resolved_at": "2026-11-30T18:00:00.123456Z",
+      "priority": "medium"
     }
   ],
   "waits": [

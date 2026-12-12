@@ -20,6 +20,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"gad/internal/shellenv"
 )
 
 // Request is what an agent is asked.
@@ -82,7 +84,11 @@ type Claude struct {
 	// Home is the daemon's global config folder ($GAD_HOME), where its server's name and token are: the agent's `gad`
 	// reads them there, though the run's environment has no GAD_ variables. "" is the default folder.
 	Home string
-	Log  *slog.Logger // where it says which folders it left out of a run; nil says nothing
+	// Env is the environment for a program started in a folder: gad serve's is what the user's shell sets up there
+	// (shellenv), so that claude and what it runs find the tools and versions they would in a terminal. Nil is this
+	// process's own.
+	Env func(ctx context.Context, dir string) []string
+	Log *slog.Logger // where it says which folders it left out of a run, and which claude it started; nil says nothing
 }
 
 const (
@@ -97,21 +103,28 @@ const (
 // command is the program. No setting names it, so a cloned repo's config can't choose what runs.
 const command = "claude"
 
-// Installed reports whether there's an agent to run.
+// Installed reports whether there's an agent to run: a claude on the PATH of the home folder's environment.
 func (c Claude) Installed() bool {
-	_, err := exec.LookPath(command)
+	home, _ := os.UserHomeDir() //nolint:errcheck // without one, the folder it's started in is the working one
+	_, err := shellenv.LookPath(command, c.environ(context.Background(), home))
 	return err == nil
+}
+
+// environ is the environment for a program started in dir.
+func (c Claude) environ(ctx context.Context, dir string) []string {
+	if c.Env == nil {
+		return os.Environ()
+	}
+	return c.Env(ctx, dir)
 }
 
 // Run starts an agent, waits for its reply, and returns it. Every error is an *Error. When ctx ends,
 // the agent and whatever it started are stopped.
 func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
-	bin, err := exec.LookPath(command)
+	base := c.environ(ctx, r.Dir)
+	bin, err := shellenv.LookPath(command, base) // absolute: it runs in another directory
 	if err != nil {
 		return Reply{}, &Error{NotInstalled, err.Error()}
-	}
-	if bin, err = filepath.Abs(bin); err != nil { // it runs in another directory
-		return Reply{}, failed(err)
 	}
 	var dirs []string // the rules below name files as the agent sees them
 	add := func(d string, must bool) error {
@@ -215,7 +228,7 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 	}
 	var env []string // more of the agent's environment
 	if c.Gad != "" && (c.DB != "" || c.Server != "") {
-		if env, err = c.gadOnPath(tmp, r.Session); err != nil {
+		if env, err = c.gadOnPath(tmp, r.Session, shellenv.Get(base, "PATH")); err != nil {
 			return Reply{}, failed(err)
 		}
 	}
@@ -237,7 +250,10 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 	}
 
 	cmd := exec.CommandContext(ctx, bin, args(settingsFile, instructionsFile, r.Schema, dirs[1:])...) //nolint:gosec // claude on the user's PATH, with fixed flags; the prompt is on stdin
-	cmd.Dir, cmd.Env = dir, append(environ(os.Environ(), dir), env...)
+	if c.Log != nil {
+		c.Log.Debug("Starting an agent", "claude", bin, "folder", dir, "path", shellenv.Get(base, "PATH"))
+	}
+	cmd.Dir, cmd.Env = dir, append(environ(base, dir), env...)
 	cmd.Stdin = strings.NewReader(r.Prompt)
 	stdout, stderr := &capped{max: maxOutput, full: cancel}, &capped{max: maxErrors}
 	cmd.Stdout, cmd.Stderr = stdout, stderr

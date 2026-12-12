@@ -19,6 +19,18 @@ export type Live = {
 
 const EVERY = 2000
 
+/** Saves one change made on the plan's page, such as a priority, and shows the plan as it is then. It throws the reason
+ * when gad refuses. */
+export async function saveNow(live: Live, send: () => Promise<Page>) {
+  // An answer may be saving, and its reply would show the page from before this change: wait for it, as Send does.
+  if (!(await live.saved())) throw new Error('your last change isn’t saved yet. See the question')
+  const was = live.latest()
+  const done = await send()
+  await live.reload().catch(() => {
+    if (live.latest() === was) live.put(done) // what's shown since may have a save that done is older than
+  })
+}
+
 /** The plan, with the agents that work on it kept up to date. useGet does that for what's in the database,
  * which doesn't have how far an agent is. */
 export function useLive(page: Page, setPage: SetData<Page>, hold: (save: Promise<unknown>) => void): Live {

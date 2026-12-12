@@ -341,3 +341,18 @@ func TestPlanStatusClosedWorked(t *testing.T) {
 		t.Error("paused isn't a valid plan status")
 	}
 }
+
+// Every priority is valid and ranks by its place; one that isn't valid comes last.
+func TestPriority(t *testing.T) {
+	for i, p := range Priorities {
+		if !p.Valid() || p.Rank() != i {
+			t.Errorf("%s: valid %v, rank %d; want true, %d", p, p.Valid(), p.Rank(), i)
+		}
+	}
+	if p := Priority("urgent"); p.Valid() || p.Rank() != len(Priorities) || p.Label() != "Urgent" {
+		t.Errorf("urgent: valid %v, rank %d, label %s", p.Valid(), p.Rank(), p.Label())
+	}
+	if got := Priority("").Label(); got != "" {
+		t.Errorf("no priority: label %q", got)
+	}
+}

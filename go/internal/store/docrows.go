@@ -42,6 +42,7 @@ type docBlocker struct {
 	Step           sql.NullString
 	Outcome        sql.NullString
 	ResolvedAt     sql.NullString
+	Priority       string
 	CreatedAt      string
 	UpdatedAt      string
 
@@ -87,7 +88,7 @@ func docRows(blockers []db.Blocker, waits []db.BlockerWait) ([]docBlocker, []doc
 			bs = append(bs, docBlocker{
 				ID: b.ID, PlanID: b.PlanID.String, Slug: b.Slug, Title: b.Title, Kind: b.Kind, Body: b.Body,
 				RelevantFiles: b.RelevantFiles, Status: b.Status, Step: b.Step, Outcome: b.Outcome, ResolvedAt: b.ResolvedAt,
-				CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt, blockerID: b.ID,
+				Priority: b.Priority, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt, blockerID: b.ID,
 			})
 		}
 	}
@@ -111,7 +112,7 @@ func docRows(blockers []db.Blocker, waits []db.BlockerWait) ([]docBlocker, []doc
 		case b.Kind == string(plan.BlockerTask):
 			bs = append(bs, docBlocker{
 				ID: w.ID, PlanID: w.PlanID, TaskID: w.TaskID, BlockingTaskID: b.WatchedTaskID, Kind: b.Kind, Status: b.Status, Step: b.Step,
-				CreatedAt: w.CreatedAt, UpdatedAt: max(w.UpdatedAt, b.UpdatedAt), blockerID: b.ID, waitID: w.ID,
+				Priority: b.Priority, CreatedAt: w.CreatedAt, UpdatedAt: max(w.UpdatedAt, b.UpdatedAt), blockerID: b.ID, waitID: w.ID,
 			})
 		default: // external
 			id := w.ID
@@ -120,7 +121,7 @@ func docRows(blockers []db.Blocker, waits []db.BlockerWait) ([]docBlocker, []doc
 			}
 			bs = append(bs, docBlocker{
 				ID: id, PlanID: w.PlanID, TaskID: w.TaskID, Title: b.Title, Kind: b.Kind, Status: b.Status, Step: b.Step, Outcome: b.Outcome,
-				ResolvedAt: b.ResolvedAt, CreatedAt: min(w.CreatedAt, b.CreatedAt), UpdatedAt: max(w.UpdatedAt, b.UpdatedAt),
+				ResolvedAt: b.ResolvedAt, Priority: b.Priority, CreatedAt: min(w.CreatedAt, b.CreatedAt), UpdatedAt: max(w.UpdatedAt, b.UpdatedAt),
 				blockerID: b.ID, waitID: w.ID,
 			})
 		}

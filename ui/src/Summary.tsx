@@ -1,9 +1,12 @@
+import { setPlanPriority } from './api'
 import { CopyPrompt } from './CopyPrompt'
 import { Bits, Html } from './Html'
 import { blockersOf, headline, startPrompt, stateOf, workOf } from './needs'
+import { saveNow, type Live } from './live'
 import { machineHref, onMachine } from './machinesData'
 import { PauseMark } from './Pause'
 import { isClosed, isDone, isPaused, taskHref, type Page, type Task } from './plan'
+import { PriorityControl, PriorityMark } from './Priority'
 import { isoMinute, when } from './time'
 
 /** Where the plan stands: its status, its counts, what would get it going, and what's in progress. */
@@ -124,8 +127,9 @@ function Workspaces({ page }: { page: Page }) {
   )
 }
 
-/** The plan's status and when it was made and last changed, at the top right of the plan's page. */
-export function PlanMeta({ page }: { page: Page }) {
+/** The plan's status and priority, and when it was made and last changed, at the top right of the plan's page. */
+export function PlanMeta({ live }: { live: Live }) {
+  const { page } = live
   const tasks = workOf(page)
   const [cls, text] =
     page.status === 'completed'
@@ -143,6 +147,14 @@ export function PlanMeta({ page }: { page: Page }) {
       <span className={`st ${cls}`}>
         {page.status === 'paused' && <PauseMark />}
         {text}
+      </span>
+      <span>Priority</span>
+      <span>
+        {isClosed(page) ? (
+          <PriorityMark value={page.priority} />
+        ) : (
+          <PriorityControl value={page.priority} of="this plan" save={(p) => saveNow(live, () => setPlanPriority(page.slug, p))} />
+        )}
       </span>
       {page.created_at && (
         <>

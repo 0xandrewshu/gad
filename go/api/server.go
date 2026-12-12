@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -88,6 +89,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/requests", c.createRequest)
 	mux.HandleFunc("GET /api/requests/{number}", c.getRequest)
 	mux.HandleFunc("POST /api/requests/{number}/cancel", c.requestAction(cancelRequest))
+	mux.HandleFunc("POST /api/requests/{number}/priority", c.setRequestPriority)
 	mux.HandleFunc("POST /api/requests/{number}/reopen", c.requestAction(reopenRequest))
 	mux.HandleFunc("POST /api/requests/{number}/retry", c.requestAction(retryRequest))
 	mux.HandleFunc("POST /api/requests/{number}/apply", c.requestAction(applyDrafts))
@@ -97,6 +99,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/answer", c.answerIssue)
 	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/send_back", c.sendBackRequestBlocker)
 	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/comments", c.commentRequestBlocker)
+	mux.HandleFunc("POST /api/requests/{number}/blockers/{id}/priority", c.setRequestBlockerPriority)
 	mux.HandleFunc("POST /api/requests/{number}/submit", c.submitRequest)
 	mux.HandleFunc("POST /api/requests/{number}/comments", c.postRequestComment)
 	mux.HandleFunc("GET /api/requests/{number}/artifacts/{slug}", c.getRequestArtifact)
@@ -113,7 +116,11 @@ func New(c Config) http.Handler {
 	mux.HandleFunc(agentsPattern, c.getAgents)
 	mux.HandleFunc(requestAgentPattern, c.getRequestAgent)
 	mux.HandleFunc("POST /api/plans/{slug}/agent", c.startAgents)
+	mux.HandleFunc("POST /api/plans/priority", c.setPlanPriorities)
 	mux.HandleFunc("POST /api/plans/{slug}/status", c.setPlanStatus)
+	mux.HandleFunc("POST /api/plans/{slug}/priority", c.setPlanPriority)
+	mux.HandleFunc("POST /api/plans/{slug}/tasks/{number}/priority", c.setTaskPriority)
+	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/priority", c.setBlockerPriority)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent", c.stopAgents)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent/{number}", c.stopAgents)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -460,7 +467,126 @@ func (c Config) loadPage(ctx context.Context, tx *store.Tx, slug string, origin 
 	if err == nil {
 		err = workedIn(ctx, tx, doc, &page)
 	}
+	if err == nil {
+		err = changedElsewhere(ctx, tx, doc, &page)
+	}
+	if err == nil {
+		err = entryStates(ctx, tx, page.Entries)
+	}
 	return doc, page, err
+}
+
+// changedElsewhere adds to each question's and action's Conversation an entry for each change made to it elsewhere: from the
+// CLI, a terminal agent, a request's check, or an agent's reply on another blocker. What the page and its
+// runs did is there already, as answers, replies and entries, so it's left out.
+func changedElsewhere(ctx context.Context, tx *store.Tx, doc plan.Document, page *mdplan.Page) error {
+	threads := map[string]*[]mdplan.PageComment{}
+	page.Threads(doc, func(id string, replies *[]mdplan.PageComment) { threads[id] = replies })
+	ids := make([]string, 0, len(threads))
+	for id := range threads {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	changes, err := tx.BlockerChanges(ctx, doc.Plan.ID, ids)
+	if err != nil || len(changes) == 0 {
+		return err
+	}
+	requests := map[string]*store.Request{} // by ID; nil for one that's gone
+	for _, c := range changes {
+		replies := threads[c.BlockerID]
+		shown := map[string]bool{} // the changes and requests the thread's own entries name
+		var walk func(cs []mdplan.PageComment)
+		walk = func(cs []mdplan.PageComment) {
+			for _, x := range cs {
+				if x.Entry != nil {
+					shown[x.Entry.ID] = true
+				}
+				walk(x.Replies)
+			}
+		}
+		walk(*replies)
+		if (c.Command == "serve" && c.RequestID == "") || c.Command == store.CommandBaseline || c.Command == store.CommandUndo || shown[c.ChangeID] || (c.RequestID != "" && shown[c.RequestID]) {
+			continue
+		}
+		var r *store.Request
+		if c.RequestID != "" {
+			if _, ok := requests[c.RequestID]; !ok {
+				got, err := tx.Request(ctx, c.RequestID)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+				if err == nil {
+					requests[c.RequestID] = &got
+				} else {
+					requests[c.RequestID] = nil
+				}
+			}
+			r = requests[c.RequestID]
+		}
+		if r != nil && r.Kind == store.RequestUndo {
+			continue // an undo: the entry of what it took back says so, struck through
+		}
+		via := fmt.Sprintf("With `gad %s`.", c.Command)
+		switch {
+		case r != nil:
+			via = "By the check of request " + r.Slug + "."
+		case c.RequestID != "":
+			via = "By a request's check."
+		case c.Command == store.CommandOutside:
+			via = "Outside gad: something wrote to its database directly."
+		case c.Command == store.CommandAgentChanges:
+			via = "By an agent's reply on another question or action."
+		}
+		said := map[string]string{
+			"dropped":  "Dropped it: " + strings.TrimSpace(strings.TrimPrefix(c.Outcome, plan.MarkDropped)),
+			"closed":   "Closed it: " + c.Outcome,
+			"reopened": "Reopened it.",
+			"cleared":  "Took its answer away.",
+			"answered": "Set its answer: " + c.Outcome,
+		}[c.What]
+		*replies = append(*replies, mdplan.PageComment{
+			ID: "change:" + c.ChangeID, Kind: plan.CommentChanged, Actor: c.Actor, BodyHTML: mdHTML(said + "\n\n" + via),
+			CreatedAt: c.CreatedAt, UpdatedAt: c.CreatedAt, Questions: []string{}, Replies: []mdplan.PageComment{},
+			Entry: &mdplan.ConvEntry{What: "change", ID: c.ChangeID, Count: 1, Elsewhere: true},
+		})
+	}
+	return nil
+}
+
+// entryStates fills in what has become of the changes and proposals that Conversation entries name: a change undone
+// since, and a proposal's request as it is now. each walks the entries.
+func entryStates(ctx context.Context, tx *store.Tx, each func(func(*mdplan.ConvEntry))) error {
+	var changes []string
+	each(func(e *mdplan.ConvEntry) {
+		if e.What == "change" {
+			changes = append(changes, e.ID)
+		}
+	})
+	undone, err := tx.UndoneOf(ctx, changes)
+	if err != nil {
+		return err
+	}
+	each(func(e *mdplan.ConvEntry) {
+		if u, ok := undone[e.ID]; ok && e.What == "change" {
+			e.UndoneAt, e.UndoneBy = u.At, u.Actor
+		}
+		if e.What != "proposal" || err != nil {
+			return
+		}
+		r, rerr := tx.Request(ctx, e.ID)
+		switch {
+		case errors.Is(rerr, store.ErrNotFound):
+		case rerr != nil:
+			err = rerr
+		default:
+			step := ""
+			if r.Step != nil {
+				step = *r.Step
+			}
+			e.Request = &mdplan.EntryRequest{Slug: r.Slug, Status: r.Status, Step: step, UpdatedAt: r.UpdatedAt}
+		}
+	})
+	return err
 }
 
 // workedIn says on each finished task, and each in progress, where that happened.

@@ -41,6 +41,9 @@ func TestUndoByAgent(t *testing.T) {
 	if w := f.post("/api/undo/ask", string(body)); w.Code != http.StatusConflict {
 		t.Errorf("asked twice: %d %s", w.Code, w.Body)
 	}
+	if r := f.requestPage("2").Request; r.Priority != plan.PriorityMedium {
+		t.Errorf("the request has priority %q, want medium", r.Priority)
+	}
 	asked := 0
 	for _, e := range f.entries() {
 		if e.UndoAsk == "2" {

@@ -7,12 +7,16 @@ SELECT EXISTS (SELECT 1 FROM changes) AS found;
 -- no change has recorded yet. Changes are never deleted, so their rowids only go up. (The ids are UUIDv7s,
 -- which two processes can make out of order within a millisecond.) The last part is the log of what agents start on,
 -- which isn't in a change, the last update of a request, whose status isn't either, and the last comment, since one on
--- a request isn't in a change either: a message or an agent's reply. Each is one step in a b-tree.
+-- a request isn't in a change either: a message or an agent's reply. Each is one step in a b-tree. The
+-- priorities of requests and of their blockers, which move no updated_at, come from two small indexes: requests_priority
+-- and blockers_request_priority.
 SELECT CAST(
   COALESCE((SELECT MAX(rowid) FROM changes), 0) || '.' || COALESCE((SELECT MAX(seq) FROM change_pending), 0)
   || '.' || COALESCE((SELECT MAX(rowid) FROM runs), 0)
   || '.' || COALESCE((SELECT MAX(updated_at) FROM requests), '')
   || '.' || COALESCE((SELECT MAX(rowid) FROM comments), 0)
+  || '.' || COALESCE((SELECT group_concat(priority || rowid) FROM requests WHERE priority <> 'medium'), '')
+  || '.' || COALESCE((SELECT group_concat(priority || rowid) FROM blockers INDEXED BY blockers_request_priority WHERE request_id IS NOT NULL AND priority <> 'medium'), '')
 AS TEXT) AS version;
 
 -- name: FirstChange :one
@@ -95,7 +99,7 @@ DELETE FROM change_pending;
 -- name: StageAllPlans :exec
 -- The baseline: every plans row, as a pending create (the triggers' json_object, same columns).
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'inserted_at', plans.inserted_at, 'tags', plans.tags, 'updated_at', plans.updated_at)
+SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'inserted_at', plans.inserted_at, 'tags', plans.tags, 'priority', plans.priority, 'updated_at', plans.updated_at)
 FROM plans ORDER BY id;
 
 -- name: StageAllPhases :exec
@@ -119,7 +123,7 @@ FROM notes ORDER BY id;
 -- name: StageAllBlockers :exec
 -- The baseline: every blockers row, as a pending create (the triggers' json_object, same columns).
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'blockers', plan_id, id, 'create', json_object('id', blockers.id, 'plan_id', blockers.plan_id, 'request_id', blockers.request_id, 'watched_task_id', blockers.watched_task_id, 'slug', blockers.slug, 'title', blockers.title, 'kind', blockers.kind, 'body', blockers.body, 'relevant_files', blockers.relevant_files, 'outcome', blockers.outcome, 'resolved_at', blockers.resolved_at, 'created_at', blockers.created_at, 'updated_at', blockers.updated_at)
+SELECT 'blockers', plan_id, id, 'create', json_object('id', blockers.id, 'plan_id', blockers.plan_id, 'request_id', blockers.request_id, 'watched_task_id', blockers.watched_task_id, 'slug', blockers.slug, 'title', blockers.title, 'kind', blockers.kind, 'body', blockers.body, 'relevant_files', blockers.relevant_files, 'outcome', blockers.outcome, 'resolved_at', blockers.resolved_at, 'priority', blockers.priority, 'created_at', blockers.created_at, 'updated_at', blockers.updated_at)
 FROM blockers WHERE plan_id IS NOT NULL ORDER BY id; -- not a request's: they have no history
 
 -- name: StageAllComments :exec
@@ -167,10 +171,10 @@ UPDATE changes SET undone_by = ? WHERE id = ?;
 
 -- name: RestorePlan :exec
 -- Makes a plans row what an item's row says: adds it, or replaces every column of the one with its id.
-INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, inserted_at, tags, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.inserted_at'), json_extract(r.value, '$.tags'), json_extract(r.value, '$.updated_at')
+INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, inserted_at, tags, priority, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.inserted_at'), json_extract(r.value, '$.tags'), coalesce(json_extract(r.value, '$.priority'), (SELECT was.priority FROM plans was WHERE was.id = json_extract(r.value, '$.id')), 'medium'), json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(sqlc.arg(row) AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, inserted_at = excluded.inserted_at, tags = excluded.tags, updated_at = excluded.updated_at;
+ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, inserted_at = excluded.inserted_at, tags = excluded.tags, priority = excluded.priority, updated_at = excluded.updated_at;
 
 -- name: RestorePhase :exec
 -- Makes a phases row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -195,12 +199,14 @@ ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.ta
 
 -- name: RestoreBlocker :exec
 -- Makes a blockers row what an item's row says: adds it, or replaces every column of the one with its id.
--- History has no status: a reply that comes back with its row isn't sent, and one that is kept stays as it is.
-INSERT INTO blockers (id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.watched_task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.outcome'), json_extract(r.value, '$.resolved_at'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at'),
+-- History has no status: a reply that comes back with its row isn't sent, also one that comes back from being closed
+-- (an agent's change let it go), and one that is kept stays as it is.
+INSERT INTO blockers (id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, priority, created_at, updated_at, status)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.request_id'), json_extract(r.value, '$.watched_task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.relevant_files'), json_extract(r.value, '$.outcome'), json_extract(r.value, '$.resolved_at'), coalesce(json_extract(r.value, '$.priority'), (SELECT was.priority FROM blockers was WHERE was.id = json_extract(r.value, '$.id')), 'medium'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at'),
   CASE WHEN json_extract(r.value, '$.request_id') IS NULL AND json_extract(r.value, '$.outcome') IS NOT NULL AND json_extract(r.value, '$.resolved_at') IS NULL THEN 'ready' ELSE 'open' END
 FROM (SELECT CAST(sqlc.arg(row) AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, request_id = excluded.request_id, watched_task_id = excluded.watched_task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, body = excluded.body, relevant_files = excluded.relevant_files, outcome = excluded.outcome, resolved_at = excluded.resolved_at, created_at = excluded.created_at, updated_at = excluded.updated_at;
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, request_id = excluded.request_id, watched_task_id = excluded.watched_task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, body = excluded.body, relevant_files = excluded.relevant_files, outcome = excluded.outcome, resolved_at = excluded.resolved_at, priority = excluded.priority, created_at = excluded.created_at, updated_at = excluded.updated_at,
+  status = CASE WHEN excluded.request_id IS NULL AND blockers.resolved_at IS NOT NULL AND excluded.resolved_at IS NULL AND excluded.outcome IS NOT NULL THEN 'ready' ELSE blockers.status END;
 
 -- name: RestoreBlockerWait :exec
 -- Makes a blocker_waits row what an item's row says: adds it, or replaces every column of the one with its id.
@@ -271,3 +277,19 @@ SELECT i.change_id, i.row, CAST(COALESCE(c.session, '') AS TEXT) AS session
 FROM change_items i JOIN changes c ON c.id = i.change_id
 WHERE i.plan_id = ? AND i.entity = 'tasks' AND i.row_id = ?
 ORDER BY i.change_id, i.id;
+
+-- name: ListChangesByIDs :many
+-- The changes that Conversation entries name, with the change that undid each and whether that undo was undone in turn,
+-- for a page's entries in one query.
+SELECT c.id, c.created_at, c.undone_by, u.actor AS undone_actor, u.created_at AS undone_at, u.undone_by AS undo_undone_by
+FROM changes c LEFT JOIN changes u ON u.id = c.undone_by
+WHERE c.id IN (sqlc.slice(ids));
+
+-- name: ListBlockerHistory :many
+-- Every recorded write to some of a plan's blockers, oldest first, with the change that made it: what a question's
+-- Conversation shows of the changes made to it elsewhere. The plan_id keeps it to that plan's history
+-- (change_items_plan_change), so a page reads only its own plan's rows.
+SELECT i.row_id, i.op, i.row, c.id AS change_id, c.actor, c.command, c.created_at, c.request_id
+FROM change_items i JOIN changes c ON c.id = i.change_id
+WHERE i.plan_id = sqlc.arg(plan_id) AND i.entity = 'blockers' AND i.row_id IN (sqlc.slice(ids))
+ORDER BY i.rowid; -- the order they were written: an id from a clock that went back sorts early

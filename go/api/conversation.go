@@ -27,7 +27,7 @@ const replySchema = `{
   "type": "object",
   "additionalProperties": false,
   "required": ["reply"],
-  "properties": {"reply": {"type": "string", "description": "Your answer to the user's last message, as markdown."}}
+  "properties": {"reply": {"type": "string", "description": "Your answer to the user's last message, as markdown."}, ` + changesProp + `}
 }`
 
 // postRequestComment is POST /api/requests/{number}/comments: a message from the user on a request, which its agent answers.
@@ -84,6 +84,7 @@ func (a *Agents) replyDue(ctx context.Context, st Store, r store.Request) error 
 func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) error {
 	var prompt string
 	var dirs, others, folders []string
+	plans, versions := map[string]string{}, map[string]string{} // the plans it may change, as it read them
 	err := st.View(ctx, func(tx *store.Tx) (err error) {
 		if prompt, err = a.replyPrompt(ctx, tx, st, id, &dirs); err != nil {
 			return err
@@ -91,6 +92,11 @@ func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) er
 		r, err := tx.Request(ctx, id)
 		if err != nil {
 			return err
+		}
+		for _, p := range r.Plans {
+			if v, err := tx.PlanVersion(ctx, p.PlanID); err == nil && p.Role != "removed" {
+				plans[p.PlanID], versions[p.PlanID] = p.PlanSlug, v
+			}
 		}
 		folders = r.Folders
 		var more string
@@ -110,7 +116,8 @@ func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) er
 		return err
 	}
 	var rep struct {
-		Reply string `json:"reply"`
+		Reply   string           `json:"reply"`
+		Changes []store.Proposed `json:"changes"`
 	}
 	if err := json.NewDecoder(bytes.NewReader(out.Output)).Decode(&rep); err != nil || strings.TrimSpace(rep.Reply) == "" {
 		return &agent.Error{Problem: agent.BadReply, Detail: "the reply has no answer"}
@@ -119,8 +126,47 @@ func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) er
 		by := a.change(session)
 		by.Session = out.Session
 		tx.As(by)
-		_, err := tx.AnswerRequestComment(ctx, id, to, rep.Reply)
-		return err
+		r, err := tx.Request(ctx, id)
+		if err != nil {
+			return err
+		}
+		cs, err := tx.RequestComments(ctx, id)
+		if err != nil {
+			return err
+		}
+		// Only the plans still on the request: one taken off while the agent worked can't change.
+		mine := map[string]string{}
+		for _, p := range r.Plans {
+			if slug, ok := plans[p.PlanID]; ok && p.Role != "removed" {
+				mine[p.PlanID] = slug
+			}
+		}
+		var said []string
+		if r.Body != nil && r.Actor == "user" {
+			said = append(said, *r.Body)
+		}
+		for _, c := range cs {
+			if c.Kind == plan.CommentPlain && store.Theirs(c) {
+				said = append(said, c.Body)
+			}
+		}
+		entries, err := replyChanges{
+			workflow: store.WorkflowReply, changes: rep.Changes, said: said, plans: mine,
+			fresh: func(planID, now string) (bool, error) { return versions[planID] == now, nil },
+			by:    a.agentChange(out.Session), where: fmt.Sprintf("request %s (/requests/%s)", r.Slug, r.Slug),
+		}.save(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.AnswerRequestComment(ctx, id, to, rep.Reply); err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := tx.AddRequestEntry(ctx, id, to, e.kind, e.body); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -143,9 +189,18 @@ func (a *Agents) replyPrompt(ctx context.Context, tx *store.Tx, st Store, id str
 		fmt.Fprintf(&b, "They wrote:\n\n%s\n\n", *r.Body)
 	}
 	b.WriteString("They have written to you on it since. Answer their last message, in a few sentences of markdown, going by the " +
-		"plans and the code, and change nothing. If they ask for a change to a plan, say what you'd change: " +
-		"they can send the request back for another check, which makes it. What they asked first stays as written: when " +
-		"it's no longer what they want, ask whether they'd like to cancel this request and make a new one.\n")
+		"plans and the code. If they ask for a change to a plan, make it through your reply's changes, as below. What they " +
+		"asked first stays as written: when it's no longer what they want, ask whether they'd like to cancel this request and " +
+		"make a new one.\n")
+	var slugs []string
+	for _, p := range r.Plans {
+		if p.Role != "removed" {
+			slugs = append(slugs, "plan "+p.PlanSlug)
+		}
+	}
+	if len(slugs) > 0 {
+		b.WriteString(changesHow(slugs))
+	}
 	cs, err := tx.RequestComments(ctx, r.ID)
 	if err != nil {
 		return "", err

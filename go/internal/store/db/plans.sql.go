@@ -59,7 +59,7 @@ func (q *Queries) DeletePlan(ctx context.Context, id string) (int64, error) {
 }
 
 const getPlanByID = `-- name: GetPlanByID :one
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags FROM plans WHERE id = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority FROM plans WHERE id = ?
 `
 
 func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
@@ -78,12 +78,13 @@ func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
 		&i.Worktree,
 		&i.InsertedAt,
 		&i.Tags,
+		&i.Priority,
 	)
 	return i, err
 }
 
 const getPlanBySlug = `-- name: GetPlanBySlug :one
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags FROM plans WHERE slug = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority FROM plans WHERE slug = ?
 `
 
 func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) {
@@ -102,6 +103,7 @@ func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) 
 		&i.Worktree,
 		&i.InsertedAt,
 		&i.Tags,
+		&i.Priority,
 	)
 	return i, err
 }
@@ -255,7 +257,7 @@ func (q *Queries) ListPlanWorkspaces(ctx context.Context) ([]ListPlanWorkspacesR
 }
 
 const listPlans = `-- name: ListPlans :many
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags FROM plans ORDER BY created_at IS NULL, created_at, slug
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority FROM plans ORDER BY created_at IS NULL, created_at, slug
 `
 
 // Oldest first by the **Created** date (YYYY-MM-DD sorts correctly as text); plans without one
@@ -282,6 +284,7 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.Worktree,
 			&i.InsertedAt,
 			&i.Tags,
+			&i.Priority,
 		); err != nil {
 			return nil, err
 		}
@@ -361,6 +364,22 @@ func (q *Queries) SetPlanOrigin(ctx context.Context, arg SetPlanOriginParams) er
 		arg.Worktree,
 		arg.ID,
 	)
+	return err
+}
+
+const setPlanPriority = `-- name: SetPlanPriority :exec
+UPDATE plans SET priority = ?, updated_at = ? WHERE id = ?
+`
+
+type SetPlanPriorityParams struct {
+	Priority  string
+	UpdatedAt string
+	ID        string
+}
+
+// Tx.SetPlanPriority, for `gad plans update` with a priority and the page's control; a save never changes it.
+func (q *Queries) SetPlanPriority(ctx context.Context, arg SetPlanPriorityParams) error {
+	_, err := q.db.ExecContext(ctx, setPlanPriority, arg.Priority, arg.UpdatedAt, arg.ID)
 	return err
 }
 

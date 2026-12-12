@@ -53,7 +53,7 @@ func (t *Tx) startHistory(ctx context.Context, newID plan.IDGen) error {
 		return err
 	}
 	if found {
-		return t.recordChange(ctx, Change{Actor: "unknown", Command: "outside gad"}, newID)
+		return t.recordChange(ctx, Change{Actor: "unknown", Command: CommandOutside}, newID)
 	}
 	if err := t.q.ClearPending(ctx); err != nil {
 		return err
@@ -349,7 +349,8 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 			// Rows recorded before plans had a status have none; plans were all active then.
 			p = &db.Plan{
 				ID: s("id"), Slug: s("slug"), Title: s("title"), Objective: ns("objective"), CreatedAt: ns("created_at"),
-				Status: cmp.Or(s("status"), string(plan.PlanActive)), Tags: ns("tags"), UpdatedAt: s("updated_at"),
+				Status: cmp.Or(s("status"), string(plan.PlanActive)), Tags: ns("tags"),
+				Priority: cmp.Or(s("priority"), string(plan.PriorityMedium)), UpdatedAt: s("updated_at"),
 			}
 		case "phases":
 			phases = append(phases, db.Phase{ID: s("id"), PlanID: s("plan_id"), Slug: s("slug"), Title: s("title"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at")})
@@ -369,7 +370,7 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 			blockers = append(blockers, db.Blocker{
 				ID: s("id"), PlanID: ns("plan_id"), RequestID: ns("request_id"), WatchedTaskID: ns("watched_task_id"),
 				Slug: s("slug"), Title: s("title"), Kind: s("kind"), Body: ns("body"), RelevantFiles: ns("relevant_files"), Outcome: ns("outcome"),
-				ResolvedAt: ns("resolved_at"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
+				ResolvedAt: ns("resolved_at"), Priority: cmp.Or(s("priority"), string(plan.PriorityMedium)), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
 			})
 		case "blocker_waits":
 			waits = append(waits, db.BlockerWait{

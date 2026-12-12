@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
-import { Dialog } from './components/Dialog'
-import { goesBack, inTheWay, type Undone } from './activityData'
-import { AskAgent } from './Activity'
+import { UndoDialog } from './UndoDialog'
 import { Clock, Coded, useNow } from './Agents'
-import { get, send, undo, useGet, type SetData } from './api'
+import { get, send, setRequestPriority, useGet, type SetData } from './api'
+import { EntryBox } from './Thread'
 import { Columns, startOpen, type Open } from './Columns'
 import { CommentBox } from './CommentBox'
 import { AnswerBox, OptionCard } from './OptionCard'
@@ -28,6 +27,9 @@ import {
   answerCall,
   CLARIFY,
   NEW,
+  OTHER,
+  otherNote,
+  conversationOf,
   outsideHref,
   parseIssue,
   requestPath,
@@ -43,6 +45,8 @@ import {
   type RequestPage,
   WORDS,
 } from './requestsData'
+import { PriorityControl, PriorityIcon, PriorityMark } from './Priority'
+import { byPriority } from './priority'
 import { justClosed } from './states'
 import { Stale } from './Stale'
 import { problemText } from './status'
@@ -174,7 +178,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
   const [said, setSaid] = useState('')
   const [busy, setBusy] = useState(false)
   const r = data.request
-  const listed: Listed = { ...r, issues: data.issues.length, open: data.open }
+  const listed: Listed = { ...r, issues: data.issues.length, open: data.open, open_blockers: (r.blockers ?? []).filter((b) => !b.resolved_at).length }
   const [mark, text] = statusOf(listed, data.undone_by)
   const draft = drafted(r)
   const waitingDraft = asking(r) && r.check_only
@@ -207,6 +211,10 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
               <Clock since={r.updated_at} />
             </>
           )}
+        </span>
+        <span className="blocker-priority">
+          <span>Priority</span>
+          <PriorityControl value={r.priority} of={`request ${r.slug}`} foot="Saved at once." save={async (p) => set(await setRequestPriority(r.slug, p), 'saved')} />
         </span>
       </p>
       <div className="cards">
@@ -308,12 +316,14 @@ function Conversation({ data, set }: { data: RequestPage; set: SetData<RequestPa
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const saves = useRef(0) // a reload started before a save doesn't show the page from before it
   async function go() {
     setBusy(true)
     setError('')
     const sent = text
     try {
       set(await send<RequestPage>(`/api/requests/${data.request.slug}/comments`, { body: sent }), 'saved')
+      saves.current++
       setText((now) => (now === sent ? '' : now)) // what was typed meanwhile stays
     } catch (err) {
       setError((err as Error).message)
@@ -321,6 +331,11 @@ function Conversation({ data, set }: { data: RequestPage; set: SetData<RequestPa
     setBusy(false)
   }
   const answering = data.messages[0]?.from === 'you' && data.messages.length > 1
+  const reload = async () => {
+    const at = saves.current
+    const page = await get<RequestPage>(`/api/requests/${encodeURIComponent(data.request.slug)}`)
+    if (saves.current === at) set(page, 'saved')
+  }
   return (
     <>
       <label htmlFor="reply" className="head">
@@ -335,15 +350,20 @@ function Conversation({ data, set }: { data: RequestPage; set: SetData<RequestPa
         {answering && <span className="soft">An agent answers your last message.</span>}
       </div>
       <div className="messages">
-        {data.messages.map((m) => (
-          <div key={m.id} className={m.from === 'you' ? 'saved said' : 'agent'}>
-            <header>
-              <b>{m.title}</b>
-              <span>{when(m.created_at)}</span>
-            </header>
-            <Html html={m.html} />
-          </div>
-        ))}
+        {conversationOf(data.messages).map((c) => {
+          const m = data.messages.find((m) => m.id === c.id)
+          return c.entry || !m ? (
+            <EntryBox key={c.id} c={c} reload={reload} />
+          ) : (
+            <div key={m.id} className={m.from === 'you' ? 'saved said' : 'agent'}>
+              <header>
+                <b>{m.title}</b>
+                <span>{when(m.created_at)}</span>
+              </header>
+              <Html html={m.html} />
+            </div>
+          )
+        })}
       </div>
     </>
   )
@@ -489,7 +509,9 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
                 }}
               >
                 <span className="num">{x.slug}</span>
-                <span>{x.title}</span>
+                <span>
+                  {x.title} <PriorityIcon value={mine?.priority} />
+                </span>
                 <small className={`st st-${turn}`}>
                   <i>{mark}</i>
                   <span>{state}</span>
@@ -527,12 +549,12 @@ const toReview = (data: RequestPage) => (data.request.blockers ?? []).filter((b)
 /** "Question 1 of 2" or "For you to do", or the blocker's kind once it's replied to. */
 function where(data: RequestPage, b: RequestBlocker): string {
   if (!unanswered(b)) return b.kind === 'user_action' ? 'Action' : 'Question'
-  const open = (data.request.blockers ?? []).filter(unanswered)
+  const open = (data.request.blockers ?? []).filter(unanswered).sort((x, y) => byPriority(x.priority, y.priority))
   const n = `${open.indexOf(b) + 1} of ${open.length}`
   return b.kind === 'user_action' ? `For you to do, ${n}` : `Question ${n}`
 }
 
-const needsNote = (pick: string) => pick === NEW || pick === WORDS
+const needsNote = (pick: string) => pick === NEW || pick === WORDS || pick === OTHER
 
 /** What isn't saved yet on a blocker: the pick, the text for each option, the comment, whether an action's answer is
  * being changed, and why the last save failed. */
@@ -546,7 +568,9 @@ type Saver = { draft?: Draft; keep: (change: (was?: Draft) => Draft | undefined)
 function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: RequestBlocker; set: SetData<RequestPage>; where: string; saver: Saver }) {
   const q = parseIssue(`**${b.title}**\n\n${b.body ?? ''}`)
   const last = b.thread.findLast((c) => c.kind === 'answer' || c.kind === 'send_back')
-  const had = last?.kind === 'send_back' ? { key: CLARIFY, comment: last.body } : last ? parseAnswer(last.body, q.options) : { key: '', comment: '' }
+  const other = last?.kind === 'send_back' ? otherNote(last.body) : undefined
+  const had =
+    other !== undefined ? { key: OTHER, comment: other } : last?.kind === 'send_back' ? { key: CLARIFY, comment: last.body } : last ? parseAnswer(last.body, q.options) : { key: '', comment: '' }
   const savedKey = !last ? '' : had.key || (q.options.length ? NEW : WORDS)
   const saved = { key: savedKey, note: last ? had.comment : '' }
   const draft: Draft = saver.draft ?? {}
@@ -619,6 +643,19 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         <span className={`st st-${turn}`}>
           {mark} {state}
         </span>
+        <span className="blocker-priority">
+          Priority{' '}
+          {![data.request.status, b.status].some((s) => s === 'done' || s === 'dropped') ? (
+            <PriorityControl
+              value={b.priority}
+              of={b.slug}
+              foot="Saved at once."
+              save={async (priority) => set(await send<RequestPage>(`${path}/priority`, { priority }), 'saved')}
+            />
+          ) : (
+            <PriorityMark value={b.priority} />
+          )}
+        </span>
       </p>
     </>
   )
@@ -659,7 +696,19 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         <h3>Your answer</h3>
         <div className="saved said">
           <header>
-            <b>{last?.kind === 'send_back' ? (isAction ? "You can't do it" : 'No decision - please clarify') : picked ? `${picked.key}. ${picked.text}` : isAction ? 'Done' : 'In your words'}</b>
+            <b>
+              {other !== undefined
+                ? 'Something else instead'
+                : last?.kind === 'send_back'
+                  ? isAction
+                    ? "You can't do it"
+                    : 'No decision - please clarify'
+                  : picked
+                    ? `${picked.key}. ${picked.text}`
+                    : isAction
+                      ? 'Done'
+                      : 'In your words'}
+            </b>
             {last && <span>{when(last.created_at)}</span>}
           </header>
           {had.comment && (
@@ -669,9 +718,11 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
           )}
         </div>
         <p className="soft">
-          {last?.kind === 'send_back'
-            ? 'Submit the request, and the next check takes it up: it answers you or changes the drafts, and asks again if it has to.'
-            : 'The next check goes by this.'}
+          {other !== undefined
+            ? 'Submit the request, and the next check does what you wrote, through its changes, and doesn’t ask this again unless it can’t.'
+            : last?.kind === 'send_back'
+              ? 'Submit the request, and the next check takes it up: it answers you or changes the drafts, and asks again if it has to.'
+              : 'The next check goes by this.'}
         </p>
         {open && (
           <div className="actions">
@@ -697,12 +748,21 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         {head}
         {about}
         {error && <p className="failed">{error}</p>}
-        <AnswerBox label="How it went" value={note} onChange={(t) => setNote(WORDS, t)} placeholder="Say how it went, or why you can't (required to say you can't)" readOnly={busy}>
+        <AnswerBox
+          label="How it went"
+          value={note}
+          onChange={(t) => setNote(WORDS, t)}
+          placeholder="Say how it went, why you can’t, or what to do instead (required unless it’s done)"
+          readOnly={busy}
+        >
           <Button variant="go" disabled={busy} onClick={() => post('answer', { option: '', comment: note.trim() || 'Done.' }, WORDS, note)}>
             {busy ? 'Saving…' : 'It’s done'}
           </Button>
           <Button disabled={busy || !note.trim()} onClick={() => post('send_back', { comment: note.trim() }, CLARIFY, note)}>
             I can't do it
+          </Button>
+          <Button disabled={busy || !note.trim()} onClick={() => post('send_back', { other: true, comment: note.trim() }, OTHER, note)}>
+            Something else instead
           </Button>
         </AnswerBox>
         <CommentBox {...box} />
@@ -720,7 +780,9 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         ? 'Say what you decided (required)'
         : pick === CLARIFY
           ? 'Say what’s unclear (optional)'
-          : 'Add a condition or anything the agent should know (optional)'
+          : pick === OTHER
+            ? 'Say what to do instead (required)'
+            : 'Add a condition or anything the agent should know (optional)'
   const answer = (
     <AnswerBox
       value={note}
@@ -775,6 +837,10 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
         <fieldset className="options" aria-label="Rejection options">
           {q.options.length > 0 && plain(NEW, 'New option', 'None of these. Describe what you want, and that becomes your answer.')}
           {plain(CLARIFY, 'No decision - please clarify', 'The question goes back to the agent at the next check, and the request waits for it.')}
+        </fieldset>
+        <h3>Manage this blocker</h3>
+        <fieldset className="options" aria-label="Manage this blocker">
+          {plain(OTHER, 'Something else instead', 'Don’t decide this. Say what to do instead: the next check does it, and doesn’t ask this again.')}
         </fieldset>
         {error && <p className="failed">{error}</p>}
         <div className="state" role="status">
@@ -839,6 +905,8 @@ function AgentStatus({ number, status }: { number: string; status: Request['stat
 function Said({ thread }: { thread: RequestBlocker['thread'] }) {
   const title = (k: string, you: boolean) =>
     you ? (k === 'answer' ? 'You answered' : k === 'send_back' ? 'You sent it back' : 'You wrote') : k === 'answer' ? 'An agent answered' : 'An agent wrote'
+  // A note for Something else instead is a send-back with a mark, which only agents need to read.
+  const other = (c: RequestBlocker['thread'][number]) => (c.kind === 'send_back' ? otherNote(c.body) : undefined)
   return (
     thread.length > 0 && (
       <section className="thread" aria-label="What you and the agents wrote">
@@ -847,11 +915,11 @@ function Said({ thread }: { thread: RequestBlocker['thread'] }) {
           return (
             <div key={c.id} className={`${you ? 'saved said' : 'agent'}${c.parent_id ? ' reply' : ''}`}>
               <header>
-                <b>{title(c.kind, you)}</b>
+                <b>{other(c) !== undefined ? 'You picked Something else instead' : title(c.kind, you)}</b>
                 <span>{when(c.created_at)}</span>
               </header>
               <p>
-                <Md text={c.body} />
+                <Md text={other(c) ?? c.body} />
               </p>
             </div>
           )
@@ -967,70 +1035,14 @@ function AboutPlans({ data, set }: { data: RequestPage; set: SetData<RequestPage
 }
 
 /** Undo of all that a request changed: what goes back, or what's in the way. */
-function UndoRequest({ page, close, done }: { page: RequestPage; close: () => void; done: (request: string) => void }) {
-  const [preview, setPreview] = useState<Undone>()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const r = page.request
-  const body = {
-    changes: page.changes,
-    title: `Undo: request ${r.slug}, ${r.title.replace(':', '')}`,
-  }
-  useEffect(() => {
-    undo({ ...body, dry_run: true }).then(setPreview, (err: Error) => setError(err.message))
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for what was asked
-  }, [])
-  async function go() {
-    setBusy(true)
-    setError('')
-    try {
-      const u = await undo({ ...body, dry_run: false })
-      done(u.request?.slug ?? r.slug)
-    } catch (err) {
-      setError((err as Error).message)
-      setBusy(false)
-    }
-  }
-  const inWay = preview?.conflicts ?? []
-  return (
-    <Dialog className="undo" title={body.title} close={close}>
-      {!preview && !error && <p>Checking what would change…</p>}
-      {inWay.length > 0 && (
-        <>
-          <h3>⚠️ Later work is in the way</h3>
-          <ul>
-            {inWay.map((c) => (
-              <li key={c.entity + c.row_id + (c.field ?? '')}>{inTheWay(c)}</li>
-            ))}
-          </ul>
-          <AskAgent preview={preview!} changes={body.changes} title={body.title} />
-        </>
-      )}
-      {preview?.result && (
-        <>
-          <h3>What goes back</h3>
-          <ul>
-            {preview.result.rows.map((x) => (
-              <li key={x.entity + x.row_id}>{goesBack(x)}</li>
-            ))}
-          </ul>
-          <p className="soft">Nothing is in the way, so gad does it at once, with no agent. The undo is a request of its own.</p>
-        </>
-      )}
-      {error && <p className="failed">{error}</p>}
-      <div className="actions">
-        {preview?.result && (
-          <Button variant="go" disabled={busy} onClick={go}>
-            Undo
-          </Button>
-        )}
-        <Button onClick={close}>
-          Cancel
-        </Button>
-      </div>
-    </Dialog>
-  )
-}
+const UndoRequest = ({ page, close, done }: { page: RequestPage; close: () => void; done: (request: string) => void }) => (
+  <UndoDialog
+    changes={page.changes}
+    title={`Undo: request ${page.request.slug}, ${page.request.title.replace(':', '')}`}
+    close={close}
+    done={(u) => done(u.request?.slug ?? page.request.slug)}
+  />
+)
 
 /** A line of a check's markdown: **bold** and `code`. */
 function Md({ text }: { text: string }) {

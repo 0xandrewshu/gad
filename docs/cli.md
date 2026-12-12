@@ -18,7 +18,7 @@ SQLite.
 
 | Command                                              | Does                                                            |
 |------------------------------------------------------|-----------------------------------------------------------------|
-| `gad plans list [--status s] [--stale] [--stale-days N] [--tag t] [--not-tag t]` | Lists stored plans (headers only), oldest `created_at` first, with `repo`, `branch`, `worktree`, `updated_at`, task counts, `open_blockers` and `stale`; in a git repo, only its plans (`--all-repos` for every repo's). `--tag` keeps plans with any of its tags, `--not-tag` drops plans with any of its ([below](#plan-tags)) |
+| `gad plans list [--status s] [--stale] [--stale-days N] [--tag t] [--not-tag t] [--priority p]` | Lists stored plans (headers only), oldest `created_at` first, with `repo`, `branch`, `worktree`, `updated_at`, task counts, `open_blockers` and `stale`; in a git repo, only its plans (`--all-repos` for every repo's). `--tag` keeps plans with any of its tags, `--not-tag` drops plans with any of its ([below](#plan-tags)); `--priority highest,high` keeps plans with any of those ([below](#priorities)) |
 | `gad plans get <plan-id>`                            | Prints a stored plan as JSON                                    |
 | `gad plans create [json]`                            | Starts a plan from a title, or stores a plan document           |
 | `gad plans update <plan-id> [json]`                  | Re-imports a whole document, or changes the header fields given |
@@ -68,6 +68,7 @@ SQLite.
 | `gad runs list [<plan-id>]`                          | Lists what agents started on, newest first (`--unfinished`)     |
 | `gad requests create <json>`                         | Asks about plans, in words or to close, archive, combine or spin off ([below](#requests)); `--dry-run` |
 | `gad requests list [<plan>]`, `get <number>`         | Lists requests by number (`--open`), or prints one              |
+| `gad requests update <number> <json>`                | Changes its priority, or its blockers' ([below](#priorities)); `--dry-run` |
 | `gad requests cancel <number>`                       | Takes back one that isn't finished; `--dry-run`                 |
 | `gad tasks list [<plan-id>] [--phase id] [--status s]` | Lists a plan's tasks in plan order (`--kind todo` or `all`; `--blocked`, `--ready`); with no plan, every active plan's of the repo you're in (`--plan-status` and `--all-repos` for others) |
 | `gad tasks next [<plan-id>]`                         | The task to work on next, and the ones passed over with their blockers; with no plan, one pick per active plan of the repo you're in (`--all-repos`), leaving out plans with no open tasks |
@@ -98,7 +99,7 @@ comment, change, change_item, workspace, run, all) lists an object's fields with
 `--json` gives the JSON Schema. `docs/guidelines/cli-interface.md` has the rules every command
 follows.
 
-- `plans create` takes a header object, `{"title": …}` plus optional `objective` and `slug`,
+- `plans create` takes a header object, `{"title": …}` plus optional `objective`, `slug`, `tags` and `priority`,
   and starts the plan from the `/plan-create` template: every section with its intro text, an
   empty Task List, and empty `## Blockers` and `## Links`. The slug defaults to
   `YYYY-MM-DD-<title in kebab case>` (today, UTC). It only stores the plan; its stderr summary
@@ -112,11 +113,11 @@ follows.
 - `plans update` takes either a full plan document (anything with a `plan` key), which
   replaces the plan's phases and tasks, or a partial object of header fields: `slug`, `title`,
   `objective` (`null` clears it), `created_at` (the **Created** date, which its line in the header
-  follows), `status`, and `repo`, `branch` and `worktree` (below). A whole document whose
+  follows), `status`, `tags`, `priority`, and `repo`, `branch` and `worktree` (below). A whole document whose
   `created_at` is `null` keeps the stored date.
 - `tasks create` takes `phase_id` and `title`, plus optional `id` (generated if left out),
   `plan_id`, `slug` (default: the phase's next number), `status` (default `todo`), `priority`
-  (default `medium`), `comments` and the Task Breakdown fields (below). A Future to-do is a task
+  (`highest`, `high`, `medium`, `low` or `lowest`; default `medium`), `comments` and the Task Breakdown fields (below). A Future to-do is a task
   with `"kind": "todo"`: it has no
   phase, so it takes `plan_id` and `title`, and its slug defaults to the next `todo-<n>`.
   `tasks update` with `"kind"` turns a to-do into a task (give `phase_id` too) or back.
@@ -369,6 +370,33 @@ Reuse a tag other plans have (`gad plans tags --all-repos` lists them, with how 
 before making a near-twin of it. A change of tags is in the plan's history, and undoes, like any
 other.
 
+## Priorities
+
+Tasks, plans, blockers (questions, actions and waits) and requests each have a `priority`: `highest`, `high`, `medium`,
+`low` or `lowest`. It's `medium` unless you say otherwise, and it can change at any time, from the commands below, the
+API or the page. `get` and `list` print it.
+
+```sh
+gad tasks update <plan>:1.2 '{"priority": "highest"}'
+gad plans update <plan> '{"priority": "high"}'
+gad plans list --priority highest,high                # plans with either
+gad blockers update <plan>:B1 '{"priority": "low"}'   # a question, an action or a wait, at any time
+gad requests update 12 '{"priority": "high"}'         # open or finished
+gad requests update 12 '{"blockers": [{"slug": "B1", "priority": "low"}]}'   # its own, while it's open
+```
+
+- **Only a task's decides what's next.** `tasks next` takes a plan's open tasks from highest to lowest. The others are
+  for the user and agents to read when they decide what to do: `tasks next` across plans, the order requests are checked in
+  and the order questions go to agents don't follow them.
+- **Each has its own.** A blocker doesn't take the priority of the tasks it holds up. Tasks that wait on the same task
+  share that blocker, so they share its priority.
+- **In markdown** a task's is its column in the Task List, a plan's a line of the header (`- **Priority**: High`), and a
+  question's or an action's a line of its entry (`**Priority**: High`). A medium plan, question or action has no line, and a
+  file without the line keeps the stored one, so write `Medium` to set it back. The table in `## Blockers` doesn't show
+  the waits' priorities.
+- **Undo.** A change is in the plan's history and undoes like any other. Requests have no history, so one on a request or
+  its blockers doesn't: set it again.
+
 ## Phases
 
 A phase is a `|| **Phase <label>: <title>** ||||` row of the Task List. The `phases` commands
@@ -465,6 +493,13 @@ or `dropped`. Only a review closes it, and its tasks stay blocked until then: `{
 checked"}` records and closes in one call, `{"outcome": null, "review": "…"}` asks again (once), and
 `{"resolved_at": null}` reopens.
 
+An outcome that starts with a mark sends the blocker back to an agent instead of answering it: `Clarify:` and
+`Request changes:` on a question, and `Other:` ("Something else instead" on the page) on a question or an action. An
+`Other:` note says what to do instead of deciding, such as drop this question because another one covers it. The agent
+does all of it or none: on `gad serve` a run does it as soon as you submit, and otherwise `gad tasks next` offers the
+blocker with the steps to take on stderr, ending with an outcome `Dropped: …`, or `{"outcome": null}` to hand it back
+with a comment that says why. A note covers every question it names.
+
 While a task has an open blocker it's 🚫 Blocked, and
 gad keeps that status in step: a write that adds an open blocker moves its ⬜ or ⌛ task to 🚫,
 and when the last one closes (its task ✅ or ⏩, or resolved by hand) the task goes
@@ -541,8 +576,8 @@ are drawn from them by `render` and skipped by `convert`:
 State is worked out on render; only `resolved <date>: <outcome>` is read back, so a push with a
 row or an entry changed to `resolved 2026-11-30: approved` resolves that blocker. A new entry needs only a title
 and its **Kind** line: gad numbers it, and adds the ID. A row for a question or an action is only for one in another
-plan, as 4.3 above has. One with a reply that no review has closed is `open: <the reply>`, and a question that was
-sent back `open: Clarify: <what's unclear>`.
+plan, as 4.3 above has. One with a reply that no review has closed is `open: <the reply>`, a question that was
+sent back `open: Clarify: <what's unclear>`, and one with a note for something else `open: Other: <the note>`.
 
 Older files have a row of kind `user` for each action, and each question as a `**Decision:**` row of the Task List, with
 its number there. A push reads both and writes them as entries, and a question keeps that number: `### 1.2 — Keep it?`
@@ -563,6 +598,10 @@ gad comments list basic --task 1.2
 - **`blocker_id`** can be any blocker but one that waits on a task: comment on that task.
 - **Your answers on the web page are comments too,** of the kind `answer`, or `send_back` for a question you
   sent back ([gad web page](web-page.md)). Those posted with the command are of the kind `comment`.
+- **What an agent's reply changed is a comment too,** posted by gad under what it replies to, of the kind `changed`,
+  `proposed` (kept as a draft request, for you to apply or discard) or `unchanged`. Its last line names the change or
+  the request: `<!-- gad:change <id> -->` or `<!-- gad:proposal <id> -->`. The page shows them as the
+  Conversation's entries. They can't be posted with the command.
 - **Only the body can change.** Deleting a comment deletes its replies, and deleting a task, a blocker or a
   plan deletes the comments on it. They stay in `gad changes list`.
 - **They're only in the database.** The plan's markdown doesn't have them, so a push or a pull doesn't touch them,
@@ -784,6 +823,7 @@ gad requests create '{"kind": "spin_off", "plans": ["2026-12-01-demo"], "tasks":
 gad requests create '{"action": "Update", "body": "Mark 1.1 done.", "plans": ["2026-12-01-demo", "2026-12-02-api"]}'
 gad requests create '{"body": "Why does 2.1 wait on 1.3?"}'
 gad requests list --open       # by number; get <number> for one
+gad requests update 2 '{"priority": "high"}'   # open or finished
 gad requests cancel 2          # one that isn't finished
 ```
 
@@ -840,7 +880,8 @@ proposes changes, and another keeps them for gad to make. A request that's cance
 
 The user answers each blocker on the page, as in the Blockers tab: `POST /api/requests/<number>/blockers/<B1>/answer` with
 an `option` and a `comment` saves "B: Wait. <comment>" as its outcome, and answering again changes it.
-`…/blockers/<B1>/send_back` with a `comment` asks for it to be clarified or changed, and `…/blockers/<B1>/comments` with a
+`…/blockers/<B1>/send_back` with a `comment` asks for it to be clarified or changed, with `"other": true` as well
+says to do something else instead (`Other:`, which the next check does and counts as your consent), and `…/blockers/<B1>/comments` with a
 `body` comments on it. Once each blocker is answered or sent back, `POST /api/requests/<number>/submit` queues the request
 for another check, which gets the answers, takes up what was sent back, and asks only about what's new.
 
@@ -885,10 +926,10 @@ an agent asks without options is still an issue, for the user to answer in words
 picked, its bar offers Close, Archive, Combine (plans of one repo) and Spin off tasks (one plan, with a phase's box picking
 its tasks). The dialog makes one request for each plan to close or archive, and one to combine or spin off, and can ask
 only for a check. A request is titled by its action and target: "Close: Plan files and URLs", "Combine: 2 plans". The
-Requests page (`/requests`) lists the requests in tables by whose turn it is, with "+ New request" opening the form in a
+Requests page (`/requests`) lists the requests in tables by whose turn it is, each with how many of its blockers aren't settled, with "+ New request" opening the form in a
 drawer. Each request in the tables has a check box: picking some offers Close (cancel, for those that can be) and Reopen (for done or dropped ones, for when an agent closed one too soon). Both are calls to the API, not agents: Reopen only sets the request back to `open`, step `reopened`, clears its finish time, and adds a `reopened` line to the runs log (`gad runs list`); its blockers and comments stay as they were, and nothing is queued until Try again. A request's own page has the issues with their options, what the agent checked, what gad did, and Cancel, Undo and
 "Submit to agent", which sends the answered ones and tries the failed ones again. The bar's count is what waits on the user. The API: `POST /api/requests`, and `POST
-/api/requests/<number>/cancel`, `/reopen` and `/retry`. `GET /api/plans` gives each plan its open `request`.
+/api/requests/<number>/cancel`, `/reopen`, `/retry` and `/priority` (with a `priority`). `GET /api/plans` gives each plan its open `request`.
 
 A plan's page has "+ New request" too, which opens the form with that plan added. The arrow beside it has "Review
 plan", which also fills in the action (Review) and a text to edit, asking for inconsistencies in the plan and for plans

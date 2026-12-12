@@ -64,6 +64,7 @@ type Blocker struct {
 	UpdatedAt     string
 	Status        string
 	Step          sql.NullString
+	Priority      string
 }
 
 type BlockerWait struct {
@@ -233,6 +234,7 @@ type Plan struct {
 	Worktree   sql.NullString
 	InsertedAt sql.NullString
 	Tags       sql.NullString
+	Priority   string
 }
 
 type PragmaQuickCheck struct {
@@ -260,6 +262,7 @@ type Request struct {
 	Action       sql.NullString
 	Folders      sql.NullString
 	Step         sql.NullString
+	Priority     string
 }
 
 type RequestPlan struct {

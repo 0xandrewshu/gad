@@ -1,6 +1,8 @@
 // The Requests page's data, and what it shows of it. No React here, so it's tested with node.
 import { closedWords, LABEL, lastClosedFirst, MARK, TURN, words, type StateTurn } from './states.ts'
-import type { Run } from './plan'
+import type { Comment, ConvEntry, Run } from './plan'
+import { byPriority, type Priority } from './priority.ts'
+import { newestFirst, withUndos } from './status.ts'
 
 export type RequestPlan = {
   plan_id: string
@@ -19,6 +21,7 @@ export type Request = {
   body: string | null
   action: string | null
   check_only: boolean
+  priority: Priority
   folders?: string[] // more folders its agent reads: the git repos in each
   proposal: { changes: Change[] } | null
   error: string | null
@@ -40,7 +43,8 @@ export type RequestBlocker = {
   outcome: string | null
   resolved_at: string | null
   status: 'open' | 'ready' | 'review' | 'done' | 'dropped'
-  step: 'clarify' | null // the reply sends it back
+  step: 'clarify' | 'other' | null // the reply sends it back: to clarify it, or for something else instead
+  priority: Priority
   thread: ReqComment[]
   created_at: string
   updated_at: string
@@ -82,6 +86,7 @@ export function agentLine(status: Request['status'], a: RequestAgent): { kind: '
 export type Listed = Request & {
   issues: number
   open: number
+  open_blockers: number // not settled yet, whoever's turn it is, as on the Plans page
   undone_by?: string
 }
 
@@ -141,7 +146,22 @@ export type Message = {
   html: string
   parent_id?: string
   created_at: string
+  kind: '' | 'changed' | 'proposed' | 'unchanged' // an entry that says what an agent's reply changed; '' for a message
+  entry: ConvEntry | null
 }
+
+/** The conversation as a plan's Conversation draws it: messages and entries, with an Undone entry for each change
+ * taken back since, newest first. */
+export const conversationOf = (ms: Message[]): Comment[] =>
+  newestFirst(
+    withUndos(
+      // oldest first, as a thread is: newestFirst keeps the server's order among messages of one moment
+      [...ms].reverse().map((m): Comment => ({
+        id: m.id, kind: m.kind || 'comment', verdict: '', actor: m.from === 'you' ? 'user' : 'agent', body_html: m.html, started_at: '',
+        created_at: m.created_at, updated_at: m.created_at, questions: [], replies: [], sent_back: '', entry: m.entry,
+      })),
+    ),
+  )
 
 export type GroupedBlocker = { id: string; plan?: string; slug: string; title: string; kind: string; status: string; step?: string }
 
@@ -215,6 +235,34 @@ export function groups(rs: Listed[]): [string, Listed[]][] {
   return out.filter(([, items]) => items.length > 0)
 }
 
+export type SortColumn = 'number' | 'blockers' | 'priority' | 'created' | 'updated'
+export type Sort = { column: SortColumn; down: boolean }
+
+const compare: Record<SortColumn, (a: Listed, b: Listed) => number> = {
+  number: (a, b) => byNumber(a, b),
+  blockers: (a, b) => a.open_blockers - b.open_blockers,
+  priority: (a, b) => byPriority(b.priority, a.priority), // the highest is the most, as on the Plans page
+  created: (a, b) => a.created_at.localeCompare(b.created_at),
+  updated: (a, b) => a.updated_at.localeCompare(b.updated_at),
+}
+
+/** The sort in the address; undefined until the user picks one, when each section has its own (sortOf). */
+export function readSort(search: string): Sort | undefined {
+  const [, minus, column] = new URLSearchParams(search).get('sort')?.match(/^(-?)(.*)$/) ?? []
+  return column && Object.hasOwn(compare, column) ? { column: column as SortColumn, down: minus === '-' } : undefined
+}
+export const writeSort = ({ column, down }: Sort) => `?sort=${down ? '-' : ''}${column}`
+
+/** How a section is sorted: as the user picked for them all, else the highest priority first, and the finished ones, whose
+ * priority no longer matters, newest first. */
+export const sortOf = (rows: Listed[], picked?: Sort): Sort => picked ?? (rows.every(reopenable) ? { column: 'number', down: true } : { column: 'priority', down: true })
+
+/** The sort after a click on a column: the other way round, or a new column's newest or highest first. */
+export const nextSort = (now: Sort, column: SortColumn): Sort => ({ column, down: now.column === column ? !now.down : true })
+
+/** A section's requests in that order. Equal ones stay as groups has them. */
+export const sortRequests = (rows: Listed[], { column, down }: Sort) => rows.toSorted((a, b) => (down ? compare[column](b, a) : compare[column](a, b)))
+
 const byNumber = (a: Listed, b: Listed) => Number(a.slug) - Number(b.slug)
 
 /** How many requests wait on the user: the count in the bar. */
@@ -256,11 +304,18 @@ export function parseIssue(body: string): Parsed {
 export const NEW = ':new'
 export const CLARIFY = ':clarify'
 export const WORDS = ':words'
+/** "Something else instead": not an answer, a note on what to do in its place, for the next check. */
+export const OTHER = ':other'
+const MARK_OTHER = 'Other:'
+
+/** Whether a send-back is "Something else instead", and its note without the mark. */
+export const otherNote = (body: string) => (body.startsWith(MARK_OTHER) ? body.slice(MARK_OTHER.length).trim() : undefined)
 
 /** What saving a pick of a request's question posts: the blocker's endpoint and its body. Only the built-in clarify sends
  * it back; an option is answered by its key, whatever the key. */
 export function answerCall(key: string, text: string): ['send_back' | 'answer', object] {
   if (key === CLARIFY) return ['send_back', { comment: text || 'Please clarify.' }]
+  if (key === OTHER) return ['send_back', { other: true, comment: text }]
   if (key === NEW || key === WORDS) return ['answer', { option: '', comment: text }]
   return ['answer', { option: key, comment: text }]
 }
@@ -422,12 +477,13 @@ const closedAt = (b: Pick<RequestBlocker, 'status' | 'resolved_at'>) =>
 export function blockerStatus(b: Pick<RequestBlocker, 'status' | 'step' | 'resolved_at'>): { turn: Turn; mark: string; text: string; closed: string } {
   const turn = TURN[b.status]
   const closed = closedAt(b)
-  const more = b.step === 'clarify' ? 'asked to clarify' : ''
+  const more = b.step === 'clarify' ? 'asked to clarify' : b.step === 'other' ? 'something else asked' : ''
   return { turn, mark: MARK[turn], text: closed ? closedWords(turn, closed, more) : words(turn, more), closed }
 }
 
-/** A group's blockers as the sidebar lists them: the last closed first, and the open ones as they came. */
-export function sidebarOrder<G extends { id: string }>(group: G[], own: Pick<RequestBlocker, 'id' | 'status' | 'resolved_at'>[]): G[] {
+/** A group's blockers as the sidebar lists them: the last closed first, and the open ones by priority, then as they came. */
+export function sidebarOrder<G extends { id: string }>(group: G[], own: Pick<RequestBlocker, 'id' | 'status' | 'resolved_at' | 'priority'>[]): G[] {
   const at = new Map(own.map((o) => [o.id, closedAt(o)]))
-  return [...group].sort((a, b) => lastClosedFirst(at.get(a.id) ?? '', at.get(b.id) ?? ''))
+  const priority = new Map(own.map((o) => [o.id, o.priority]))
+  return [...group].sort((a, b) => lastClosedFirst(at.get(a.id) ?? '', at.get(b.id) ?? '') || byPriority(priority.get(a.id), priority.get(b.id)))
 }

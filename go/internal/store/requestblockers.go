@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ type RequestBlocker struct {
 	ResolvedAt *string        `json:"resolved_at"`
 	Status     string         `json:"status"` // open, ready, review, done or dropped
 	Step       *string        `json:"step"`   // clarify: the reply sends it back
+	Priority   plan.Priority  `json:"priority"`
 	Thread     []plan.Comment `json:"thread"` // oldest first
 	CreatedAt  string         `json:"created_at"`
 	UpdatedAt  string         `json:"updated_at"`
@@ -41,6 +43,8 @@ type NewRequestBlocker struct {
 	Kind  plan.BlockerKind // user_question or user_action
 	Title string
 	Body  *string
+	// Priority is PriorityMedium when it's "".
+	Priority plan.Priority
 }
 
 // RequestBlockers returns a request's blockers, oldest first, each with its thread.
@@ -57,7 +61,7 @@ func (t *Tx) RequestBlockers(ctx context.Context, requestID string) ([]RequestBl
 	for _, r := range rows {
 		b := RequestBlocker{
 			ID: r.ID, RequestID: requestID, Slug: r.Slug, Title: r.Title, Kind: r.Kind, Body: strPtr(r.Body),
-			Outcome: strPtr(r.Outcome), ResolvedAt: strPtr(r.ResolvedAt), Status: r.Status, Step: strPtr(r.Step), Thread: []plan.Comment{}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			Outcome: strPtr(r.Outcome), ResolvedAt: strPtr(r.ResolvedAt), Status: r.Status, Step: strPtr(r.Step), Priority: plan.Priority(r.Priority), Thread: []plan.Comment{}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
 		for _, c := range said {
 			if c.BlockerID.String == r.ID {
@@ -94,6 +98,9 @@ func (t *Tx) AddRequestBlocker(ctx context.Context, ref string, in NewRequestBlo
 	if !in.Kind.OnUser() {
 		return RequestBlocker{}, fmt.Errorf("a request's blocker is a %s or a %s, not %q", plan.BlockerQuestion, plan.BlockerAction, in.Kind)
 	}
+	if in.Priority = cmp.Or(in.Priority, plan.PriorityMedium); !in.Priority.Valid() {
+		return RequestBlocker{}, fmt.Errorf("priority %q: want %s", in.Priority, plan.PriorityNames)
+	}
 	if in.Title = strings.TrimSpace(in.Title); in.Title == "" {
 		return RequestBlocker{}, errors.New("title is required")
 	}
@@ -112,6 +119,9 @@ func (t *Tx) AddRequestBlocker(ctx context.Context, ref string, in NewRequestBlo
 		ID: id, RequestID: nullID(r.ID), Slug: fmt.Sprintf("B%d", n+1), Title: in.Title, Kind: string(in.Kind), Body: nullStr(in.Body),
 		CreatedAt: t.now, UpdatedAt: t.now,
 	})
+	if err == nil && in.Priority != plan.PriorityMedium {
+		_, err = t.SetBlockerPriority(ctx, id, in.Priority)
+	}
 	if err != nil {
 		return RequestBlocker{}, err
 	}
@@ -137,7 +147,8 @@ func (t *Tx) AnswerRequestBlocker(ctx context.Context, ref, blocker, body string
 	return t.sayOnRequestBlocker(ctx, ref, blocker, body, plan.CommentAnswer)
 }
 
-// SendBackRequestBlocker asks for a blocker to be clarified or changed: a reply like an answer, for the next check.
+// SendBackRequestBlocker asks for a blocker to be clarified or changed, or for something else instead when body starts
+// with plan.MarkOther (step other): a reply like an answer, for the next check.
 func (t *Tx) SendBackRequestBlocker(ctx context.Context, ref, blocker, body string) (RequestBlocker, error) {
 	return t.sayOnRequestBlocker(ctx, ref, blocker, body, plan.CommentSendBack)
 }
@@ -159,8 +170,11 @@ func (t *Tx) sayOnRequestBlocker(ctx context.Context, ref, blocker, body string,
 	}
 	var outcome *string
 	step := StepClarify
-	if kind == plan.CommentAnswer {
+	switch {
+	case kind == plan.CommentAnswer:
 		outcome, step = &body, ""
+	case plan.IsOther(body):
+		step = StepOther
 	}
 	// While the request is with an agent, the reply is sent already: the next check gets it.
 	status := StatusReady

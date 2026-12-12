@@ -759,3 +759,27 @@ func TestUpgradedMeanwhile(t *testing.T) {
 		t.Errorf("saved it all the same: %+v", got.Question)
 	}
 }
+
+// TestRunsWaitForADaemonsOnThePlan: a review or Other run here waits while a client daemon has one of its plan, and
+// a daemon's waits for one here (Config.poll); a clarify run waits for neither.
+func TestRunsWaitForADaemonsOnThePlan(t *testing.T) {
+	a := &Agents{runs: map[runKey]*run{}}
+	review := &run{asked: asked{plan: "p", id: "b1", what: mdplan.SubmitReview}}
+	clarify := &run{asked: asked{plan: "p", id: "b2", what: mdplan.SubmitClarify}}
+	a.setRemote(map[string]bool{"p": true})
+	if !a.reviewing(review) || a.reviewing(clarify) {
+		t.Errorf("with the daemon's: review waits %v, clarify waits %v", a.reviewing(review), a.reviewing(clarify))
+	}
+	a.setRemote(nil)
+	if a.reviewing(review) {
+		t.Error("the review still waits after the daemon's ended")
+	}
+	if a.busyOn("p") {
+		t.Error("busy with nothing running")
+	}
+	review.state = runRunning
+	a.runs[review.key()] = review
+	if !a.busyOn("p") || a.busyOn("q") {
+		t.Errorf("busy on p %v, on q %v", a.busyOn("p"), a.busyOn("q"))
+	}
+}

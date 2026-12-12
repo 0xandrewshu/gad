@@ -3,8 +3,8 @@
 SELECT CAST(COALESCE(MAX(CAST(slug AS INTEGER)), 0) + 1 AS TEXT) AS slug FROM requests;
 
 -- name: InsertRequest :exec
-INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at, step)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO requests (id, undo_of_id, slug, title, kind, status, body, action, check_only, new_title, folders, actor, session, created_at, updated_at, step, priority)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertRequestPlan :exec
 INSERT INTO request_plans (id, request_id, plan_id, plan_slug, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?);
@@ -24,6 +24,10 @@ SELECT r.slug, r.kind FROM request_plans p JOIN requests r ON r.id = p.request_i
 
 -- name: SetRequestStatus :execrows
 UPDATE requests SET status = ?, step = ?, error = ?, finished_at = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetRequestPriority :exec
+-- Leaves updated_at alone: it guards a check under way, which a new priority doesn't make stale. DataVersion has it instead.
+UPDATE requests SET priority = ? WHERE id = ?;
 
 -- name: InsertRequestComment :exec
 -- A comment on a request: it has no plan, and no history.

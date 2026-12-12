@@ -39,6 +39,11 @@ type Proposed struct {
 	Old     string `json:"old"`
 	New     string `json:"new"`
 	Why     string `json:"why"`
+	// Question is the question or action of drop_question, replace_question and free_task, as <plan>:<number>.
+	Question string `json:"question"`
+	// Asked quotes the user's own words that ask for this change, in a reply outside a request: with them it's made,
+	// without, proposed (SortChanges).
+	Asked string `json:"asked"`
 }
 
 // CarryOut makes the changes a request's last check proposed, once it has no open issue, and marks it done. Each change
@@ -61,126 +66,30 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 			return r, fmt.Errorf("request %s has an open blocker, %s: answer it first", r.Slug, b.Slug)
 		}
 	}
-	about := map[string]bool{}
+	versions := map[string]*string{}
 	for _, p := range r.Plans {
-		if p.Role != "source" {
-			continue
-		}
-		about[p.PlanID] = true
-		now, err := t.PlanVersion(ctx, p.PlanID)
-		if errors.Is(err, ErrNotFound) {
-			return r, fmt.Errorf("plan %s was deleted since it was asked about", p.PlanSlug)
-		}
-		if err != nil {
-			return r, err
-		}
-		if p.PlanVersion == nil || *p.PlanVersion != now {
-			return r, ErrPlansChanged
-		}
-	}
-	// A request may write a section in a parent plan of the plans it's about: one its plan came from, in the same repo, as
-	// closing or archiving a plan does. An origin link to another repo's plan doesn't let it write there.
-	parents := map[string]bool{}
-	for id := range about {
-		d, err := t.LoadByID(ctx, id)
-		if err != nil {
-			return r, err
-		}
-		child, err := t.q.GetPlanByID(ctx, id)
-		if err != nil {
-			return r, err
-		}
-		for _, l := range d.Links {
-			if l.Kind != plan.LinkOrigin || l.FromTaskID != "" || l.ToPlanID == "" || l.ToTaskID != "" {
-				continue
-			}
-			parent, err := t.q.GetPlanByID(ctx, string(l.ToPlanID))
-			if err != nil {
-				return r, err
-			}
-			if parent.Repo == child.Repo {
-				parents[parent.ID] = true
-			}
+		if p.Role == "source" {
+			versions[p.PlanID] = p.PlanVersion
 		}
 	}
 	var proposal struct {
 		Changes []Proposed `json:"changes"`
 	}
+	c, err := t.newCarry(ctx, r, versions, func(id string) string {
+		i := slices.IndexFunc(r.Plans, func(p RequestPlan) bool { return p.PlanID == id })
+		return r.Plans[i].PlanSlug
+	})
+	if err != nil {
+		return r, err
+	}
 	if err := json.Unmarshal(r.Proposal, &proposal); err != nil {
 		return r, fmt.Errorf("the proposal isn't one gad can read: %w", err)
 	}
-	c := carry{t: t, ctx: ctx, r: r, about: about, parents: parents, docs: map[string]*plan.Document{}, status: map[string]plan.PlanStatus{}}
-	if r.Kind == RequestSpinOff {
-		if err := c.spinsOff(proposal.Changes); err != nil {
-			return r, err
-		}
-	}
-	if r.Kind == RequestUndo { // the undo first, all of it, then what gives the later work its place
-		i := slices.IndexFunc(proposal.Changes, func(p Proposed) bool { return p.Op == "undo" })
-		if i < 0 {
-			return r, errors.New("the proposal has no undo")
-		}
-		steps, err := c.undoNow(proposal.Changes[i])
-		if err != nil {
-			return r, fmt.Errorf("change %d (undo): %w", i+1, err)
-		}
-		c.steps = append(c.steps, steps...)
-	}
-	for _, op := range []string{"new_plan", "move_task"} { // saved at once, before the plans are loaded for the rest
-		for i, p := range proposal.Changes {
-			if p.Op != op {
-				continue
-			}
-			step, err := c.reshape(p)
-			if err != nil {
-				return r, fmt.Errorf("change %d (%s): %w", i+1, p.Op, err)
-			}
-			if p.Why != "" {
-				step += ". Why: " + p.Why
-			}
-			c.steps = append(c.steps, step)
-		}
-	}
-	if r.Kind == RequestCombine && len(c.made) > 0 { // the plans are archived, and an archived plan takes no answers
-		steps, err := c.moveAsks()
-		if err != nil {
-			return r, err
-		}
-		c.steps = append(c.steps, steps...)
-	}
-	for i, p := range proposal.Changes {
-		if p.Op == "new_plan" || p.Op == "move_task" {
-			continue
-		}
-		if p.Op == "undo" {
-			if r.Kind != RequestUndo {
-				return r, fmt.Errorf("change %d (undo): only a request to undo undoes", i+1)
-			}
-			continue
-		}
-		step, err := c.make(p)
-		if err != nil {
-			return r, fmt.Errorf("change %d (%s): %w", i+1, p.Op, err)
-		}
-		if p.Why != "" {
-			step += ". Why: " + p.Why
-		}
-		c.steps = append(c.steps, step)
-	}
-	if err := c.reopenBlocked(); err != nil {
+	if err := c.run(proposal.Changes); err != nil {
 		return r, err
 	}
-	for _, slug := range c.order {
-		if _, err := t.Save(ctx, *c.docs[slug]); err != nil {
-			return r, fmt.Errorf("saving %s: %w", slug, err)
-		}
-	}
-	for _, slug := range c.order {
-		if s, ok := c.status[c.docs[slug].Plan.ID]; ok {
-			if _, err := t.SetPlanStatus(ctx, c.docs[slug].Plan.ID, s); err != nil {
-				return r, err
-			}
-		}
+	if err := c.save(); err != nil {
+		return r, err
 	}
 	changes := len(c.steps)
 	if changes == 0 {
@@ -201,6 +110,221 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 	t.request = r.ID
 	t.by.Command = CommandCarryOut
 	return t.Request(ctx, r.ID)
+}
+
+// CommandAgentChanges is the command of the change that MakeChanges records: what an agent's reply asked gad to make.
+const CommandAgentChanges = "agent changes"
+
+// ChangeSet is changes to make outside a request (MakeChanges): an agent run's, which gad makes when it saves the reply.
+type ChangeSet struct {
+	Changes []Proposed
+	// Versions are the plans it may change, each with its updated_at when the agent read it. A note may also go in a
+	// parent of one of them, as in a request.
+	Versions map[string]string
+	By       Change // who it's recorded as: the agent, with the run's session, never gad
+}
+
+// Made is what MakeChanges did: the change it recorded, which undoing undoes all of it, and a line for each change.
+type Made struct {
+	ChangeID string // "" when nothing changed
+	Steps    []string
+}
+
+// MakeChanges makes a change set the way CarryOut makes a request's, and records it as a change of its own, apart from
+// what the transaction writes before and after it: undoing that change takes back the set and nothing else. The ops that need a request (new_plan, move_task, undo) are refused.
+// ErrPlansChanged when a plan changed since its version: nothing is changed. Any error leaves nothing changed, and the
+// caller's transaction must roll back.
+func (t *Tx) MakeChanges(ctx context.Context, set ChangeSet) (Made, error) {
+	if set.By.Actor == "" || set.By.Actor == "gad" || set.By.Actor == "user" {
+		return Made{}, fmt.Errorf("a change set is made as an agent, not as %q", set.By.Actor)
+	}
+	for i, p := range set.Changes {
+		if slices.Contains(requestOnly, p.Op) {
+			return Made{}, fmt.Errorf("change %d (%s): only a request does that", i+1, p.Op)
+		}
+	}
+	versions := map[string]*string{}
+	for id, v := range set.Versions {
+		versions[id] = &v
+	}
+	c, err := t.newCarry(ctx, Request{}, versions, func(id string) string { return id })
+	if err != nil {
+		return Made{}, err
+	}
+	if _, err := t.recordNow(ctx, t.by); err != nil { // what the transaction wrote so far is not the set's
+		return Made{}, err
+	}
+	if err := c.run(set.Changes); err != nil {
+		return Made{}, err
+	}
+	if err := c.save(); err != nil {
+		return Made{}, err
+	}
+	by := set.By
+	if by.Command == "" {
+		by.Command = CommandAgentChanges
+	}
+	id, err := t.recordNow(ctx, by)
+	if err != nil {
+		return Made{}, err
+	}
+	return Made{ChangeID: id, Steps: c.steps}, nil
+}
+
+// recordNow records what the transaction wrote since the last change as a change of its own, made by by, and returns
+// its ID ("" when it wrote nothing). What it writes next goes in the next change: the transaction's own at the end.
+func (t *Tx) recordNow(ctx context.Context, by Change) (string, error) {
+	if t.changeID == "" {
+		t.changeID = t.newID()
+	}
+	id := t.changeID
+	if err := t.recordChange(ctx, by, t.newID); err != nil {
+		return "", err
+	}
+	t.changeID, t.request, t.undoes = "", "", nil
+	if _, err := t.q.GetChange(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		return "", nil // it wrote nothing, or nothing that stayed
+	} else if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// newCarry starts a carry over the plans in versions, each with the version it was read at: ErrPlansChanged when one
+// has changed since. r is the request it's for, or none. name says a plan by its ID, for a plan deleted since.
+func (t *Tx) newCarry(ctx context.Context, r Request, versions map[string]*string, name func(id string) string) (*carry, error) {
+	about := map[string]bool{}
+	for id, v := range versions {
+		about[id] = true
+		now, err := t.PlanVersion(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("plan %s was deleted since it was asked about", name(id))
+		}
+		if err != nil {
+			return nil, err
+		}
+		if v == nil || *v != now {
+			return nil, ErrPlansChanged
+		}
+	}
+	// A request may write a section in a parent plan of the plans it's about: one its plan came from, in the same repo, as
+	// closing or archiving a plan does. An origin link to another repo's plan doesn't let it write there.
+	parents := map[string]bool{}
+	for id := range about {
+		d, err := t.LoadByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		child, err := t.q.GetPlanByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range d.Links {
+			if l.Kind != plan.LinkOrigin || l.FromTaskID != "" || l.ToPlanID == "" || l.ToTaskID != "" {
+				continue
+			}
+			parent, err := t.q.GetPlanByID(ctx, string(l.ToPlanID))
+			if err != nil {
+				return nil, err
+			}
+			if parent.Repo == child.Repo {
+				parents[parent.ID] = true
+			}
+		}
+	}
+	return &carry{t: t, ctx: ctx, r: r, about: about, parents: parents, docs: map[string]*plan.Document{}, status: map[string]plan.PlanStatus{}}, nil
+}
+
+// run makes the changes in the loaded plans, in the order CarryOut always has: a spin-off's check, the undo, the plans
+// made and the tasks moved into them, the questions a combine moves, then the rest as listed.
+func (c *carry) run(changes []Proposed) error {
+	r := c.r
+	if r.Kind == RequestSpinOff {
+		if err := c.spinsOff(changes); err != nil {
+			return err
+		}
+	}
+	if r.Kind == RequestUndo { // the undo first, all of it, then what gives the later work its place
+		i := slices.IndexFunc(changes, func(p Proposed) bool { return p.Op == "undo" })
+		if i < 0 {
+			return errors.New("the proposal has no undo")
+		}
+		steps, err := c.undoNow(changes[i])
+		if err != nil {
+			return fmt.Errorf("change %d (undo): %w", i+1, err)
+		}
+		c.steps = append(c.steps, steps...)
+	}
+	if err := c.questions(changes); err != nil { // saved at once too, before the plans are loaded for the rest
+		return err
+	}
+	for _, op := range []string{"new_plan", "move_task"} { // saved at once, before the plans are loaded for the rest
+		for i, p := range changes {
+			if p.Op != op {
+				continue
+			}
+			step, err := c.reshape(p)
+			if err != nil {
+				return fmt.Errorf("change %d (%s): %w", i+1, p.Op, err)
+			}
+			if p.Why != "" {
+				step += ". Why: " + p.Why
+			}
+			c.steps = append(c.steps, step)
+		}
+	}
+	if r.Kind == RequestCombine && len(c.made) > 0 { // the plans are archived, and an archived plan takes no answers
+		steps, err := c.moveAsks()
+		if err != nil {
+			return err
+		}
+		c.steps = append(c.steps, steps...)
+	}
+	for i, p := range changes {
+		if p.Op == "new_plan" || p.Op == "move_task" || slices.Contains(questionOps, p.Op) {
+			continue
+		}
+		if p.Op == "undo" {
+			if r.Kind != RequestUndo {
+				return fmt.Errorf("change %d (undo): only a request to undo undoes", i+1)
+			}
+			continue
+		}
+		step, err := c.make(p)
+		if err != nil {
+			return fmt.Errorf("change %d (%s): %w", i+1, p.Op, err)
+		}
+		if p.Why != "" {
+			step += ". Why: " + p.Why
+		}
+		c.steps = append(c.steps, step)
+	}
+	return c.reopenBlocked()
+}
+
+// save saves the plans the changes loaded, then the statuses they set.
+func (c *carry) save() error {
+	for _, slug := range c.order {
+		if _, err := c.t.Save(c.ctx, *c.docs[slug]); err != nil {
+			return fmt.Errorf("saving %s: %w", slug, err)
+		}
+	}
+	for _, slug := range c.order {
+		if s, ok := c.status[c.docs[slug].Plan.ID]; ok {
+			if _, err := c.t.SetPlanStatus(c.ctx, c.docs[slug].Plan.ID, s); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// who is what the changes are for, in an error: the request, or a change set.
+func (c *carry) who() string {
+	if c.r.ID == "" {
+		return "this change set"
+	}
+	return "request " + c.r.Slug
 }
 
 // carry is one CarryOut: the plans it loaded, in the order they're first changed.
@@ -284,7 +408,7 @@ func (c *carry) reopenBlocked() error {
 func (c *carry) doc(slug string, mine bool) (*plan.Document, error) {
 	if d, ok := c.docs[slug]; ok {
 		if mine && !c.about[d.Plan.ID] {
-			return nil, fmt.Errorf("request %s isn't about plan %s", c.r.Slug, slug)
+			return nil, fmt.Errorf("%s isn't about plan %s", c.who(), slug)
 		}
 		return d, nil
 	}
@@ -296,7 +420,7 @@ func (c *carry) doc(slug string, mine bool) (*plan.Document, error) {
 		return nil, err
 	}
 	if mine && !c.about[id] {
-		return nil, fmt.Errorf("request %s isn't about plan %s", c.r.Slug, slug)
+		return nil, fmt.Errorf("%s isn't about plan %s", c.who(), slug)
 	}
 	d, err := c.t.LoadByID(c.ctx, id)
 	if err != nil {
@@ -357,6 +481,11 @@ func (c *carry) make(p Proposed) (string, error) {
 		if to != plan.StatusCompleted && to != plan.StatusSkipped && to != plan.StatusTodo {
 			return "", fmt.Errorf("a task's status %q: want completed, skipped, or todo to take it up again", p.Status)
 		}
+		if to == plan.StatusSkipped && c.r.ID != "" && !c.r.Drafted() {
+			if err := c.skipConsents(t.ID); err != nil {
+				return "", fmt.Errorf("skip %s:%s: %w", d.Plan.Slug, t.Slug, err)
+			}
+		}
 		head := fmt.Sprintf("%s:%s %s: status %s → ", d.Plan.Slug, t.Slug, t.Title, t.Status)
 		if to == plan.StatusTodo { // taken up again: whether it's 🚫 waits for the rest of the changes (reopenBlocked)
 			c.reopened = append(c.reopened, reopened{doc: d, id: t.ID, step: len(c.steps), head: head})
@@ -369,7 +498,7 @@ func (c *carry) make(p Proposed) (string, error) {
 			return "", err
 		}
 		if !c.about[d.Plan.ID] && !c.parents[d.Plan.ID] {
-			return "", fmt.Errorf("request %s isn't about plan %s, nor about a plan that it's the parent of", c.r.Slug, p.Plan)
+			return "", fmt.Errorf("%s isn't about plan %s, nor about a plan that it's the parent of", c.who(), p.Plan)
 		}
 		if strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Body) == "" {
 			return "", errors.New("a note needs a title and a body")
@@ -538,7 +667,7 @@ func (c *carry) moveTask(p Proposed) (string, error) {
 		return "", err
 	}
 	if !c.about[from] {
-		return "", fmt.Errorf("request %s isn't about plan %s", c.r.Slug, slug)
+		return "", fmt.Errorf("%s isn't about plan %s", c.who(), slug)
 	}
 	src, err := c.t.LoadByID(c.ctx, from)
 	if err != nil {

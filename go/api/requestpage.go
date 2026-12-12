@@ -37,6 +37,10 @@ type Message struct {
 	HTML      string `json:"html"` // the body as HTML, as a plan's text is shown
 	ParentID  string `json:"parent_id,omitempty"`
 	CreatedAt string `json:"created_at"`
+	// Of an entry that says what an agent's reply changed, proposed or didn't change: its kind (changed, proposed or
+	// unchanged) and what it's about, as on a plan's Conversation. "" and null for a message.
+	Kind  string            `json:"kind"`
+	Entry *mdplan.ConvEntry `json:"entry"`
 }
 
 // GroupedBlocker is a blocker in one of the Blockers groups: the request's own, or an open one of a plan it's about.
@@ -70,6 +74,16 @@ type PageArtifact struct {
 func fillPage(ctx context.Context, tx *store.Tx, p *RequestPage) error {
 	r := p.Request
 	p.Messages = messages(r, p.Comments)
+	err := entryStates(ctx, tx, func(fn func(*mdplan.ConvEntry)) {
+		for i := range p.Messages {
+			if p.Messages[i].Entry != nil {
+				fn(p.Messages[i].Entry)
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
 	groups, err := blockerGroups(ctx, tx, r)
 	if err != nil {
 		return err
@@ -83,7 +97,12 @@ func fillPage(ctx context.Context, tx *store.Tx, p *RequestPage) error {
 			p.Counts.Blockers++
 		}
 	}
-	p.Counts.Messages, p.Counts.Artifacts = len(p.Messages), len(p.Artifacts)
+	for _, m := range p.Messages {
+		if m.Entry == nil { // an entry says what changed: it isn't a message
+			p.Counts.Messages++
+		}
+	}
+	p.Counts.Artifacts = len(p.Artifacts)
 	if r.Status != store.StatusDone && r.Status != store.StatusDropped {
 		p.Counts.DraftPlans = len(draftPlans(r.Proposal))
 	}
@@ -106,6 +125,8 @@ func messages(r store.Request, cs []plan.Comment) []Message {
 			out = append(out, Message{ID: c.ID, From: "agent", Title: "An agent wrote", Body: c.Body, ParentID: string(c.ParentID), CreatedAt: c.CreatedAt})
 		case c.Kind == plan.CommentPlain:
 			out = append(out, Message{ID: c.ID, From: "you", Title: "You wrote", Body: c.Body, ParentID: string(c.ParentID), CreatedAt: c.CreatedAt})
+		case c.Kind.Entry():
+			out = append(out, Message{ID: c.ID, From: "agent", Title: "An agent wrote", Body: c.Body, ParentID: string(c.ParentID), CreatedAt: c.CreatedAt, Kind: string(c.Kind), Entry: mdplan.EntryOf(c)})
 		case c.Kind == "check" && strings.HasPrefix(c.Body, "**Summary**"):
 			out = append(out, Message{ID: c.ID, From: "agent", Title: "An agent wrote", Body: strings.TrimSpace(strings.TrimPrefix(c.Body, "**Summary**")), CreatedAt: c.CreatedAt})
 		}

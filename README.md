@@ -159,10 +159,18 @@ In `gad serve`:
 
 gad is for one person, and it trusts the computer it runs on.
 
-The agents `gad serve` starts have a full shell with your permissions, so they can do what an agent in your
-terminal can: read the code and anything around it, run commands, and use `gad`. They don't stop to ask before
+The agents `gad serve` starts have a full shell with your permissions and your login shell's environment, so they
+can do what an agent in your terminal can: read the code and anything around it, run commands, and use `gad`. They don't stop to ask before
 a command. They're told to change nothing you didn't ask for, but that's an instruction rather than a limit,
 and gad can only undo what changed in its database.
+
+An agent that replies to you on the page (a reply, a clarified question, a review, or "Something else instead") changes
+plans only by listing the changes in its reply, and gad makes them when it saves it. It makes one at once only when your
+own words in that thread ask for it and name what it changes (such as "skip 2.3", or "drop this" on the question
+itself; a new task or to-do needs no name), and proposes the rest for you to Apply or Discard. A few changes are never made,
+such as deleting a plan or a question, or answering one for you. These limits are kept by the agent's instructions
+and by what gad does with its reply, but the agent still has a shell: it could run `gad` itself. Each change it makes
+is in the question's Conversation and in Activity, where you can undo it.
 
 The page has no login. gad listens only on 127.0.0.1, with the page on one port (8989) and its API on another (8990),
 and refuses what other web sites send, but any account or program on your computer can use the API, including to have

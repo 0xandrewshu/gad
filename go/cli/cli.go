@@ -22,6 +22,7 @@ import (
 	"gad/internal/gitrepo"
 	"gad/internal/plan"
 	"gad/internal/service"
+	"gad/internal/shellenv"
 	"gad/internal/store"
 )
 
@@ -53,6 +54,10 @@ type Env struct {
 
 	// MergedPRs lists a branch's merged PRs, for gad tasks check. Nil asks GitHub with gh.
 	MergedPRs func(ctx context.Context, branch string) ([]gitrepo.PR, error)
+
+	// ShellEnv reads the environment the user's shell sets up in a folder, for what gad serve and gad daemon poll
+	// start there: agents, and gh. Nil: this process's own, so tests never run the machine's shell.
+	ShellEnv *shellenv.Resolver
 
 	// Repo says which git repo a directory is in (repo.go). Nil: none, so tests don't depend on theirs.
 	Repo func(dir string) gitrepo.Repo
@@ -99,8 +104,9 @@ func DefaultEnv() Env {
 		started: started,
 		Stdin:   os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, NewID: plan.NewID,
 		Hostname: os.Hostname, Getwd: os.Getwd, Executable: os.Executable,
-		Stat: func(path string) error { _, err := os.Stat(path); return err },
-		Repo: gitrepo.Find,
+		Stat:     func(path string) error { _, err := os.Stat(path); return err },
+		Repo:     gitrepo.Find,
+		ShellEnv: &shellenv.Resolver{},
 		Services: func() (*service.Manager, error) {
 			home, _ := os.UserHomeDir() //nolint:errcheck // New reports a missing home
 			return service.New(runtime.GOOS, home, os.Getuid(), os.Getenv, service.Exec)
@@ -217,6 +223,7 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"create": runCreateRequest,
 		"get":    runGetRequest,
 		"list":   runListRequests,
+		"update": runUpdateRequest,
 	},
 	"workspaces": {
 		"get":  runGetWorkspace,

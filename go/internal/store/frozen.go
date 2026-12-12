@@ -43,23 +43,7 @@ func (t *Tx) mayLetGo(ctx context.Context, planID, id, stored string) (bool, err
 	if t.forUser() || t.allowed[id] {
 		return true, nil
 	}
-	cs, err := t.Comments(ctx, planID)
-	if err != nil {
-		return false, err
-	}
-	// "Request changes:" asks for a new question, but only when it's the user who said it: an agent can write the same
-	// words as an outcome.
-	if strings.HasPrefix(stored, plan.MarkChanges) {
-		return slices.ContainsFunc(cs, func(c plan.Comment) bool {
-			return string(c.BlockerID) == id && c.Body == stored && Theirs(c)
-		}), nil
-	}
-	if stored != "" {
-		return false, nil
-	}
-	return !slices.ContainsFunc(cs, func(c plan.Comment) bool {
-		return string(c.BlockerID) == id && (c.Kind == plan.CommentAnswer || c.Kind == plan.CommentSendBack || Theirs(c))
-	}), nil
+	return t.userLetsGo(ctx, planID, id, stored) // questionops.go
 }
 
 // keepReply puts a reply that an agent clears or writes over into the thread, when it isn't there yet, so that it

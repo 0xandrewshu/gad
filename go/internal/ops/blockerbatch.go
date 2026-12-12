@@ -19,7 +19,7 @@ import (
 // blockerReadOnly's fields are read-only: sent back as printed, they're ignored, and changed, refused.
 var blockerFields = []string{
 	"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files", "holds", "waits_on",
-	"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status", "created_at", "updated_at", "open", "task_ref",
+	"outcome", "resolved_at", "priority", "blocking_task_ref", "blocking_task_status", "created_at", "updated_at", "open", "task_ref",
 	"status", "step", "review", "replaces", "why", "user_asked",
 }
 
@@ -391,6 +391,14 @@ func (b *BlockerBatch) apply(obj Object, doc *plan.Document, bl *plan.Blocker) (
 		}
 		bl.Kind = plan.BlockerKind(v)
 	}
+	if v, ok, err := obj.Str("priority"); err != nil {
+		return false, err
+	} else if ok {
+		if !plan.Priority(v).Valid() {
+			return false, fmt.Errorf("priority %q: want %s", v, plan.PriorityNames)
+		}
+		bl.Priority = plan.Priority(v)
+	}
 	for _, f := range []struct {
 		key string
 		dst **string
@@ -414,7 +422,7 @@ func (b *BlockerBatch) apply(obj Object, doc *plan.Document, bl *plan.Blocker) (
 		}
 	}
 	switch {
-	case bl.Kind == plan.BlockerQuestion && bl.Outcome != nil && plan.IsSendBack(*bl.Outcome):
+	case bl.Outcome != nil && plan.SendsBack(bl.Kind, *bl.Outcome):
 		bl.ResolvedAt = nil
 	case bl.Kind.OnUser() && outcomeChanged && bl.Outcome != nil:
 		if strings.HasPrefix(*bl.Outcome, plan.MarkDropped) {
@@ -445,9 +453,9 @@ func (b *BlockerBatch) apply(obj Object, doc *plan.Document, bl *plan.Blocker) (
 		return false, errors.New("it's closed already")
 	case bl.Outcome == nil && storedOutcome == nil:
 		return false, errors.New("there's nothing to review: it has no answer")
-	case bl.Outcome == nil && bl.Kind == plan.BlockerQuestion && plan.IsSendBack(*storedOutcome):
+	case bl.Outcome == nil && plan.SendsBack(bl.Kind, *storedOutcome):
 		return false, errors.New("the user sent it back: do what they asked, reply with gad comments create, and send {\"outcome\": null} without a review")
-	case bl.Outcome != nil && bl.Kind == plan.BlockerQuestion && plan.IsSendBack(*bl.Outcome):
+	case bl.Outcome != nil && plan.SendsBack(bl.Kind, *bl.Outcome):
 		return false, errors.New("the user sent it back, which isn't an answer to close: do what they asked, then send {\"outcome\": null}")
 	case bl.Outcome != nil:
 		resolveNow()
@@ -466,9 +474,9 @@ func (b *BlockerBatch) reply(obj Object, doc *plan.Document, before, after plan.
 	}
 	changed := !eqStr(before.Outcome, after.Outcome)
 	r := reply{planID: doc.Plan.ID, id: after.ID, review: strings.TrimSpace(review)}
-	// Their own "Request changes:", from a shell: the thread keeps who said it, which is what lets an agent replace the
-	// question (store.Tx.mayLetGo).
-	if b.person && changed && after.UserWrote() && strings.HasPrefix(*after.Outcome, plan.MarkChanges) {
+	// Their own "Request changes:" or "Other:", from a shell: the thread keeps who said it, which is what lets an agent
+	// replace the question, or let it go (store.Tx.mayLetGo).
+	if b.person && changed && after.UserWrote() && (strings.HasPrefix(*after.Outcome, plan.MarkChanges) || plan.IsOther(*after.Outcome)) {
 		r.theirs = &after
 	}
 	switch {

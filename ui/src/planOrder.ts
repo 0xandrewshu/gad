@@ -1,4 +1,6 @@
 import type { Machine } from './plan'
+import { PRIORITIES, type Priority } from './priority.ts'
+
 // The fields the list of plans uses of GET /api/plans (ListedPlan in go/api/server.go).
 export type Plan = {
   id: string
@@ -6,6 +8,7 @@ export type Plan = {
   title: string
   status: string
   tags?: string[] // left out when it has none
+  priority: Priority
   created_at: string | null
   created_time?: string | null // the moment, when gad knows it
   updated_at: string
@@ -31,6 +34,7 @@ export type Workspace = { slug: string; host: string; machine: Machine | null; d
 /** What each column sorts by. */
 const by = {
   title: (p: Plan) => p.title,
+  priority: (p: Plan) => -PRIORITIES.indexOf(p.priority), // the highest is the most, so it's first on the first click
   progress: (p: Plan) => (p.counts.total ? p.counts.done / p.counts.total : 0),
   blockers: (p: Plan) => p.open_blockers,
   created: (p: Plan) => p.created_time ?? p.created_at ?? '', // the moment when it's known, else the day
@@ -77,6 +81,7 @@ export type Filters = {
   workspace: string
   machine: string
   state: State
+  priority: Priority | ''
   group: Group
   tags: string[]
   tagMode: TagMode
@@ -85,11 +90,12 @@ export type Filters = {
 }
 
 const STATES: State[] = ['', 'active', 'you', 'progress', 'finished', 'working', 'paused', 'closed']
+const PRIORITY_FILTERS: Filters['priority'][] = ['', ...PRIORITIES]
 const GROUPS: Group[] = ['status', 'repo', 'workspace']
 const TAG_MODES: TagMode[] = ['only', 'except']
 
 /** The filters' values with none of them set, for Clear: the grouping stays. */
-export const NO_FILTERS = { q: '', repo: '', workspace: '', machine: '', state: '', tags: [] } satisfies Partial<Filters>
+export const NO_FILTERS = { q: '', repo: '', workspace: '', machine: '', state: '', priority: '', tags: [] } satisfies Partial<Filters>
 
 export const closed = (p: Plan) => p.status === 'completed' || p.status === 'archived'
 export const paused = (p: Plan) => p.status === 'paused'
@@ -110,6 +116,7 @@ export function readFilters(search: string): Filters {
     workspace: q.get('workspace') ?? '',
     machine: q.get('machine') ?? '',
     state: pick('state', STATES),
+    priority: pick('priority', PRIORITY_FILTERS),
     group: pick('group', GROUPS),
     ...readTags(q),
     folded: commaList(q, 'folded'),
@@ -177,6 +184,7 @@ export function filterPlans(plans: Plan[], f: Filters): Plan[] {
       (!f.workspace || p.workspaces.some((w) => w.slug === f.workspace)) &&
       (!f.machine || p.workspaces.some((w) => w.machine?.id === f.machine)) &&
       inState(p, f.state) &&
+      (!f.priority || p.priority === f.priority) &&
       tagged(p, f),
   )
 }

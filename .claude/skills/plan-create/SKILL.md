@@ -31,8 +31,8 @@ A plan's value is its **Task Breakdown**: a design document, not a stub. Before 
 3. **Shape the phases.** Group the work into numbered phases (for example Backend, Frontend,
    Verify) with hierarchical task numbers (1.1, 1.2, 2.1). Give each task a priority: **High** for
    research, mockups and migrations (unknowns that can change the tasks after them), **Low** when
-   optional (the plan's main objective doesn't need it), and **Medium** otherwise. Put the High
-   tasks in Phase 1.
+   optional (the plan's main objective doesn't need it), and **Medium** otherwise (**Highest**
+   and **Lowest** are rare: `plan-conventions.md`). Put the High tasks in Phase 1.
 4. **Define verification per task.** How each task is confirmed done: a test, a CLI command, a
    browser check. This is required, because the Task Update Workflow gates ✅ on it.
 
@@ -109,7 +109,7 @@ completes it with its Work Log entry. Change the plan with gad too, never in a f
 - **Work Log.** Then add an entry, labeled with the task number: problems, errors, design decisions, tradeoffs. A fix that
   failed and was reverted goes in as a named non-fix ("Tried X: reverted, do not retry").
 - **Next.** Finish an in-progress task first, unless it's waiting on something. Then take open tasks by priority,
-  High first from any phase, then Medium, then Low, highest in the Task List first. Skip a task that's
+  Highest first from any phase, then High, Medium, Low and Lowest, highest in the Task List first. Skip a task that's
   paused, blocked, or waiting on what its Brief comments name (`Waits on 2.1, B1`).
 - **What a task waits on** is in its Brief comments and in the table in `## Blockers`: another task (`2.1`, or `plan-b:1.1` in
   another plan; kind `task`), a day (`2026-12-04`, kind `date`), or anything else (`—`, kind `external`, with a Note). Its

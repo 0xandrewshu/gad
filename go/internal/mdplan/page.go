@@ -35,6 +35,7 @@ type Page struct {
 	TitleHTML string          `json:"title_html"`
 	Status    plan.PlanStatus `json:"status"`
 	Tags      []string        `json:"tags,omitempty"` // shown beside the status, each a link to the Plans page filtered by it
+	Priority  plan.Priority   `json:"priority"`       // shown beside the status, and changed there
 	IntroHTML string          `json:"intro_html"`     // the header list and the objective
 	Sections  []PageSection   `json:"sections"`
 	Phases    []PagePhase     `json:"phases"`
@@ -77,7 +78,7 @@ type PagePhase struct {
 }
 
 // PageTask is a row of the Task List, and where the plan says more about it. A question for the user has the same
-// shape, so that the page can show what it waits on and where it stands like a task's. It has no priority.
+// shape, so that the page can show what it waits on and where it stands like a task's.
 type PageTask struct {
 	Slug         string        `json:"slug"`
 	Title        string        `json:"title"`
@@ -103,9 +104,10 @@ type PageWaitOn struct {
 	ID        string           `json:"id"`
 	UpdatedAt string           `json:"updated_at"`
 	Kind      plan.BlockerKind `json:"kind"`
-	Yours     bool             `json:"yours"` // it's one of the page's actions
-	Task      string           `json:"task"`  // the number of the task or question it waits on, when that's in this plan
-	Text      string           `json:"text"`  // a task's number, a day, or what it waits for
+	Priority  plan.Priority    `json:"priority,omitempty"` // left out for another plan's, and what a question waits on
+	Yours     bool             `json:"yours"`              // it's one of the page's actions
+	Task      string           `json:"task"`               // the number of the task or question it waits on, when that's in this plan
+	Text      string           `json:"text"`               // a task's number, a day, or what it waits for
 	TextHTML  string           `json:"text_html"`
 	Href      string           `json:"href"`    // the blocking task; "" for the other kinds
 	Request   *PageRequest     `json:"request"` // what the user asked an agent to do about it; null for a user blocker, and for a task of this plan
@@ -114,21 +116,26 @@ type PageWaitOn struct {
 
 // PageAction is something that only the user can do.
 type PageAction struct {
-	ID        string       `json:"id"`
-	UpdatedAt string       `json:"updated_at"`
-	AskedAt   string       `json:"asked_at"` // when it was filed
-	Number    string       `json:"number"`   // B1
-	Text      string       `json:"text"`
-	TextHTML  string       `json:"text_html"`
-	BodyHTML  string       `json:"body_html"` // the steps to take
-	FilesHTML string       `json:"files_html"`
-	Holds     []string     `json:"holds"`    // the numbers of this plan's tasks that wait on it
-	WaitsOn   []PageWaitOn `json:"waits_on"` // what has to happen before it's the user's turn
-	State     string       `json:"state"`    // ActionOpen, ActionDone (said done, closed or not) or ActionDropped
-	Status    string       `json:"status"`   // as a stored blocker's
-	Step      string       `json:"step"`     // failed or ""
-	Submit    string       `json:"submit"`   // as a question's: SubmitReview while it waits to be sent or reviewed
-	DoneAt    string       `json:"done_at"`  // when it was done or dropped
+	ID        string        `json:"id"`
+	UpdatedAt string        `json:"updated_at"`
+	AskedAt   string        `json:"asked_at"` // when it was filed
+	Number    string        `json:"number"`   // B1
+	Priority  plan.Priority `json:"priority"`
+	Text      string        `json:"text"`
+	TextHTML  string        `json:"text_html"`
+	BodyHTML  string        `json:"body_html"` // the steps to take
+	FilesHTML string        `json:"files_html"`
+	Holds     []string      `json:"holds"`    // the numbers of this plan's tasks that wait on it
+	WaitsOn   []PageWaitOn  `json:"waits_on"` // what has to happen before it's the user's turn
+	State     string        `json:"state"`    // ActionOpen, ActionDone (said done, closed or not) or ActionDropped
+	Status    string        `json:"status"`   // as a stored blocker's
+	Step      string        `json:"step"`     // failed or ""
+	Submit    string        `json:"submit"`   // as a question's: SubmitReview while it waits to be sent or reviewed, SubmitOther when sent back
+	// SentBack is OptionOther when the user picked "Something else instead" (plan.MarkOther), which leaves it open, and
+	// SentBackHTML their note; both "" otherwise.
+	SentBack     string `json:"sent_back"`
+	SentBackHTML string `json:"sent_back_html"`
+	DoneAt       string `json:"done_at"` // when it was done or dropped
 	// ResolvedAt is when it was closed; "" while it's open, though it may be said done.
 	ResolvedAt string `json:"resolved_at"`
 	// OutcomeHTML is how it went, or why nobody needs it anymore.
@@ -214,8 +221,8 @@ func NewPage(doc plan.Document, stamps map[string]plan.Stamp, comments []plan.Co
 	for i := range unlinked.Artifacts {
 		unlinked.Artifacts[i].TaskIDs = nil
 	}
-	unlinked.Plan.Tags = nil                            // the page shows them beside the status, as links
-	src := render(unlinked, "", len(doc.Artifacts) > 0) // an empty table there would only be in the way
+	unlinked.Plan.Tags, unlinked.Plan.Priority = nil, "" // the page shows them beside the status
+	src := render(unlinked, "", len(doc.Artifacts) > 0)  // an empty table there would only be in the way
 	// The header's Origin and Related Plans name other plans: link them.
 	for _, name := range []string{"Origin", "Related Plans"} {
 		linked := slotRefs(name, doc, func(l plan.Link) string {
@@ -251,7 +258,7 @@ type pageBuilder struct {
 }
 
 func (b *pageBuilder) build() (Page, error) {
-	p := Page{Slug: b.doc.Plan.Slug, Title: b.doc.Plan.Title, Status: b.doc.Plan.Status, Tags: b.doc.Plan.Tags, Sections: []PageSection{}, Phases: []PagePhase{}, Questions: []PageTask{}, Actions: []PageAction{}, Artifacts: len(b.doc.Artifacts)}
+	p := Page{Slug: b.doc.Plan.Slug, Title: b.doc.Plan.Title, Status: b.doc.Plan.Status, Tags: b.doc.Plan.Tags, Priority: b.doc.Plan.Priority, Sections: []PageSection{}, Phases: []PagePhase{}, Questions: []PageTask{}, Actions: []PageAction{}, Artifacts: len(b.doc.Artifacts)}
 	rows := b.placeIDs()
 	b.findEntries()
 	for _, r := range rows {
@@ -478,7 +485,7 @@ func (b *pageBuilder) task(t plan.Task) (PageTask, error) {
 		if !slices.Contains(b.doc.Holds(bl), t.ID) || !strings.HasPrefix(state(bl, b.doc, today()), "open") {
 			continue
 		}
-		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, Kind: bl.Kind, Yours: bl.Kind == plan.BlockerAction, Text: bl.Title, Href: b.blockerHref(bl), Replies: []PageComment{}}
+		w := PageWaitOn{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, Kind: bl.Kind, Priority: bl.Priority, Yours: bl.Kind == plan.BlockerAction, Text: bl.Title, Href: b.blockerHref(bl), Replies: []PageComment{}}
 		if bl.Kind == plan.BlockerTask {
 			w.Text = waitsOn(bl, b.doc)
 		}
@@ -526,7 +533,7 @@ func (b *pageBuilder) pageQuestion(bl plan.Blocker) (PageTask, error) {
 	one.root = pageMD.Parser().Parse(text.NewReader(one.src))
 	plain := one.inline(one.root)
 	q := PageTask{
-		Slug: bl.Slug, Title: plainText(plain), TitleHTML: plain, Kind: "question", Status: plan.StatusTodo,
+		Slug: bl.Slug, Title: plainText(plain), TitleHTML: plain, Kind: "question", Status: plan.StatusTodo, Priority: bl.Priority,
 		Anchor: strings.TrimPrefix(questionHref(bl), "#"), UpdatedAt: b.stamps[bl.ID].UpdatedAt, Breakdown: []string{}, Log: append([]string{}, b.log[bl.ID]...), WaitsOn: []PageWaitOn{},
 	}
 	if bl.Outcome != nil {
@@ -593,7 +600,7 @@ func (b *pageBuilder) waitOn(wait plan.Wait) (PageWaitOn, error) {
 	if t, ok := taskByID(b.doc, string(wait.BlockingTaskID)); ok {
 		w.Task, w.Href = t.Slug, b.taskHref(t)
 	} else if bl, ok := blockerByID(b.doc, string(wait.BlockingBlockerID)); ok {
-		w.Kind, w.Yours, w.Href = bl.Kind, true, "#blockers-"+bl.ID
+		w.Kind, w.Priority, w.Yours, w.Href = bl.Kind, bl.Priority, true, "#blockers-"+bl.ID
 		if bl.Kind == plan.BlockerQuestion {
 			w.Yours, w.Task, w.Href = false, bl.Slug, questionHref(bl)
 		}
@@ -616,7 +623,7 @@ func (b *pageBuilder) actions(p *Page) error {
 		if bl.Kind != plan.BlockerAction {
 			continue
 		}
-		a := PageAction{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, AskedAt: b.stamps[bl.ID].CreatedAt, Number: bl.Slug, Text: bl.Title, Holds: []string{}, WaitsOn: []PageWaitOn{}, State: ActionOpen}
+		a := PageAction{ID: bl.ID, UpdatedAt: b.stamps[bl.ID].UpdatedAt, AskedAt: b.stamps[bl.ID].CreatedAt, Number: bl.Slug, Priority: bl.Priority, Text: bl.Title, Holds: []string{}, WaitsOn: []PageWaitOn{}, State: ActionOpen}
 		for _, id := range b.doc.Holds(bl) {
 			if t, ok := taskByID(b.doc, id); ok {
 				a.Holds = append(a.Holds, t.Slug)
@@ -625,7 +632,10 @@ func (b *pageBuilder) actions(p *Page) error {
 		var errs [6]error
 		a.Replies, errs[5] = b.replies(bl.ID)
 		a.Status, a.Step, a.Submit = b.stamps[bl.ID].Status, b.stamps[bl.ID].Step, b.submit(bl)
-		if bl.ResolvedAt == nil && !bl.Replied() {
+		if bl.SentBack() {
+			a.SentBack, a.SentBackHTML, errs[4] = b.sentBack(bl)
+		}
+		if bl.ResolvedAt == nil && (!bl.Replied() || bl.SentBack()) {
 			a.WaitsOn, errs[3] = b.waitsOf(bl)
 		} else {
 			a.State, a.DoneAt = ActionDone, b.stamps[bl.ID].UpdatedAt

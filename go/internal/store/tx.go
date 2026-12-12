@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"gad/internal/mdplan"
@@ -16,6 +17,7 @@ import (
 // command can load a plan, change it and save it without another writer slipping in between.
 type Tx struct {
 	q     *db.Queries
+	write bool          // a read-write transaction: Try can take a step back
 	now   string        // created_at and updated_at for rows this transaction writes
 	warns []string      // statuses the blocked sync moved (blocked.go), reported once fn succeeds
 	force bool          // --force: save statuses that disagree with the blockers (blocked.go)
@@ -37,6 +39,33 @@ type Tx struct {
 // As records this transaction's change as made by c, and not by the Store's own Change: an agent that
 // gad serve started isn't the user.
 func (t *Tx) As(c Change) { t.by, t.place = c, c.place() }
+
+// Try runs fn, and when it fails takes back everything fn wrote, history included, and returns its error: the rest
+// of the transaction goes on as if fn hadn't run. It's for a step that's all or nothing within a larger save, such as
+// an agent's changes.
+func (t *Tx) Try(ctx context.Context, fn func() error) error {
+	if !t.write {
+		return errors.New("a read-only transaction can't try a change")
+	}
+	if err := t.q.Savepoint(ctx); err != nil {
+		return err
+	}
+	allowed, changeID, request, undoes := maps.Clone(t.allowed), t.changeID, t.request, slices.Clone(t.undoes)
+	planIDs, warns := len(t.planIDs), len(t.warns)
+	err := fn()
+	if err == nil {
+		return t.q.ReleaseSavepoint(ctx)
+	}
+	if e := t.q.RollbackToSavepoint(ctx); e != nil {
+		return errors.Join(err, e)
+	}
+	if e := t.q.ReleaseSavepoint(ctx); e != nil {
+		return errors.Join(err, e)
+	}
+	t.allowed, t.changeID, t.request, t.undoes = allowed, changeID, request, undoes
+	t.planIDs, t.warns = t.planIDs[:planIDs], t.warns[:warns]
+	return err
+}
 
 // newID makes an ID for a row the store adds itself.
 func (t *Tx) newID() string {
@@ -74,7 +103,7 @@ func (s *Store) update(ctx context.Context, by Change, fn func(*Tx) error) error
 	if err := s.checkStill(ctx, tx); err != nil {
 		return err
 	}
-	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: by, place: place}
+	t := &Tx{q: db.New(tx), write: true, now: s.now(), force: s.force, ids: s.newID, by: by, place: place}
 	if err := t.startHistory(ctx, s.newID); err != nil {
 		return err
 	}
@@ -140,7 +169,7 @@ func (s *Store) DryRun(ctx context.Context, fn func(*Tx) error) error {
 	if err := s.checkStill(ctx, tx); err != nil {
 		return err
 	}
-	t := &Tx{q: db.New(tx), now: s.now(), force: s.force, ids: s.newID, by: s.change}
+	t := &Tx{q: db.New(tx), write: true, now: s.now(), force: s.force, ids: s.newID, by: s.change}
 	if err := fn(t); err != nil {
 		return err
 	}
@@ -566,4 +595,41 @@ func (t *Tx) SetPlanTags(ctx context.Context, planID string, tags []string) (boo
 		return false, err
 	}
 	return true, t.q.SetPlanTags(ctx, db.SetPlanTagsParams{Tags: col, UpdatedAt: t.now, ID: planID})
+}
+
+// SetPlanPriority sets a stored plan's priority. Like the status, a save leaves it alone.
+// It reports whether it changed. The caller checks it's one of plan.Priorities.
+func (t *Tx) SetPlanPriority(ctx context.Context, planID string, priority plan.Priority) (bool, error) {
+	p, err := t.q.GetPlanByID(ctx, planID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil || p.Priority == string(priority) {
+		return false, err
+	}
+	return true, t.q.SetPlanPriority(ctx, db.SetPlanPriorityParams{Priority: string(priority), UpdatedAt: t.now, ID: planID})
+}
+
+// SetBlockerPriority sets the priority of a blocker of a plan or a request, by its ID; for one that a document has as a
+// task's wait, that's the wait's. A question or an action can have it changed at any time, also once it's asked. It
+// reports whether it changed. The caller checks it's one of plan.Priorities.
+func (t *Tx) SetBlockerPriority(ctx context.Context, id string, priority plan.Priority) (bool, error) {
+	b, err := t.q.GetBlockerByID(ctx, id)
+	// A document's task blocker goes by its wait's ID, which the blocker for another task can have too (docRows), also once
+	// that task is deleted and its blocker external: the document says which one it is.
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !onUser(b.Kind) {
+		row, rerr := docBlockerByID(ctx, t.q, id)
+		if rerr == nil {
+			b, err = t.q.GetBlockerByID(ctx, row.blockerID)
+		} else if !errors.Is(rerr, sql.ErrNoRows) {
+			return false, rerr
+		}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil || b.Priority == string(priority) {
+		return false, err
+	}
+	return true, t.q.SetBlockerPriority(ctx, db.SetBlockerPriorityParams{Priority: string(priority), ID: b.ID})
 }

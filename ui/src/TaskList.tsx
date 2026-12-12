@@ -1,11 +1,15 @@
+import { setTaskPriority } from './api'
 import { DataTable, type Column } from './components/DataTable'
 import { Bits, Html } from './Html'
 import { labelOf, needsOf, STATE, stateOf } from './needs'
-import { taskHref, type Page, type Task, type WorkedIn } from './plan'
+import { saveNow, type Live } from './live'
+import { isClosed, taskHref, type Page, type Task, type WorkedIn } from './plan'
+import { PriorityControl, PriorityMark } from './Priority'
 import { when } from './time'
 
 /** The Task List's table. The last column is worked out, and then the task's own Brief comments. */
-export function TaskList({ page }: { page: Page }) {
+export function TaskList({ live }: { live: Live }) {
+  const { page } = live
   const columns: Column<Task>[] = [
     { key: 'number', label: '#', primary: true, cell: (t) => (t.breakdown.length > 0 ? <a href={taskHref(t)}>{t.slug}</a> : t.slug) },
     { key: 'task', label: 'Task', cell: (t) => <Html as="span" html={t.title_html} /> },
@@ -18,7 +22,7 @@ export function TaskList({ page }: { page: Page }) {
         </>
       ),
     },
-    { key: 'priority', label: 'Priority', cell: (t) => t.priority[0].toUpperCase() + t.priority.slice(1) },
+    { key: 'priority', label: 'Priority', cell: (t) => <TaskPriority live={live} task={t} /> },
     { key: 'needs', label: 'What it needs', cell: (t) => <Needs page={page} task={t} /> },
   ]
   return (
@@ -31,6 +35,14 @@ export function TaskList({ page }: { page: Page }) {
     />
   )
 }
+
+/** A task's priority, changed in place. A closed plan's tasks keep theirs. */
+const TaskPriority = ({ live, task: t }: { live: Live; task: Task }) =>
+  isClosed(live.page) || t.kind !== 'task' || !t.priority ? (
+    <PriorityMark value={t.priority} />
+  ) : (
+    <PriorityControl value={t.priority} of={`task ${t.slug}`} save={(p) => saveNow(live, () => setTaskPriority(live.page.slug, t.slug, p))} />
+  )
 
 function Needs({ page, task: t }: { page: Page; task: Task }) {
   const needs = needsOf(page, t)

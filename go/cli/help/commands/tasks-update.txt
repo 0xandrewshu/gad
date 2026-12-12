@@ -8,7 +8,7 @@ Change the fields given on a task; the rest stay as they are.
               (no headings in them, and no line that starts with a bold label: **Options:**)
   status      todo, in_progress, completed, skipped, paused, blocked
   kind        task, todo; a todo made a task needs a phase_id
-  priority    high, medium, low
+  priority    highest, high, medium, low, lowest
   fixed       id, plan_id, created_at: leave them out, or send the stored value
   updated_at  send back the value you read: if the task changed since, nothing is saved
   worked_in   where work gad didn't see was done, on a task in progress or completed:

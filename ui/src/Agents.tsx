@@ -250,7 +250,7 @@ export function MachineLine({ live, run: r }: { live: Live; run: Run }) {
 }
 
 /** What an agent is doing with a question, or why it didn't reply, under what the user wrote on it. */
-export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; back: boolean; waiting: boolean }) {
+export function RunBox({ live, run: r, back, waiting, other }: { live: Live; run: Run; back: boolean; waiting: boolean; other?: boolean }) {
   const [error, setError] = useState('')
   const halt = () => stopAgents(live, r.task).catch((err: Error) => setError(`Not stopped: ${err.message}`))
   const box = (title: string, body: ReactNode, { at, warn }: { at?: ReactNode; warn?: boolean } = {}) => (
@@ -274,7 +274,7 @@ export function RunBox({ live, run: r, back, waiting }: { live: Live; run: Run; 
   switch (r.state) {
     case 'running':
       return box(
-        back ? 'An agent is replying to you' : 'An agent is checking your answer',
+        other ? 'An agent is doing what you asked' : back ? 'An agent is replying to you' : 'An agent is checking your answer',
         <>
           <p>{!back ? 'Work waits for this check. Changing your answer stops the agent. ' : waiting ? '' : 'Answering it yourself stops the agent. '}You can leave this page, and the agent goes on.</p>
           {stopButton('Stop')}

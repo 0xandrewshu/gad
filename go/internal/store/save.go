@@ -612,6 +612,7 @@ func buildDoc(
 		Plan: plan.Plan{
 			ID: p.ID, Slug: p.Slug, Title: p.Title,
 			Objective: strPtr(p.Objective), CreatedAt: strPtr(p.CreatedAt), Status: plan.PlanStatus(p.Status), Tags: planTags(p.Tags),
+			Priority: plan.Priority(p.Priority),
 		},
 		Phases: make([]plan.Phase, 0, len(phases)),
 		Tasks:  make([]plan.Task, 0, len(tasks)),
@@ -696,6 +697,7 @@ func (t *Tx) List(ctx context.Context) ([]plan.StoredPlan, error) {
 			Plan: plan.Plan{
 				ID: p.ID, Slug: p.Slug, Title: p.Title,
 				Objective: strPtr(p.Objective), CreatedAt: strPtr(p.CreatedAt), Status: plan.PlanStatus(p.Status), Tags: planTags(p.Tags),
+				Priority: plan.Priority(p.Priority),
 			},
 			Repo: strPtr(p.Repo), Branch: strPtr(p.Branch), Worktree: strPtr(p.Worktree),
 			UpdatedAt: p.UpdatedAt, OpenBlockers: blockers[p.ID],

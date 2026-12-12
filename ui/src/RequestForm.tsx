@@ -3,6 +3,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from './components/Button'
 import { send } from './api'
 import type { Plan } from './planOrder'
+import { PriorityControl, PriorityMark } from './Priority'
+import type { Priority } from './priority'
 import { autoLabel, eachPlan, fitsAction, onePerPlan, planMatches, requestPath, type Request } from './requestsData'
 import { setUnsaved } from './Updated'
 
@@ -27,6 +29,7 @@ export function RequestForm({
   const [text, setText] = useState(text0)
   const [action, setAction] = useState(action0)
   const [picked, setPicked] = useState<string[]>(picked0)
+  const [priority, setPriority] = useState<Priority>('medium')
   const [busy, setBusy] = useState<'' | 'send' | 'draft'>('') // while it's sent, nothing can change what's sent
   const [error, setError] = useState('')
   const [done, setDone] = useState<{ plan: string; request: Request }[]>([]) // made for some plans, before one failed
@@ -34,7 +37,7 @@ export function RequestForm({
   const empty = !text.trim() && !action.trim()
   // What's typed here isn't lost to a reload when gad serve is updated; a form that's closed, or whose
   // request was made, holds nothing.
-  const changed = text !== text0 || action !== action0 || picked.join() !== picked0.join()
+  const changed = text !== text0 || action !== action0 || picked.join() !== picked0.join() || priority !== 'medium'
   const alive = useRef(true)
   const part = useId()
   useEffect(() => setUnsaved(part, changed), [part, changed])
@@ -54,6 +57,7 @@ export function RequestForm({
         body: text.trim() || undefined,
         plans,
         check_only: draft,
+        priority,
       }).then((r) => r.request)
     let first: Request
     try {
@@ -132,6 +136,10 @@ export function RequestForm({
             />
           </div>
         </div>
+      </div>
+      <div className="with-priority">
+        <span className="head">Priority</span>
+        {busy ? <PriorityMark value={priority} /> : <PriorityControl value={priority} of="the request" foot="Agents don’t check it sooner." save={async (p) => setPriority(p)} />}
       </div>
       <p className="soft">The agent changes the plans you add. For an update or a request in your own words, also any other plan your text is about: you can remove a link later. A question needs none.</p>
       {done.length > 0 && (

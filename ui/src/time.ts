@@ -10,6 +10,15 @@ export function when(at: string, now = new Date()): string {
   return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year })}, ${time}`
 }
 
+/** A moment with its date, also today: "Dec 11 at 3:02 PM". */
+export function dated(at: string, now = new Date()): string {
+  if (!at) return ''
+  const d = new Date(at)
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ')
+  const year = d.getFullYear() === now.getFullYear() ? undefined : 'numeric'
+  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year })} at ${time}`
+}
+
 /** A moment as ISO 8601 in local time, to the minute: "2026-12-07 21:58". */
 export function isoMinute(at: string): string {
   const d = new Date(at)

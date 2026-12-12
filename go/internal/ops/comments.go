@@ -70,7 +70,8 @@ func newComment(obj Object, by Poster) (plan.Comment, error) {
 	if k, ok, err := obj.Str("kind"); err != nil {
 		return c, err
 	} else if ok {
-		if c.Kind = plan.CommentKind(k); !c.Kind.Valid() {
+		// A Conversation entry is gad's: only the restore of one that comments delete printed brings it back.
+		if c.Kind = plan.CommentKind(k); !c.Kind.Valid() && (!hasID || !c.Kind.Entry()) {
 			return c, BadKind(plan.CommentKinds, k)
 		}
 	}

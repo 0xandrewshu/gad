@@ -345,7 +345,15 @@ func (env Env) agents(files api.Files, dbPath string) *api.Agents {
 	by := env.userChange()
 	by.Actor, by.Agent, by.Session = "agent", "claude-code", ""
 	by.Cwd, by.Place = tildeHome(files.Root, env.Getenv("HOME")), env.placeAt(files.Root)
-	c := api.AgentConfig{Runner: agent.Claude{Gad: env.exe(), DB: dbPath, Log: env.Logger}, Change: by, Log: env.Logger, MergedPRs: ghMergedPRs}
+	shell := env.shellEnv()
+	merged := func(ctx context.Context, dir, branch string) ([]gitrepo.PR, error) {
+		var environ []string
+		if shell != nil {
+			environ = shell(ctx, dir)
+		}
+		return ghMergedPRs(ctx, dir, branch, environ)
+	}
+	c := api.AgentConfig{Runner: agent.Claude{Gad: env.exe(), DB: dbPath, Env: shell, Log: env.Logger}, Change: by, Log: env.Logger, MergedPRs: merged}
 	if env.MergedPRs != nil {
 		c.MergedPRs = func(ctx context.Context, _, branch string) ([]gitrepo.PR, error) { return env.MergedPRs(ctx, branch) }
 	}
@@ -364,6 +372,16 @@ func (env Env) agents(files api.Files, dbPath string) *api.Agents {
 		c.By.Repo = &repo.Name
 	}
 	return api.NewAgents(c)
+}
+
+// shellEnv is the environment the user's shell sets up in a folder (shellenv), which logs to env.Logger; nil when env
+// has no ShellEnv.
+func (env Env) shellEnv() func(ctx context.Context, dir string) []string {
+	if env.ShellEnv == nil {
+		return nil
+	}
+	env.ShellEnv.Log = env.Logger
+	return env.ShellEnv.For
 }
 
 // noAgents is the runner of a gad serve whose agents are turned off.

@@ -16,6 +16,7 @@ import (
 //
 //	**Kind**: user_action (or user_question)
 //	**State**: open
+//	**Priority**: High (left out when it's Medium)
 //	**Holds up**: 3.1, 3.2
 //	**Waits on**: 2.1, B2, plan-b:1.1
 //
@@ -30,7 +31,7 @@ const filesLabel = plan.BlockerFilesLabel
 
 var (
 	numberedRe  = regexp.MustCompile(`^(?:(B[1-9][0-9]*|[0-9]+[A-Z]*\.[0-9]+[A-Z]*)(?:\s+[—–-]+\s+|:\s*))?(.+)$`)
-	leadRe      = regexp.MustCompile(`^\*\*(Kind|State|Holds up|Waits on)\*\*:\s*(.*)$`)
+	leadRe      = regexp.MustCompile(`^\*\*(Kind|State|Priority|Holds up|Waits on)\*\*:\s*(.*)$`)
 	xplanWaitRe = regexp.MustCompile(`^([^\s:]+):([0-9]+[A-Z]*\.[0-9]+[A-Z]*|B[1-9][0-9]*)$`)
 	listSepRe   = regexp.MustCompile(`\s*,\s*`)
 )
@@ -124,6 +125,9 @@ func userBlocker(b plan.Blocker, d plan.Document, today string) string {
 		s += " " + idComment(idBlocker, b.ID)
 	}
 	s += "\n\n**Kind**: " + string(b.Kind) + "\n**State**: " + state(b, d, today)
+	if b.Priority != "" && b.Priority != plan.PriorityMedium {
+		s += "\n**Priority**: " + b.Priority.Label()
+	}
 	var holds, on []string
 	for _, id := range d.Holds(b) {
 		t, _ := taskByID(d, id)
@@ -255,6 +259,11 @@ func (p *parser) userBlocker(lines []string, fence []bool, i, end int, d *plan.D
 			b.Kind = plan.BlockerKind(strings.ToLower(value))
 		case "State":
 			st = value
+		case "Priority": // without the line it keeps the one it has
+			if b.Priority = plan.Priority(strings.ToLower(value)); !b.Priority.Valid() {
+				p.fail(at, "## Blockers: %q has the priority %q: want %s", b.Title, value, plan.PriorityNames)
+				return e, false
+			}
 		default:
 			var names []string
 			if value != "" && value != "—" {

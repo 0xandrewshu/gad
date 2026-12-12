@@ -6,8 +6,8 @@ import { actionBar, filterPlans, isOpen, machinesOf, nextSort, readFilters, read
 const substate = (status, yours, done, total) =>
   status !== 'active' ? undefined : yours > 0 ? 'waiting_on_you' : total > 0 && done === total ? 'finished_not_closed' : 'in_progress'
 
-const p = (title, { status = 'active', created = '2026-12-01', updated = '2026-12-01T10:00:00Z', done = 0, total = 0, blockers = 0, repo = 'github.com/acme/shop', ws = [], yours = 0, working = false, slug = title, tags } = {}) => ({
-  id: title, slug, title, status, tags, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total, in_progress: 0 }, open_blockers: blockers,
+const p = (title, { status = 'active', created = '2026-12-01', updated = '2026-12-01T10:00:00Z', done = 0, total = 0, blockers = 0, repo = 'github.com/acme/shop', ws = [], yours = 0, working = false, slug = title, tags, priority = 'medium' } = {}) => ({
+  id: title, slug, title, status, tags, priority, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total, in_progress: 0 }, open_blockers: blockers,
   stale: false, repo, workspaces: ws.map((b) => ({ slug: b, host: 'mac', machine: { id: `m-${b}`, name: b === 'y' ? 'travel' : 'studio' }, directory: `~/code/shop-${b}`, branch: `feat/${b}`, last_at: updated })),
   yours: Array.from({ length: yours }, (_, i) => ({ number: `B${i + 1}`, kind: 'user_question', title: 'Which?' })), agent_working: working,
   substate: substate(status, yours, done, total),
@@ -27,6 +27,17 @@ test('each column sorts both ways', () => {
   assert.equal(order(plans, 'created'), 'b C a') // a has no date: last both ways
   assert.equal(order(plans, '-created'), 'C b a')
   assert.equal(order(plans, '-updated'), 'b C a')
+})
+
+test('priority sorts the highest first on the first click, and filters', () => {
+  const plans = [p('m'), p('l', { priority: 'lowest' }), p('H', { priority: 'highest' }), p('m2'), p('h', { priority: 'high' })]
+  assert.deepEqual(nextSort({ column: 'updated', down: true }, 'priority'), { column: 'priority', down: true })
+  assert.equal(order(plans, '-priority'), 'H h m m2 l')
+  assert.equal(order(plans, 'priority'), 'l m m2 h H')
+  const f = readFilters('?priority=high')
+  assert.equal(filterPlans(plans, f).map((x) => x.title).join(' '), 'h')
+  assert.equal(writeQuery({ column: 'priority', down: true }, f), '?sort=-priority&priority=high')
+  assert.equal(readFilters('?priority=urgent').priority, '')
 })
 
 test('equal plans keep their order, both ways', () => {

@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const anyDaemon = `-- name: AnyDaemon :one
@@ -153,6 +154,36 @@ func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) error {
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const lastPlanJobEnd = `-- name: LastPlanJobEnd :one
+SELECT CAST(COALESCE(MAX(ended_at), '') AS TEXT) AS ended_at FROM agent_jobs
+WHERE plan_id = ?1 AND kind IN (/*SLICE:kinds*/?) AND ended_at IS NOT NULL
+`
+
+type LastPlanJobEndParams struct {
+	PlanID sql.NullString
+	Kinds  []string
+}
+
+// When the last of a plan's jobs of these kinds ended, "" for none: a job that waited for it (one review or Other run
+// of a plan at a time) has had its claim deadline only since then. agent_jobs_plan_id finds them.
+func (q *Queries) LastPlanJobEnd(ctx context.Context, arg LastPlanJobEndParams) (string, error) {
+	query := lastPlanJobEnd
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.PlanID)
+	if len(arg.Kinds) > 0 {
+		for _, v := range arg.Kinds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:kinds*/?", strings.Repeat(",?", len(arg.Kinds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:kinds*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var ended_at string
+	err := row.Scan(&ended_at)
+	return ended_at, err
 }
 
 const liveJobs = `-- name: LiveJobs :many

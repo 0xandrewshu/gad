@@ -103,6 +103,20 @@ func (t *Tx) syncStatuses(ctx context.Context, sv *saver, doc plan.Document, pla
 				}
 			}
 			from, changed := sv.statusFrom[id]
+			// Skipping a task lets go of the questions and actions that hold it up: the user's to decide once they've
+			// written on one.
+			if changed && from != string(tk.Status) && tk.Status == plan.StatusSkipped {
+				for _, b := range openBy[id] {
+					if !onUser(b.Kind) {
+						continue
+					}
+					if ok, err := t.mayLetGo(ctx, b.PlanID.String, b.ID, b.Outcome.String); err != nil {
+						return err
+					} else if !ok {
+						return &StatusError{i, id, tk.Slug, fmt.Sprintf("status skipped while %s holds it up: %s", b.Slug, theirsToDecide)}
+					}
+				}
+			}
 			if !changed || from == string(tk.Status) || (tk.Status != plan.StatusTodo && tk.Status != plan.StatusInProgress) {
 				continue
 			}

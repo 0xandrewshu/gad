@@ -203,7 +203,7 @@ func parseTask(lines []string, fence []bool, first int) (TaskPart, error) {
 		case FieldPriority:
 			v = strings.ToLower(strings.TrimSpace(v))
 			if !plan.Priority(v).Valid() {
-				err = fmt.Errorf("unknown priority %q (want High, Medium or Low)", v)
+				err = fmt.Errorf("unknown priority %q (want Highest, High, Medium, Low or Lowest)", v)
 			}
 		case FieldWaitsOn, FieldBlocks:
 			_, err = WaitItems(v)
@@ -322,7 +322,7 @@ func RenderTask(t plan.Task, d plan.Document, version string) []byte {
 	}
 	var b strings.Builder
 	b.WriteString("### Task " + t.Slug + " — " + t.Title + " " + idComment(typ, id) + "\n")
-	b.WriteString("\n**Status**: " + statusCell[t.Status] + "\n**Priority**: " + priorityCell[t.Priority])
+	b.WriteString("\n**Status**: " + statusCell[t.Status] + "\n**Priority**: " + t.Priority.Label())
 	if t.Kind.InTaskList() {
 		var items []string
 		for _, w := range TaskWaits(t, d) {

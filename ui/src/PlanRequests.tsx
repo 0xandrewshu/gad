@@ -1,12 +1,13 @@
 import { Menu } from '@base-ui/react/menu'
 import { useRef, useState } from 'react'
-import { send, type SetData } from './api'
+import { send, setRequestPriority, type SetData } from './api'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
 import { LocalDay } from './components/LocalDay'
 import { RequestDrawer } from './components/RequestDrawer'
 import type { Plan } from './planOrder'
 import { useLatest } from './latest'
+import { PriorityControl } from './Priority'
 import { RequestForm } from './RequestForm'
 import { requestPath, requestsOfPlan, REVIEW, statusOf, turnOf, type Listed, type Request, type RequestPage } from './requestsData'
 
@@ -107,6 +108,21 @@ export function RequestsTab({ planID, requests, error, set }: {
           </span>
         )
       },
+    },
+    {
+      key: 'priority',
+      label: 'Priority',
+      cell: (r) => (
+        <PriorityControl
+          value={r.priority}
+          of={`request ${r.slug}`}
+          foot="Saved at once."
+          save={async (p) => {
+            const page = await setRequestPriority(r.slug, p)
+            set({ requests: latest.current!.map((x) => (x.slug === r.slug ? { ...x, ...page.request } : x)) }, 'saved')
+          }}
+        />
+      ),
     },
     { key: 'updated', label: 'Updated', cell: (r) => <LocalDay time={r.updated_at} />, td: () => ({ className: 'nowrap' }) },
     {

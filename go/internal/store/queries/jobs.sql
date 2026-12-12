@@ -57,3 +57,9 @@ WHERE j.plan_id = ? AND j.entity = 'blockers' ORDER BY j.id;
 -- What was sent for one row as it stood (its updated_at when sent), the first first: the machines tried so far, and why
 -- each one came back. A send with no machine has none.
 SELECT machine_id, error FROM agent_jobs WHERE entity = ? AND row_id = ? AND sent_updated_at = ? AND ended_at IS NOT NULL ORDER BY id;
+
+-- name: LastPlanJobEnd :one
+-- When the last of a plan's jobs of these kinds ended, "" for none: a job that waited for it (one review or Other run
+-- of a plan at a time) has had its claim deadline only since then. agent_jobs_plan_id finds them.
+SELECT CAST(COALESCE(MAX(ended_at), '') AS TEXT) AS ended_at FROM agent_jobs
+WHERE plan_id = sqlc.arg(plan_id) AND kind IN (sqlc.slice(kinds)) AND ended_at IS NOT NULL;

@@ -280,3 +280,39 @@ func TestPushStarts(t *testing.T) {
 	u.run("a", "sync", "push", file) // nothing new
 	u.sameRuns("b started p:1.3 (unfinished)", "a started p:1.1 (unfinished)")
 }
+
+// TestNextOther: a question sent back with "Other:" goes to the next
+// agent with its own steps, all or nothing, and the note lets the agent drop it and the questions it names.
+func TestNextOther(t *testing.T) {
+	t.Parallel()
+	u := newUndoDB(t)
+	for _, title := range []string{"Keep it?", "Which one?"} {
+		u.run("setup", "blockers", "create", `{"plan_id":"p","kind":"user_question","title":"`+title+`","body":"Why.\n\n- A: Keep it.\n- B: Drop it.\n\nRecommendation: A.","holds":["1.3"]}`)
+	}
+	u.run("human", "blockers", "update", "p:B2", `{"outcome":"A"}`) // the user's answer: only their words let it go
+	u.run("human", "blockers", "update", "p:B1", `{"outcome":"Other: neither matters now; B2 goes too"}`)
+	code, out, why := u.try("a", "tasks", "next", "p")
+	if code != ExitOK {
+		t.Fatal(why)
+	}
+	if n := nextOf(t, out); n.Question == nil || n.Question.Slug != "B1" {
+		t.Fatalf("next: %s", out)
+	}
+	for _, want := range []string{"didn't decide this question", "gad runs start p:B1", "all or nothing", "change nothing, reply", `"outcome": null, "updated_at"`, "Dropped: done as your note asks"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("the steps don't say %q:\n%s", want, why)
+		}
+	}
+	at := nextOf(t, out).Question.UpdatedAt
+	if !strings.Contains(why, `"Dropped: done as your note asks", "updated_at": "`+at+`"`) {
+		t.Errorf("the close isn't bound to the note it was given:\n%s", why)
+	}
+	u.run("a", "runs", "start", "p:B1")
+	u.run("a", "blockers", "update", "p:B2", `{"outcome":"Dropped: the user's note on B1 says it goes"}`)
+	u.run("a", "blockers", "update", "p:B1", `{"outcome":"Dropped: done as your note asks","updated_at":"`+at+`"}`)
+	for _, ref := range []string{"p:B1", "p:B2"} {
+		if b := blockerOf(t, u.run("a", "blockers", "get", ref)); b.ResolvedAt == nil {
+			t.Errorf("%s is still open: %+v", ref, b)
+		}
+	}
+}

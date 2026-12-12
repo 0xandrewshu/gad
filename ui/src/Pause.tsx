@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { setPlanStatus } from './api'
 import { Button } from './components/Button'
-import type { Live } from './live'
+import { saveNow, type Live } from './live'
 import { isClosed, isPaused } from './plan'
 
 /** The pause mark: two bars. */
@@ -30,10 +30,7 @@ export function PauseButton({ live }: { live: Live }) {
     setBusy(true)
     setError('')
     try {
-      // An answer may be saving, and its reply would show the page from before this change: wait for it, as Send does.
-      if (!(await live.saved())) throw new Error('your last change isn’t saved yet. See the question')
-      const done = await setPlanStatus(page.slug, paused ? 'active' : 'paused')
-      await live.reload().catch(() => live.put(done)) // a save may have landed since
+      await saveNow(live, () => setPlanStatus(page.slug, paused ? 'active' : 'paused'))
     } catch (err) {
       setError(`Not ${paused ? 'resumed' : 'paused'}: ${(err as Error).message.replace(/\.$/, '')}.`)
     }

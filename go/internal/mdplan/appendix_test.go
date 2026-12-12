@@ -509,15 +509,15 @@ func TestTagsInFencedCode(t *testing.T) {
 	if tags != nil || strings.Join(out, "\n") != header {
 		t.Errorf("cutTags on a fenced example: tags %q, lines %q", tags, out)
 	}
-	got := withTags(header, []string{"ui"})
+	got := withPlanItems(header, plan.Plan{Tags: []string{"ui"}})
 	if want := header + "\n\n- **Tags**: ui"; got != want {
-		t.Errorf("withTags after a fenced Created:\n%s\nwant\n%s", got, want)
+		t.Errorf("withPlanItems after a fenced Created:\n%s\nwant\n%s", got, want)
 	}
 	outside := "- **Created**: 2026-12-01\n\n```md\n- **Tags**: example\n```"
 	if out, tags := cutTags(strings.Split(outside, "\n")); !slices.Equal(tags, nil) || len(out) != 5 {
 		t.Errorf("a real Created line and a fenced Tags: tags %q, lines %q", tags, out)
 	}
-	if got := withTags(outside, []string{"ui"}); !strings.HasPrefix(got, "- **Created**: 2026-12-01\n- **Tags**: ui\n\n```") {
-		t.Errorf("withTags after a real Created:\n%s", got)
+	if got := withPlanItems(outside, plan.Plan{Tags: []string{"ui"}}); !strings.HasPrefix(got, "- **Created**: 2026-12-01\n- **Tags**: ui\n\n```") {
+		t.Errorf("withPlanItems after a real Created:\n%s", got)
 	}
 }

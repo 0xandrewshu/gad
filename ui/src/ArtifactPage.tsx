@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { apiURL, useGet } from './api'
 import { Html } from './Html'
 import { Stale } from './Stale'
+import { TopBar } from './TopBar'
 
 // GET /api/plans/{slug}/artifacts/{artifact}: artifactPage in go/api/files.go. The two *html fields are
 // safe to insert, as a plan's are.
@@ -31,24 +32,27 @@ export function ArtifactPage({ plan, slug }: { plan: string; slug: string }) {
   }, [a])
   const planPage = `/plans/${encodeURIComponent(plan)}`
   return (
-    <main className="page">
-      <p className="crumb">
-        <a href="/">Plans</a> / <a href={planPage}>{plan}</a> / {a?.label ?? slug}
-      </p>
-      {a ? (
-        <>
-          <header className="file-head">
-            <Html as="h1" html={a.title_html} />
-            <p className="soft">{a.view === 'url' ? a.path : <code>{a.path}</code>}</p>
-            <p className="soft">{a.tasks.length ? <>For {links(a.tasks, planPage)}</> : 'For the whole plan'}</p>
-          </header>
-          <Contents a={a} raw={apiURL(`${address}/raw?v=${a.version}`)} />
-          <Stale error={error} />
-        </>
-      ) : (
-        <p role={error && 'alert'}>{error ? `Can't load this file: ${error}` : 'Loading…'}</p>
-      )}
-    </main>
+    <>
+      <TopBar at="plans" />
+      <main className="page">
+        <p className="crumb">
+          <a href="/">Plans</a> / <a href={planPage}>{plan}</a> / {a?.label ?? slug}
+        </p>
+        {a ? (
+          <>
+            <header className="file-head">
+              <Html as="h1" html={a.title_html} />
+              <p className="soft">{a.view === 'url' ? a.path : <code>{a.path}</code>}</p>
+              <p className="soft">{a.tasks.length ? <>For {links(a.tasks, planPage)}</> : 'For the whole plan'}</p>
+            </header>
+            <Contents a={a} raw={apiURL(`${address}/raw?v=${a.version}`)} />
+            <Stale error={error} />
+          </>
+        ) : (
+          <p role={error && 'alert'}>{error ? `Can't load this file: ${error}` : 'Loading…'}</p>
+        )}
+      </main>
+    </>
   )
 }
 

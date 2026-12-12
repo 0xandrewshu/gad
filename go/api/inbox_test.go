@@ -63,3 +63,68 @@ func TestInbox(t *testing.T) {
 		t.Errorf("got %d tasks, %d questions, %d actions; want %d, %d, %d", tasks, len(p.Questions), len(p.Actions), wantTasks, len(want.Questions), len(want.Actions))
 	}
 }
+
+// TestInboxRequests: the Inbox gets the blockers of open requests that wait on the user, with the repos and tags of the
+// request's plans, and the list of requests counts the ones that aren't settled. A finished request has none in either.
+func TestInboxRequests(t *testing.T) {
+	f := newAgentFixture(t)
+	ctx := context.Background()
+	f.newRequest(store.NewRequest{Kind: store.RequestClose}, "demo")
+	if w := f.post("/api/requests", `{"body": "Nothing to ask."}`); w.Code != http.StatusCreated {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	err := f.st.Update(ctx, func(tx *store.Tx) error {
+		doc, err := tx.Load(ctx, "demo")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.SetPlanTags(ctx, doc.Plan.ID, []string{"ui"}); err != nil {
+			return err
+		}
+		body := "Two ways.\n\n- A: one."
+		for _, b := range []store.NewRequestBlocker{{Kind: plan.BlockerQuestion, Title: "Which way?", Body: &body, Priority: plan.PriorityHigh}, {Kind: plan.BlockerAction, Title: "Merge it"}} {
+			if _, err := tx.AddRequestBlocker(ctx, "1", b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func() (inbox struct{ Requests []InboxRequest }, counts map[string]int) {
+		t.Helper()
+		var list struct{ Requests []ListedRequest }
+		for path, out := range map[string]any{"/api/inbox": &inbox, "/api/requests": &list} {
+			w := request(f.h, "GET", path, "localhost")
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET %s: %d %s", path, w.Code, w.Body)
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		counts = map[string]int{}
+		for _, r := range list.Requests {
+			counts[r.Slug] = r.OpenBlockers
+		}
+		return inbox, counts
+	}
+	inbox, counts := get()
+	if len(inbox.Requests) != 1 || counts["1"] != 2 || counts["2"] != 0 {
+		t.Fatalf("requests = %+v, counts = %v; want only request 1, with 2 blockers", inbox.Requests, counts)
+	}
+	q := inbox.Requests[0]
+	if q.Slug != "1" || !slices.Equal(q.Tags, []string{"ui"}) || len(q.Blockers) != 2 {
+		t.Fatalf("request = %+v", q)
+	}
+	if b := q.Blockers[0]; b.Slug != "B1" || b.Title != "Which way?" || b.Kind != string(plan.BlockerQuestion) || b.Status != store.StatusOpen || b.Priority != plan.PriorityHigh || b.Summary != "Two ways." || b.CreatedAt == "" {
+		t.Errorf("blocker = %+v", b)
+	}
+	if w := f.post("/api/requests/1/cancel", `{}`); w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if inbox, counts := get(); len(inbox.Requests) != 0 || counts["1"] != 0 {
+		t.Errorf("cancelled: requests = %+v, counts = %v", inbox.Requests, counts)
+	}
+}

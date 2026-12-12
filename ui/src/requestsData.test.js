@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cancellable, reopenable, agentLine, answerCall, CLARIFY, NEW, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, requestsOfPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, sidebarOrder, REVIEW } from './requestsData.ts'
+import { cancellable, reopenable, agentLine, answerCall, CLARIFY, NEW, OTHER, otherNote, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, requestsOfPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, sidebarOrder, REVIEW, conversationOf, nextSort, readSort, sortOf, sortRequests, writeSort } from './requestsData.ts'
 
 const r = (slug, state, more = {}) => ({
   slug,
@@ -38,6 +38,23 @@ test('groups: the user first, the finished ones newest first, and empty ones lef
     ],
   )
   assert.equal(yours([r('3', 'done'), r('4', 'open/failed'), r('6', 'ready/answers')]), 2)
+})
+
+test('the sort: highest first, the finished ones newest first, and the same for every section once picked', () => {
+  const at = (slug, state, priority, day) => r(slug, state, { priority, created_at: `2026-12-0${day}`, updated_at: `2026-12-0${9 - day}` })
+  const open = [at('2', 'open/failed', 'medium', 1), at('4', 'open/failed', 'low', 2), at('5', 'open/failed', 'highest', 3), at('6', 'open/failed', 'medium', 4)]
+  const done = [at('9', 'done', 'low', 5), at('3', 'dropped', 'high', 1)]
+  const order = (rows, picked) => sortRequests(rows, sortOf(rows, picked)).map((x) => x.slug)
+  assert.deepEqual(order(open), ['5', '2', '6', '4'], 'the same priority stays as it was')
+  assert.deepEqual(order(done), ['9', '3'])
+  assert.deepEqual(order(done, readSort('?sort=-priority')), ['3', '9'])
+  assert.deepEqual(order(open, readSort('?sort=created')), ['2', '4', '5', '6'])
+  assert.deepEqual(order(open, readSort('?sort=-updated')), ['2', '4', '5', '6'])
+  const asked = [at('2', 'open/questions', 'medium', 1), at('4', 'open/questions', 'low', 2)].map((x, i) => ({ ...x, open_blockers: i + 1 }))
+  assert.deepEqual(order(asked, nextSort(sortOf(asked), 'blockers')), ['4', '2'], 'the most blockers first')
+  for (const bad of ['', '?sort=', '?sort=-title', '?sort=toString']) assert.equal(readSort(bad), undefined, bad)
+  assert.equal(writeSort(nextSort({ column: 'number', down: true }, 'priority')), '?sort=-priority')
+  assert.equal(writeSort(nextSort({ column: 'priority', down: true }, 'priority')), '?sort=priority')
 })
 
 test('an issue, and an answer to it', () => {
@@ -191,6 +208,12 @@ test('answerCall: an option keyed clarify is an answer; only the built-in one se
   assert.deepEqual(answerCall(NEW, 'mine'), ['answer', { option: '', comment: 'mine' }])
 })
 
+test('answerCall: Something else instead sends it back with its note; otherNote reads it back', () => {
+  assert.deepEqual(answerCall(OTHER, 'Move 4.2 instead'), ['send_back', { other: true, comment: 'Move 4.2 instead' }])
+  assert.equal(otherNote('Other: Move 4.2 instead'), 'Move 4.2 instead')
+  assert.equal(otherNote('Please clarify.'), undefined)
+})
+
 test("a request's blocker reads as its stored state", () => {
   const at = (status, step = null) => {
     const { mark, text } = blockerStatus({ status, step })
@@ -224,6 +247,8 @@ test('a request’s closed blockers say when, and the last closed comes first', 
   const b = (id, resolved_at) => ({ id, status: resolved_at ? 'done' : 'open', step: null, resolved_at })
   const own = [b('a', null), b('b', '2026-12-03T09:00:00Z'), b('c', '2026-12-03T10:00:00Z')]
   assert.deepEqual(sidebarOrder(own, own).map((x) => x.id), ['c', 'b', 'a'])
+  const ranked = [{ ...b('d', null), priority: 'low' }, { ...b('e', null), priority: 'highest' }, { ...b('f', null), priority: 'low' }]
+  assert.deepEqual(sidebarOrder(ranked, ranked).map((x) => x.id), ['e', 'd', 'f'], 'the open ones by priority, then as they came')
   assert.match(blockerStatus(own[1]).text, /^Done, at /)
   assert.equal(blockerStatus(own[0]).text, 'Ready for you')
 })
@@ -232,4 +257,14 @@ test('Review plan is a request in words, which an open plan or a closed one can 
   assert.equal(kindOfAction(REVIEW.action), 'general')
   assert.ok(fitsAction({ status: 'active' }, REVIEW.action) && fitsAction({ status: 'completed' }, REVIEW.action))
   assert.match(REVIEW.text, /any plan needs to be updated/)
+})
+
+test('conversationOf: messages and entries newest first, with an Undone entry for a change taken back', () => {
+  const m = (id, at, more = {}) => ({ id, from: 'agent', title: 'An agent wrote', body: '', html: '', created_at: at, kind: '', entry: null, ...more })
+  const change = { what: 'change', id: 'c1', count: 1, undone_at: '2026-12-11T15:40:00Z', undone_by: 'user', request: null }
+  const got = conversationOf([m('reply', '2026-12-11T15:03:00Z'), m('entry', '2026-12-11T15:03:01Z', { kind: 'changed', entry: change }), m('ask', '2026-12-11T15:00:00Z', { from: 'you' })])
+  assert.deepEqual(got.map((c) => `${c.id} ${c.kind} ${c.actor}`), ['entry:undone undone user', 'entry changed agent', 'reply comment agent', 'ask comment user'])
+  // At one moment, the server's order (newest first) stands.
+  const at = '2026-12-11T15:03:00Z'
+  assert.deepEqual(conversationOf([m('entry', at, { kind: 'proposed', entry: { ...change, undone_at: '' } }), m('reply', at)]).map((c) => c.id), ['entry', 'reply'])
 })

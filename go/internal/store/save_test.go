@@ -121,7 +121,7 @@ func TestSaveThenLoadIdentical(t *testing.T) {
 	fakeClock(s)
 	in := basic(t)
 	r := save(t, s, in)
-	in.Plan.Status = plan.PlanActive // a new plan is active; the fixture leaves it out
+	in.Plan.Status, in.Plan.Priority = plan.PlanActive, plan.PriorityMedium // a new plan's; the fixture leaves them out
 	if !reflect.DeepEqual(r.Doc, in) {
 		t.Fatalf("returned doc differs:\n got %+v\nwant %+v", r.Doc, in)
 	}

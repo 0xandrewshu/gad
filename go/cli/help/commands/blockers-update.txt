@@ -12,13 +12,14 @@ answer in its thread (gad comments create), or replace it (gad blockers create -
                              a user action held up gets a Work Log entry.
   {"outcome": null, "review": "…"}
                              asks the user again, saying what's wrong or still missing.
-  {"outcome": "Dropped: …"}  closes one that nobody needs answered anymore. Once the user has
+  {"outcome": "Dropped: …"}  closes one nobody needs answered anymore. Once the user has
                              replied or commented on it, only with "user_asked": their words;
                              the same for taking a task out of holds.
   {"resolved_at": null}      opens it again
+  {"priority": "high"}       highest, high, medium, low or lowest: any kind, at any time
   {"holds": ["2.1", "2.2"]}  all the tasks that wait on a question or action; waits_on is the same
-A question whose outcome starts with "Clarify:" or "Request changes:" is sent back, and
-gad tasks next gives it to an agent. {"outcome": null} asks it again, and needs updated_at.
+An outcome starting "Clarify:", "Request changes:" (questions) or "Other:" sends it back, for
+gad tasks next to give an agent. {"outcome": null} asks it again, and needs updated_at.
   --dry-run                  run every check and print the result; save nothing
 id, plan_id and created_at can't change. Prints the blocker as get does.
 

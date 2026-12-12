@@ -3,7 +3,8 @@ usage: gad plans create [json] [--dry-run] [--force]
 
 Start a plan from the template, or store a whole one.
   markdown         a plan with the sections that a plan file has: gad help markdown
-  {"title": …}     plus optional objective and slug (default YYYY-MM-DD-<title>)
+  {"title": …}     plus optional objective, slug (default YYYY-MM-DD-<title>), tags
+                   and priority (highest, high, medium, low or lowest; default medium)
   {"plan": …, …}   a whole document, as gad plans convert prints it; missing IDs, plan_id,
                    created_at and lists are filled in, and items may name each other by slug
   --force          keep task statuses that disagree with their blockers

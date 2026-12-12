@@ -100,8 +100,9 @@ gad daemon status   # the server, when it last answered, and why the last try fa
 gad daemon poll     # or run it by hand, in the foreground, to watch it
 ```
 
-Where the global config picks a server, `gad daemon start` runs the poller in place of `gad serve`. The service
-keeps the `PATH` of the shell you ran it in, to find `claude`: run it again if that changes. The daemon asks the
+Where the global config picks a server, `gad daemon start` runs the poller in place of `gad serve`. Its agents get
+the environment your login shell sets up in their checkout (`docs/web-page.md`, "Agents in `gad serve`"). The service
+also keeps the `PATH` of the shell you ran it in, as the fallback when your shell can't be read. The daemon asks the
 server every 5 seconds and runs at most 2 agents at a time. The **Machines** page shows which are polling.
 
 **Who has a question.** The server decides, and each step answers or times out, so a question never waits for

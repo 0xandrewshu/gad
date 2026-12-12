@@ -3,7 +3,7 @@ import { Button } from './components/Button'
 import { Dialog } from './components/Dialog'
 import { get, send, setPlanStatus } from './api'
 import type { Page } from './plan'
-import { actionBar, type BarButton, type Plan } from './planOrder'
+import { actionBar, closed, type BarButton, type Plan } from './planOrder'
 import { requestPath } from './requestsData'
 
 export type Action = 'close' | 'combine' | 'spin_off'
@@ -12,8 +12,8 @@ export type Action = 'close' | 'combine' | 'spin_off'
  *. Change state pauses or resumes them at once, and Close and
  * Reopen open the request form, filled in for that action; Manage tasks has Update, which does the same, and Combine
  * and Spin off, which keep their dialog, which names the new plan and picks the tasks. Closed plans can only be
- * reopened. tags edits the picked plans' tags. Tags, Pause and Resume are for any plan; the rest make a request, so they
- * need plans without one already. */
+ * reopened. tags edits the picked plans' tags, and priority sets their priority at once; closed plans keep theirs. Tags,
+ * Priority, Pause and Resume are for any plan; the rest make a request, so they need plans without one already (). */
 export function ActionBar({
   picked,
   clear,
@@ -21,6 +21,7 @@ export function ActionBar({
   form,
   pause,
   tags,
+  priority,
 }: {
   picked: Plan[]
   clear: () => void
@@ -28,6 +29,7 @@ export function ActionBar({
   form: (action: string) => void
   pause: (to: 'paused' | 'active') => void
   tags: ReactNode
+  priority: ReactNode
 }) {
   const [why, setWhy] = useState(false)
   if (!picked.length) return null
@@ -72,6 +74,7 @@ export function ActionBar({
       )}
       <span className="divider" aria-hidden="true" />
       {tags}
+      {!picked.some(closed) && priority}
       {asked && (
         <small role="status" className="soft">
           {asked}

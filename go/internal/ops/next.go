@@ -10,8 +10,6 @@ import (
 	"gad/internal/store"
 )
 
-var priorityRank = map[plan.Priority]int{plan.PriorityHigh: 0, plan.PriorityMedium: 1, plan.PriorityLow: 2}
-
 // NextInput names the plan whose next task `gad tasks next <plan>` picks.
 type NextInput struct {
 	PlanID string
@@ -135,7 +133,7 @@ func Pick(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTask, 
 				pick = t
 			}
 		case t.Status == plan.StatusTodo:
-			if pick == nil || (pick.Status != plan.StatusInProgress && priorityRank[t.Priority] < priorityRank[pick.Priority]) {
+			if pick == nil || (pick.Status != plan.StatusInProgress && t.Priority.Rank() < pick.Priority.Rank()) {
 				pick = t
 			}
 		}
@@ -169,6 +167,10 @@ func Pick(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTask, 
 		if err != nil {
 			return out, err
 		}
+		if plan.IsOther(*q.Outcome) {
+			tx.Warn("%s", otherSteps(doc.Plan.Slug, q, reply))
+			return out, nil
+		}
 		tx.Warn("%s %s: the user sent this question back, and its outcome says why. Answer what they asked %s. "+
 			"Its title and body stay as filed. For \"Request changes:\", make the changes to what it's about; when the question itself "+
 			"has to change, replace it (gad blockers create, with replaces and why). For \"Clarify:\", if the question is no longer right, "+
@@ -185,6 +187,30 @@ func Pick(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTask, 
 			doc.Plan.Slug, int(store.RunRecent.Minutes()))
 	}
 	return out, nil
+}
+
+// otherSteps is what an agent does with a question or an action that the user sent back with "Other:": what their note
+// says, all or nothing, as gad serve's run does, with the changes an
+// agent's reply may make (store.TierOf).
+func otherSteps(slug string, q plan.StoredBlocker, reply string) string {
+	name := slug + ":" + q.Slug
+	what := "question"
+	if q.Kind == plan.BlockerAction {
+		what = "action"
+	}
+	return fmt.Sprintf("%s %s: the user didn't decide this %s, and its outcome (\"Other:\") says what to do instead. First say "+
+		"that you start on it, so that no other agent does: gad runs start %s. Then do what the note says, and only that: tasks' "+
+		"statuses and text, new tasks and to-dos, notes, waits and links, and, for this %s or a question or action the note "+
+		"names by number, dropping it (outcome \"Dropped: why\"), replacing it (gad blockers create, with replaces and why) or "+
+		"freeing a task it holds up (holds). Never delete a plan, a question or an action, answer a question for the user, "+
+		"change a question's words, edit comments, or make or cancel requests. It's all or nothing: check every change first, and if any isn't allowed or the "+
+		"note is unclear, change nothing, reply %s with what and why, and set its outcome to null (gad blockers update %s "+
+		"'{\"outcome\": null, \"updated_at\": \"%s\"}'), which gives it back to them. Otherwise make the changes, say "+
+		"what you changed %s, and close it with gad blockers update %s '{\"outcome\": \"Dropped: done as your note asks\", "+
+		"\"updated_at\": \"%s\"}', unless the note keeps it open: then set its outcome to null instead, with the same "+
+		"updated_at. If you replaced it, gad blockers create closed it already: don't close it again. If gad says it "+
+		"changed since, the user wrote a new note while you worked: leave it as it is, and say so %s.",
+		slug, q.Slug, what, name, what, reply, name, q.UpdatedAt, reply, name, q.UpdatedAt, reply)
 }
 
 // replyPlace says where to answer a question that was sent back: under the comment that holds why, which the page

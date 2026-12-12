@@ -1,7 +1,9 @@
 package plan
 
 import (
+	"fmt"
 	"io"
+	"regexp"
 	"slices"
 )
 
@@ -41,6 +43,40 @@ const (
 	CommentRaised   CommentKind = "raised"    // on a new question: the review it replies to filed it
 	CommentPlain    CommentKind = "comment"   // anything else
 )
+
+// Entries in a question's or a request's Conversation: what gad did with an
+// agent's changes when it saved its reply. Only gad writes them, so they aren't in CommentKinds, which people and agents
+// may write. The change or the request they're about is in the body's last line (EntryTrailer).
+const (
+	CommentChanged   CommentKind = "changed"   // the changes gad made, one line each; the trailer names their change
+	CommentProposed  CommentKind = "proposed"  // the changes kept for the user to Apply or Discard; the trailer names their request
+	CommentUnchanged CommentKind = "unchanged" // nothing changed, and why
+)
+
+// Entry reports whether k is one of the Conversation's entries, which only gad writes.
+func (k CommentKind) Entry() bool {
+	return k == CommentChanged || k == CommentProposed || k == CommentUnchanged
+}
+
+// EntryTrailer is the last line of an entry's body, which names the change (changed) or the request (proposed) it's
+// about. The page never shows it: markdown leaves an HTML comment out.
+func EntryTrailer(k CommentKind, id string) string {
+	what := "change"
+	if k == CommentProposed {
+		what = "proposal"
+	}
+	return fmt.Sprintf("<!-- gad:%s %s -->", what, id)
+}
+
+var entryRe = regexp.MustCompile(`<!-- gad:(change|proposal) ([0-9a-f-]+) -->\s*$`)
+
+// EntryRef reads the trailer of an entry's body: "change" or "proposal", and the ID. Both are "" when it has none.
+func EntryRef(body string) (what, id string) {
+	if m := entryRe.FindStringSubmatch(body); m != nil {
+		return m[1], m[2]
+	}
+	return "", ""
+}
 
 // CommentKinds lists the comment kinds.
 var CommentKinds = []CommentKind{CommentAnswer, CommentSendBack, CommentRewrite, CommentReview, CommentRaised, CommentPlain}

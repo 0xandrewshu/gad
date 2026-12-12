@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blockersOf } from './needs.ts'
-import { countOnYou, groupsOf, replyTo, sends, statusOf, statusText, toSubmit, newestFirst } from './status.ts'
+import { conversation, waitingProposals, withUndos, countOnYou, groupsOf, replyTo, sends, statusOf, statusText, toSubmit, newestFirst } from './status.ts'
 
 const task = (slug, more = {}) => ({ slug, title: slug, title_html: '', kind: 'task', status: 'todo', waits_on: [], question: null, ...more })
 // A question is written short: what's different from an open one.
@@ -10,7 +10,7 @@ const q = (slug, { status = 'todo', waits_on = [], qstatus = waits_on.length ? '
 const said = (kind, ...replies) => ({ kind, replies: replies.map((r) => ({ kind: r, questions: [], replies: [] })) })
 const reviewed = (verdict, ...questions) => ({ ...answered, qstatus: 'done', submit: '', replies: [{ kind: 'answer', replies: [{ kind: 'review', verdict, questions, replies: [] }] }] })
 const run = (slug, state, more) => ({ task: slug, state, started_at: '', problem: '', detail: '', ...more })
-const page = (tasks, runs = [], off = '', started = []) => ({ started, slug: 'demo', status: 'active', phases: [{ tasks: tasks.filter((t) => !t.question) }], questions: tasks.filter((t) => t.question), actions: tasks.flatMap((t) => t.waits_on.filter((w) => w.yours).map((w) => ({ ...w, state: 'open', status: 'open', step: '', submit: '', holds: [t.slug], waits_on: [] }))), agent: { off, where: '', max: 2, runs } })
+const page = (tasks, runs = [], off = '', started = []) => ({ started, slug: 'demo', status: 'active', phases: [{ tasks: tasks.filter((t) => !t.question) }], questions: tasks.filter((t) => t.question), actions: tasks.flatMap((t) => t.waits_on.filter((w) => w.yours).map((w) => ({ ...w, state: 'open', status: 'open', step: '', submit: '', holds: [t.slug], waits_on: [], replies: [] }))), agent: { off, where: '', max: 2, runs } })
 const status = (p, slug, now) => {
   const { you, later } = blockersOf(p)
   return statusText(statusOf(p, [...you, ...later].find((b) => b.key === slug)), now)
@@ -155,4 +155,50 @@ test('closed ones say when, and the last closed comes first', () => {
   const [done] = groupsOf(p, { you, later, outside })
   assert.deepEqual(done.items.map((b) => b.key), ['1.2', '1.1'])
   assert.match(statusOf(p, done.items[0]).text, /^Done, at .*\d:\d\d [AP]M$/)
+})
+
+test('Something else instead: its words, and what Submit does with it', () => {
+  const other = { qstatus: 'ready', sent_back: 'other', submit: 'other', replies: [said('send_back')] }
+  const one = (more, runs) => status(page([q('1.1', more)], runs), '1.1', Date.parse('2026-12-03T10:00:14Z'))
+  assert.equal(one(other), 'Needs review · something else asked')
+  assert.equal(one({ ...other, qstatus: 'review' }, [run('1.1', 'running', { started_at: '2026-12-03T10:00:00Z' })]), 'In review · an agent is doing what you asked 0:14')
+  const p = page([q('1.1', other), q('1.2', back)])
+  assert.equal(sends(p, blockersOf(p)).text, 'An agent replies to 1.2. An agent does what you asked on 1.1. Uses your Claude plan’s limits.')
+  // An action takes it too.
+  const a = page([task('2.1', { status: 'blocked', waits_on: [{ id: 'z', kind: 'user_action', yours: true, task: '', text: 'release' }] })])
+  Object.assign(a.actions[0], { status: 'ready', sent_back: 'other', submit: 'other' })
+  assert.equal(status(a, 'z'), 'Needs review · something else asked')
+})
+
+test('conversation: entries come out from under the note they answer', () => {
+  const c = (id, entry = null, ...replies) => ({ id, entry, replies })
+  const thread = [c('note', null, c('reply'), c('changed', { what: 'change' }), c('more', null, c('proposed', { what: 'proposal' })))]
+  const got = conversation(thread)
+  assert.deepEqual(got.map((x) => x.id), ['note', 'changed', 'proposed'])
+  assert.deepEqual(got[0].replies.map((x) => x.id), ['reply', 'more'])
+  assert.deepEqual(got[0].replies[1].replies, [])
+  // A reply written under an entry stands beside it, since an entry shows none.
+  const asked = conversation([c('changed', { what: 'change' }, c('why?', null, c('because')))])
+  assert.deepEqual(asked.map((x) => `${x.id}:${x.replies.map((r) => r.id)}`), ['changed:', 'why?:because'])
+})
+
+test('withUndos: an Undone entry for each change taken back, dated and signed by the undo', () => {
+  const at = '2026-12-11T15:11:00Z'
+  const changed = (id, undone_at = '', undone_by = '') => ({ id, kind: 'changed', actor: 'agent', created_at: at, updated_at: at, entry: { undone_at, undone_by } })
+  const got = withUndos([changed('a'), changed('b', '2026-12-11T15:40:00Z', 'user')])
+  assert.deepEqual(got.map((c) => `${c.id} ${c.kind} ${c.actor} ${c.created_at}`), [`a changed agent ${at}`, `b changed agent ${at}`, 'b:undone undone user 2026-12-11T15:40:00Z'])
+})
+
+test('after a note for Something else instead: for your note, an agent changed nothing, and proposals count', () => {
+  const draft = { request: { status: 'open', step: 'draft' } }
+  const note = (...replies) => ({ kind: 'send_back', actor: 'user', sent_back: 'other', created_at: '', entry: null, replies })
+  const entry = (kind, e = {}) => ({ kind, actor: 'agent', sent_back: '', created_at: '', entry: { request: null, ...e }, replies: [] })
+  const one = (more) => status(page([q('1.1', more)]), '1.1')
+  assert.equal(one({ status: 'skipped', qstatus: 'dropped', replies: [note(entry('changed'))] }), 'Dropped · for your note')
+  assert.equal(one({ replies: [note(entry('unchanged'))] }), 'Ready for you · an agent changed nothing')
+  // A newer answer isn't a note, so the old run's entry says nothing of it.
+  assert.equal(one({ qstatus: 'ready', status: 'completed', submit: 'review', replies: [note(entry('unchanged')), { kind: 'answer', actor: 'user', sent_back: '', replies: [] }] }), 'Needs review')
+  const p = page([q('1.1', { status: 'skipped', qstatus: 'dropped', replies: [note(entry('changed'), entry('proposed', draft))] }), q('1.2', { status: 'skipped', qstatus: 'dropped', replies: [note(entry('proposed', { request: { status: 'dropped', step: '' } }))] })])
+  assert.equal(countOnYou(p, blockersOf(p)), 1)
+  assert.deepEqual(waitingProposals(p.questions[0].question.replies).map((c) => c.kind), ['proposed'])
 })

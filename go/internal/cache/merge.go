@@ -37,7 +37,7 @@ type entity struct {
 }
 
 var (
-	planFields = []string{"slug", "title", "objective", "created_at", "status", "tags"}
+	planFields = []string{"slug", "title", "objective", "created_at", "status", "tags", "priority"}
 	entities   = []entity{
 		{list: "phases", fields: []string{"slug", "title"}},
 		{list: "tasks", fields: []string{
@@ -46,7 +46,7 @@ var (
 		}},
 		{list: "notes", fields: []string{"task_id", "title", "kind", "body"}, fixed: []string{"slug"}},
 		{
-			list: "blockers", fields: []string{"task_id", "blocking_task_id", "title", "kind", "body", "relevant_files", "outcome", "resolved_at"},
+			list: "blockers", fields: []string{"task_id", "blocking_task_id", "title", "kind", "body", "relevant_files", "outcome", "resolved_at", "priority"},
 			fixed: []string{"slug"}, readOnly: []string{"blocking_task_ref", "blocking_task_status"},
 		},
 		{
@@ -752,7 +752,7 @@ func nextSlug(tasks []item, phase string) string {
 // markers, for writing a conflicted draft back to the cache.
 func marshalDoc(p item, lists map[string][]item, withDeleted bool) ([]byte, error) {
 	order := map[string][]string{
-		"plan":   {"id", "slug", "title", "objective", "created_at", "tags"},
+		"plan":   {"id", "slug", "title", "objective", "created_at", "tags", "priority"},
 		"phases": {"id", "plan_id", "slug", "title"},
 		"tasks": {
 			"id", "plan_id", "phase_id", "slug", "title", "kind", "status", "priority", "comments",
@@ -761,7 +761,7 @@ func marshalDoc(p item, lists map[string][]item, withDeleted bool) ([]byte, erro
 		"notes": {"id", "plan_id", "task_id", "slug", "title", "kind", "body"},
 		"blockers": {
 			"id", "plan_id", "task_id", "blocking_task_id", "slug", "title", "kind", "body", "relevant_files",
-			"outcome", "resolved_at", "blocking_task_ref", "blocking_task_status",
+			"outcome", "resolved_at", "priority", "blocking_task_ref", "blocking_task_status",
 		},
 		"waits":     {"id", "plan_id", "task_id", "blocker_id", "blocking_task_id", "blocking_blocker_id", "blocking_ref", "blocking_open"},
 		"links":     {"id", "plan_id", "from_task_id", "to_plan_id", "to_task_id", "slug", "title", "kind", "orphan", "to_ref"},
