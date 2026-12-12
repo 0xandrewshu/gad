@@ -21,6 +21,7 @@ import (
 	"gad/internal/config"
 	"gad/internal/gitrepo"
 	"gad/internal/plan"
+	"gad/internal/release"
 	"gad/internal/service"
 	"gad/internal/shellenv"
 	"gad/internal/store"
@@ -486,8 +487,8 @@ func noServer(env Env, path string) error {
 }
 
 // mayUpgrade refuses to let a gad built in a checkout upgrade the shared database: the migration may
-// never be merged, and every other gad would refuse the database from then on. An installed gad may,
-// and so may any gad with another database.
+// never be merged, and every other gad would refuse the database from then on. The same goes for a prerelease,
+// whose migration may still change. An installed release may, and so may any gad with another database.
 func mayUpgrade(env Env, path string, from, to int64) error {
 	if env.Config == nil || !sameFile(path, env.Config.SharedDB) {
 		return nil
@@ -497,6 +498,10 @@ func mayUpgrade(env Env, path string, from, to int64) error {
 		return fmt.Errorf("%s is the shared database, and gad can't tell if this is an installed gad, the only one that may upgrade it: %w", path, err)
 	}
 	if !ok {
+		if v := buildVersion(); prerelease(v) {
+			return fmt.Errorf("%s is the shared database, at version %d, and this gad, the prerelease %s, would upgrade it to %d. "+
+				"Only a full release may do that. %s", path, from, v, to, prereleaseHelp)
+		}
 		return nil
 	}
 	return fmt.Errorf("%s is the shared database, at version %d, and this gad, built in %s, would upgrade it to %d. "+
@@ -506,7 +511,17 @@ func mayUpgrade(env Env, path string, from, to int64) error {
 		path, from, root, to, repoDB, repoDB, config.RepoDir, config.FileName)
 }
 
-// mayCreate refuses to let a gad built in a checkout create the shared database, for the same reason. An
+// prereleaseHelp is what to do when a prerelease is refused the shared database.
+const prereleaseHelp = "To try the prerelease, give it another database with --db or GAD_DB, such as a copy of a backup " +
+	"(docs/releasing.md, \"Prereleases\"). To go back to a release: gad update --version X.Y.Z"
+
+// prerelease reports whether a gad of this version is a dev, alpha, beta or rc build.
+func prerelease(version string) bool {
+	v, ok := release.ParseVersion(version)
+	return ok && v.Prerelease()
+}
+
+// mayCreate refuses to let a gad built in a checkout, or a prerelease, create the shared database, for the same reason. An
 // empty file counts as missing: SQLite makes one on the way to a database.
 func mayCreate(env Env, path string) error {
 	if env.Config == nil {
@@ -532,6 +547,10 @@ func mayCreate(env Env, path string) error {
 		return fmt.Errorf("%s is the shared database, and gad can't tell if this is an installed gad, the only one that may create it: %w", path, err)
 	}
 	if !ok {
+		if v := buildVersion(); prerelease(v) {
+			return fmt.Errorf("%s is the shared database, which doesn't exist yet, and this gad, the prerelease %s, would create it. "+
+				"Only a full release may do that. %s", path, v, prereleaseHelp)
+		}
 		return nil
 	}
 	return fmt.Errorf("%s is the shared database, which doesn't exist yet, and this gad, built in %s, would create it. "+

@@ -1,7 +1,8 @@
 name: Release
 
 # Pushing a tag vX.Y.Z builds gad for every platform and publishes a GitHub release, which
-# utils/release/external/install.sh downloads from. How to cut one: docs/releasing.md.
+# utils/release/external/install.sh downloads from. vX.Y.Z-alpha.N (or beta, rc, dev) publishes a
+# prerelease, which machines don't update to by themselves. How to cut one: docs/releasing.md.
 
 on:
   push:
@@ -11,9 +12,10 @@ on:
 permissions:
   contents: read
 
-# One release at a time, never cancelled halfway.
+# One full release at a time, never cancelled halfway. A prerelease has a group of its own: GitHub keeps only the
+# newest waiting run of a group, so it could otherwise drop a full release that's waiting.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ contains(github.ref_name, '-') && github.ref_name || 'release' }}
   cancel-in-progress: false
 
 jobs:
@@ -53,6 +55,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write # creates the release
+      actions: read # finds a dev build's Check run
     steps:
       # Full history: the next step checks that the tag is on main.
       - name: Checkout code
@@ -62,14 +65,26 @@ jobs:
           persist-credentials: false
 
       - name: Check the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ ! $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::The tag isn't vX.Y.Z (no -rc or other suffix)."
+          if [[ ! $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(dev|alpha|beta|rc)\.[1-9][0-9]{0,8})?$ ]]; then
+            echo "::error::The tag isn't vX.Y.Z or vX.Y.Z-alpha.N (or beta, rc, dev)."
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::The tagged commit isn't on main."
+          # A dev build is internal, and may come from a branch that isn't merged.
+          if [[ $GITHUB_REF_NAME != *-dev.* ]] && ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit isn't on main. Only a dev build's may be elsewhere."
             exit 1
+          fi
+          # release_cli.sh checks this for every release. A dev build's code may not be reviewed, so a tag pushed
+          # without the script has to have passed too.
+          if [[ $GITHUB_REF_NAME == *-dev.* ]]; then
+            check=$(gh run list --workflow check.yml --commit "$GITHUB_SHA" --limit 1 --json conclusion --jq '.[].conclusion')
+            if [[ $check != success ]]; then
+              echo "::error::Check hasn't passed on the tagged commit: ${check:-no finished run}."
+              exit 1
+            fi
           fi
 
       # No cache: a release is built only from the tagged source and checksummed modules.
@@ -96,4 +111,12 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --verify-tag --generate-notes
+        # --prerelease keeps it from being GitHub's latest release, the one every machine updates to.
+        # The notes start at the last full release, so that a release's don't start at its last alpha.
+        run: |
+          options=()
+          if [[ $GITHUB_REF_NAME == *-* ]]; then options+=(--prerelease); fi
+          previous=$(git tag --list 'v*' --merged "$GITHUB_SHA" --sort=-version:refname | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' |
+            grep -Fxv "$GITHUB_REF_NAME" | sed -n 1p)
+          if [[ -n $previous ]]; then options+=(--notes-start-tag "$previous"); fi
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --verify-tag --generate-notes "${options[@]}"

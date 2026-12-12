@@ -6,7 +6,7 @@
 #
 # Downloads need a token that can read the release: $GH_TOKEN, else $GITHUB_TOKEN,
 # else `gh auth token`. Other settings, all optional (put them after the pipe: `| GAD_VERSION=… sh`):
-#   GAD_VERSION       the release to install, such as v0.1.0 (default: the latest)
+#   GAD_VERSION       the release to install, such as v0.1.0 or v0.2.0-alpha.1 (default: the latest)
 #   GAD_INSTALL_DIR   where to put gad (default: ~/.local/bin)
 #
 # See docs/releasing.md.
@@ -72,6 +72,9 @@ main() {
     die "can't read release ${GAD_VERSION:-latest} of $REPO. A 404 means there's no such release, or no token that can read the release: run 'gh auth login', or set GH_TOKEN"
   tag=$(tr ',{}' '[\n*]' <"$tmp/release.json" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
   [ -n "$tag" ] || die "can't find the version in GitHub's answer"
+  if [ -z "${GAD_VERSION:-}" ]; then
+    case "$tag" in *-*) die "GitHub's latest release, $tag, is a prerelease. To install it anyway, set GAD_VERSION=$tag" ;; esac
+  fi
 
   archive=gad_${os}_${arch}.tar.gz
   asset checksums.txt

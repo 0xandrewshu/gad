@@ -28,7 +28,8 @@ and says to run `make tools`.
 
 "Changed" means the files that differ between the remote's copy of each pushed branch and the
 commit being pushed; for a new branch, the base is where it forked from the remote's default
-branch.
+branch. A tag on a commit that's already on one of the remote's branches changes nothing, such as a
+release's.
 
 | Check           | Runs when                                           | What it does                                                    |
 |-----------------|-----------------------------------------------------|-----------------------------------------------------------------|

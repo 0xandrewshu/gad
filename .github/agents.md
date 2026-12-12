@@ -8,7 +8,7 @@ How the workflows in `.github/workflows/` are written. zizmor and actionlint
 | `check.yml`                      | every PR to main; weekly and by hand with `-race`; a push to main that changes the dependencies or the workflow | size, gitleaks, `make ci-static`, govulncheck, `gad plans validate` on every plan, the web page and release builds; `go test` in parallel shard jobs |
 | `check-gh-action-security.yml`   | PRs touching `.github/` or `utils/release/external/action.yml`, weekly, by hand | zizmor and actionlint on the workflows, zizmor on `utils/release/external/action.yml`      |
 | `check-setup-action.yml`         | PRs touching `utils/release/external/action.yml`                     | runs the setup action and the gad it installs                                  |
-| `release.yml`                    | a pushed tag `vX.Y.Z`                         | tests, builds and publishes a release (`docs/releasing.md`)                    |
+| `release.yml`                    | a pushed tag `vX.Y.Z` or `vX.Y.Z-alpha.N`     | tests, builds and publishes a release or prerelease (`docs/releasing.md`)      |
 
 ## Pin every action by commit SHA
 

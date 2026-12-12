@@ -13,7 +13,7 @@ raw.githubusercontent.com.
 | `utils/release/external/install.sh` | Downloads a release, checks its SHA-256 and installs it                    |
 | `utils/release/external/action.yml` | The same for a GitHub Actions job, built from source                       |
 | `utils/release/internal/release-build.sh` | Builds the archives: linux and darwin, amd64 and arm64                     |
-| `.github/workflows/release.yml` | Runs on a `vX.Y.Z` tag: builds the web page in its own job, then tests, builds gad and publishes                           |
+| `.github/workflows/release.yml` | Runs on a `vX.Y.Z` or `vX.Y.Z-alpha.N` tag: builds the web page in its own job, then tests, builds gad and publishes                           |
 
 ## Install with curl
 
@@ -72,15 +72,17 @@ The updater relies on the archives' names, `checksums.txt` and the line `Current
 (`go/internal/release/`). Change them only in a way that the gads already installed understand.
 
 ```sh
-bin/release_cli.sh           # suggests the next minor version, or v0.1.0 for the first release
-bin/release_cli.sh v0.1.1    # a given version, higher than the last
-bin/release_cli.sh --wait    # also watches the release until it's published
+bin/release_cli.sh                                    # suggests the next minor version, or v0.1.0 for the first release
+bin/release_cli.sh --publish-version v0.1.1           # a given version, higher than the last
+bin/release_cli.sh --publish-version v0.1.1 --yes     # headless: publishes without asking
+bin/release_cli.sh --wait                             # also watches the release until it's published
 ```
 
-It tags the tip of `origin/main`, whatever you have checked out, and needs `gh` logged in. It stops
-if the Check workflow hasn't passed on that code (a run on `main` at that commit, or else the merged PR's
-run, if it tested the current `main`), and asks before it pushes the tag, which is what
-publishes the release. It returns once the tag is pushed, so a failure in the release workflow shows
+It tags the tip of `origin/main`, whatever you have checked out, and needs `gh` logged in. It fetches
+`main` and reads the remote's tags first, and stops if the version isn't higher than the last release, if
+`main` has no commits since then, or if the Check workflow hasn't passed on that code (a run on `main` at that commit, or else the merged PR's
+run, if it tested the current `main`). It asks before it pushes the tag, which is what
+publishes the release; `--yes` skips only that question, not the checks. It returns once the tag is pushed, so a failure in the release workflow shows
 only on GitHub. With `--wait` it watches the workflow, fails if that does, and lists what was published.
 
 By hand, it's:
@@ -91,6 +93,51 @@ git tag v0.1.0 origin/main
 git push origin v0.1.0
 ```
 
-The workflow refuses a tag that isn't `vX.Y.Z` or isn't on `main`. Watch it with
+The workflow refuses a tag that isn't `vX.Y.Z` or a prerelease's, or isn't on `main` (a dev build's may be elsewhere). Watch it with
 `gh run list --workflow release.yml`. If it fails before publishing, fix `main` and tag the next
 version.
+
+### Prereleases
+
+A prerelease puts a build of `main` on the machines you choose, while the others stay on the last release:
+
+```sh
+bin/release_cli.sh --publish-version v0.19.0-alpha.1 --yes
+gad update --version 0.19.0-alpha.1    # on the machine that should have it
+gad update --version 0.18.0            # and back
+```
+
+A gad from v0.17.0 or before doesn't know these versions. Install the first one over it with
+`GAD_VERSION=v0.18.0-alpha.1` ("Install with curl", above).
+
+| Version             | For                                                                                  |
+|---------------------|--------------------------------------------------------------------------------------|
+| `vX.Y.Z-dev.N`      | An internal build, also of a branch that isn't merged. Numbered by itself, so one can also come after an alpha or an rc  |
+| `vX.Y.Z-alpha.N`    | Early: things are missing or will change                                             |
+| `vX.Y.Z-beta.N`     | Complete, and needs trying out                                                       |
+| `vX.Y.Z-rc.N`       | Released as `vX.Y.Z` unless a problem turns up                                       |
+
+- **Order:** dev, alpha, beta, rc, then `vX.Y.Z`. N starts at 1. The script refuses a step back, such as an alpha
+  after a beta, and any prerelease of a version that's out.
+- **It's as strict as for a release:** the tip of `main` (or a dev build's branch, below), with Check passed. It needs commits since the last one of
+  its stage; going on to the next stage, or to `vX.Y.Z`, can be on the same commit.
+- **No machine gets one by itself.** A machine that has one updates itself to the next release (`vX.Y.Z`), but not to
+  another prerelease.
+- **It doesn't create or upgrade the shared database,** as its migration could still change, and the other gads would
+  refuse the database. So with a new migration it stops at the first command that needs the database. Try it on a
+  copy of a backup (`gad db backup-ls` names them):
+
+  ```sh
+  cp ~/.config/gad/gad.db.bak-day-20261212 /tmp/try.db
+  GAD_DB=/tmp/try.db gad plans list
+  ```
+
+**A dev build of a branch that isn't merged:**
+
+```sh
+bin/release_cli.sh --publish-version v0.18.0-dev.1 --branch feat/x --yes
+```
+
+It takes the branch as it is on `origin`, so push first. Check must have passed on that commit: in the branch's PR, or
+started with `gh workflow run check.yml --ref feat/x`. The branch must have the last release in it, so rebase an old
+one first. Its release is built by the branch's own `release.yml`, like any tag's.

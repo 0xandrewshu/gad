@@ -41,6 +41,10 @@ func runInstall(t *testing.T, srv *releasetest.GitHub, dir string, env ...string
 func TestInstall(t *testing.T) {
 	const gad = "#!/bin/sh\necho new\n"
 	srv := fakeReleases(t, gad, false)
+	srv.Publish(t, "v1.3.0-alpha.1", []byte(gad))
+	if out, err := runInstall(t, srv, t.TempDir(), "GAD_VERSION=v1.3.0-alpha.1"); err != nil || !strings.Contains(out, "Installed gad v1.3.0-alpha.1 to ") {
+		t.Errorf("a prerelease: %v\n%s", err, out)
+	}
 	for _, env := range [][]string{nil, {"GAD_VERSION=v1.2.3"}, {"GAD_VERSION=1.2.3"}} {
 		home := t.TempDir()
 		bin := filepath.Join(home, ".local", "bin")
@@ -58,6 +62,21 @@ func TestInstall(t *testing.T) {
 		if files, _ := os.ReadDir(bin); len(files) != 1 {
 			t.Errorf("%v: %s holds %v, want only gad", env, bin, files)
 		}
+	}
+}
+
+// TestInstallLatestPrerelease: a prerelease that GitHub wrongly calls the latest is installed only by name.
+func TestInstallLatestPrerelease(t *testing.T) {
+	srv := fakeReleases(t, "old", false)
+	srv.Publish(t, "v1.3.0-alpha.1", []byte("new"))
+	srv.SetLatest("v1.3.0-alpha.1")
+	dir := t.TempDir()
+	out, err := runInstall(t, srv, dir)
+	if err == nil || !strings.Contains(out, "v1.3.0-alpha.1, is a prerelease") {
+		t.Errorf("err %v, want a refusal in:\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".local", "bin", "gad")); !os.IsNotExist(err) {
+		t.Errorf("gad was installed: %v", err)
 	}
 }
 

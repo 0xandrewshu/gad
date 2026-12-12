@@ -1125,8 +1125,8 @@ A newer gad upgrades the database when it opens it. It first copies it to
 `<database>.bak-v<version>-<time>` beside it, says so on stderr, and keeps the newest five copies.
 To go back to the older gad, stop every gad, delete the database's `-wal` and `-shm` files, and move the copy over the
 database: `db backup-restore` upgrades what it restores.
-A gad built in a checkout never creates or upgrades the global database, since its migration may not be merged: only
-an installed one does.
+A gad built in a checkout never creates or upgrades the global database, since its migration may not be merged, and
+nor does a prerelease, whose migration may still change: only an installed release does.
 From then on an older gad refuses it, reads
 included, with `is at version 3, but this gad only knows versions up to 2`: update the older gad.
 
@@ -1236,7 +1236,7 @@ gad, and says so once on stderr: `updated gad to v0.3.0 (was v0.2.0)`.
 ```sh
 gad update                   # install the latest release now
 gad update --check           # only look
-gad update --version 0.2.0   # install that one, also an older one
+gad update --version 0.2.0   # install that one, also an older one, or a prerelease (0.3.0-alpha.1)
 gad version                  # which gad this is, and whether the installed one has a newer release
 ```
 
@@ -1254,6 +1254,9 @@ gad version                  # which gad this is, and whether the installed one 
 - **After going back** to an older release, automatic updates pass over the ones up to the newest known then, and go
   on with the next. `gad update` installs the latest all the same. An older gad refuses a database that a newer one
   has upgraded: "The database", above, says how to go back.
+- **A prerelease** (`-dev.N`, `-alpha.N`, `-beta.N` or `-rc.N`) is installed only when you name it. It updates itself to
+  the next release, never to another prerelease, and doesn't create or upgrade the shared database:
+  `docs/releasing.md`, "Prereleases".
 - **The token** is `$GH_TOKEN`, else `$GITHUB_TOKEN`, else the one `gh` has stored. One that can't read gad's
   releases is passed over.
 - **A running `gad serve`** restarts by itself as the new gad, within 5 minutes and on the same address. Agents that are

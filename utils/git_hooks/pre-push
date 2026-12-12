@@ -7,8 +7,9 @@
 #
 # What "changed" means: the files that differ between the remote's copy of each pushed branch and
 # the commit being pushed. For a new branch, the base is where it forked from the remote's default
-# branch. The checks themselves run on the working tree, so uncommitted changes count too; the
-# hook warns when there are any.
+# branch. A tag on a commit that's already on one of the remote's branches changes nothing. The
+# checks themselves run on the working tree, so uncommitted changes count too; the hook warns when
+# there are any.
 #
 # Which checks run:
 #   any change          gitleaks over the pushed commits (backstop for pre-commit's scan)
@@ -35,8 +36,11 @@ base=""    # base of the first pushed ref, for golangci-lint --new-from-rev
 ranges=()  # base..local per pushed ref, for gitleaks
 changed="" # newline-separated changed paths, across all pushed refs (read with -z, so unquoted)
 
-while read -r _local_ref local_sha _remote_ref remote_sha; do
+while read -r _local_ref local_sha remote_ref remote_sha; do
   [[ $local_sha == "$ZERO" ]] && continue # branch deletion: nothing to check
+  if [[ $remote_ref == refs/tags/* && -n $(git for-each-ref --contains "$local_sha" "refs/remotes/$remote/") ]]; then
+    continue # its code was checked when the branch was pushed
+  fi
   if [[ $remote_sha != "$ZERO" ]] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
     ref_base=$remote_sha
   else
@@ -54,7 +58,7 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
 done
 
 if ((${#ranges[@]} == 0)); then
-  exit 0 # only deletions
+  exit 0 # only deletions, and tags on code that's pushed
 fi
 
 changed_matches() { grep -qE "$1" <<<"$changed"; }

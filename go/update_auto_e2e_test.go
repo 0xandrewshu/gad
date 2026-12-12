@@ -259,6 +259,27 @@ func TestHeldRelease(t *testing.T) {
 	}
 }
 
+// TestPrerelease: a prerelease is installed only by name, and moves on to its release by itself.
+func TestPrerelease(t *testing.T) {
+	t.Parallel()
+	m := autoMachine(t, "v0.2.0")
+	m.gh.Publish(t, "v0.2.0", releaseBuild(t, "v0.2.0"))
+	m.gh.Publish(t, "v0.3.0-alpha.1", releaseBuild(t, "v0.3.0-alpha.1"))
+	m.update(updateOutput{From: "v0.2.0", To: "v0.2.0"}, "is the latest release")
+	m.update(updateOutput{From: "v0.2.0", To: "v0.3.0-alpha.1", Updated: true}, "updated gad from v0.2.0", "--version", "0.3.0-alpha.1")
+	m.update(updateOutput{From: "v0.3.0-alpha.1", To: "v0.2.0"}, "is newer than the latest release, v0.2.0")
+	m.installed("v0.3.0-alpha.1")
+
+	m.gh.Publish(t, "v0.3.0", releaseBuild(t, "v0.3.0"))
+	m.update(updateOutput{From: "v0.3.0-alpha.1", To: "v0.3.0"}, "v0.3.0 is out", "--check") // the next command then installs it
+	m.run("config", "show")
+	m.settled(func(s release.State) bool {
+		b, err := os.ReadFile(m.exe)
+		return err == nil && string(b) == string(releaseBuild(t, "v0.3.0")) && s.Error == ""
+	})
+	m.installed("v0.3.0")
+}
+
 // TestRelativeHome: the background update uses the same global directory as the command that started it.
 func TestRelativeHome(t *testing.T) {
 	t.Parallel()

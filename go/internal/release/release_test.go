@@ -38,13 +38,30 @@ func client(t *testing.T, srv *releasetest.GitHub, gh string, env map[string]str
 func TestParseVersion(t *testing.T) {
 	for in, want := range map[string]string{
 		"v1.2.3": "v1.2.3", "1.2.3": "v1.2.3", "v0.10.0": "v0.10.0",
-		"": "", "v1.2": "", "v1.2.3-rc1": "", "v01.2.3": "", "(devel)": "", "v1.2.3\n": "",
+		"": "", "v1.2": "", "v1.2.3-rc1": "", "v01.2.3": "",
+		"v1.2.3-dev.1": "v1.2.3-dev.1", "1.2.3-alpha.10": "v1.2.3-alpha.10", "v1.2.3-beta.2": "v1.2.3-beta.2", "v1.2.3-rc.1": "v1.2.3-rc.1",
+		"v1.2.3-alpha": "", "v1.2.3-alpha.0": "", "v1.2.3-alpha.01": "", "v1.2.3-gamma.1": "", "v1.2.3-Alpha.1": "", "v1.2.3-rc.1.2": "", "v1.2.3-rc.1+x": "",
+		"(devel)": "", "v1.2.3\n": "",
 		"v0.0.0-20261202184900-58bd92c4928c": "",
 	} {
 		v, ok := ParseVersion(in)
 		if ok != (want != "") || ok && v.String() != want {
 			t.Errorf("%q: got %v, %v; want %q", in, v, ok, want)
 		}
+	}
+	var last Version
+	for i, s := range []string{
+		"v0.17.0", "v0.18.0-dev.1", "v0.18.0-dev.2", "v0.18.0-alpha.1", "v0.18.0-alpha.2", "v0.18.0-alpha.10",
+		"v0.18.0-beta.1", "v0.18.0-rc.1", "v0.18.0", "v0.18.1-dev.1",
+	} {
+		v, _ := ParseVersion(s)
+		if i > 0 && (last.Compare(v) != -1 || v.Compare(last) != 1) {
+			t.Errorf("%s isn't before %s", last, v)
+		}
+		if v.Prerelease() != strings.Contains(s, "-") {
+			t.Errorf("%s: prerelease %v", s, v.Prerelease())
+		}
+		last = v
 	}
 	for _, tc := range []struct {
 		a, b string
@@ -125,6 +142,20 @@ func TestDownloadFails(t *testing.T) {
 				t.Errorf("the error has the token: %v", err)
 			}
 		})
+	}
+}
+
+// TestLatestPrerelease: a prerelease is never the latest release, also when someone marked it so on GitHub.
+func TestLatestPrerelease(t *testing.T) {
+	srv := fakeReleases(t, "new", false)
+	srv.Publish(t, "v1.3.0-alpha.1", []byte("alpha"))
+	c := client(t, srv, "", map[string]string{"GH_TOKEN": "test-token"})
+	if r, err := c.Latest(context.Background()); err != nil || r.Version.String() != "v1.2.3" {
+		t.Errorf("latest: %v, %v", r, err)
+	}
+	srv.SetLatest("v1.3.0-alpha.1")
+	if r, err := c.Latest(context.Background()); err == nil || !strings.Contains(err.Error(), "a prerelease") {
+		t.Errorf("marked as the latest: %v, %v", r, err)
 	}
 }
 

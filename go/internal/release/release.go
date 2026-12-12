@@ -44,25 +44,44 @@ const (
 	downloadTimeout = 5 * time.Minute
 )
 
-// Version is a release's number: vX.Y.Z.
-type Version [3]int
+// Version is a release's number: vX.Y.Z, or a prerelease's, such as vX.Y.Z-alpha.1. The fourth number is the
+// prerelease's stage, below zero so that it comes before vX.Y.Z, where it's 0. The fifth is its build, from 1.
+type Version [5]int
 
-var versionRe = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+// stages are what a prerelease can be, in their order. A dev build is an internal one, below the others.
+var stages = []string{"dev", "alpha", "beta", "rc"}
 
-// ParseVersion reads v1.2.3 or 1.2.3. Anything else, such as a build from source, isn't a release.
+var versionRe = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})` +
+	`(?:-(` + strings.Join(stages, "|") + `)\.([1-9][0-9]{0,8}))?$`)
+
+// ParseVersion reads v1.2.3 or v1.2.3-alpha.1, also without the v. Anything else, such as a build from source, isn't
+// a release.
 func ParseVersion(s string) (Version, bool) {
 	m := versionRe.FindStringSubmatch(s)
 	if m == nil {
 		return Version{}, false
 	}
 	var v Version
-	for i := range v {
+	for i := range 3 {
 		v[i], _ = strconv.Atoi(m[i+1]) //nolint:errcheck // at most 9 digits
+	}
+	if m[4] != "" {
+		v[3] = slices.Index(stages, m[4]) - len(stages)
+		v[4], _ = strconv.Atoi(m[5]) //nolint:errcheck // at most 9 digits
 	}
 	return v, true
 }
 
-func (v Version) String() string { return fmt.Sprintf("v%d.%d.%d", v[0], v[1], v[2]) }
+func (v Version) String() string {
+	s := fmt.Sprintf("v%d.%d.%d", v[0], v[1], v[2])
+	if v.Prerelease() {
+		s += fmt.Sprintf("-%s.%d", stages[v[3]+len(stages)], v[4])
+	}
+	return s
+}
+
+// Prerelease reports whether v is a dev, alpha, beta or rc build. Nobody gets one without asking for it.
+func (v Version) Prerelease() bool { return v[3] < 0 }
 
 // Compare is negative when v is older than w, and positive when it's newer.
 func (v Version) Compare(w Version) int { return slices.Compare(v[:], w[:]) }
@@ -155,9 +174,14 @@ func refused(err error) bool {
 	return errors.As(err, &s) && (s == http.StatusUnauthorized || s == http.StatusForbidden || s == http.StatusNotFound)
 }
 
-// Latest is the newest release.
+// Latest is the newest release that isn't a prerelease. GitHub passes over those itself, as long as they're marked as
+// one there: one that isn't would otherwise go to every machine.
 func (c *Client) Latest(ctx context.Context) (*Release, error) {
-	return c.release(ctx, "latest", "the latest release")
+	r, err := c.release(ctx, "latest", "the latest release")
+	if err == nil && r.Version.Prerelease() {
+		return nil, fmt.Errorf("the latest release of %s is %s, a prerelease that isn't marked as one on GitHub", repo, r.Version)
+	}
+	return r, err
 }
 
 // Get is the release v.
@@ -193,7 +217,7 @@ func (c *Client) release(ctx context.Context, path, what string) (*Release, erro
 	}
 	v, ok := ParseVersion(doc.Tag)
 	if !ok {
-		return nil, fmt.Errorf("%s of %s is called %q, which isn't vX.Y.Z", what, repo, doc.Tag)
+		return nil, fmt.Errorf("%s of %s is called %q, which isn't vX.Y.Z or a prerelease such as vX.Y.Z-alpha.1", what, repo, doc.Tag)
 	}
 	r := &Release{Version: v, assets: map[string]int64{}}
 	for _, a := range doc.Assets {

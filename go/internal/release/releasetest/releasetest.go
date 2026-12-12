@@ -105,7 +105,8 @@ func New(t testing.TB) *GitHub {
 // Corrupt makes the checksums of releases published from now on wrong.
 func (g *GitHub) Corrupt() { g.corrupt = true }
 
-// Publish adds a release for this platform, whose gad has the given content, and makes it the latest.
+// Publish adds a release for this platform, whose gad has the given content, and makes it the latest unless it's a
+// prerelease.
 func (g *GitHub) Publish(t testing.TB, tag string, gad []byte) {
 	t.Helper()
 	var buf bytes.Buffer
@@ -138,6 +139,15 @@ func (g *GitHub) Publish(t testing.TB, tag string, gad []byte) {
 	}
 	g.releases[tag] = fmt.Sprintf(`{"url": "https://api.github.com%s/1", "tag_name": %q, "name": %q, "assets": [%s, %s], "body": "x, \"name\": \"%s\""}`,
 		base, tag, tag, asset(id, "checksums.txt"), asset(id+1, archive), archive)
+	if !strings.Contains(tag, "-") {
+		g.latest = tag
+	}
+}
+
+// SetLatest makes the release tag the latest, whatever it is.
+func (g *GitHub) SetLatest(tag string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.latest = tag
 }
 

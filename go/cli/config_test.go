@@ -232,6 +232,50 @@ func TestMayUpgrade(t *testing.T) {
 	}
 }
 
+// A prerelease leaves the shared database alone too, until it's as new as the gad: a release does the upgrade.
+func TestPrereleaseDatabase(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+	dir := t.TempDir()
+	shared, other := filepath.Join(dir, "global/gad.db"), filepath.Join(dir, "other.db")
+	env := Env{
+		Stderr:     io.Discard,
+		Getenv:     func(string) string { return "" },
+		Executable: func() (string, error) { return filepath.Join(dir, "installed/gad"), nil },
+		Config:     &config.Resolved{GlobalDir: filepath.Join(dir, "global"), SharedDB: shared},
+	}
+	open := func(v, db string) error {
+		version = v
+		st, err := openStore(env, db)
+		if err != nil {
+			return err
+		}
+		return st.Close()
+	}
+	const refusal = "Only a full release may do that"
+	for _, v := range []string{"v0.18.0-dev.1", "v0.18.0-rc.1"} {
+		if err := open(v, shared); err == nil || !strings.Contains(err.Error(), refusal) {
+			t.Errorf("%s creates the shared database: %v", v, err)
+		}
+		if err := open(v, other); err != nil {
+			t.Errorf("%s with another database: %v", v, err)
+		}
+	}
+	if err := open("v0.18.0", shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := open("v0.18.0-rc.1", shared); err != nil {
+		t.Errorf("a prerelease with no migration to run: %v", err)
+	}
+	if err := mayUpgrade(env, shared, 1, 2); err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Errorf("a prerelease upgrades the shared database: %v", err)
+	}
+	version = "v0.18.0"
+	if err := mayUpgrade(env, shared, 1, 2); err != nil {
+		t.Errorf("a release upgrades it: %v", err)
+	}
+}
+
 // Only a gad built in a checkout is refused creating the shared database, and only while it's missing.
 func TestMayCreate(t *testing.T) {
 	dir := t.TempDir()
