@@ -110,8 +110,8 @@ func policy(host string, apiPort int) string {
 }
 
 // page serves the built web page, or says how to build it when c.UI has none. A plan's own address,
-// /plans/{slug}, a file's, /plans/{slug}/{artifact}, /activity, /inbox and /server are the same page: its script
-// reads the address.
+// /plans/{slug}, a file's, /plans/{slug}/{artifact}, /blockers and the Admin page's tabs are the same page: its script
+// reads the address. /inbox, /activity, /machines and /server are where pages were, and the script sends them on.
 func (c Config) page() http.Handler {
 	if _, err := fs.Stat(c.UI, "index.html"); err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -125,7 +125,7 @@ func (c Config) page() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(c.UI))
-	for _, p := range []string{"/activity", "/inbox", "/machines", "/server", "/requests", "/requests/{number}", "/requests/{number}/blockers", "/plans/{slug}"} {
+	for _, p := range []string{"/blockers", "/inbox", "/admin", "/admin/activity", "/admin/machines", "/admin/runtime", "/admin/configs", "/admin/logs", "/activity", "/machines", "/server", "/requests", "/requests/{number}", "/requests/{number}/blockers", "/plans/{slug}"} {
 		mux.HandleFunc(p, index)
 	}
 	mux.HandleFunc("/plans/{slug}/{artifact}", func(w http.ResponseWriter, r *http.Request) {

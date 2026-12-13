@@ -112,7 +112,7 @@ echo '`+good+"'\n")
 		"AGENTS.md": "Be brief.", "CLAUDE.md": "No.",
 	})
 	prompt := "$(touch pwned) --dangerously-skip-permissions\n'quoted'"
-	if _, err := (Claude{}).Run(context.Background(), Request{Dir: dir, Prompt: prompt, Schema: `{"type":"object"}`}); err != nil {
+	if _, err := (Claude{}).Run(context.Background(), Request{Dir: dir, Prompt: prompt, Schema: `{"type":"object"}`, Model: Model{Name: "claude-opus-5-5", Effort: "high"}}); err != nil {
 		t.Fatal(err)
 	}
 	read := func(name string) string {
@@ -124,13 +124,14 @@ echo '`+good+"'\n")
 		return string(b)
 	}
 	args := strings.Split(strings.TrimSpace(read("args")), "\n")
-	if len(args) != 19 {
+	if len(args) != 23 {
 		t.Fatalf("%d arguments: %q", len(args), args)
 	}
 	settingsFile, instructionsFile := args[11], args[13]
 	want := []string{
 		"-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools", "Read,Grep,Glob,Bash",
 		"--permission-mode", "dontAsk", "--permission-prompts", "none", "--settings", settingsFile, "--append-system-prompt-file", instructionsFile,
+		"--model", "claude-opus-5-5", "--effort", "high",
 		"--output-format", "json", "--json-schema", `{"type":"object"}`, "--no-session-persistence",
 	}
 	if !slices.Equal(args, want) {
@@ -545,5 +546,24 @@ func TestEnv(t *testing.T) {
 				t.Errorf("PATH = %s, want gad's bin, then Env's PATH", p)
 			}
 		}
+	}
+}
+
+// TestModelLeftOut: without a model or an effort, Claude Code picks its own.
+func TestModelLeftOut(t *testing.T) {
+	got := args("s", "", Request{Schema: "{}"}, nil)
+	if slices.Contains(got, "--model") || slices.Contains(got, "--effort") {
+		t.Errorf("args %q", got)
+	}
+	if got := args("s", "", Request{Schema: "{}", Model: Model{Effort: "max"}}, nil); slices.Contains(got, "--model") || !slices.Contains(got, "max") {
+		t.Errorf("args %q", got)
+	}
+}
+
+// TestReadOnly: an agent that only reads gets no shell, and isn't told that it has one.
+func TestReadOnly(t *testing.T) {
+	got := args("s", "", Request{Schema: "{}", ReadOnly: true}, nil)
+	if i := slices.Index(got, "--tools"); i < 0 || got[i+1] != "Read,Grep,Glob" {
+		t.Errorf("args %q", got)
 	}
 }

@@ -39,7 +39,7 @@ func logRequests(log, pollLog *slog.Logger, next http.Handler) http.Handler {
 			level := slog.LevelInfo
 			if !finished || rec.status >= http.StatusInternalServerError {
 				level = slog.LevelError
-			} else if rec.status == http.StatusOK && (r.Pattern == agentsPattern || r.Pattern == requestAgentPattern || r.Pattern == logsPattern || isPoll(r)) {
+			} else if rec.status == http.StatusOK && (r.Pattern == agentsPattern || r.Pattern == requestAgentPattern || r.Pattern == blockersWorkPattern || r.Pattern == logsPattern || isPoll(r)) {
 				level = slog.LevelDebug
 			}
 			out := log

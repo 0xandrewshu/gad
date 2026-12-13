@@ -3,7 +3,7 @@ usage: gad plans update <plan> [json] [--force]
   a whole document   replaces the stored plan; rows are matched by id, then slug
   header fields      a partial object such as {"title": "New"} changes just those fields
   {"status": …}      active, paused, completed or archived: the only way a plan's status
-                     changes. paused sets an open plan aside: out of the Inbox and the active
+                     changes. paused sets an open plan aside: off the Blockers page and the active
                      lists, and no task of it starts, though its questions go to agents as
                      usual; active resumes it. Pausing warns of tasks in progress, whose
                      agents aren't stopped. A closed plan isn't paused: reopen it first

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"gad/internal/plan"
 )
 
 // The tiers: what an agent's reply may change, in each
@@ -110,6 +112,37 @@ func SortChanges(w Workflow, changes []Proposed, said []string, own string) Sort
 		}
 	}
 	return out
+}
+
+// Corrects reports whether c is a correction that the user needn't ask for: an edit of an unfinished task of plan d that
+// brings it in line with an answer they gave on one of d's questions. It quotes the answer, which is accepted (its
+// question is done), and which they wrote themselves: comments are the plan's. Whether the edit follows from the answer,
+// and changes nothing else, takes judgement: a reviewer has to say so too before it's made.
+func Corrects(c Proposed, d plan.Document, comments []plan.Comment) bool {
+	in := func(ref string) string {
+		slug, number, _ := strings.Cut(ref, ":")
+		if slug != d.Plan.Slug {
+			return ""
+		}
+		return number
+	}
+	task, question := in(c.Task), in(c.Answer)
+	if c.Op != "edit" || task == "" || question == "" || c.Plan != "" && c.Plan != d.Plan.Slug {
+		return false
+	}
+	if !slices.ContainsFunc(d.Tasks, func(t plan.Task) bool { return t.Slug == task && !t.Status.Done() }) {
+		return false
+	}
+	i := slices.IndexFunc(d.Blockers, func(b plan.Blocker) bool { return b.Slug == question && b.Kind == plan.BlockerQuestion })
+	if i < 0 {
+		return false
+	}
+	b := d.Blockers[i]
+	if b.ResolvedAt == nil || b.Outcome == nil || b.Dropped() || plan.IsSendBack(*b.Outcome) {
+		return false
+	}
+	theirs := func(m plan.Comment) bool { return string(m.BlockerID) == b.ID && m.Body == *b.Outcome && Theirs(m) }
+	return slices.ContainsFunc(comments, theirs) && Quotes(c.Asked, []string{*b.Outcome})
 }
 
 // additions are the ops that only add to a plan: they change nothing that's there, so their quote names nothing.

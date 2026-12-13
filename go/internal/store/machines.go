@@ -443,7 +443,7 @@ func (t *Tx) RevokeMachine(ctx context.Context, id string) (bool, error) {
 	return false, fmt.Errorf("machine %s: not found", id)
 }
 
-// MergeMachines moves everything recorded for machine from (workspaces, changes, runs, comments, jobs, invites) onto
+// MergeMachines moves everything recorded for machine from (workspaces, changes, runs and their stages, comments, jobs, invites) onto
 // machine into, and deletes from's row (`gad machines merge`). It's for one computer that got several rows, such as
 // after its hostname changed. It refuses when from still has a working token, since the row would take it along, and
 // when both machines have a workspace for the same repo, directory and branch. Workspace slugs keep the old name.
@@ -484,6 +484,9 @@ func (t *Tx) MergeMachines(ctx context.Context, from, into string) error {
 		},
 		func() error {
 			return t.q.MergeMachineRuns(ctx, db.MergeMachineRunsParams{MachineID: to, MachineID_2: was})
+		},
+		func() error {
+			return t.q.MergeMachineRunStages(ctx, db.MergeMachineRunStagesParams{MachineID: to, MachineID_2: was})
 		},
 		func() error {
 			return t.q.MergeMachineComments(ctx, db.MergeMachineCommentsParams{MachineID: to, MachineID_2: was})

@@ -19,6 +19,8 @@ import (
 	"testing"
 
 	"gad/api"
+	"gad/internal/agent"
+	"gad/internal/config"
 	"gad/internal/gitrepo"
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -143,8 +145,12 @@ func TestServeOutsideRepo(t *testing.T) {
 		a.Close()
 	}
 	env.Repo = func(string) gitrepo.Repo { return gitrepo.Repo{Name: "github.com/acme/shop", Folder: "shop"} }
+	env.Config = &config.Resolved{ServeAgents: true, Agents: config.Agents{Parallel: 3, Author: config.Model{Name: "claude-sonnet-5-5", Effort: "xhigh"}, Reviewer: config.Model{Name: "claude-opus-5-5", Effort: "low"}}}
 	a := env.agents(api.Files{Root: dir}, "gad.db")
 	defer a.Close()
+	if a.Parallel != 3 || a.Author != (agent.Model{Name: "claude-sonnet-5-5", Effort: "xhigh"}) || a.Reviewer != (agent.Model{Name: "claude-opus-5-5", Effort: "low"}) {
+		t.Errorf("%d agents as %+v, read by %+v", a.Parallel, a.Author, a.Reviewer)
+	}
 	if a.Dir != dir || strings.Join(a.Repos, " ") != "github.com/acme/shop shop" {
 		t.Errorf("in a repo: agents in %q for %v", a.Dir, a.Repos)
 	}

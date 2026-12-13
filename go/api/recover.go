@@ -22,10 +22,10 @@ import (
 
 // recoverAfter is how old a run whose end wasn't logged has to be before a server that starts takes it back. Another
 // gad serve may share the database and still be running it, but a live server stops its agent at the timeout, and saves
-// the reply within seconds. It's no proof for a server that crashed: the agent has a process group of its own, so it
+// the reply within lockWait. It's no proof for a server that crashed: the agent has a process group of its own, so it
 // can outlive the server, with no timeout left to stop it. What it then writes to the server is lost, but its commands
 // still run, beside those of the agent the question is sent to again.
-const recoverAfter = agent.DefaultTimeout + time.Minute
+const recoverAfter = agent.DefaultTimeout + lockWait + time.Minute
 
 // recoverPrefix starts the request ID, and so the session, of a run that this step starts, so that one cut off again
 // isn't sent a third time: a server that crashes on a run would start it, and crash, again and again.
@@ -77,7 +77,7 @@ func (c Config) recoverRuns(ctx context.Context, since time.Time) (time.Duration
 	}
 	now, wait := c.Now(), time.Duration(0)
 	for _, r := range runs {
-		if left := r.StartedAt.Add(recoverAfter).Sub(now); !r.Ended && left > 0 {
+		if left := r.Since.Add(recoverAfter).Sub(now); !r.Ended && left > 0 {
 			if wait == 0 || left < wait {
 				wait = left
 			}
@@ -87,12 +87,15 @@ func (c Config) recoverRuns(ctx context.Context, since time.Time) (time.Duration
 		if i < 0 {
 			continue // deleted since: so is the question
 		}
-		q, err := c.recoverRun(ctx, r, since, listed[i])
+		q, left, err := c.recoverRun(ctx, r, since, listed[i])
 		if err != nil {
 			return 0, fmt.Errorf("run %s: %w", r.ID, err)
 		}
+		if left > 0 && (wait == 0 || left < wait) {
+			wait = left
+		}
 		if q != nil {
-			c.Agents.start(*q, func(ctx context.Context, started string) error { return c.answerAsked(ctx, *q, started) })
+			c.startAsked(*q)
 		}
 	}
 	return wait, nil
@@ -115,26 +118,36 @@ func (c Config) cutOff(ctx context.Context, tx *store.Tx, since time.Time) ([]st
 
 // recoverRun takes back one run, in one transaction recorded as gad's CommandRecover. It logs that in the runs log, sends the question again as a Submit on the page would, or gives it back to the user, and
 // says so in a comment on the question, which puts the step in the plan's history and on the page. It returns the
-// question when this server is to run it.
-func (c Config) recoverRun(ctx context.Context, r store.CutOffRun, since time.Time, origin plan.StoredPlan) (*asked, error) {
+// question when this server is to run it, or how long to wait when the run has gone on to another stage since the caller
+// looked: its server is still there.
+func (c Config) recoverRun(ctx context.Context, r store.CutOffRun, since time.Time, origin plan.StoredPlan) (*asked, time.Duration, error) {
 	by := c.Agents.Change
 	by.Actor, by.Agent, by.Session, by.Command = "gad", "", "", store.CommandRecover
 	var here *asked
 	var did string
-	err := c.Store.Update(ctx, func(tx *store.Tx) error {
-		here, did = nil, ""
+	var left time.Duration
+	err := c.Agents.update(ctx, c.Store.Update, func(tx *store.Tx) error {
+		here, did, left = nil, "", 0
 		tx.As(by)
 		// Again, with the write lock: of two servers that start at once, the second finds it taken back.
 		still, err := c.cutOff(ctx, tx, since)
-		if err != nil || !slices.ContainsFunc(still, func(s store.CutOffRun) bool { return s.ID == r.ID }) {
+		at := slices.IndexFunc(still, func(s store.CutOffRun) bool { return s.ID == r.ID })
+		if err != nil || at < 0 {
 			return err
 		}
+		if left = still[at].Since.Add(recoverAfter).Sub(c.Now()); !still[at].Ended && left > 0 {
+			return nil
+		}
+		left = 0
 		// Sent again on this server since it started, and waiting for its turn: that send has it, with no start logged
 		// yet. Sending it once more would take the question from that send, whose failure would then not hand it back.
 		if c.Agents.busy(runKey{r.PlanID, r.RowID}) {
 			return nil
 		}
 		if err := tx.RecoverRun(ctx, r); err != nil {
+			return err
+		}
+		if err := tx.LoseRunStages(ctx, store.RunQuestion, r.RowID); err != nil {
 			return err
 		}
 		doc, page, err := c.loadPage(ctx, tx, origin.Slug, origin)
@@ -187,13 +200,13 @@ func (c Config) recoverRun(ctx context.Context, r store.CutOffRun, since time.Ti
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if did != "" {
 		c.Agents.Log.Info("Agent run that a stop cut off taken back", "plan", origin.Slug, "blocker_id", r.RowID,
 			"session", r.Session, "started_at", r.StartedAt.UTC().Format(time.RFC3339), "ended", r.Ended, "did", did)
 	}
-	return here, nil
+	return here, left, nil
 }
 
 // recoverNote is gad's comment on a question that its start took back.

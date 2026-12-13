@@ -27,7 +27,7 @@ check the existing ones against them when one changes.
 
 - Give columns even widths, sized to what they hold. No column takes half the page while another
   wraps.
-- Avoid wrapping, above all in a column of tags such as State: tags sit side by side, and a tag never
+- Avoid wrapping, above all in a column of tags such as Attention: tags sit side by side, and a tag never
   breaks inside.
 - Every column has a heading, including the actions column ("Actions").
 - Common actions on a row are icons in the actions column, such as copying the prompt that starts an
@@ -49,10 +49,14 @@ check the existing ones against them when one changes.
 | A table             | `components/DataTable.tsx`, which stripes its rows. Not a `<table>` of your own      |
 | Opening a row       | `primary: true` on the column with the row's link (`rowClick.ts` does the rest)      |
 | A column's width    | Its `c-<key>` class in `main.css`, not `nth-child`                                   |
+| An icon           | One of [Lucide](https://lucide.dev)'s, from `lucide-react`. See below                |
 | An icon action      | A button with the class `icon` and an `aria-label`, as in `components/CopyIcon.tsx`  |
 | A button, a tag     | `components/Button.tsx`, `components/Tag.tsx`                                        |
 | A new-item drawer   | `components/RequestDrawer.tsx`                                                       |
 | A modal dialog      | `components/Dialog.tsx`                                                              |
+
+Icons are never an emoji, a character such as ▾ or an SVG of your own. The ones several pages share, such as a
+task's or a blocker's state, are in `components/icons.tsx`.
 
 Styling stays in `ui/src/main.css`, with Base UI (`@base-ui/react`) for behaviour: no second styling
 system.

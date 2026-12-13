@@ -1,6 +1,6 @@
 -- +goose Up
 
--- Undo An undo is an ordinary change, and can undo
+-- Undo. An undo is an ordinary change, and can undo
 -- several, so each undone change names it. A change is undone when this is set and the change it names isn't undone itself.
 ALTER TABLE changes ADD COLUMN undone_by TEXT REFERENCES changes(id);  -- the change that undid this one, the newest if there were several; NULL if none did
 

@@ -235,17 +235,22 @@ func (t *Tx) actor() string {
 
 // fileQuestion files a question that a check asked, written "**Title**\n\nthe rest", as a request blocker.
 func (t *Tx) fileQuestion(ctx context.Context, requestID, text string) error {
-	title, body, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	title = strings.TrimSpace(strings.ReplaceAll(title, "**", ""))
+	title, body := SplitQuestion(text)
 	if title == "" {
 		title = "A question"
 	}
 	in := NewRequestBlocker{Kind: plan.BlockerQuestion, Title: title}
-	if body = strings.TrimSpace(body); body != "" {
+	if body != "" {
 		in.Body = &body
 	}
 	_, err := t.AddRequestBlocker(ctx, requestID, in)
 	return err
+}
+
+// SplitQuestion is the title and the body of a check's question, whose first line is its title in bold.
+func SplitQuestion(text string) (title, body string) {
+	title, body, _ = strings.Cut(strings.TrimSpace(text), "\n")
+	return strings.TrimSpace(strings.ReplaceAll(title, "**", "")), strings.TrimSpace(body)
 }
 
 // closeReviewed closes the blockers whose replies a check was given: it asks again, as a new blocker, what it still

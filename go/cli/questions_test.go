@@ -253,11 +253,11 @@ func TestQuestionWarnings(t *testing.T) {
 		"- A: Yes\n- B: No\n\nRecommendation: A.":                                 "has no background before its options",
 		"Why.\n\n- A: Yes\n\nRecommendation: A.":                                  "has only one option",
 		"Why.\n\n- A: Yes\n- B: No":                                               "has options and no recommendation",
-		"Why.\n\n1. Yes\n2. No\n\nRecommendation: 1.":                             "has a recommendation and no options that gad can read",
+		"Why.\n\n1. Yes\n2. No\n\nRecommendation: 1.":                             "has no options that gad can read",
 		"Why.\n\n- A: Yes\n- B: No\n\nRecommendation: A.":                         "",
 		"Look at it.\n\n- Approve: go.\n- Request changes: say so.":               "links nothing to look at",
 		"Look at [it](notes/x.md).\n\n- Approve: go.\n- Request changes: say so.": "",
-		"What should the release be called?":                                      "",
+		"What should the release be called?":                                      "has no options, so the user has to write",
 	} {
 		if _, got := ask(text); (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("%q: %q, want %q", text, got, want)

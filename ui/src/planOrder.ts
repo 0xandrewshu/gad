@@ -13,13 +13,11 @@ export type Plan = {
   created_time?: string | null // the moment, when gad knows it
   updated_at: string
   counts: { completed: number; skipped: number; done: number; total: number; in_progress: number }
-  open_blockers: number
   stale: boolean
   repo: string | null
   copy_of?: string
   workspaces: Workspace[]
-  yours: { number: string; kind: 'user_question' | 'user_action'; title: string }[]
-  agent_working: boolean
+  yours: { number: string; title: string; priority: Priority }[] // the questions and actions that wait on the user now
   substate?: Substate // an active plan's, from the server; none for a paused or closed one
   request?: { slug: string; kind: string; status: string; step?: string | null; holds: boolean; in_words?: boolean } | null // its unfinished request
 }
@@ -31,14 +29,22 @@ export type Substate = 'waiting_on_you' | 'in_progress' | 'finished_not_closed'
 /** Where agents worked on a plan, the latest first. */
 export type Workspace = { slug: string; host: string; machine: Machine | null; directory: string; branch: string | null; last_at: string }
 
+/** The questions and actions that wait on the user now. A paused plan's go on as usual, and a closed one's wait on no one. */
+const waiting = (p: Plan) => (onYou(p) || paused(p) ? p.yours : [])
+const atPriority = (w: Plan['yours'], level: Priority) => w.filter((y) => y.priority === level).length
+
 /** What each column sorts by. */
 const by = {
   title: (p: Plan) => p.title,
   priority: (p: Plan) => -PRIORITIES.indexOf(p.priority), // the highest is the most, so it's first on the first click
   progress: (p: Plan) => (p.counts.total ? p.counts.done / p.counts.total : 0),
-  blockers: (p: Plan) => p.open_blockers,
   created: (p: Plan) => p.created_time ?? p.created_at ?? '', // the moment when it's known, else the day
   updated: (p: Plan) => Date.parse(p.updated_at),
+  // What waits on the user: the plan with the most at highest priority, then at high, then in all.
+  attention: (p: Plan) => {
+    const w = waiting(p)
+    return [atPriority(w, 'highest'), atPriority(w, 'high'), w.length]
+  },
 }
 export type Column = keyof typeof by
 export type Sort = { column: Column; down: boolean }
@@ -55,12 +61,15 @@ export const writeSort = ({ column, down }: Sort) => `?sort=${down ? '-' : ''}${
 /** The sort after a click on a column: the other way round, or a new column's most useful end first. */
 export const nextSort = (sort: Sort, column: Column): Sort => ({ column, down: sort.column === column ? !sort.down : column !== 'title' })
 
+/** Compares what a column sorts by. Of two lists, the first numbers that differ decide. */
+function compareBy(x: string | number | number[], y: string | number | number[]): number {
+  if (Array.isArray(x) && Array.isArray(y)) return x.map((n, i) => n - y[i]).find((d) => d !== 0) ?? 0
+  return typeof x === 'string' ? x.localeCompare(String(y), 'en', { numeric: true }) : Number(x) - Number(y)
+}
+
 /** The plans in that order. Equal ones stay as gad listed them, and by Created, ones with no date are last both ways. */
 export function sortPlans(plans: Plan[], { column, down }: Sort): Plan[] {
-  const compare = (a: Plan, b: Plan) => {
-    const [x, y] = [by[column](a), by[column](b)]
-    return typeof x === 'string' ? x.localeCompare(String(y), 'en', { numeric: true }) : x - Number(y)
-  }
+  const compare = (a: Plan, b: Plan) => compareBy(by[column](a), by[column](b))
   const undated = (p: Plan) => Number(column === 'created' && !p.created_at)
   return plans.toSorted((a, b) => undated(a) - undated(b) || (down ? compare(b, a) : compare(a, b)))
 }
@@ -68,8 +77,8 @@ export function sortPlans(plans: Plan[], { column, down }: Sort): Plan[] {
 // Finding, filtering and grouping. All of it is in the address, as the sort
 // is, so the list is the same on coming back from a plan.
 
-/** The State filter: a status, a sub-state of active, or an agent at work on an active plan. */
-export type State = '' | 'active' | 'you' | 'progress' | 'finished' | 'working' | 'paused' | 'closed'
+/** The State filter: a status, or a sub-state of active. */
+export type State = '' | 'active' | 'you' | 'progress' | 'finished' | 'paused' | 'closed'
 export type Group = 'status' | 'repo' | 'workspace'
 /** What the picked tags do: let through only the plans with some of them, or every plan but those. */
 export type TagMode = 'only' | 'except'
@@ -89,7 +98,7 @@ export type Filters = {
   opened: string[]
 }
 
-const STATES: State[] = ['', 'active', 'you', 'progress', 'finished', 'working', 'paused', 'closed']
+const STATES: State[] = ['', 'active', 'you', 'progress', 'finished', 'paused', 'closed']
 const PRIORITY_FILTERS: Filters['priority'][] = ['', ...PRIORITIES]
 const GROUPS: Group[] = ['status', 'repo', 'workspace']
 const TAG_MODES: TagMode[] = ['only', 'except']
@@ -127,7 +136,7 @@ export function readFilters(search: string): Filters {
 /** A comma list in an address, each value once. */
 const commaList = (q: URLSearchParams, key: string) => [...new Set((q.get(key) ?? '').split(',').map((t) => t.trim()).filter(Boolean))]
 
-/** The tag filter, as the Plans, Inbox and Activity pages each keep it in their address. */
+/** The tag filter, as the Plans, Blockers and Activity pages each keep it in their address. */
 export type TagFilters = Pick<Filters, 'tags' | 'tagMode'>
 
 /** The tag filter an address asks for: tags, a comma list, and tag_mode. */
@@ -205,8 +214,6 @@ function inState(p: Plan, s: State): boolean {
       return p.substate === 'in_progress'
     case 'finished':
       return finished(p)
-    case 'working':
-      return p.status === 'active' && p.agent_working
   }
 }
 
@@ -309,22 +316,26 @@ export function actionBar(picked: Plan[]): Bar {
   return { state, note, tasks: ['update', n === 1 ? 'spin_off' : 'combine'] }
 }
 
-/** A tag in the State column: its text, its tone (components/Tag.tsx) and what it says on hover. */
-export type StateTag = { text: string; tone: 'plain' | 'you' | 'run' | 'ok'; title?: string }
+/** The share of a plan's tasks that are done, as a whole percent. It's rounded down, so 100 means all of them. Undefined without tasks. */
+export const percentDone = ({ done, total }: { done: number; total: number }) => (total > 0 ? Math.floor((done * 100) / total) : undefined)
 
-/** What's going on in a plan, as the State column's tags, besides its request's. */
+/** A tag in the Attention column: its text, its tone (components/Tag.tsx), what it says on hover, and the
+ * priority whose marker and colour it has. */
+export type StateTag = { text: string; tone: 'plain' | 'you' | 'ok'; title?: string; priority?: Priority }
+
+/** What's going on in a plan, as the Attention column's tags, besides its request's. */
 export function stateTags(p: Plan): StateTag[] {
   const tags: StateTag[] = []
-  const list = p.yours.map((y) => `${y.number}: ${y.title}`).join('\n')
-  if (onYou(p) || (paused(p) && p.yours.length > 0)) { // a paused plan's questions go on as usual
-    const [first] = p.yours
-    const text = p.yours.length > 1 ? `${p.yours.length} for you` : first.kind === 'user_question' ? 'Question for you' : 'Action for you'
-    tags.push({ text, tone: 'you', title: list })
+  const yours = waiting(p)
+  const titles = (w: Plan['yours']) => w.map((y) => `${y.number}: ${y.title}`).join('\n')
+  if (yours.length > 0) tags.push({ text: `${yours.length} for you`, tone: 'you', title: titles(yours) })
+  for (const level of ['highest', 'high'] as const) {
+    const w = yours.filter((y) => y.priority === level)
+    if (w.length > 0) tags.push({ text: `${w.length} ${level}`, tone: 'plain', title: titles(w), priority: level })
   }
   if (paused(p)) {
-    tags.push({ text: 'Paused', tone: 'plain', title: 'Not in the Inbox, and agents don’t start its tasks' })
+    tags.push({ text: 'Paused', tone: 'plain', title: 'Not on the Blockers page, and agents don’t start its tasks' })
   }
-  if (p.agent_working && !closed(p)) tags.push({ text: 'Agent working', tone: 'run' })
   if (finished(p)) tags.push({ text: 'Finished, not closed', tone: 'plain' })
   if (p.stale && p.status === 'active') tags.push({ text: 'No recent changes', tone: 'plain' })
   if (p.status === 'completed') tags.push({ text: 'Completed', tone: 'ok' })

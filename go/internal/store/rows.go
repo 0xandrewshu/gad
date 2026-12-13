@@ -17,16 +17,27 @@ import (
 
 // BlockerStamps returns the timestamps of every blocker and wait of a plan, by ID.
 func (t *Tx) BlockerStamps(ctx context.Context, planID string) (map[string]Stamps, error) {
-	if err := t.syncBlockers(ctx); err != nil { // what this write changed so far counts
-		return nil, err
-	}
 	rows, waits, err := loadDocRows(ctx, t.q, planID)
 	if err != nil {
 		return nil, err
 	}
+	// The stored status can be behind what this write changed so far, or the clock (blockers.checking_until). It's only
+	// worked out here, not stored: a View can't write.
+	stale, err := t.q.ListStaleBlockerStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := make(map[string]db.BlockersStaleStatus, len(stale))
+	for _, s := range stale {
+		now[s.ID] = s
+	}
 	m := make(map[string]Stamps, len(rows)+len(waits))
 	for _, r := range rows {
-		m[r.ID] = Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Status: r.Status, Step: r.Step.String}
+		s := Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Status: r.Status, Step: r.Step.String}
+		if n, ok := now[r.blockerID]; ok {
+			s.Status, s.Step = n.Status, n.Step
+		}
+		m[r.ID] = s
 	}
 	for _, w := range waits {
 		s := m[w.ID] // a task's wait on a task is also a row above, with its status
@@ -134,7 +145,8 @@ func (t *Tx) LinksInto(ctx context.Context, planID string) (ids, planIDs []strin
 	return ids, planIDs, nil
 }
 
-// Now is the transaction's timestamp (RFC 3339, UTC), the one its writes record.
+// Now is the transaction's timestamp (RFC 3339, UTC), the one its writes record. In a View it's later than every write
+// this gad made before. To compare a time with saved ones, take it from here: the clock can be set back (lastTime).
 func (t *Tx) Now() string { return t.now }
 
 // Warn adds a warning, printed on stderr once the transaction commits.

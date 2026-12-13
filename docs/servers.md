@@ -80,7 +80,7 @@ calls are refused, naming it. The machine and its history stay, and it can come 
 code. A machine that lost its token joins again the same way, keeping its ID, name and history; the old token stops
 working.
 
-**The page.** The server's page lists every machine under Machines (`/machines`), and names the machine first
+**The page.** The server's page lists every machine under Admin, Machines (`/admin/machines`), and names the machine first
 wherever work is shown: on the plans list, with a filter, on a plan's summary and task list, and on Activity, with a
 filter. It doesn't do everything yet:
 
@@ -103,7 +103,9 @@ gad daemon poll     # or run it by hand, in the foreground, to watch it
 Where the global config picks a server, `gad daemon start` runs the poller in place of `gad serve`. Its agents get
 the environment your login shell sets up in their checkout (`docs/web-page.md`, "Agents in `gad serve`"). The service
 also keeps the `PATH` of the shell you ran it in, as the fallback when your shell can't be read. The daemon asks the
-server every 5 seconds and runs at most 2 agents at a time. The **Machines** page shows which are polling.
+server every 5 seconds and runs at most 2 agents at a time, or as many as `agents.parallel` in that machine's own
+global config says. The models and efforts are also that config's (`agents.author`, and `agents.reviewer` for the agent
+that reads what the author wrote). The Admin page's **Machines** tab shows which are polling.
 
 **Who has a question.** The server decides, and each step answers or times out, so a question never waits for
 nobody. It goes to the first of these, and moves on to the next when that one declines or doesn't take it within 15
@@ -123,11 +125,16 @@ anywhere: a server that none has polled runs agents itself, and a question it ca
 its next poll. It comes back to you, with your answer kept, when:
 
 - nothing is heard from the daemon for a minute (it stopped, or the machine sleeps or is offline),
-- the run fails: Claude Code isn't logged in there, you hit your usage limit, or it takes over 5 minutes,
+- the run fails: Claude Code isn't logged in there, you hit your usage limit, or it takes over 10 minutes,
 - no machine could take it at all.
 
-The server writes the prompt, with the whole plan in it, and saves the reply. The daemon only runs Claude in its
-checkout. The server can make a daemon run an agent, so join only a server you trust.
+The server writes each prompt, with the whole plan in it, and saves the reply. The daemon only runs Claude in its
+checkout. A reply that has to be reviewed, or rewritten, isn't saved yet: the server answers it with the next prompt, and the
+daemon goes on with that in the same slot. An older daemon doesn't know about next prompts, so what its agents write is
+saved as it is, with a note that nobody checked it: update gad on that machine to end that.
+
+Questions that agents file with `gad` on these machines are reviewed by the server's own agents, not by a daemon's. So the server
+needs a checkout of the plan's repo for that: without one, you're asked after 30 seconds, as it was filed. The server can make a daemon run an agent, so join only a server you trust.
 
 Only questions on plans work this way. Requests, and "Request changes" on a question, still run on the server's
 machine or wait for the next agent.

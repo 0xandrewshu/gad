@@ -111,7 +111,9 @@ func PushFiles(ctx context.Context, tx *store.Tx, d Deps, in PushInput) error {
 			delete(later, slug)
 		}
 		if check(p, p.save(ctx, tx, d, in, later)) {
-			WarnNewQuestions(tx, p.Before, p.Saved)
+			if err := CheckNewQuestions(ctx, tx, p.Before, p.Saved); err != nil {
+				check(p, fmt.Errorf("%s: %w", p.Path, err))
+			}
 		}
 	}
 	if failed == 0 {

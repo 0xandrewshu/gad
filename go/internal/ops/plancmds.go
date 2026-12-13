@@ -489,8 +489,8 @@ func CreateNewPlan(ctx context.Context, tx *store.Tx, _ Deps, in NewPlanInput) (
 			return NewPlanOut{}, err
 		}
 	}
-	if in.From == "markdown" {
-		WarnNewQuestions(tx, nil, res.Doc)
+	if err := CheckNewQuestions(ctx, tx, nil, res.Doc); err != nil {
+		return NewPlanOut{}, fmt.Errorf("%s: %w", in.Name, err)
 	}
 	summary := SaveSummary(res)
 	if in.From == "markdown" {
@@ -524,7 +524,11 @@ func UpdatePlan(ctx context.Context, tx *store.Tx, _ Deps, in UpdatePlanInput) (
 	var res store.SaveResult
 	_, whole := obj["plan"]
 	if whole {
-		res, err = UpdateWholePlan(ctx, tx, stored, in.Data, in.Name)
+		if res, err = UpdateWholePlan(ctx, tx, stored, in.Data, in.Name); err == nil {
+			if err = CheckNewQuestions(ctx, tx, &stored, res.Doc); err != nil {
+				err = fmt.Errorf("%s: %w", in.Name, err)
+			}
+		}
 	} else {
 		res, err = UpdatePlanHeader(ctx, tx, stored, obj, in.Name)
 	}

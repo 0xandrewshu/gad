@@ -48,7 +48,7 @@ func logged(env Env, args []string, run func(Env, []string) int) int {
 	return code
 }
 
-// logSource is what kind of gad wrote a line, which the Server page's log shows: ui for a gad serve in dev mode,
+// logSource is what kind of gad wrote a line, which the Admin page's Logs tab shows: ui for a gad serve in dev mode,
 // which runs the page's dev server (and a gad serve behind it for the API), api for any other gad serve, and cli for
 // every other command.
 func logSource(env Env, cmd string, args []string) string {
@@ -76,6 +76,8 @@ func commandName(args []string) string {
 		return "version"
 	case args[0] == "update":
 		return "update"
+	case args[0] == "uninstall":
+		return "uninstall"
 	case len(args) < 2 || isHelpArg(args[1]):
 		if _, ok := commands[args[0]]; ok {
 			return args[0] // a noun alone, or its --help, prints the noun's help

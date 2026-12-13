@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Fragment, type HTMLAttributes, type ReactNode } from 'react'
 
 export type Column<R, K extends string = string> = {
@@ -24,14 +25,14 @@ type Props<R, K extends string> = {
   rowProps?: (row: R) => { id?: string; className?: string }
   sort?: { column: string; down: boolean }
   onSort?: (key: K) => void
-  /** A second line under a row, where it has one. With `indent`, it starts under the second column. */
+  /** A second line under a row, where it has one. It starts after the first `indent` columns. */
   under?: (row: R) => ReactNode
-  indent?: boolean
+  indent?: number
 } & ({ rows: R[]; groups?: never } | { rows?: never; groups: { key: string; heading: ReactNode; rows: R[] }[] })
 
 /** The page's data table, scrolling sideways when it doesn't fit. Sorting is the caller's: this shows
  * which column it's by, and says when a heading is clicked. */
-export function DataTable<R, K extends string>({ className, columns, rows, groups, rowKey, rowProps, sort, onSort, under, indent }: Props<R, K>) {
+export function DataTable<R, K extends string>({ className, columns, rows, groups, rowKey, rowProps, sort, onSort, under, indent = 0 }: Props<R, K>) {
   const body = (rs: R[]) =>
     rs.map((r, i) => {
       // Every other row is striped, from the first, with its second line: nth-child would count the two apart.
@@ -54,8 +55,8 @@ export function DataTable<R, K extends string>({ className, columns, rows, group
           </tr>
           {has && (
             <tr className={alt ? 'under alt' : 'under'}>
-              {indent && <td />}
-              <td colSpan={columns.length - (indent ? 1 : 0)}>{second}</td>
+              {indent > 0 && <td colSpan={indent} />}
+              <td colSpan={columns.length - indent}>{second}</td>
             </tr>
           )}
         </Fragment>
@@ -71,6 +72,7 @@ export function DataTable<R, K extends string>({ className, columns, rows, group
                 {c.sortable ? (
                   <button type="button" onClick={() => onSort?.(c.key)}>
                     {c.label}
+                    {sort?.column === c.key && (sort.down ? <ArrowDown /> : <ArrowUp />)}
                   </button>
                 ) : (
                   c.label

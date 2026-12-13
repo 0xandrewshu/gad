@@ -60,3 +60,7 @@ gad.db.bak-*
 # Scratch files, such as agent handoff notes
 /tmp/
 *.gad.base.json
+
+# Each person's own agent settings and hooks
+/.claude/settings.json
+/.codex/hooks.json

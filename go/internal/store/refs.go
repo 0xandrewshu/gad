@@ -405,11 +405,13 @@ func (sv *saver) saveUserBlocker(ctx context.Context, planID, id, title string, 
 		}
 	}
 	if ok && onUser(st.Kind) {
-		words, text, err := frozenAs(st, title, kind, b)
-		if err != nil {
-			return err
+		if sv.tx.rewords != id {
+			words, text, err := frozenAs(st, title, kind, b)
+			if err != nil {
+				return err
+			}
+			title, body = words, nullStr(text)
 		}
-		title, body = words, nullStr(text)
 		if outcome != st.Outcome && !st.ResolvedAt.Valid {
 			if err := sv.tx.keepReply(ctx, planID, id, st.Outcome.String); err != nil {
 				return err
@@ -708,7 +710,7 @@ func refSlug(s string) string { return strings.TrimSuffix(path.Base(strings.Trim
 
 // keepAsked refuses to delete a question or an action, which only the user may.
 func (sv *saver) keepAsked(b docBlocker) error {
-	if !onUser(b.Kind) || sv.tx.forUser() {
+	if !onUser(b.Kind) || sv.tx.ForUser() {
 		return nil
 	}
 	return fmt.Errorf("blocker %s can't be deleted: it was asked of the user. Close it with the outcome \"Dropped: why\", or replace it", b.Slug)

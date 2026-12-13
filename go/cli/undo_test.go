@@ -238,7 +238,7 @@ func TestUndoDelete(t *testing.T) {
 	t.Parallel()
 	u := newUndoDB(t)
 	u.run("x", "notes", "create", `{"plan_id":"p","kind":"log","task_id":"p:1.1","body":"- did it"}`)
-	u.run("x", "blockers", "create", `{"holds":["p:1.1"],"kind":"user_action","title":"say yes"}`)
+	u.run("x", "blockers", "create", `{"holds":["p:1.1"],"kind":"user_action","title":"say yes","body":"1. Say yes."}`)
 	u.run("x", "comments", "create", `{"blocker_id":"p:B1","body":"first"}`)
 	first := u.last("x")
 	var l ChangeList
@@ -276,7 +276,7 @@ func TestUndoAdded(t *testing.T) {
 		want  string
 	}{
 		"that another task waits on": {[]string{"blockers", "create", `{"task_id":"p:1.4","kind":"task","blocking_task_id":"p:1.5"}`}, "p:1.5: needed since by blocker p:task_1.5"},
-		"held by a question":         {[]string{"blockers", "create", `{"holds":["p:1.5"],"kind":"user_question","title":"Why?"}`}, "p:1.5: needed since by the wait of p:1.5 on blocker p:B1"},
+		"held by a question":         {[]string{"blockers", "create", `{"holds":["p:1.5"],"kind":"user_question","title":"Why?","body":"What made it so?"}`}, "p:1.5: needed since by the wait of p:1.5 on blocker p:B1"},
 		"with a log entry":           {[]string{"notes", "create", `{"plan_id":"p","kind":"log","task_id":"p:1.5","body":"- did it"}`}, "p:1.5: needed since by note p:log_task_1.5"},
 		"that was finished":          {[]string{"tasks", "update", "p:1.5", `{"status":"completed"}`}, "p:1.5 status: edited since it was added"},
 		"that another plan waits on": {[]string{"blockers", "create", `{"task_id":"q:1.1","kind":"task","blocking_task_id":"p:1.5"}`}, "p:1.5: needed since by blocker q:task_p:1.5"},
@@ -390,7 +390,7 @@ func TestUndoStatus(t *testing.T) {
 func TestUndoPlan(t *testing.T) {
 	t.Parallel()
 	u := newUndoDB(t)
-	u.run("x", "blockers", "create", `{"holds":["p:1.1"],"kind":"user_action","title":"say yes"}`)
+	u.run("x", "blockers", "create", `{"holds":["p:1.1"],"kind":"user_action","title":"say yes","body":"1. Say yes."}`)
 	u.run("x", "comments", "create", `{"blocker_id":"p:B1","body":"first"}`)
 	u.run("setup", "plans", "create", `{"title":"Q","slug":"q"}`)
 	u.run("setup", "phases", "create", `{"plan_id":"q","title":"One","slug":"1"}`)
@@ -431,7 +431,7 @@ func TestUndoMove(t *testing.T) {
 func TestUndoPhase(t *testing.T) {
 	t.Parallel()
 	u := newUndoDB(t)
-	u.run("x", "blockers", "create", `{"holds":["p:1.4"],"kind":"user_action","title":"say yes"}`)
+	u.run("x", "blockers", "create", `{"holds":["p:1.4"],"kind":"user_action","title":"say yes","body":"1. Say yes."}`)
 	u.run("x", "comments", "create", `{"blocker_id":"p:B1","body":"first"}`)
 	before := u.state()
 	u.run("bad", "phases", "create", `{"plan_id":"p","title":"Two","slug":"2"}`)

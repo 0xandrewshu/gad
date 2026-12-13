@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blockersOf } from './needs.ts'
-import { conversation, waitingProposals, withUndos, countOnYou, groupsOf, replyTo, sends, statusOf, statusText, toSubmit, newestFirst } from './status.ts'
+import { underHeading, atWork, conversation, waitingProposals, withUndos, countOnYou, groupsOf, replyTo, sends, statusOf, statusText, toSubmit, newestFirst, replacedBy, replaces } from './status.ts'
 
 const task = (slug, more = {}) => ({ slug, title: slug, title_html: '', kind: 'task', status: 'todo', waits_on: [], question: null, ...more })
 // A question is written short: what's different from an open one.
@@ -10,7 +10,7 @@ const q = (slug, { status = 'todo', waits_on = [], qstatus = waits_on.length ? '
 const said = (kind, ...replies) => ({ kind, replies: replies.map((r) => ({ kind: r, questions: [], replies: [] })) })
 const reviewed = (verdict, ...questions) => ({ ...answered, qstatus: 'done', submit: '', replies: [{ kind: 'answer', replies: [{ kind: 'review', verdict, questions, replies: [] }] }] })
 const run = (slug, state, more) => ({ task: slug, state, started_at: '', problem: '', detail: '', ...more })
-const page = (tasks, runs = [], off = '', started = []) => ({ started, slug: 'demo', status: 'active', phases: [{ tasks: tasks.filter((t) => !t.question) }], questions: tasks.filter((t) => t.question), actions: tasks.flatMap((t) => t.waits_on.filter((w) => w.yours).map((w) => ({ ...w, state: 'open', status: 'open', step: '', submit: '', holds: [t.slug], waits_on: [], replies: [] }))), agent: { off, where: '', max: 2, runs } })
+const page = (tasks, runs = [], off = '', started = [], work = []) => ({ started, reviews: [], slug: 'demo', status: 'active', phases: [{ tasks: tasks.filter((t) => !t.question) }], questions: tasks.filter((t) => t.question), actions: tasks.flatMap((t) => t.waits_on.filter((w) => w.yours).map((w) => ({ ...w, state: 'open', status: 'open', step: '', submit: '', holds: [t.slug], waits_on: [], replies: [] }))), agent: { off, where: '', max: 2, reviewer: true, runs, work, batch: null } })
 const status = (p, slug, now) => {
   const { you, later } = blockersOf(p)
   return statusText(statusOf(p, [...you, ...later].find((b) => b.key === slug)), now)
@@ -32,18 +32,18 @@ test('whose turn it is', () => {
   assert.equal(one({ status: 'completed', step: 'failed', submit: 'review', replies: [said('answer')] }), 'Ready for you · agent failed')
 
   assert.equal(one(answered), 'Needs review')
-  assert.equal(one(reviewing), 'In review')
-  assert.equal(one({ ...reviewing, submit: '' }), 'In review · for the next agent')
-  assert.equal(one(reviewing, [running]), 'In review · being checked 0:14')
-  assert.equal(one(answered, [run('1.1', 'waiting')]), 'In review · queued')
+  assert.equal(one(reviewing), 'With an agent')
+  assert.equal(one({ ...reviewing, submit: '' }), 'With an agent · for the next agent')
+  assert.equal(one(reviewing, [running]), 'With an agent · writing 0:14')
+  assert.equal(one(answered, [run('1.1', 'waiting')]), 'With an agent · queued')
   assert.equal(one(reviewed('fine')), 'Done')
   assert.equal(one(reviewed('concern', '1.1B', '1.1C')), 'Done · raised 1.1B and 1.1C')
   assert.equal(one(reviewed('concern')), 'Done · concern')
   assert.equal(one({ status: 'skipped', qstatus: 'dropped' }), 'Dropped')
 
   assert.equal(one(back), 'Needs review · asked to clarify')
-  assert.equal(one(sent, [running]), 'In review · being answered 0:14')
-  assert.equal(one({ qstatus: 'review', sent_back: 'changes' }), 'In review · for the next agent') // one that can write
+  assert.equal(one(sent, [running]), 'With an agent · writing 0:14')
+  assert.equal(one({ qstatus: 'review', sent_back: 'changes' }), 'With an agent · for the next agent') // one that can write
 })
 
 test('a plan that is closed takes no answers', () => {
@@ -67,9 +67,9 @@ test('a paused plan takes answers and sends them, as an active one does', () => 
 test('a question that another session has', () => {
   const elsewhere = [{ task: '1.1', where: '~/code/shop on main', started_at: '2026-12-03T09:00:00Z' }]
   const taken = (what, runs) => page([q('1.1', what)], runs, '', elsewhere)
-  assert.equal(status(taken(sent), '1.1'), 'In review · an agent has it')
-  assert.equal(status(taken(reviewing), '1.1'), 'In review · an agent has it')
-  assert.equal(status(taken(sent, [run('1.1', 'waiting')]), '1.1'), 'In review · queued') // the user started another
+  assert.equal(status(taken(sent), '1.1'), 'With an agent · an agent has it')
+  assert.equal(status(taken(reviewing), '1.1'), 'With an agent · an agent has it')
+  assert.equal(status(taken(sent, [run('1.1', 'waiting')]), '1.1'), 'With an agent · queued') // the user started another
   assert.deepEqual(toSubmit(taken(sent), blockersOf(taken(sent))), [])
 })
 
@@ -96,7 +96,7 @@ test('a question that waits, and was sent back', () => {
 })
 
 test('where no agent can be started', () => {
-  assert.equal(status(page([q('1.1', sent)], [], 'not_installed'), '1.1'), 'In review · for the next agent')
+  assert.equal(status(page([q('1.1', sent)], [], 'not_installed'), '1.1'), 'With an agent · for the next agent')
   assert.equal(status(page([q('1.1', answered)], [], 'other_repo'), '1.1'), 'Needs review')
 })
 
@@ -111,7 +111,7 @@ test('the list and the batch', () => {
   )
   const b = blockersOf(p)
   assert.deepEqual(groupsOf(p, b).map((g) => `${g.title}: ${g.items.map((x) => x.key).join(' ')}`), [
-    'Ready for you: 1.3 z', 'Needs review: 1.2 1.4 1.6', 'In review: 1.5', 'Not ready: 1.7', 'Outside this plan: y', 'Done: 1.1',
+    'Ready for you: 1.3 z', 'Needs review: 1.2 1.4 1.6', 'With an agent: 1.5', 'Not ready: 1.7', 'Outside this plan: y', 'Done: 1.1',
   ])
   assert.equal(countOnYou(p, b), 5) // Ready for you and Needs review
   assert.deepEqual(toSubmit(p, b).map((x) => x.key), ['1.2', '1.4', '1.6'])
@@ -161,7 +161,7 @@ test('Something else instead: its words, and what Submit does with it', () => {
   const other = { qstatus: 'ready', sent_back: 'other', submit: 'other', replies: [said('send_back')] }
   const one = (more, runs) => status(page([q('1.1', more)], runs), '1.1', Date.parse('2026-12-03T10:00:14Z'))
   assert.equal(one(other), 'Needs review · something else asked')
-  assert.equal(one({ ...other, qstatus: 'review' }, [run('1.1', 'running', { started_at: '2026-12-03T10:00:00Z' })]), 'In review · an agent is doing what you asked 0:14')
+  assert.equal(one({ ...other, qstatus: 'review' }, [run('1.1', 'running', { started_at: '2026-12-03T10:00:00Z' })]), 'With an agent · writing 0:14')
   const p = page([q('1.1', other), q('1.2', back)])
   assert.equal(sends(p, blockersOf(p)).text, 'An agent replies to 1.2. An agent does what you asked on 1.1. Uses your Claude plan’s limits.')
   // An action takes it too.
@@ -201,4 +201,51 @@ test('after a note for Something else instead: for your note, an agent changed n
   const p = page([q('1.1', { status: 'skipped', qstatus: 'dropped', replies: [note(entry('changed'), entry('proposed', draft))] }), q('1.2', { status: 'skipped', qstatus: 'dropped', replies: [note(entry('proposed', { request: { status: 'dropped', step: '' } }))] })])
   assert.equal(countOnYou(p, blockersOf(p)), 1)
   assert.deepEqual(waitingProposals(p.questions[0].question.replies).map((c) => c.kind), ['proposed'])
+})
+
+test('what agents are at work on: runs here, and any other server’s, but not what ended', () => {
+  const a = {
+    runs: [{ task: '1.1', state: 'running' }, { task: '1.2', state: 'failed' }],
+    work: [{ task: '1.1', kind: 'review', live: true }, { task: '1.2', kind: 'review', live: false }, { task: 'B3', kind: 'filed', live: true }],
+  }
+  assert.deepEqual(atWork(a), ['1.1', '1.1 review', 'B3 filed'])
+})
+
+test('one that a second agent is reading before it’s the user’s', () => {
+  const stage = (stage) => [{ task: '1.1', kind: 'filed', live: true, ahead: 0, stages: [{ stage, started_at: '2026-12-03T10:00:00Z' }] }]
+  const p = (work) => page([q('1.1', { qstatus: 'not_ready', step: 'checking' }), q('1.2')], [], '', [], work)
+  const one = (work) => status(p(work), '1.1', Date.parse('2026-12-03T10:00:22Z'))
+  assert.equal(one([]), 'Queued')
+  assert.equal(one(stage('checking')), 'Reviewing 0:22')
+  assert.equal(one(stage('rewriting')), 'Rewriting 0:22')
+  const now = p(stage('checking'))
+  const blockers = blockersOf(now)
+  assert.equal(countOnYou(now, blockers), 1) // only 1.2
+  assert.equal(blockers.open, 1)
+  assert.deepEqual(groupsOf(now, blockers).map((g) => `${g.turn} ${g.title}: ${g.items.map((b) => b.key)}`), ['you Ready for you: 1.2', 'filed Reviewing: 1.1'])
+  assert.equal(blockers.you.length, 2) // it can be answered already
+})
+
+test('the stages of a run, beside its turn', () => {
+  const work = [{ task: '1.1', kind: 'clarify', live: true, ahead: 2, stages: [{ stage: 'queued', started_at: 't' }] }]
+  assert.equal(status(page([q('1.1', sent)], [], '', [], work), '1.1'), 'With an agent · queued, 2 ahead')
+  const s = statusOf(page([q('1.1', sent)], [], '', [], work), blockersOf(page([q('1.1', sent)])).you[0])
+  assert.equal(underHeading(s).text, 'Queued, 2 ahead')
+})
+
+test('one that took another’s place, and that one', () => {
+  const old = q('1.1', { status: 'skipped', qstatus: 'dropped', sent_back: '' })
+  old.comments_html = 'Dropped: replaced by B6: It didn’t say: which copy.'
+  const p = page([old, q('B6')])
+  assert.equal(status(p, '1.1'), 'Dropped · replaced by B6')
+  assert.equal(status(p, 'B6'), 'Ready for you · replaces 1.1')
+  assert.deepEqual(replacedBy(p, '1.1'), { number: 'B6', href: '#blockers-B6', why: 'It didn’t say: which copy.' })
+  assert.deepEqual([replaces(p, 'B6').number, replaces(p, '1.1'), replacedBy(p, 'B6')], ['1.1', undefined, undefined])
+  // An action's outcome has no "Dropped:", which its state says. What the user wrote on one that's done isn't a link.
+  const act = { number: 'B1', id: 'b1', state: 'dropped', status: 'dropped', step: '', submit: '', holds: [], waits_on: [], replies: [], outcome_html: 'replaced by B6: The steps were gone.' }
+  const acts = { ...page([q('B6')]), actions: [act] }
+  assert.deepEqual(replacedBy(acts, 'B1'), { number: 'B6', href: '#blockers-B6', why: 'The steps were gone.' })
+  assert.equal(replaces(acts, 'B6').number, 'B1')
+  assert.equal(replacedBy({ ...acts, actions: [{ ...act, state: 'done' }] }, 'B1'), undefined)
+  assert.equal(status(page([old, q('B6', { replies: [said('answer')], qstatus: 'ready', submit: 'review' })]), 'B6'), 'Needs review')
 })

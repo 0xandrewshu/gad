@@ -17,16 +17,25 @@ const problemMachine = "machine"
 // thisServer is the machine of a run that the server does itself, where client daemons are in use.
 const thisServer = "this server"
 
-// elsewhere is what the database knows of a plan's agents beyond this server.
+// elsewhere is what the database knows of a plan's agents, beyond what this server does itself.
 type elsewhere struct {
 	can  bool // a client machine can run them now
 	used bool // client daemons are in use here, so each run says where it is
 	runs []PageRun
+	work []PageWork // every run there was, this server's too
+	ids  []string   // the plan's questions and actions, in order
 }
 
 // elsewhere reads it. It's read in the transaction, and put on the page after: the server's own runs may start in
 // between.
-func (c Config) elsewhere(ctx context.Context, tx *store.Tx, planID string, origin plan.StoredPlan) (e elsewhere, err error) {
+func (c Config) elsewhere(ctx context.Context, tx *store.Tx, doc plan.Document, origin plan.StoredPlan) (e elsewhere, err error) {
+	planID := doc.Plan.ID
+	for _, b := range doc.Blockers {
+		e.ids = append(e.ids, b.ID)
+	}
+	if e.work, err = c.planWork(ctx, tx, doc); err != nil {
+		return e, err
+	}
 	if e.used, err = tx.AnyDaemon(ctx); err != nil {
 		return e, err
 	}
@@ -78,7 +87,8 @@ func (c Config) elsewhere(ctx context.Context, tx *store.Tx, planID string, orig
 
 // on is p, the server's own view, with what's elsewhere. A server that can't run an agent still takes sends while a
 // client machine can, so nothing is off then.
-func (e elsewhere) on(p PageAgent) PageAgent {
+func (e elsewhere) on(a *Agents, p PageAgent) PageAgent {
+	p.Work, p.Batch = a.inLine(live(e.work)), batchOf(e.work, e.ids)
 	if e.can {
 		p.Off, p.Where = "", ""
 	}

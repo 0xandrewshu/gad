@@ -240,7 +240,7 @@
         },
         "status": {
           "title": "where the plan is: worked on, set aside, or closed",
-          "description": "active while the plan is worked; paused while it's set aside but still open (left out of the Inbox and the lists of work); completed, or archived when it was stopped unfinished, once /plan-complete has closed it and moved its file. Always present on output. Optional on input: left out, a save keeps the stored status (a new plan is active). The markdown has no line for it, so sync push never changes it; plans update sets it.",
+          "description": "active while the plan is worked; paused while it's set aside but still open (left off the Blockers page and the lists of work); completed, or archived when it was stopped unfinished, once /plan-complete has closed it and moved its file. Always present on output. Optional on input: left out, a save keeps the stored status (a new plan is active). The markdown has no line for it, so sync push never changes it; plans update sets it.",
           "enum": [
             "active",
             "paused",

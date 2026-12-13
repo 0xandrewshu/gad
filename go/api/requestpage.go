@@ -144,7 +144,7 @@ func blockerGroups(ctx context.Context, tx *store.Tx, r store.Request) ([]Blocke
 	groups := []BlockerGroup{
 		{Key: "you", Title: "Ready for you"},
 		{Key: "ready", Title: "Needs review"},
-		{Key: "review", Title: "In review"},
+		{Key: "review", Title: "With an agent"},
 		{Key: "done", Title: "Done"},
 		{Key: "dropped", Title: "Dropped"},
 		{Key: "outside", Title: "Outside this request"},
@@ -260,7 +260,7 @@ func lead(r store.Request, n RequestCounts) string {
 	case r.Status == store.StatusReview && step == store.StepApplying:
 		return "Checked: gad is making the changes."
 	case r.Status == store.StatusReview:
-		return "An agent is checking it."
+		return "An agent is working on it."
 	case r.Drafted():
 		return fmt.Sprintf("The drafts are ready: apply them to change %d %s, or discard them.", n.DraftPlans, plural(n.DraftPlans, "plan", "plans"))
 	case step == store.StepFailed:

@@ -20,11 +20,11 @@ var ErrLocked = errors.New("another gad is updating right now")
 // commands can share a gad and not a global directory ($GAD_HOME), so it takes a lock on dir/update.lock and one on
 // the directory that exe is in. The system frees them when the process ends, however it ends.
 func Lock(dir, exe string) (unlock func(), err error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	real, err := filepath.EvalSymlinks(exe) // first: once gad is uninstalled, an update mustn't put dir back
+	if err != nil {
 		return nil, err
 	}
-	real, err := filepath.EvalSymlinks(exe)
-	if err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	state, err := lockFile(filepath.Join(dir, "update.lock"), os.O_RDWR|os.O_CREATE)

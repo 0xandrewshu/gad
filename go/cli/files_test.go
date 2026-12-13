@@ -311,7 +311,7 @@ func TestPushWarnsOfPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	const one, two = "https://claude.ai/artifact/Examp1eAAAAAAAAAAAAAAA", "https://claude.ai/code/artifact/11111111-2222-4333-8444-555555555555"
-	text := "\nMockups: " + one + ", again " + one + ". Also [this](" + two + "?v=2), https://claude.ai/artifact/abc and https://example.com/artifact/Examp1eAAAAAAAAAAAAAAA.\n\n## Task List"
+	text := "\nMockups: " + one + ", again " + one + ". Also [this](" + two + "?v=2), https://claude.ai/artifact/abc and https://example.com/artifact/7tprPdL7bwJ6v62rmDrrvX.\n\n## Task List"
 	file := filepath.Join(dir, "pa.md")
 	if err := os.WriteFile(file, []byte(strings.Replace(string(src), "\n## Task List", text, 1)), 0o644); err != nil {
 		t.Fatal(err)

@@ -129,3 +129,14 @@ UPDATE blockers SET status = ?, step = ?, resolved_at = ?, outcome = ? WHERE id 
 -- name: SetDerivedBlockerStatus :exec
 -- As SetBlockerStatus, for the columns that follow from the rest.
 UPDATE blockers SET status = ?, step = ? WHERE id = ?;
+
+-- name: SetBlockerCheckingUntil :exec
+-- Has a blocker checked before the user is asked, until a time (RFC 3339, UTC), or ends that (NULL). Not a change of
+-- its contents: updated_at stays, and the history records nothing (migration 00023).
+UPDATE blockers SET checking_until = ? WHERE id = ?;
+
+-- name: ListFiled :many
+-- The questions and actions that are being checked before the user is asked, oldest first. Uses
+-- blockers_checking. One that was replied to or closed meanwhile isn't: the user has it.
+SELECT id, CAST(plan_id AS TEXT) AS plan_id, slug, created_at, CAST(checking_until AS TEXT) AS checking_until FROM blockers
+WHERE checking_until > strftime('%Y-%m-%dT%H:%M:%f000Z', 'now') AND plan_id IS NOT NULL AND outcome IS NULL AND resolved_at IS NULL ORDER BY id;

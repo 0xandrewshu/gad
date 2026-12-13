@@ -19,7 +19,7 @@ func TestBlockerFrozen(t *testing.T) {
 	u.run("human", "blockers", "update", "p:B1", `{"outcome":"Which release?"}`)
 	u.refuses("a", "can't be dropped", "blockers", "update", "p:B1", `{"outcome":"Dropped: not needed"}`)
 	u.refuses("a", "can't stop holding up", "blockers", "update", "p:B1", `{"holds":[]}`)
-	const next = `{"kind":"user_action","replaces":"p:B1","why":"It's a tag now.","title":"Tag it"`
+	const next = `{"kind":"user_action","replaces":"p:B1","why":"It's a tag now.","title":"Tag it","body":"1. Tag it."`
 	u.refuses("a", "send user_asked", "blockers", "create", next+`}`)
 	u.run("a", "blockers", "create", next+`,"user_asked":"yes, replace it"}`)
 

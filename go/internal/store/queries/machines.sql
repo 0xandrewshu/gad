@@ -68,6 +68,9 @@ UPDATE changes SET machine_id = ? WHERE machine_id = ?;
 -- name: MergeMachineRuns :exec
 UPDATE runs SET machine_id = ? WHERE machine_id = ?;
 
+-- name: MergeMachineRunStages :exec
+UPDATE run_stages SET machine_id = ? WHERE machine_id = ?;
+
 -- name: MergeMachineComments :exec
 UPDATE comments SET machine_id = ? WHERE machine_id = ?;
 
@@ -79,3 +82,11 @@ UPDATE machine_invites SET machine_id = ? WHERE machine_id = ?;
 
 -- name: DeleteMachine :exec
 DELETE FROM machines WHERE id = ?;
+
+-- name: SeeReviewer :exec
+-- A gad serve with a reviewer runs there. Not a change to what the machine is, so updated_at stays.
+UPDATE machines SET reviewer_at = ? WHERE id = ?;
+
+-- name: AnyReviewer :one
+-- Whether one ran somewhere since a time. A database has a handful of machines.
+SELECT EXISTS (SELECT 1 FROM machines WHERE reviewer_at >= ? AND revoked_at IS NULL) AS found;

@@ -26,9 +26,9 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   markdown file and SQLite. It keeps that workflow apart from the `plans` CRUD verbs, and has no
   CRUD verbs of its own. A retired command stays registered as a
   usage error naming its replacement (`plans apply` → `gad sync push`).
-- **Five commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update` and `gad serve`.** The
-  first three describe gad itself. `gad update` replaces the installed gad, and opens no database. `gad serve` runs the web page and its API until interrupted, so it
-  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`) and `gad update` print text, since they're for people (see Output). `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
+- **Six commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update`, `gad uninstall` and `gad serve`.** The
+  first three describe gad itself. `gad update` replaces the installed gad, `gad uninstall` removes it, and neither opens a database. `gad serve` runs the web page and its API until interrupted, so it
+  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`), `gad update` and `gad uninstall` print text, since they're for people (see Output). `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
   comment, change, change_item, workspace, machine, run, request, or all) prints each field's name, type and one-line title, read from the
   JSON Schemas in `go/schema/` (the `title` of every property; `TestFieldTitles` requires one). Like
   help, its text goes to stderr; `--json` prints the definition as standalone JSON Schema on
@@ -75,7 +75,7 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   result, and `delete` prints what was removed. That way the agent never has to run a second
   command to see what happened, and a delete can be undone by sending its output to `create`.
 - **No prompts and no interactive mode.** `delete` doesn't ask first. Anyone who wants a preview
-  runs `--dry-run`.
+  runs `--dry-run`. `gad uninstall --all`, which deletes every plan and backup, needs `--yes`.
 
 ## Input
 
@@ -114,7 +114,7 @@ A `[json]` argument is one of:
   - The sync commands: `sync push <dir>/<slug>.md` reads the file and its hidden base,
     `<dir>/.<slug>.gad.base.json`, and writes back the file, the base and the hidden working
     copy, `<dir>/.<slug>.gad.json`; `sync pull <id> [--dir plans]` writes those three. Apart
-    from `config init` and `gad update`, they're the only commands that write files, and the only path they take must end in `.md`, so an ID
+    from `config init`, `gad update` and `gad uninstall`, they're the only commands that write files, and the only path they take must end in `.md`, so an ID
     can't be mistaken for one. With `--all`, the argument is a directory instead (default `plans`), and
     the command covers every plan, all or none. Each write goes through a temporary file and a rename. It replaces `plans pull` and `plans apply`.
   - `config init` takes no path. It writes `config.example.toml` (always) and `config.toml` (only
@@ -168,7 +168,7 @@ Every JSON input is a single object. Which kind of object it is depends on its k
 
 ## Output
 
-- **Commands about gad itself print text; `--json` prints JSON.** These are `gad version`, `gad update`,
+- **Commands about gad itself print text; `--json` prints JSON.** These are `gad version`, `gad update`, `gad uninstall`,
   `gad config show`/`init`/`logs` and `gad daemon start`/`stop`/`status`: people run them, not agents.
   Each builds a plain struct, and prints it only at the end with `presented` (`go/cli/present.go`): as
   text, or with `--json` as that struct's JSON (`config logs --json`: the log's own JSON Lines). A script
@@ -289,8 +289,7 @@ gad: saved, but couldn't write the output: write /dev/stdout: broken pipe
 
 ## Principles for commands
 
-Decided with blockers and links; they apply
-to every command.
+They apply to every command.
 
 1. **Refuse only what is clearly illogical.** Block a write only when it's certain to be nonsense,
    such as setting 🚫 on a task with no open blocker, or starting a task while blockers it had are

@@ -2,6 +2,8 @@ package store
 
 import (
 	"testing"
+
+	"gad/internal/plan"
 )
 
 // TestTierOf: every op a reply can list is made only when asked, but in a check, where the request is the asking; an
@@ -111,6 +113,45 @@ func TestQuotes(t *testing.T) {
 	} {
 		if got := Quotes(q, said); got != want {
 			t.Errorf("%q: %v, want %v", q, got, want)
+		}
+	}
+}
+
+// TestCorrects: a correction rests on an answer that's accepted, and that the user wrote.
+func TestCorrects(t *testing.T) {
+	now, answer := "2026-12-12T10:00:00Z", "A: Keep it 14 days."
+	doc := func(outcome string, resolved *string) plan.Document {
+		return plan.Document{
+			Plan:     plan.Plan{Slug: "p"},
+			Tasks:    []plan.Task{{Slug: "1.1", Status: plan.StatusTodo}, {Slug: "1.2", Status: plan.StatusCompleted}},
+			Blockers: []plan.Blocker{{ID: "b", Slug: "B1", Kind: plan.BlockerQuestion, Outcome: &outcome, ResolvedAt: resolved}},
+		}
+	}
+	by := func(actor, body string) []plan.Comment {
+		return []plan.Comment{{BlockerID: "b", Actor: actor, Body: body}}
+	}
+	ch := Proposed{Op: "edit", Task: "p:1.1", Answer: "p:B1", Asked: "14 days"}
+	with := func(fn func(*Proposed)) Proposed { c := ch; fn(&c); return c }
+	for name, c := range map[string]struct {
+		change Proposed
+		doc    plan.Document
+		said   []plan.Comment
+		want   bool
+	}{
+		"theirs":         {ch, doc(answer, &now), by("user", answer), true},
+		"an agent's":     {ch, doc(answer, &now), by("agent", answer), false},
+		"changed since":  {ch, doc("A: Keep it 14 days, or 30.", &now), by("user", answer), false},
+		"not accepted":   {ch, doc(answer, nil), by("user", answer), false},
+		"dropped":        {ch, doc("Dropped: 14 days", &now), by("user", "Dropped: 14 days"), false},
+		"sent back":      {ch, doc("Clarify: why 14 days?", &now), by("user", "Clarify: why 14 days?"), false},
+		"part of a word": {with(func(c *Proposed) { c.Asked = "14 day" }), doc(answer, &now), by("user", answer), false},
+		"done task":      {with(func(c *Proposed) { c.Task = "p:1.2" }), doc(answer, &now), by("user", answer), false},
+		"the plan":       {with(func(c *Proposed) { c.Task, c.Plan = "", "p" }), doc(answer, &now), by("user", answer), false},
+		"other plan":     {with(func(c *Proposed) { c.Task = "q:1.1" }), doc(answer, &now), by("user", answer), false},
+		"not an edit":    {with(func(c *Proposed) { c.Op = "task_status" }), doc(answer, &now), by("user", answer), false},
+	} {
+		if got := Corrects(c.change, c.doc, c.said); got != c.want {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }

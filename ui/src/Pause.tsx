@@ -1,22 +1,9 @@
+import { Pause, Play } from 'lucide-react'
 import { useState } from 'react'
 import { setPlanStatus } from './api'
 import { Button } from './components/Button'
 import { saveNow, type Live } from './live'
 import { isClosed, isPaused } from './plan'
-
-/** The pause mark: two bars. */
-export const PauseMark = () => (
-  <svg width="11" height="11" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
-    <rect x="1.5" y="1" width="2.5" height="8" />
-    <rect x="6" y="1" width="2.5" height="8" />
-  </svg>
-)
-
-const PlayMark = () => (
-  <svg width="11" height="11" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
-    <path d="M3 1.5l9.5 5.5-9.5 5.5z" />
-  </svg>
-)
 
 /** Pause or Resume, in a plan's header beside + New request. It
  * changes the status at once, with no agent request; a closed plan has neither, since a request closes and reopens it. */
@@ -42,9 +29,9 @@ export function PauseButton({ live }: { live: Live }) {
         className="pause-button"
         onClick={click}
         disabled={busy}
-        title={paused ? 'Put it back in the Inbox and the lists of work' : 'Take it out of the Inbox and the lists of work, without closing it'}
+        title={paused ? 'Put it back on the Blockers page and in the lists of work' : 'Take it off the Blockers page and out of the lists of work, without closing it'}
       >
-        {paused ? <PlayMark /> : <PauseMark />}
+        {paused ? <Play /> : <Pause />}
         {paused ? 'Resume' : 'Pause'}
       </Button>
       {error && (

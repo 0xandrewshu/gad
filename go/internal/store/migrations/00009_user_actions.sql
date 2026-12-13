@@ -1,8 +1,7 @@
 -- +goose Up
 
--- What only the user can do is a blocker of its own, with a number, its steps and any number of tasks that wait on it
--- It was a line of text
--- on one task, of kind user. Questions, which are tasks of kind decision, follow in the next migration.
+-- What only the user can do is a blocker of its own, with a number, its steps and any number of tasks that wait on it.
+-- It was a line of text on one task, of kind user. Questions, which are tasks of kind decision, follow in the next migration.
 --
 -- Exception to docs/guidelines/schema.md: blocker_waits has no slug or title, since nothing names a row of it but its two
 -- ends.

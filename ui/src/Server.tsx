@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { get, useGet } from './api'
 import { DataTable, type Column } from './components/DataTable'
 import { filterLines, parseLines, type LogFilters, type LogLine } from './logsData'
 import { Stale } from './Stale'
 import { when } from './time'
-import { TopBar } from './TopBar'
 
 /** What GET /api/server says about this gad serve. config is what `gad config show --json` prints. */
 type Server = {
@@ -32,49 +31,22 @@ type Server = {
   } | null
 }
 
-type Tab = 'status' | 'logs'
-const tabOf = (search: string): Tab => (new URLSearchParams(search).get('tab') === 'logs' ? 'logs' : 'status')
+/** The binary that's serving, and the database it serves. */
+export const Runtime = () => <WithServer>{(s) => <RuntimeView s={s} />}</WithServer>
 
-/** The binary that's serving, the database it serves, and the config in effect (`gad config show`), and its log. */
-export function ServerPage() {
+/** The config files, and the config in effect (`gad config show`). */
+export const Configs = () => <WithServer>{(s) => <ConfigsView s={s} />}</WithServer>
+
+/** The server's log. */
+export const Logs = () => <WithServer>{(s) => <LogView s={s} />}</WithServer>
+
+function WithServer({ children }: { children: (s: Server) => ReactNode }) {
   const { data, error } = useGet<Server>('/api/server')
-  const [tab, setTab] = useState(() => tabOf(location.search))
-  const link = (t: Tab, label: string) => (
-    <a
-      href={t === 'logs' ? '?tab=logs' : '/server'}
-      aria-current={tab === t ? 'page' : undefined}
-      onClick={(e) => {
-        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return // a new tab or window, as the browser does
-        e.preventDefault()
-        setTab(t)
-        history.replaceState(null, '', t === 'logs' ? '?tab=logs' : '/server')
-      }}
-    >
-      {label}
-    </a>
-  )
+  if (!data) return error ? <p role="alert">Can't load the server's details: {error}</p> : <p>Loading…</p>
   return (
     <>
-      <TopBar at="server" />
-      <main className="page">
-        <h1>Server</h1>
-        <nav className="tabs" aria-label="Server">
-          {link('status', 'Status')}
-          {link('logs', 'Logs')}
-        </nav>
-        {!data ? (
-          error ? (
-            <p role="alert">Can't load the server's status: {error}</p>
-          ) : (
-            <p>Loading…</p>
-          )
-        ) : tab === 'logs' ? (
-          <Logs s={data} />
-        ) : (
-          <ServerView s={data} />
-        )}
-        {data && <Stale error={error} />}
-      </main>
+      {children(data)}
+      <Stale error={error} />
     </>
   )
 }
@@ -124,7 +96,7 @@ const LEVELS: [LogFilters['level'], string][] = [
   ['WARN', 'Warnings and errors'],
 ]
 
-function Logs({ s }: { s: Server }) {
+function LogView({ s }: { s: Server }) {
   const { lines, error } = useLog()
   const [f, setF] = useState<LogFilters>({ q: '', level: 'INFO', source: '', mine: false })
   const change = (to: Partial<LogFilters>) => setF({ ...f, ...to })
@@ -226,7 +198,7 @@ const MODE: Record<string, string> = {
   '': "Unknown: can't tell whether it was built in a checkout",
 }
 
-function ServerView({ s }: { s: Server }) {
+function RuntimeView({ s }: { s: Server }) {
   const r = s.config?.runtime
   const shared = s.shared_db && s.database === s.shared_db
   return (
@@ -250,7 +222,15 @@ function ServerView({ s }: { s: Server }) {
           ['Shared', s.shared_db ? (shared ? 'Yes: the shared database every checkout uses' : `No: the shared one is ${s.shared_db}`) : undefined, 'text'],
         ]}
       />
-      <h2>Config files</h2>
+    </>
+  )
+}
+
+function ConfigsView({ s }: { s: Server }) {
+  const r = s.config?.runtime
+  return (
+    <>
+      <h2>Files</h2>
       {r ? (
         <Fields
           rows={[
@@ -262,7 +242,7 @@ function ServerView({ s }: { s: Server }) {
       ) : (
         <p className="soft">No config was loaded.</p>
       )}
-      {s.config && <Settings settings={s.config.settings} />}
+      {s.config && <Values settings={s.config.settings} />}
       <p className="soft note">
         As the server loaded them when it started. <code>gad config show</code> prints the same in a terminal.
       </p>
@@ -305,13 +285,13 @@ const SETTING_COLUMNS: Column<Setting>[] = [
   { key: 'from', label: 'From', cell: (s) => s.source },
 ]
 
-function Settings({ settings }: { settings: Record<string, { value: unknown; source: string }> }) {
+function Values({ settings }: { settings: Record<string, { value: unknown; source: string }> }) {
   const rows = Object.keys(settings)
     .sort()
     .map((key) => ({ key, ...settings[key] }))
   return (
     <>
-      <h2>Settings</h2>
+      <h2>Values in effect</h2>
       <DataTable
         className="fields"
         columns={SETTING_COLUMNS}

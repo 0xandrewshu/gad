@@ -1,6 +1,6 @@
 -- +goose Up
 
--- Workspaces, and the commit of every change 
+-- Workspaces, and the commit of every change.
 --
 -- Exception to docs/guidelines/schema.md: a workspace has no title, since its slug is made from what it is.
 

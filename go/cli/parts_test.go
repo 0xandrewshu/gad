@@ -180,7 +180,7 @@ func TestPlanAsMarkdown(t *testing.T) {
 func TestPlanAsMarkdownLikePush(t *testing.T) {
 	t.Parallel()
 	files, _ := filepath.Glob("../testdata/plans/basic.rendered.md")
-	real, _ := filepath.Glob("../testdata/plans/repo/*.md") // frozen copies of this repo's plans
+	real, _ := filepath.Glob("../testdata/plans/repo/*.md") // invented plans of the shapes real ones have
 	tried := 0
 	for _, f := range append(files, real[max(0, len(real)-2):]...) { // the newest: each takes a second or more
 		slug := strings.TrimSuffix(filepath.Base(f), ".md")

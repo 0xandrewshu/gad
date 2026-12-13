@@ -5,21 +5,26 @@ import { isDone, taskHref, type Action, type Page, type Task, type WaitsOn } fro
 import { byPriority, type Priority } from './priority.ts'
 
 /** Where a task stands, for the user: a question is theirs unless something has to happen first. */
-export type State = 'completed' | 'skipped' | 'in_progress' | 'you' | 'back' | 'ready' | 'blocked' | 'paused'
+export type State = 'completed' | 'skipped' | 'in_progress' | 'you' | 'back' | 'filed' | 'ready' | 'blocked' | 'paused'
 
 /** The states, in the order the summary counts them. */
-export const STATE: Record<State, { mark: string; label: string; count: string }> = {
-  completed: { mark: '✅', label: 'Completed', count: 'completed' },
-  skipped: { mark: '⏩', label: 'Skipped', count: 'skipped' },
-  in_progress: { mark: '⌛', label: 'In Progress', count: 'in progress' },
-  you: { mark: '🟡', label: 'Ready for you', count: 'ready for you' },
-  back: { mark: '💬', label: 'In review', count: 'in review' }, // sent back
-  ready: { mark: '⬜', label: 'Can start', count: 'can start' },
-  blocked: { mark: '🚫', label: 'Blocked', count: 'blocked' },
-  paused: { mark: '⏸️', label: 'Paused', count: 'paused' },
+export const STATE: Record<State, { label: string; count: string }> = {
+  completed: { label: 'Completed', count: 'completed' },
+  skipped: { label: 'Skipped', count: 'skipped' },
+  in_progress: { label: 'In Progress', count: 'in progress' },
+  you: { label: 'Ready for you', count: 'ready for you' },
+  back: { label: 'With an agent', count: 'with an agent' }, // sent back
+  filed: { label: 'Reviewing', count: 'being reviewed' }, // an agent reads it before the user is asked
+  ready: { label: 'Can start', count: 'can start' },
+  blocked: { label: 'Blocked', count: 'blocked' },
+  paused: { label: 'Paused', count: 'paused' },
 }
 
+/** Whether a second agent is reading a question or an action that was just filed: it's the user's once that's done. */
+export const isFiled = (b: { status: string; step: string }) => b.status === 'not_ready' && b.step === 'checking'
+
 export function stateOf(t: Task): State {
+  if (t.question && isFiled(t.question)) return 'filed'
   // An agent that failed hands the question back, with the reply kept.
   if (t.question?.status === 'open' && t.question.step === 'failed') return 'you'
   if (isDone(t) || t.status === 'paused') return t.status as State
@@ -107,6 +112,7 @@ export function needsOf(page: Page, t: Task): Bit[] {
   const state = stateOf(t)
   if (state === 'back') return [{ changes: 'After an agent makes the changes', other: 'After an agent does what you asked' }[t.question!.sent_back as string] ?? 'After an agent clarifies it']
   if (state === 'you') return []
+  if (state === 'filed') return ['After an agent reviews it']
   if (t.question && t.waits_on.length > 0) {
     const approval = t.question.options[0]?.key.toLowerCase() === 'approve'
     return [`Yours to ${approval ? 'approve' : 'answer'}, `, ...join(waitClauses(page, t.waits_on), '; ')]
@@ -159,7 +165,7 @@ export function blockersOf(page: Page): Blockers {
       }
     }
   }
-  const later = (b: Yours) => b.kind === 'ask' && b.waits.status === 'not_ready'
+  const later = (b: Yours) => b.kind === 'ask' && b.waits.status === 'not_ready' && !isFiled(b.waits) // one that's being reviewed can be done already
   out.you.push(...asks.filter((b) => !later(b)))
   out.later.push(...asks.filter(later))
   out.outside.push(...outside.values())

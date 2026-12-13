@@ -45,7 +45,8 @@ holds up, what happens if nobody answers, and whether it can be undone.
    new as a question of its own, and name the first one in it.
 2. **File all the new ones in one `gad blockers create` call**, each with its `holds`. gad numbers them (B1, B2).
    They're in the plan at once, with nothing to push, unless the project still keeps a file of each plan ("When the plan also
-   has a file" in `plan-conventions.md`).
+   has a file" in `plan-conventions.md`). When gad says that its reviewer reads them first, don't wait for that: go on to
+   Step 4, and say so in the report ("Reviewed first" in `plan-conventions.md`).
 
 ## Step 4: Pick up the next task
 
@@ -61,7 +62,8 @@ Run `gad tasks next <plan>`.
 
 ```markdown
 `Filed:` <n> questions. Answer them in the plan's Blockers tab in `gad serve`.
-- Question B1 (<question>) holds up Task 2.1 (<name>) and Task 2.2 (<name>)
+- Question B1 (<question>) holds up Task 2.1 (<name>) and Task 2.2 (<name>). <Being reviewed: yours in 10 minutes at
+  most, perhaps reworded>
 
 `Next:` Task 2.4 (<name>), or "nothing: every open task waits on an answer"
 ```

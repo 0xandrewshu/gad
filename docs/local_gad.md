@@ -18,7 +18,7 @@ Reference for every key:
 | Who decides     | built-in defaults and the global config | `.config/gad/config.toml`'s `binary.path`; the binary's location for logs |
 
 ```text
-~/.config/gad/                          ~/code/gad/            (this repo)
+~/.config/gad/                          ~/code/gad/                      (this repo)
 ├── config.toml   trusted_dirs ───────┐ ├── bin/gad          ← make gad   (binary.path)
 ├── gad.db        every repo's plans  │ ├── .config/gad/
 └── logs/gad.log  installed gad's log │ │   ├── config.toml  committed
@@ -80,7 +80,7 @@ level = "debug"
 
 ```toml
 [delegation]
-trusted_dirs = ["~/code/apps"]
+trusted_dirs = ["~/code"]
 ```
 
 - **The only setting the local setup needs from it is `trusted_dirs`.** Without it, this repo is
@@ -88,7 +88,7 @@ trusted_dirs = ["~/code/apps"]
   command, and applies only `.config/gad/config.toml`'s `db.path`, since that path is inside the repo.
   It ignores `binary.path` and `log.level`.
 - **A listed directory trusts every repo and worktree under it.** Paths are compared whole
-  folder by folder, with symlinks resolved, so `~/code/app` doesn't trust `~/code/apps`.
+  folder by folder, with symlinks resolved, so `~/code` doesn't trust `~/code-old`.
 - **Why the trust check exists:** `binary.path` lives in a committed file, so without it, any
   repo you clone could make your gad run a program it ships.
 - `$GAD_HOME` moves the whole global directory. `$XDG_CONFIG_HOME/gad` is used when it's set.
@@ -110,7 +110,7 @@ trusted_dirs = ["~/code/apps"]
   checkout and repo. Every checkout of this repo sees the same plans: `gad plans list` and
   `gad blockers list` show the repo you run them in, and `--all-repos` every repo's, while `gad serve`
   shows every repo's. Only `--db` or `$GAD_DB` overrides it.
-- **Only an installed gad may create or upgrade it** (shared-database Decision 1.4): a checkout's
+- **Only an installed gad may create or upgrade it**: a checkout's
   migration may never be merged, and every other gad would then refuse the database. A checkout's
   `bin/gad` refuses to, and so do `make db`, `make db-down` and `make db-redo` (`Makefile`, `not-shared`).
   Install the release first (`docs/releasing.md`). To create it, store a plan with the installed gad
@@ -217,7 +217,7 @@ its own setup:
 - **Logs:** `<worktree>/.config/gad/logs/`.
 - **Ports:** `<worktree>/.config/gad/env`, 10 for each worktree (see "The ports" above).
 - **Trust:** a worktree is covered as long as it sits under a `trusted_dirs` entry, which
-  `~/code/apps` is for both kinds.
+  `~/code` is for both kinds.
 
 To set one up:
 
@@ -240,7 +240,7 @@ named is pushed even when it's already there, which brings that file up to date 
 if `GAD_DB` or the config points at the checkout's own database, or if the shared database doesn't exist yet:
 only an installed gad may create it.
 
-Agents use the database gad picks from where they run, and don't ask (AGENTS.md). A worktree that
+Agents use the database gad picks from where they run, and don't ask (AGENTS.md, Local setup and worktrees). A worktree that
 hasn't rebased past the switch (2026-12-05) still has `db.path` in its config, and so its own database,
 until it does.
 
@@ -296,7 +296,7 @@ make tools      # install the pinned sqlc
 make generate   # regenerate go/internal/store/db from the SQL (keep queries/*.sql ASCII: sqlc
                 # expands t.* by byte offset, and a multi-byte character in a comment breaks it)
 make check      # before a commit: format, lint, vet, sql-check, sqlc diff, go test ./...
-make ci         # before a push: make check's checks plus migrations, go mod tidy and verify,
+make ci         # at the end of a phase, after the push: make check's checks plus migrations, go mod tidy and verify,
                 # and the tests with -race, which CI runs only weekly. CI and how to
                 # reproduce each step locally: utils/git_hooks/README.md, "CI"
 utils/checks/corpus-check.sh <plans-dir>   # draft appendices, then gad plans validate every plan

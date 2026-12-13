@@ -31,6 +31,7 @@ type daemonFixture struct {
 	old       bool // the daemon is from before the API port: its API is on the page's
 	starts    int
 	apiPort   string // serve.api_port in its global config
+	ports     string // the [serve] of its global config, in the uninstall tests
 }
 
 func newDaemonFixture(t *testing.T) *daemonFixture {

@@ -1,14 +1,13 @@
 name: Set up gad
 description: Puts gad on the PATH of a Linux or macOS job.
 
-# Use it from another repo of the same owner (docs/releasing.md has the one-time setting):
+# Use it from any repo:
 #
 #   - uses: 0xandrewshu/gad/utils/release/external@<commit SHA> # v0.1.0
 #   - run: gad plans validate plans/*.md
 #
-# It builds the source GitHub already fetched for this action instead of downloading a release: a
-# caller's github.token can't read this repo's releases, so that would take a personal
-# token in every repo. The build is cached, so only the first run of a version compiles.
+# It builds the source GitHub already fetched for this action, so the commit you pin is the code that
+# runs, instead of downloading a release. The build is cached, so only the first run of a version compiles.
 #
 # No setup-go here: it would change the Go version the caller's later steps use. The runner's own
 # go (1.21 or later) downloads the toolchain go.mod asks for.

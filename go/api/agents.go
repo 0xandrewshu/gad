@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gad/internal/agent"
+	"gad/internal/config"
 	"gad/internal/gitrepo"
 	"gad/internal/mdplan"
 	"gad/internal/plan"
@@ -21,10 +22,6 @@ import (
 // questions, and each gets a run of its own. Runs are only in memory: if gad stops, so do they, and the
 // questions are as they were before.
 
-// maxRuns is how many agents work at a time, over all plans. They use up the user's Claude plan, and any
-// program on this machine can send a batch.
-const maxRuns = 2
-
 // Runner runs an agent. agent.Claude is one.
 type Runner interface {
 	Installed() bool
@@ -34,8 +31,14 @@ type Runner interface {
 // AgentConfig is what Agents need.
 type AgentConfig struct {
 	Runner Runner
-	Dir    string   // the checkout the agents read; "" for none
-	Repos  []string // what its repo is called; none when it isn't known
+	// Parallel is how many work at a time, over all plans (agents.parallel); 0 is the default.
+	Parallel int
+	// Author is the model that writes replies, rewrites and questions (agents.author).
+	Author agent.Model
+	// Reviewer is the model that reads what the author wrote before it's saved (agents.reviewer). With no name, none does.
+	Reviewer agent.Model
+	Dir      string   // the checkout the agents read; "" for none
+	Repos    []string // what its repo is called; none when it isn't known
 	// ReadDirs are the folders every agent may read as well (agents.read_dirs), as the git repos
 	// in them (agent.Repos). A request can name more.
 	ReadDirs []string
@@ -54,7 +57,7 @@ type AgentConfig struct {
 	MergedPRs func(ctx context.Context, dir, branch string) ([]gitrepo.PR, error)
 }
 
-// Agents runs agents on questions, at most maxRuns at a time, the rest in the order they were sent. A nil
+// Agents runs agents on questions, at most Parallel at a time, the rest in the order they were sent. A nil
 // *Agents can't start any.
 type Agents struct {
 	AgentConfig
@@ -149,6 +152,9 @@ func NewAgents(c AgentConfig) *Agents {
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
+	if c.Parallel == 0 {
+		c.Parallel = config.DefaultAgents.Parallel
+	}
 	a := &Agents{AgentConfig: c, runs: map[runKey]*run{}}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	return a
@@ -179,6 +185,7 @@ func (a *Agents) Drain() {
 	for _, r := range a.queue {
 		r.state, r.problem, r.detail = runFailed, agent.Failed, errDrained
 		r.cancel()
+		a.neverRan(r, &agent.Error{Problem: agent.Failed, Detail: errDrained})
 	}
 	a.queue = nil
 }
@@ -207,6 +214,14 @@ func (a *Agents) busy(k runKey) bool {
 	return r != nil && r.live()
 }
 
+// underWay reports whether this server runs the question as it is now, or will when its turn comes.
+func (a *Agents) underWay(q asked) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r := a.runs[q.key()]
+	return r != nil && r.live() && r.updatedAt == q.updatedAt
+}
+
 // start queues a run for a question, unless it has one under way. One for the question as it was before it
 // changed is stopped, since its reply wouldn't be used.
 func (a *Agents) start(q asked, do func(context.Context, string) error) {
@@ -229,6 +244,7 @@ func (a *Agents) start(q asked, do func(context.Context, string) error) {
 	if a.drained {
 		r.state, r.problem, r.detail = runFailed, agent.Failed, errDrained
 		r.cancel()
+		a.neverRan(r, &agent.Error{Problem: agent.Failed, Detail: errDrained})
 		return
 	}
 	a.queue = append(a.queue, r)
@@ -237,7 +253,7 @@ func (a *Agents) start(q asked, do func(context.Context, string) error) {
 
 // next starts waiting runs while there's room. The caller holds mu.
 func (a *Agents) next() {
-	for a.running < maxRuns {
+	for a.running < a.Parallel {
 		i := slices.IndexFunc(a.queue, func(r *run) bool { return !a.reviewing(r) })
 		if i < 0 {
 			return
@@ -296,6 +312,7 @@ func (a *Agents) finish(r *run, err error) {
 				w.state, w.problem, w.detail = r.state, r.problem, r.detail
 				w.cancel()
 				a.logEnd(w)
+				a.neverRan(w, failed)
 				a.gaveUp(w)
 			}
 			a.queue = nil
@@ -314,6 +331,13 @@ func (a *Agents) finish(r *run, err error) {
 func (a *Agents) gaveUp(r *run) {
 	if r.failed != nil && a.ctx.Err() == nil && r.problem != problemTaken {
 		a.wg.Go(r.failed)
+	}
+}
+
+// neverRan ends the stage of a run that ends before its turn. The caller holds mu.
+func (a *Agents) neverRan(r *run, why error) {
+	if r.unstarted != nil {
+		a.wg.Go(func() { r.unstarted(why) })
 	}
 }
 
@@ -364,6 +388,7 @@ func (a *Agents) halt(planID, id string, forget bool) (stopped []string) {
 func (a *Agents) end(r *run) {
 	if r.state == runWaiting { // finish logs one that's running, once it's gone
 		defer a.logEnd(r)
+		a.neverRan(r, &agent.Error{Problem: agent.Stopped})
 	}
 	r.state = runStopped
 	r.cancel()
@@ -374,10 +399,15 @@ func (a *Agents) end(r *run) {
 type PageAgent struct {
 	// Off is why none can be started: not_installed, no_checkout, or other_repo, with the place of
 	// that repo in Where. "" when one can.
-	Off   string    `json:"off"`
-	Where string    `json:"where"`
-	Max   int       `json:"max"` // how many work at a time
-	Runs  []PageRun `json:"runs"`
+	Off      string    `json:"off"`
+	Where    string    `json:"where"`
+	Max      int       `json:"max"` // how many work at a time
+	Runs     []PageRun `json:"runs"`
+	Reviewer bool      `json:"reviewer"` // whether a second agent here reviews what one writes
+	// Work is the runs that go on, with their stages, on any server or machine, and Batch how far the last Submit is; null
+	// before the first. What's filed and read before the user is asked is in Work only.
+	Work  []PageWork `json:"work"`
+	Batch *PageBatch `json:"batch"`
 }
 
 // PageRun is a run that isn't done: see the states above.
@@ -394,14 +424,23 @@ type PageRun struct {
 	sent string // for a client machine's run: when it was sent, to tell which of two failed attempts is later
 }
 
+// max is how many runs work at a time.
+func (a *Agents) max() int {
+	if a == nil {
+		return config.DefaultAgents.Parallel
+	}
+	return a.Parallel
+}
+
 // page is the state of the plan's runs, in the order of its questions.
 // dir is the plan's checkout, as checkout finds it.
 func (a *Agents) page(doc plan.Document, origin plan.StoredPlan, dir string) PageAgent {
-	p := PageAgent{Max: maxRuns, Runs: []PageRun{}}
+	p := PageAgent{Max: a.max(), Runs: []PageRun{}, Work: []PageWork{}}
 	p.Off, p.Where = a.off(origin, dir)
 	if a == nil {
 		return p
 	}
+	p.Reviewer = a.Reviewer.Name != ""
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, b := range doc.Blockers {
@@ -518,13 +557,13 @@ func (c Config) getAgents(w http.ResponseWriter, r *http.Request) {
 	var away elsewhere
 	if err := c.Store.View(r.Context(), func(tx *store.Tx) (err error) {
 		dir = c.Agents.checkout(r.Context(), tx, origin)
-		away, err = c.elsewhere(r.Context(), tx, doc.Plan.ID, origin)
+		away, err = c.elsewhere(r.Context(), tx, doc, origin)
 		return err
 	}); err != nil {
 		writeRefusal(w, err, Page{})
 		return
 	}
-	writeValue(w, http.StatusOK, away.on(c.Agents.page(doc, origin, dir)))
+	writeValue(w, http.StatusOK, away.on(c.Agents, c.Agents.page(doc, origin, dir)))
 }
 
 // startAgents is POST /api/plans/{slug}/agent: a batch of questions for agents, each with its
@@ -569,6 +608,10 @@ func (c Config) send(ctx context.Context, slug string, pick func(*store.Tx, *pla
 	}
 	no := []refused{}
 	var asked []asked
+	request := requestID(ctx) // all that's sent at once is one batch
+	if request == "" {
+		request = plan.NewID()
+	}
 	off := "" // why no agent starts here; the questions are sent all the same
 	sent := 0
 	page, err := c.change(ctx, slug, func(tx *store.Tx, doc *plan.Document, page mdplan.Page) error {
@@ -588,6 +631,7 @@ func (c Config) send(ctx context.Context, slug string, pick func(*store.Tx, *pla
 			if err != nil {
 				return err
 			}
+			ask.request = request
 			if err := c.dispatch(ctx, tx, doc.Plan.ID, origin, off, &ask); err != nil {
 				return err
 			}
@@ -597,9 +641,6 @@ func (c Config) send(ctx context.Context, slug string, pick func(*store.Tx, *pla
 	}, func() {
 		tasks := []string{}
 		for i := range asked {
-			if asked[i].request = requestID(ctx); asked[i].request == "" {
-				asked[i].request = plan.NewID()
-			}
 			tasks = append(tasks, asked[i].number)
 		}
 		if c.Agents == nil {
@@ -612,7 +653,7 @@ func (c Config) send(ctx context.Context, slug string, pick func(*store.Tx, *pla
 				continue
 			}
 			q.failed = func() { c.handBack(q) }
-			c.Agents.start(q, func(ctx context.Context, started string) error { return c.answerAsked(ctx, q, started) })
+			c.startAsked(q)
 		}
 	})
 	return page, no, err
@@ -632,10 +673,13 @@ type asked struct {
 	updatedAt    string // the question's: if it's another one later, the reply isn't used
 	comment      string // the ID of what the user wrote, which the reply is to
 	request      string // the ID of the HTTP request that sent it
+	batch        string // that of the first send, for one that moved here from a client machine; "" is request
 	send         int    // which send of the question it is (Agents.send)
 	takeOver     bool   // start on it though another agent has
 	failed       func() // hands the question back to the user when the run fails; nil for a request's
 	elsewhere    bool   // dispatch settled it: it's a client machine's, or came back
+	// unstarted is called when the run ends without having started, with why; nil for a request's.
+	unstarted func(error)
 }
 
 // session is what the run is called in the log of what agents start on. Claude Code's own session isn't known before it
@@ -716,8 +760,11 @@ func (c Config) dispatch(ctx context.Context, tx *store.Tx, planID string, origi
 		return nil
 	}
 	used, err := tx.AnyDaemon(ctx)
-	if err != nil || !used && off == "" {
-		return err // the server runs it
+	if err != nil {
+		return err
+	}
+	if !used && off == "" {
+		return c.queued(ctx, tx, *q) // the server runs it
 	}
 	repo := ""
 	if origin.Repo != nil {
@@ -734,7 +781,10 @@ func (c Config) dispatch(ctx context.Context, tx *store.Tx, planID string, origi
 	switch {
 	case ok:
 	case off == "":
-		return tx.EndJobs(ctx, job.Entity, job.RowID) // an earlier send's
+		if err := tx.EndJobs(ctx, job.Entity, job.RowID); err != nil { // an earlier send's
+			return err
+		}
+		return c.queued(ctx, tx, *q)
 	default:
 		what := repo
 		if what == "" {
@@ -746,13 +796,14 @@ func (c Config) dispatch(ctx context.Context, tx *store.Tx, planID string, origi
 		}
 	}
 	q.elsewhere = true
-	if err := tx.SendJob(ctx, job); err != nil {
+	id, err := tx.SendJob(ctx, job)
+	if err != nil {
 		return err
 	}
 	if job.Error != "" {
 		return tx.SetBlockerState(ctx, q.id, store.StatusOpen, store.StepFailed)
 	}
-	return nil
+	return jobQueued(ctx, tx, id, q.request, job)
 }
 
 // setInReview moves those of the plan's blockers in ids that are still in review.
@@ -776,7 +827,7 @@ func setInReview(ctx context.Context, tx *store.Tx, planID string, ids []string,
 // by itself. When this can't be saved it stays in review, where gad tasks next offers it.
 func (c Config) handBack(q asked) {
 	ctx := context.Background()
-	err := c.Store.Update(ctx, func(tx *store.Tx) error {
+	err := c.Agents.update(ctx, c.Store.Update, func(tx *store.Tx) error {
 		tx.As(c.Agents.Change)
 		if c.Agents.sentSince(q) {
 			return nil // the user sent it again, and that run has it
@@ -826,6 +877,9 @@ func (c Config) stopAgents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			by := store.Change{Actor: "agent", Agent: "claude-code", Command: "serve", Session: "serve-" + j.ID}
+			if err := endJobStage(r.Context(), tx, j, store.StageStopped, ""); err != nil {
+				return err
+			}
 			if err := c.endRun(r.Context(), tx, j, by, ""); err != nil {
 				return err
 			}
@@ -843,10 +897,14 @@ func (c Config) stopAgents(w http.ResponseWriter, r *http.Request) {
 // RequestAgent is what a request's agents are doing: its check and its reply to the user's last message, while
 // they wait, run, or failed. A run that's done is gone: what it did is on the page.
 type RequestAgent struct {
-	Off     string       `json:"off"`     // not_installed or no_checkout when no agent can be started; "" when one can
-	Max     int          `json:"max"`     // how many work at a time
-	Running int          `json:"running"` // how many work now, on any plan or request
-	Runs    []RequestRun `json:"runs"`
+	Off      string       `json:"off"`      // not_installed or no_checkout when no agent can be started; "" when one can
+	Max      int          `json:"max"`      // how many work at a time
+	Running  int          `json:"running"`  // how many work now, on any plan or request
+	Reviewer bool         `json:"reviewer"` // as PageAgent's
+	Runs     []RequestRun `json:"runs"`
+	// Work is the runs that go on, with their stages, on this server or another, and Reviews those that ended, oldest first.
+	Work    []PageWork `json:"work"`
+	Reviews []PageWork `json:"reviews"`
 }
 
 // RequestRun is a run of a request's: task is check or reply, as PageRun's is a question's number.
@@ -857,7 +915,7 @@ type RequestRun struct {
 
 // request is the state of the runs of the request id.
 func (a *Agents) request(id string) RequestAgent {
-	p := RequestAgent{Max: maxRuns, Runs: []RequestRun{}}
+	p := RequestAgent{Max: a.max(), Runs: []RequestRun{}, Work: []PageWork{}, Reviews: []PageWork{}}
 	switch {
 	case a != nil && a.Off:
 		p.Off = "turned_off"
@@ -870,7 +928,7 @@ func (a *Agents) request(id string) RequestAgent {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	p.Running = a.running
+	p.Running, p.Reviewer = a.running, a.Reviewer.Name != ""
 	for _, k := range []struct{ what, key string }{{"check", requestRuns}, {"reply", replyRuns}} {
 		r := a.runs[runKey{k.key, id}]
 		if r == nil || r.state == runChanged {
@@ -891,9 +949,18 @@ func (a *Agents) request(id string) RequestAgent {
 // getRequestAgent is GET /api/requests/{number}/agent: what its agents are doing, which the page asks every few seconds.
 func (c Config) getRequestAgent(w http.ResponseWriter, r *http.Request) {
 	var id string
+	var work []PageWork
+	var replies map[string][]posted
 	err := c.Store.View(r.Context(), func(tx *store.Tx) error {
 		req, err := tx.Request(r.Context(), r.PathValue("number"))
+		if err != nil {
+			return err
+		}
 		id = req.ID
+		if work, err = c.requestWork(r.Context(), tx, id); err != nil {
+			return err
+		}
+		replies, err = requestReplies(r.Context(), tx, id)
 		return err
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -903,5 +970,7 @@ func (c Config) getRequestAgent(w http.ResponseWriter, r *http.Request) {
 		writeRefusal(w, err, Page{})
 		return
 	}
-	writeValue(w, http.StatusOK, c.Agents.request(id))
+	p := c.Agents.request(id)
+	p.Work, p.Reviews = c.Agents.inLine(live(work)), withReplies(work, replies)
+	writeValue(w, http.StatusOK, p)
 }

@@ -20,7 +20,7 @@ and says to run `make tools`.
 
 | Check     | Runs when            | What it does                                                                                            |
 |-----------|----------------------|---------------------------------------------------------------------------------------------------------|
-| `size`    | Any file staged      | Blocks staged files over 100 KB (`go/go.sum` exempt). A plan that big is split with `/plan-spinoff replace`, not bypassed |
+| `size`    | Any file staged      | Blocks staged files over 100 KB (the generated `go/go.sum` and `THIRD_PARTY_NOTICES.txt` exempt). A plan that big is split with `/plan-spinoff replace`, not bypassed |
 | `format`  | A `.go` file staged  | gofumpt and goimports (per `.golangci.yml`). Fixes and re-stages fully staged files; for files that also have unstaged edits, only checks the staged copy, and blocks |
 | `secrets` | Any file staged      | `gitleaks` on the staged diff, with `.gitleaks.toml`. Runs after `format`, so it scans what will be committed |
 

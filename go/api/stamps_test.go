@@ -6,7 +6,7 @@ import (
 )
 
 // TestPageStamps checks that a plan's page says when each task last changed and when each question and action was
-// asked, which the Inbox sorts by.
+// asked, which the Blockers page sorts by.
 func TestPageStamps(t *testing.T) {
 	p := newFixture(t).page()
 	stamp := func(what, s string) {

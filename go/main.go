@@ -33,8 +33,8 @@ func main() {
 			warnings = append(warnings, fmt.Sprintf("config: %v. Updating without it", err))
 			env.Config, err = config.Defaults(os.Getenv)
 		}
-	case cli.IsDaemon(os.Args[1:]):
-		// No handover either: the daemon is the installed gad, with the database that repos share.
+	case cli.IsDaemon(os.Args[1:]), cli.IsUninstall(os.Args[1:]):
+		// No handover either: they're about the installed gad, and the database that repos share.
 		var warning string
 		if env.Config, warning, err = cli.DaemonConfig(os.Getenv, os.Args[1:]); warning != "" {
 			warnings = append(warnings, warning)
@@ -53,7 +53,10 @@ func main() {
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "gad: warning: %s\n", w) //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
-	closeLog := openLog(&env, cwd)
+	closeLog := func() {}
+	if !cli.IsUninstall(os.Args[1:]) {
+		closeLog = openLog(&env, cwd)
+	}
 	env.Warnings = warnings // logged by cli.Run
 	code := cli.Run(env, os.Args[1:])
 	closeLog()

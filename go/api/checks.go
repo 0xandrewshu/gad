@@ -20,18 +20,27 @@ import (
 )
 
 // Checks of requests. gad serve starts an agent on each queued request, in the same
-// queue as the questions, so at most maxRuns run at a time. gad gives it what it knows about the plans, and the agent
+// queue as the questions, so at most AgentConfig.Parallel run at a time. gad gives it what it knows about the plans, and the agent
 // compares that with the code. Its reply lists what it checked, each fine, fix or ask, and the changes to make, which gad
 // checks and makes itself. Nothing changes during a check.
 
 // requestRuns is the runKey plan of a request's check, whose id is the request's.
 const requestRuns = "requests"
 
+// checkKind is the kind of a check's run stages. Its live stage keeps other servers on the database from checking the
+// same request: once two did, and each one's start made the other's reply unusable.
+const checkKind = "check"
+
+// replyKind is the kind of the run stages of an answer to the user's message on a request, whose live stage keeps other
+// servers from answering it too.
+const replyKind = "reply"
+
 // checkEvery is how often gad serve looks for requests to check. gad requests create, in a terminal, makes them too.
 const checkEvery = 3 * time.Second
 
 // WatchRequests checks queued requests as they come, until Close, and stops the check of one that's cancelled. A check
-// that a gad which stopped had started is started again.
+// that a gad which stopped had started is started again: at once when that one ended its stage, or else once no run could
+// still be at it (recoverAfter).
 func (a *Agents) WatchRequests(st Store) {
 	if a == nil {
 		return
@@ -58,7 +67,14 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 		return nil
 	}
 	var all []store.Request
-	if err := st.View(ctx, func(tx *store.Tx) (err error) { all, err = tx.Requests(ctx); return err }); err != nil {
+	var stages map[string]store.RunStage
+	if err := st.View(ctx, func(tx *store.Tx) (err error) {
+		if all, err = tx.Requests(ctx); err != nil {
+			return err
+		}
+		stages, err = tx.LiveRunStages(ctx, store.RunRequest, checkKind)
+		return err
+	}); err != nil {
 		return err
 	}
 	listed, err := st.List(ctx)
@@ -66,7 +82,7 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 		return err
 	}
 	// Only an update or an archive whose plans the agent can read, each in a checkout on this machine: another gad
-	// serve, on another machine, checks the others. When two can, the first to start the check has it. A request in
+	// serve, on another machine, checks the others. When two can, the first to start the check has it (ClaimRun). A request in
 	// words goes ahead here too, as the page promises (Config.readable), and the agent says what it can't read: else it would stay queued.
 	unread := map[string]bool{} // request ID
 	err = st.View(ctx, func(tx *store.Tx) error {
@@ -103,6 +119,9 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 			a.end(old)
 		}
 		a.mu.Unlock()
+		if s, ok := stages[r.ID]; ok && !live && s.Claimed(time.Now(), recoverAfter) {
+			continue // another server's, or this one's that is just ending
+		}
 		if !live && r.Status == store.StatusReview && r.Step != nil && *r.Step == store.StepApplying { // checked, and a gad stopped before it carried it out
 			a.carryOut(st, r.ID)
 			continue
@@ -118,7 +137,7 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 }
 
 // check runs one check: it moves the request to checking, asks the agent, and saves what it found, or why it failed.
-func (a *Agents) check(ctx context.Context, st Store, id, session string) error {
+func (a *Agents) check(ctx context.Context, st Store, id, session string) (err error) {
 	var r store.Request
 	var prompt string
 	var dirs, others []string
@@ -127,12 +146,41 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 	if err != nil || undone {
 		return err
 	}
-	err = st.Update(ctx, func(tx *store.Tx) (err error) {
-		if r, err = tx.StartCheck(ctx, id); err != nil {
+	live := liveStage{run: store.RunStage{Entity: store.RunRequest, RowID: id, Session: session, Kind: checkKind}}
+	err = a.update(ctx, st.Update, func(tx *store.Tx) (err error) {
+		tx.As(a.change(session))
+		if err = tx.ClaimRun(ctx, live.at(store.StageQueued, agent.Model{}), recoverAfter); err != nil {
 			return err
 		}
+		r, err = tx.StartCheck(ctx, id)
+		return err
+	})
+	var claimed *store.ClaimedError
+	if errors.As(err, &claimed) {
+		a.Log.Info("Check left to another server", "request", id, "session", session, "has_it", claimed.Session, "since", claimed.StartedAt)
+		return errChanged
+	}
+	if errors.Is(err, store.ErrRequestChanged) {
+		return errChanged
+	}
+	if err != nil {
+		return err
+	}
+	ended := false
+	defer func() {
+		if !ended {
+			a.endCheck(st, r, live, err)
+		}
+	}()
+	// Not in the transaction above: this asks git and GitHub about every finished task, which can take over a minute, and
+	// nothing else could write to the database meanwhile. What changes the request from here on makes SaveCheck refuse it.
+	docs := map[string]plan.Document{} // the request's plans, by slug
+	err = st.View(ctx, func(tx *store.Tx) (err error) {
 		prompt, err = a.checkPrompt(ctx, tx, st, r, versions, &dirs)
 		if err != nil {
+			return err
+		}
+		if docs, err = requestPlans(ctx, tx, r); err != nil {
 			return err
 		}
 		prompt += undo
@@ -141,9 +189,6 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 		prompt += more
 		return err
 	})
-	if errors.Is(err, store.ErrRequestChanged) {
-		return errChanged
-	}
 	if err != nil {
 		return err
 	}
@@ -152,7 +197,39 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 		return &agent.Error{Problem: agent.Failed, Detail: errNoCheckout}
 	}
 	read, whole, more := a.opened(r.Folders)
-	reply, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: append(others, read...), Folders: whole, Prompt: prompt + more, Schema: checkSchema, Session: session})
+	// next begins a stage, unless the request changed, or another server has taken it. The claim is as old as its stage, and
+	// each agent may take all of its timeout from here on.
+	next := func(ctx context.Context, _ *draft, stage string, m agent.Model) error {
+		err := a.update(ctx, st.Update, func(tx *store.Tx) error {
+			now, err := tx.Request(ctx, id)
+			if err != nil {
+				return err
+			}
+			if now.Status != store.StatusReview || now.UpdatedAt != r.UpdatedAt {
+				return errChanged
+			}
+			tx.As(a.change(session))
+			return live.next(ctx, tx, stage, m)
+		})
+		if errors.Is(err, store.ErrStageLost) {
+			return errChanged
+		}
+		if err == nil {
+			live.began()
+		}
+		return err
+	}
+	if err := next(ctx, nil, store.StageDrafting, a.Author); err != nil {
+		return err
+	}
+	author := agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: append(others, read...), Folders: whole, Schema: checkSchema, Session: session, Model: a.Author}
+	write := func(ctx context.Context, after string) (d draft, err error) {
+		r := author
+		r.Prompt = prompt + after + more
+		d.Reply, err = a.Runner.Run(ctx, r)
+		return d, err
+	}
+	d, err := write(ctx, "")
 	if err != nil {
 		var failed *agent.Error
 		if ctx.Err() == nil && (!errors.As(err, &failed) || failed.Problem != agent.Stopped) {
@@ -160,17 +237,35 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 		}
 		return err
 	}
-	c, names, err := readCheck(reply)
+	c, names, err := readCheck(d.Reply)
 	if err != nil {
 		a.failCheck(st, r, err.Error())
 		return &agent.Error{Problem: agent.BadReply, Detail: err.Error()}
 	}
-	c.Versions, c.Agent = versions, a.Change.Agent
 	if linked, err := a.link(ctx, st, r, session, names); linked || err != nil {
 		return err
 	}
+	rewrote := false
+	d, err = a.reviewed(ctx, d, pipeline{
+		attrs: []any{"request", r.Slug, "session", session}, author: author, next: next, ended: live.ended, rewrote: &rewrote, rewrite: write,
+		written: func(d draft) (written, error) { return writtenInCheck(d, docs) },
+		material: func(ctx context.Context) (s string, err error) {
+			err = st.View(ctx, func(tx *store.Tx) error { s, err = requestMaterial(ctx, tx, id); return err })
+			return s, err
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if c, _, err = readCheck(d.Reply); err != nil { // it was read before it was kept
+		return err
+	}
+	if note := d.read.left.note(anything); note != "" {
+		c.Checked = append(c.Checked, store.CheckNote{Verdict: "fix", Body: "**What gad's review of this check left**\n\n" + note})
+	}
+	c.Versions, c.Agent = versions, a.Change.Agent
 	var saved store.Request
-	err = st.Update(ctx, func(tx *store.Tx) (err error) {
+	err = a.update(ctx, st.Update, func(tx *store.Tx) (err error) {
 		tx.As(a.change(session))
 		saved, err = tx.SaveCheck(ctx, r.ID, r.UpdatedAt, c)
 		return err
@@ -179,9 +274,48 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) error 
 		return errChanged
 	}
 	if err == nil && saved.Status == store.StatusReview {
+		// First, since carryOut can queue the request for another check. Only one server can carry it out (Tx.CarryOut).
+		a.endCheck(st, r, live, nil)
+		ended = true
 		a.carryOut(st, r.ID)
 	}
 	return err
+}
+
+// endCheck ends a check's last stage, which gives up its claim on the request. When its reply wasn't used, it logs what the
+// request is now and which run had it last. Not with the run's context, which may have ended.
+func (a *Agents) endCheck(st Store, r store.Request, live liveStage, runErr error) {
+	ctx := context.Background()
+	outcome, _ := stageOutcome(runErr)
+	s := live.run
+	var now store.Request
+	var last *store.RunStage
+	saveErr := a.update(ctx, st.Update, func(tx *store.Tx) (err error) {
+		if outcome == store.StageChanged {
+			if now, err = tx.Request(ctx, r.ID); err != nil {
+				return err
+			}
+			if last, err = tx.LastRunStage(ctx, s.Entity, s.RowID, s.Kind); err != nil {
+				return err
+			}
+		}
+		tx.As(a.change(s.Session))
+		return live.end(ctx, tx, runErr)
+	})
+	if saveErr != nil {
+		a.Log.Error("Can't save how a check ended", "request", r.Slug, "session", s.Session, "error", saveErr)
+		return
+	}
+	if outcome == store.StageChanged {
+		attrs := []any{"request", r.Slug, "session", s.Session, "status", now.Status, "updated_at", now.UpdatedAt, "was_updated_at", r.UpdatedAt}
+		if now.Step != nil {
+			attrs = append(attrs, "step", *now.Step)
+		}
+		if last != nil {
+			attrs = append(attrs, "last_session", last.Session)
+		}
+		a.Log.Warn("Check not used: the request changed meanwhile", attrs...)
+	}
 }
 
 // link adds the plans the agent says the request's words are about (store.LinkRequestPlans), and reports whether the
@@ -220,7 +354,7 @@ func (a *Agents) link(ctx context.Context, st Store, r store.Request, session st
 	if unread != "" {
 		why = fmt.Errorf("it's about plan %s, whose repo has no checkout on this machine: make the request where it has one", unread)
 	} else {
-		why = st.Update(ctx, func(tx *store.Tx) (err error) {
+		why = a.update(ctx, st.Update, func(tx *store.Tx) (err error) {
 			tx.As(a.change(session))
 			n, err = tx.LinkRequestPlans(ctx, r.ID, r.UpdatedAt, names)
 			return err
@@ -231,7 +365,7 @@ func (a *Agents) link(ctx context.Context, st Store, r store.Request, session st
 		return true, errChanged
 	case why != nil:
 		a.failCheck(st, r, why.Error())
-		return true, nil
+		return true, &agent.Error{Problem: agent.Failed, Detail: why.Error()}
 	}
 	return n > 0, nil
 }
@@ -279,7 +413,7 @@ func (a *Agents) dirsFor(ctx context.Context, tx *store.Tx, st Store, planDirs [
 func (a *Agents) undoFirst(ctx context.Context, st Store, id string) (undone bool, text string, err error) {
 	var inWay []store.UndoConflict
 	var later store.UndoResult
-	err = st.DryRun(ctx, func(tx *store.Tx) error {
+	err = a.update(ctx, st.DryRun, func(tx *store.Tx) error {
 		r, err := tx.Request(ctx, id)
 		if err != nil || r.Kind != store.RequestUndo {
 			return err
@@ -296,7 +430,7 @@ func (a *Agents) undoFirst(ctx context.Context, st Store, id string) (undone boo
 	if undone {
 		by := a.Change
 		by.Actor, by.Agent, by.Session = "gad", "", ""
-		err = st.Update(ctx, func(tx *store.Tx) error {
+		err = a.update(ctx, st.Update, func(tx *store.Tx) error {
 			tx.As(by)
 			_, err := tx.UndoAlone(ctx, id)
 			return err
@@ -325,20 +459,20 @@ func (a *Agents) carryOut(st Store, id string) {
 	ctx := context.Background()
 	by := a.Change
 	by.Actor, by.Agent, by.Session, by.Command = "gad", "", "", store.CommandCarryOut
-	err := st.Update(ctx, func(tx *store.Tx) error {
+	err := a.update(ctx, st.Update, func(tx *store.Tx) error {
 		tx.As(by)
 		_, err := tx.CarryOut(ctx, id)
 		return err
 	})
 	switch {
 	case errors.Is(err, store.ErrPlansChanged):
-		err = st.Update(ctx, func(tx *store.Tx) error { return tx.RequeueRequest(ctx, id) })
+		err = a.update(ctx, st.Update, func(tx *store.Tx) error { return tx.RequeueRequest(ctx, id) })
 		if errors.Is(err, store.ErrRequestChanged) { // cancelled meanwhile: it stays so
 			err = nil
 		}
 	case err != nil:
 		why := "gad couldn't make the changes, so it changed nothing: " + err.Error()
-		err = st.Update(ctx, func(tx *store.Tx) error {
+		err = a.update(ctx, st.Update, func(tx *store.Tx) error {
 			r, err := tx.Request(ctx, id)
 			if err != nil || r.Status != store.StatusReview || r.Step == nil || *r.Step != store.StepApplying { // answered meanwhile: it's checked again
 				return err
@@ -361,7 +495,7 @@ func (a *Agents) change(session string) store.Change {
 
 // failCheck marks a request failed, with why, unless it changed meanwhile. Not with the run's context, which has ended.
 func (a *Agents) failCheck(st Store, r store.Request, why string) {
-	err := st.Update(context.Background(), func(tx *store.Tx) error {
+	err := a.update(context.Background(), st.Update, func(tx *store.Tx) error {
 		now, err := tx.Request(context.Background(), r.ID)
 		if err != nil || now.Status != store.StatusReview || now.UpdatedAt != r.UpdatedAt {
 			return err
@@ -683,6 +817,10 @@ func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, do
 		return err
 	}
 	var reached, noCommit []string
+	var prs func(context.Context, string) ([]gitrepo.PR, error)
+	if a.MergedPRs != nil {
+		prs = oncePerBranch(func(ctx context.Context, branch string) ([]gitrepo.PR, error) { return a.MergedPRs(ctx, dir, branch) })
+	}
 	for _, t := range doc.Tasks {
 		w := stamps[t.ID].WorkedIn
 		if w != nil && w.Commit == nil && t.Status == plan.StatusCompleted {
@@ -694,10 +832,6 @@ func (a *Agents) known(ctx context.Context, tx *store.Tx, b *strings.Builder, do
 		branch := ""
 		if w.Branch != nil {
 			branch = *w.Branch
-		}
-		var prs func(context.Context, string) ([]gitrepo.PR, error)
-		if a.MergedPRs != nil {
-			prs = func(ctx context.Context, branch string) ([]gitrepo.PR, error) { return a.MergedPRs(ctx, dir, branch) }
 		}
 		r := gitrepo.Reached(ctx, dir, *w.Commit, branch, w.At, prs)
 		s := fmt.Sprintf("%s (%s, finished %s at commit %.7s", t.Slug, t.Status, w.At, *w.Commit)
@@ -727,6 +861,24 @@ func onBranch(dir string) string {
 		return " (branch " + b + ")"
 	}
 	return ""
+}
+
+// oncePerBranch asks prs about each branch once, also when it failed: a plan's tasks are mostly of one or two branches, and
+// each question to GitHub takes about a second.
+func oncePerBranch(prs func(context.Context, string) ([]gitrepo.PR, error)) func(context.Context, string) ([]gitrepo.PR, error) {
+	type answer struct {
+		prs []gitrepo.PR
+		err error
+	}
+	asked := map[string]answer{}
+	return func(ctx context.Context, branch string) ([]gitrepo.PR, error) {
+		got, ok := asked[branch]
+		if !ok {
+			got.prs, got.err = prs(ctx, branch)
+			asked[branch] = got
+		}
+		return got.prs, got.err
+	}
 }
 
 // maxReached and maxMentions keep the prompt to a size: each Reached runs git several times.
@@ -836,7 +988,7 @@ Work out what they ask, from their words and the plans, and do it:
 - To make a plan: one new_plan (its title is the user's, when they gave one), then a task for each of its tasks, with
   plan set to the new plan's slug. Give it phases by the tasks' numbers (1.1, 1.2, 2.1).
 - To close or archive a plan: plan_status completed or archived, with the steps below.
-- To set a plan aside without closing it: plan_status paused, which takes it out of the Inbox and the lists of work;
+- To set a plan aside without closing it: plan_status paused, which takes it off the Blockers page and the lists of work;
   plan_status active resumes it. A paused plan is still open.
 When you propose changes, write a note titled "What changes, plan by plan": for each plan, a heading with its slug and a
 ` + "```diff" + ` block of its markdown lines that change, - for a line that goes and + for one that comes. The user reads it

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"gad/internal/store/db"
 )
@@ -12,7 +13,8 @@ import (
 // whose turn it is, and a step that says why or how far.
 //
 // A request's moves, and its blockers', are made here and checked by mayMove. A plan blocker's status follows from the
-// rest of its row and from what it waits on: syncBlockers works it out at the end of every write.
+// rest of its row, what it waits on and the time (blockers.checking_until): syncBlockers works it out at the end of every
+// write, and reads work it out again (BlockerStamps, the view open_blockers).
 
 // Statuses.
 const (
@@ -32,7 +34,7 @@ const (
 	StepReopened  = "reopened"  // open: the user took a finished request back; nothing has run since
 	StepAnswers   = "answers"   // ready
 	StepQueued    = "queued"    // review: no agent has it yet
-	StepChecking  = "checking"  // review: an agent is checking it
+	StepChecking  = "checking"  // review: an agent is checking it. not_ready, on a plan blocker: a second agent checks it before the user is asked
 	StepApplying  = "applying"  // review: gad is making the changes
 	StepChanged   = "changed"   // done
 	StepUnchanged = "unchanged" // done
@@ -172,6 +174,17 @@ func (t *Tx) syncBlockers(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// SetBlockerChecking has a plan blocker checked before the user is asked: it's not_ready with the step checking until
+// SetBlockerChecked, or until this time, whichever is first. A reply, or another blocker it waits on, comes before that.
+func (t *Tx) SetBlockerChecking(ctx context.Context, id string, until time.Time) error {
+	return t.q.SetBlockerCheckingUntil(ctx, db.SetBlockerCheckingUntilParams{CheckingUntil: nullID(until.UTC().Format(timeFormat)), ID: id})
+}
+
+// SetBlockerChecked ends that: the user is asked now.
+func (t *Tx) SetBlockerChecked(ctx context.Context, id string) error {
+	return t.q.SetBlockerCheckingUntil(ctx, db.SetBlockerCheckingUntilParams{ID: id})
 }
 
 // SetBlockerState moves a plan blocker that has the user's reply, or none: ready (not sent), review (an agent's), or

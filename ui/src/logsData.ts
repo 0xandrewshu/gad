@@ -1,4 +1,4 @@
-/** A line of gad's log (logx: one JSON object per line), as the Server page shows it. */
+/** A line of gad's log (logx: one JSON object per line), as the Admin page's Logs tab shows it. */
 export type LogLine = {
   key: number
   time: string // RFC 3339, or '' when the line isn't JSON
@@ -9,7 +9,7 @@ export type LogLine = {
   details: [string, string][] // the other attributes, in the order they were logged, without NOISE
 }
 
-/** Attributes every line has, or that only repeat what the Server page already says. */
+/** Attributes every line has, or that only repeat what the Runtime tab already says. */
 const NOISE = new Set(['time', 'level', 'msg', 'pid', 'source', 'exe', 'delegated_from', 'cwd', 'proto', 'host', 'remote_addr', 'user_agent', 'referer'])
 
 /** Parses the lines GET /api/server/logs sends. A line that isn't a JSON object is kept as its message. */

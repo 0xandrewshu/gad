@@ -183,7 +183,7 @@ func TestCarryOutParent(t *testing.T) {
 		t.Errorf("another plan: %s", *r.Error)
 	}
 
-	// an origin link lets a request write only in a parent in the same repo.
+	// An origin link lets a request write only in a parent in the same repo.
 	for i, c := range []struct {
 		kind, repo string
 		plans      []string

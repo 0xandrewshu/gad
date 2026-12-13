@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from './components/Button'
 import { Dialog } from './components/Dialog'
@@ -32,7 +33,7 @@ export function UndoDialog({ changes, title, close, done }: { changes: string[];
       {!preview && !error && <p>Checking what would change…</p>}
       {inWay.length > 0 && (
         <>
-          <h3>⚠️ Later work is in the way</h3>
+          <h3><TriangleAlert /> Later work is in the way</h3>
           <ul>
             {inWay.map((c) => (
               <li key={c.entity + c.row_id + (c.field ?? '')}>{inTheWay(c)}</li>

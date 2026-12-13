@@ -9,5 +9,5 @@ be the stored one. Rows name a machine by its ID, so the new name shows everywhe
 included. Workspace slugs made before keep the old name.
 
 examples:
-  gad machines update sams-macbook-pro '{"title": "Laptop"}'
+  gad machines update laptop '{"title": "Laptop"}'
   gad machines get mini | jq '.machine.title = "Mini"' | gad machines update mini

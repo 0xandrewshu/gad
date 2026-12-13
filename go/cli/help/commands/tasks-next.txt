@@ -10,8 +10,7 @@ no task is ⌛. Check an answer, then close it, or ask again (once) with what's 
   gad blockers update <plan>:<number> '{"review": "what you checked"}'
   gad blockers update <plan>:<number> '{"outcome": null, "review": "…", "updated_at": "<as read>"}'
 One whose outcome starts with "Clarify:" or "Request changes:" was sent back: reply under that
-comment (or on the question, if there's none), change the body only if needed (or make the
-changes), then
+comment (or on the question, if there's none), or make the changes. Its words stay as filed. Then
   gad blockers update <plan>:<number> '{"outcome": null, "updated_at": "<as read>"}'
 "Other:" asks for something else instead: do all it says, or nothing, as the steps printed on
 stderr say, then close it with an outcome "Dropped: …", or ask it again as above.

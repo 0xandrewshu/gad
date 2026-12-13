@@ -22,39 +22,35 @@ that let them answer or review without opening an agent's terminal.
 - The README stays short: the problem, the pieces and the workflows. Command details go in
   `docs/cli.md` and the command's `--help`, and developer commands in `docs/local_gad.md`.
 
-## Git, hooks and CI
+## Checks, hooks and CI
 
-- Check at three sizes. During a task, run the tests of the packages it changes
-  (`go -C go test ./internal/store -run X`). Before a commit, `make check` (under a minute: every
-  check but `-race`, migrations and the module checks). `make ci` (about 4 minutes) runs once at
-  the end of a phase and before a push; the pre-push hook also runs what the pushed files need.
-- History is linear: a branch that conflicts with `main` is rebased onto it, never merged.
-- Git hooks live in `utils/git_hooks/` (`make tools hooks` installs them). A plan over the
-  100 KB size limit is split with `/plan-spinoff replace`.
-- CI lives in `.github/workflows/` and follows `.github/agents.md` (actions pinned by commit SHA,
-  read-only permissions, no `${{ }}` inside `run:`). `make ci` runs the same checks locally.
+- **Three sizes of check:** while changing a package, its tests (`go -C go test ./internal/store -run X`);
+  before a commit or push, `make check` (under a minute: every check but `-race`, migrations and the
+  module checks); at the end of a larger change, `make ci` (10 minutes or more, mostly `-race`, which
+  a PR's checks leave out).
+- **Git hooks** live in `utils/git_hooks/` (`make tools hooks` installs them). A plan over the 100 KB
+  size limit is split with `/plan-spinoff replace`.
+- **CI** lives in `.github/workflows/` and follows `.github/agents.md`. `make ci` runs the same checks
+  locally.
+- **History is linear:** a branch that conflicts with `main` is rebased onto it, never merged.
 
 ## Local setup and worktrees
 
 - gad's config is layered: global `~/.config/gad/config.toml` and this repo's committed
-  `.config/gad/config.toml`, which points gad at `bin/gad` (`make gad`). The database is the shared
-  `~/.config/gad/gad.db`.
-  `gad config show` prints what's in effect; `docs/local_gad.md` explains how the pieces connect.
-- A tool's project config goes in `.config/<tool>/` when the tool can read it there, not in a new
-  dotfile or dot folder in the root.
+  `.config/gad/config.toml`, which points gad at `bin/gad` (`make gad`). `gad config show` prints
+  what's in effect; `docs/local_gad.md` explains how the pieces connect.
+- **The database** is the shared `~/.config/gad/gad.db`, used by every checkout and worktree. Only an
+  installed gad may create or upgrade it: when `bin/gad` refuses, do what it says. A branch with a
+  migration that isn't released gives its checkout its own database (`docs/local_gad.md`, "The
+  database") and takes that out before it merges.
 - Each worktree has its own 10 ports, in `.config/gad/env`: `bin/gad serve` shows the page on
-  the first, with gad's API on the second. `bin/wt ports` prints them; don't hard-code a port or take
-  another worktree's.
+  the first, with gad's API on the second. `bin/wt ports` prints them.
 
 ## Plans and skills
 
-- Plans go in the database gad picks: the shared `~/.config/gad/gad.db`, which every checkout and
-  worktree uses, so all of them see the same plans. Only an installed gad may create or upgrade it:
-  when `bin/gad` refuses, do what it says. A branch with a migration that isn't released gives its
-  checkout its own database (`docs/local_gad.md`, "The database") and takes that out before it merges.
 - This repo's own plans are kept in gad, not in files (git ignores `plans/`): `gad plans list`,
   `gad tasks next <plan>`, `gad tasks start <plan>:<number>`, and
   `gad tasks finish <plan>:<number> --log "…"`. These are the lines gad gives other repos
   (`go/internal/config/agents.md`); `TestAgentLines` checks that both files name them.
-- Project skills live in `.claude/skills/` (index: `.claude/skills/readme.md`). How the plan
+- **Project skills** live in `.claude/skills/` (index: `.claude/skills/readme.md`). How the plan
   skills fit together: `docs/plan-skills.md`.

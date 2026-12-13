@@ -3,7 +3,6 @@ import { get, useGet } from './api'
 import { machineState, repoName, type PageMachine } from './machinesData'
 import { Stale } from './Stale'
 import { when } from './time'
-import { TopBar } from './TopBar'
 
 /** The machines that run gad against this server, and what agents on each work on: one row a machine, as the approved mockup has it. */
 export function Machines() {
@@ -21,26 +20,22 @@ export function Machines() {
   }, [set])
   return (
     <>
-      <TopBar at="machines" />
-      <main className="page">
-        <h1>Machines</h1>
-        <p className="soft">
-          The computers that run gad against this server, and what agents on each are working on. Rename one with <code>gad machines update</code>; add one with{' '}
-          <code>gad machines invite</code> here and <code>gad machines join</code> there.
-        </p>
-        {!data ? (
-          error ? (
-            <p role="alert">Can't load the machines: {error}</p>
-          ) : (
-            <p>Loading…</p>
-          )
-        ) : data.machines.length === 0 ? (
-          <p>No machines yet: one is added when gad first saves on it.</p>
+      <p className="soft">
+        The computers that run gad against this server, and what agents on each are working on. Rename one with <code>gad machines update</code>; add one with{' '}
+        <code>gad machines invite</code> here and <code>gad machines join</code> there.
+      </p>
+      {!data ? (
+        error ? (
+          <p role="alert">Can't load the machines: {error}</p>
         ) : (
-          <MachineTable machines={data.machines} />
-        )}
-        {data && <Stale error={error} />}
-      </main>
+          <p>Loading…</p>
+        )
+      ) : data.machines.length === 0 ? (
+        <p>No machines yet: one is added when gad first saves on it.</p>
+      ) : (
+        <MachineTable machines={data.machines} />
+      )}
+      {data && <Stale error={error} />}
     </>
   )
 }

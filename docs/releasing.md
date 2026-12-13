@@ -1,7 +1,6 @@
 # Installing and releasing gad
 
-gad ships as GitHub releases on `0xandrewshu/gad`. Every install needs
-GitHub access to read the release. What users fetch is in `utils/release/external/`, so moving a file there breaks
+gad ships as GitHub releases on `0xandrewshu/gad`. What users fetch is in `utils/release/external/`, so moving a file there breaks
 their commands; `utils/release/internal/` and `bin/release_cli.sh` are ours to change.
 To release from a fork, change the repository named in `go/internal/release/release.go`, `utils/release/external/install.sh`,
 `utils/release/external/action.yml` and `.github/ISSUE_TEMPLATE/config.yml`. Installing and updating need github.com and
@@ -13,24 +12,21 @@ raw.githubusercontent.com.
 | `utils/release/external/install.sh` | Downloads a release, checks its SHA-256 and installs it                    |
 | `utils/release/external/action.yml` | The same for a GitHub Actions job, built from source                       |
 | `utils/release/internal/release-build.sh` | Builds the archives: linux and darwin, amd64 and arm64                     |
+| `utils/release/internal/third-party-notices.sh` | Writes `THIRD_PARTY_NOTICES.txt`, the licenses of the code in gad, which each archive holds (`make notices`, after a dependency is added or removed) |
 | `.github/workflows/release.yml` | Runs on a `vX.Y.Z` or `vX.Y.Z-alpha.N` tag: builds the web page in its own job, then tests, builds gad and publishes                           |
 
 ## Install with curl
 
-On a machine logged in to `gh`:
-
 ```sh
-echo "Authorization: Bearer $(gh auth token)" | curl -fsSL -H @- \
-  https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
 ```
 
-Without `gh`, export a fine-grained token with read access to this repo's contents as `GH_TOKEN`,
-and use `Bearer $GH_TOKEN` in the command. The header goes to curl on stdin (`-H @-`) so that other
-users of the machine can't read the token from the process list.
+It needs no login. GitHub limits how many requests a network may make each hour without one. When that's used up, the
+script uses `$GH_TOKEN`, `$GITHUB_TOKEN` or `gh`'s login, if there is one.
 
 It installs to `~/.local/bin/gad` without sudo and says so if that isn't on your PATH. From then on gad
-updates itself, and `gad update` does it by hand (`docs/cli.md`, "Updates"). v0.1.0 and v0.2.0 can't yet:
-run the command again to update those. Settings go after the pipe:
+updates itself, and `gad update` does it by hand (`docs/cli.md`, "Updates"). Settings go
+after the pipe:
 
 ```sh
 … | GAD_VERSION=v0.1.0 sh                     # a given release, not the latest
@@ -48,13 +44,6 @@ may create or upgrade the shared database, `~/.config/gad/gad.db`. A checkout bu
 ```yaml
 - uses: 0xandrewshu/gad/utils/release/external@<commit SHA> # v0.1.0
 - run: gad plans validate plans/*.md
-```
-
-Once, so that your other repos may use it: in this repo, Settings → Actions → General →
-Access → "Accessible from repositories owned by the user '0xandrewshu'". Or:
-
-```sh
-gh api -X PUT repos/0xandrewshu/gad/actions/permissions/access -f access_level=user
 ```
 
 The action needs no token: it builds the source GitHub fetched for it, at the commit you pin, and
@@ -106,9 +95,6 @@ bin/release_cli.sh --publish-version v0.19.0-alpha.1 --yes
 gad update --version 0.19.0-alpha.1    # on the machine that should have it
 gad update --version 0.18.0            # and back
 ```
-
-A gad from v0.17.0 or before doesn't know these versions. Install the first one over it with
-`GAD_VERSION=v0.18.0-alpha.1` ("Install with curl", above).
 
 | Version             | For                                                                                  |
 |---------------------|--------------------------------------------------------------------------------------|

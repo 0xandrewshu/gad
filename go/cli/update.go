@@ -153,7 +153,7 @@ func runUpdate(env Env, args []string) int {
 			return fail(env, "update: %v. %s is still %s", err, exe, from)
 		}
 		tell("updated gad from %s to %s", from, r.Version)
-		tell("if gad serve is running, it restarts by itself as %s within 5 minutes", r.Version)
+		tell("if gad serve is running, it restarts by itself as %s within %d minutes", r.Version, int(restartWithin.Minutes()))
 		release.TakeNotice(dir) // about an automatic update that this one replaces
 		if state.Held != "" && config.AutoUpdate(dir).Auto {
 			tell("automatic updates pass over %s, and go on with the release after it", state.Held)

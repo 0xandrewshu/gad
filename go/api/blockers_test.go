@@ -12,9 +12,9 @@ import (
 	"gad/internal/store"
 )
 
-// TestInbox: the Inbox gets every active plan's tags, tasks, questions and actions, and nothing of a completed or a
+// TestBlockers: the Blockers page gets every active plan's tags, questions and actions, and nothing of a completed or a
 // paused plan, though both have open questions.
-func TestInbox(t *testing.T) {
+func TestBlockers(t *testing.T) {
 	f := newFixture(t)
 	for slug, status := range map[string]plan.PlanStatus{"done": plan.PlanCompleted, "held": plan.PlanPaused} {
 		doc, _, err := mdplan.Parse([]byte(demo), slug, plan.NewID)
@@ -37,11 +37,11 @@ func TestInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := request(f.h, "GET", "/api/inbox", "localhost")
+	w := request(f.h, "GET", "/api/blockers", "localhost")
 	if w.Code != http.StatusOK {
-		t.Fatalf("GET /api/inbox: %d %s", w.Code, w.Body)
+		t.Fatalf("GET /api/blockers: %d %s", w.Code, w.Body)
 	}
-	var got struct{ Plans []InboxPlan }
+	var got struct{ Plans []BlockersPlan }
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -52,21 +52,14 @@ func TestInbox(t *testing.T) {
 	if p.Summaries[want.Questions[0].Slug] != "Why." {
 		t.Errorf("summaries = %v; want the first question's background, \"Why.\"", p.Summaries)
 	}
-	tasks, wantTasks := 0, 0
-	for _, ph := range p.Phases {
-		tasks += len(ph.Tasks)
-	}
-	for _, ph := range want.Phases {
-		wantTasks += len(ph.Tasks)
-	}
-	if tasks != wantTasks || tasks == 0 || len(p.Questions) != len(want.Questions) || len(p.Actions) != len(want.Actions) || len(p.Questions)+len(p.Actions) == 0 {
-		t.Errorf("got %d tasks, %d questions, %d actions; want %d, %d, %d", tasks, len(p.Questions), len(p.Actions), wantTasks, len(want.Questions), len(want.Actions))
+	if len(p.Questions) != len(want.Questions) || len(p.Actions) != len(want.Actions) || len(p.Questions)+len(p.Actions) == 0 {
+		t.Errorf("got %d questions, %d actions; want %d, %d", len(p.Questions), len(p.Actions), len(want.Questions), len(want.Actions))
 	}
 }
 
-// TestInboxRequests: the Inbox gets the blockers of open requests that wait on the user, with the repos and tags of the
+// TestBlockersRequests: the Blockers page gets the blockers of open requests that wait on the user, with the repos and tags of the
 // request's plans, and the list of requests counts the ones that aren't settled. A finished request has none in either.
-func TestInboxRequests(t *testing.T) {
+func TestBlockersRequests(t *testing.T) {
 	f := newAgentFixture(t)
 	ctx := context.Background()
 	f.newRequest(store.NewRequest{Kind: store.RequestClose}, "demo")
@@ -92,10 +85,10 @@ func TestInboxRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	get := func() (inbox struct{ Requests []InboxRequest }, counts map[string]int) {
+	get := func() (waiting struct{ Requests []BlockersRequest }, counts map[string]int) {
 		t.Helper()
 		var list struct{ Requests []ListedRequest }
-		for path, out := range map[string]any{"/api/inbox": &inbox, "/api/requests": &list} {
+		for path, out := range map[string]any{"/api/blockers": &waiting, "/api/requests": &list} {
 			w := request(f.h, "GET", path, "localhost")
 			if w.Code != http.StatusOK {
 				t.Fatalf("GET %s: %d %s", path, w.Code, w.Body)
@@ -108,13 +101,13 @@ func TestInboxRequests(t *testing.T) {
 		for _, r := range list.Requests {
 			counts[r.Slug] = r.OpenBlockers
 		}
-		return inbox, counts
+		return waiting, counts
 	}
-	inbox, counts := get()
-	if len(inbox.Requests) != 1 || counts["1"] != 2 || counts["2"] != 0 {
-		t.Fatalf("requests = %+v, counts = %v; want only request 1, with 2 blockers", inbox.Requests, counts)
+	waiting, counts := get()
+	if len(waiting.Requests) != 1 || counts["1"] != 2 || counts["2"] != 0 {
+		t.Fatalf("requests = %+v, counts = %v; want only request 1, with 2 blockers", waiting.Requests, counts)
 	}
-	q := inbox.Requests[0]
+	q := waiting.Requests[0]
 	if q.Slug != "1" || !slices.Equal(q.Tags, []string{"ui"}) || len(q.Blockers) != 2 {
 		t.Fatalf("request = %+v", q)
 	}
@@ -124,7 +117,7 @@ func TestInboxRequests(t *testing.T) {
 	if w := f.post("/api/requests/1/cancel", `{}`); w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if inbox, counts := get(); len(inbox.Requests) != 0 || counts["1"] != 0 {
-		t.Errorf("cancelled: requests = %+v, counts = %v", inbox.Requests, counts)
+	if waiting, counts := get(); len(waiting.Requests) != 0 || counts["1"] != 0 {
+		t.Errorf("cancelled: requests = %+v, counts = %v", waiting.Requests, counts)
 	}
 }

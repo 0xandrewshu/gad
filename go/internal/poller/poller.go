@@ -18,14 +18,11 @@ import (
 
 	"gad/api"
 	"gad/internal/agent"
+	"gad/internal/config"
 )
 
-const (
-	// Every is how often a daemon polls.
-	Every = 5 * time.Second
-	// maxRuns is how many agents work at a time, as on a server.
-	maxRuns = 2
-)
+// Every is how often a daemon polls.
+const Every = 5 * time.Second
 
 // Config is what a Poller needs.
 type Config struct {
@@ -34,9 +31,13 @@ type Config struct {
 	// Checkout picks the folder to run in: the first of dirs that's a checkout of repo here, or "".
 	Checkout func(repo string, dirs []string) string
 	ReadDirs []string // this machine's agents.read_dirs
-	Log      *slog.Logger
-	Every    time.Duration // 0 means Every
-	Polled   func(error)   // called after each poll, with why it failed; nil for none
+	// Parallel is how many agents work at a time: this machine's agents.parallel, where 0 is the default. Author and
+	// Reviewer are what they run as (agents.author, agents.reviewer), the one that writes and the one that reads it.
+	Parallel         int
+	Author, Reviewer agent.Model
+	Log              *slog.Logger
+	Every            time.Duration // 0 means Every
+	Polled           func(error)   // called after each poll, with why it failed; nil for none
 }
 
 type poller struct {
@@ -45,7 +46,7 @@ type poller struct {
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc // by job ID
-	unsent  map[string]api.JobReply       // finished, and the server hasn't taken the reply yet
+	unsent  map[string]*api.JobReply      // finished, and the server hasn't taken the reply yet
 	sending map[string]bool               // the replies being sent now, so a slow one isn't sent twice
 	wg      sync.WaitGroup
 }
@@ -55,11 +56,14 @@ func Run(ctx context.Context, c Config) {
 	if c.Every == 0 {
 		c.Every = Every
 	}
+	if c.Parallel == 0 {
+		c.Parallel = config.DefaultAgents.Parallel
+	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
 	p := &poller{
-		Config: c, running: map[string]context.CancelFunc{}, unsent: map[string]api.JobReply{}, sending: map[string]bool{},
+		Config: c, running: map[string]context.CancelFunc{}, unsent: map[string]*api.JobReply{}, sending: map[string]bool{},
 		// A redirect would carry the token elsewhere.
 		client: &http.Client{Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
@@ -92,7 +96,7 @@ func Run(ctx context.Context, c Config) {
 // tick sends the replies that are waiting, then polls.
 func (p *poller) tick(ctx context.Context) error {
 	p.mu.Lock()
-	unsent := make(map[string]api.JobReply, len(p.unsent))
+	unsent := make(map[string]*api.JobReply, len(p.unsent))
 	for id, r := range p.unsent {
 		unsent[id] = r
 	}
@@ -104,7 +108,8 @@ func (p *poller) tick(ctx context.Context) error {
 	}
 
 	p.mu.Lock()
-	in := api.PollIn{Running: []string{}, Free: maxRuns - len(p.running)}
+	// One whose reply is on its way keeps its place: it may go on with another agent.
+	in := api.PollIn{Running: []string{}, Free: max(0, p.Parallel-len(p.running)-len(p.unsent))}
 	for id := range p.running {
 		in.Running = append(in.Running, id)
 	}
@@ -132,11 +137,16 @@ func (p *poller) tick(ctx context.Context) error {
 }
 
 func (p *poller) start(ctx context.Context, w api.Work) {
-	run, stop := context.WithCancel(ctx)
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.run(ctx, w)
+}
+
+// run starts a job, or its next step. The caller holds mu.
+func (p *poller) run(ctx context.Context, w api.Work) {
+	run, stop := context.WithCancel(ctx)
 	p.running[w.ID] = stop
-	p.mu.Unlock()
-	log := p.Log.With("job", w.ID, "plan", w.Plan, "item", w.Item, "kind", w.Kind)
+	log := p.Log.With("job", w.ID, "plan", w.Plan, "item", w.Item, "kind", w.Kind, "role", w.Role)
 	log.Info("Agent request sent")
 	p.wg.Go(func() {
 		defer stop()
@@ -144,7 +154,7 @@ func (p *poller) start(ctx context.Context, w api.Work) {
 		p.mu.Lock()
 		delete(p.running, w.ID)
 		if ok && run.Err() == nil { // one that was stopped has nothing to say
-			p.unsent[w.ID] = reply
+			p.unsent[w.ID] = &reply
 		}
 		p.mu.Unlock()
 		if !ok || run.Err() != nil {
@@ -152,19 +162,29 @@ func (p *poller) start(ctx context.Context, w api.Work) {
 			return
 		}
 		log.Info("Agent response received", "problem", reply.Problem, "detail", reply.Detail)
-		p.send(ctx, w.ID, reply) // now, not at the next tick
+		p.send(ctx, w.ID, &reply) // now, not at the next tick
 	})
 }
 
 // work runs one job. ok is false for a run that was stopped.
 func (p *poller) work(ctx context.Context, w api.Work) (api.JobReply, bool) {
+	reply, ok := p.ask(ctx, w)
+	reply.State = w.State
+	return reply, ok
+}
+
+func (p *poller) ask(ctx context.Context, w api.Work) (api.JobReply, bool) {
 	dir := p.Checkout(w.Repo, w.Directories)
 	if dir == "" {
 		return api.JobReply{Declined: true, Detail: "it has no checkout of " + w.Repo}, true
 	}
+	model, reads := p.Author, w.Role == api.RoleReviewer
+	if reads {
+		model = p.Reviewer
+	}
 	read, folders, more := api.Opened(p.ReadDirs)
 	// The session the server logged the run's start with, so that what the agent writes with gad is the run's.
-	out, err := p.Runner.Run(ctx, agent.Request{Dir: dir, ReadDirs: read, Folders: folders, Prompt: w.Prompt + more, Schema: w.Schema, Session: "serve-" + w.ID})
+	out, err := p.Runner.Run(ctx, agent.Request{Dir: dir, ReadDirs: read, Folders: folders, Prompt: w.Prompt + more, Schema: w.Schema, Session: "serve-" + w.ID, Model: model, ReadOnly: reads})
 	var failed *agent.Error
 	switch {
 	case errors.As(err, &failed) && failed.Problem == agent.NotInstalled:
@@ -177,10 +197,11 @@ func (p *poller) work(ctx context.Context, w api.Work) (api.JobReply, bool) {
 	return api.JobReply{Output: out.Output, Session: out.Session}, true
 }
 
-// send gives the server a job's reply. One it can't take now is kept for the next tick; one it refuses is dropped.
-func (p *poller) send(ctx context.Context, id string, r api.JobReply) {
+// send gives the server a job's reply, and starts what the job goes on with, if anything. One it can't take now is kept for
+// the next tick; one it refuses is dropped.
+func (p *poller) send(ctx context.Context, id string, r *api.JobReply) {
 	p.mu.Lock()
-	if p.sending[id] {
+	if p.sending[id] || p.unsent[id] != r { // under way, or sent since the caller looked
 		p.mu.Unlock()
 		return
 	}
@@ -202,8 +223,14 @@ func (p *poller) send(ctx context.Context, id string, r api.JobReply) {
 		p.Log.Error("Reply refused", "job", id, "error", err)
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.unsent[id] != r { // the server said to stop it meanwhile
+		return
+	}
 	delete(p.unsent, id)
-	p.mu.Unlock()
+	if done.Next != nil && ctx.Err() == nil {
+		p.run(ctx, *done.Next)
+	}
 }
 
 type statusError int
@@ -222,6 +249,9 @@ func (p *poller) post(ctx context.Context, path string, in, out any) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+p.Token)
 	req.Header.Set(api.ProtocolHeader, strconv.Itoa(api.Protocol))
+	if d, err := json.Marshal(api.Daemon{Author: p.Author, Reviewer: p.Reviewer}); err == nil {
+		req.Header.Set(api.DaemonHeader, string(d))
+	}
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return err

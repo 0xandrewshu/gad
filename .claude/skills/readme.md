@@ -41,3 +41,10 @@ user answers on the plan's Blockers page.
 | Skill | What it does |
 |---|---|
 | [`move-on`](move-on/SKILL.md) | File the questions the agent is waiting on, then start the next unblocked task. |
+
+## Improving how agents work with the user
+
+| Skill | What it does |
+|---|---|
+| [`audit-friction`](audit-friction/SKILL.md) | Find what the user had to send back, drop or answer twice since the last audit, why, and what to fix. Reports are kept in `~/.config/gad/friction/`. |
+

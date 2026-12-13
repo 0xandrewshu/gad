@@ -48,7 +48,7 @@ jobs:
 
       # Digest-pinned image. The read-only job token lets the online audits (impostor commits,
       # known-vulnerable actions, ref/version mismatches) query the GitHub API. Annotations
-      # instead of SARIF: code-scanning upload needs Advanced Security on a private repo.
+      # instead of SARIF, which would need a token that can write security events.
       - name: Run zizmor
         env:
           GH_TOKEN: ${{ github.token }}

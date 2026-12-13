@@ -1,5 +1,7 @@
+import { ChevronDown, ChevronsDown, ChevronsUp, ChevronUp, Equal, type LucideIcon } from 'lucide-react'
 import { Menu } from '@base-ui/react/menu'
 import { useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
+import { Caret } from './components/icons'
 import { Button } from './components/Button'
 import { PRIORITIES, priorityLabel, type Priority } from './priority'
 import { inOrder } from './tagEdit'
@@ -7,25 +9,13 @@ import { inOrder } from './tagEdit'
 // A priority as a marker, and the menu that changes it: arrows
 // up or down, or two lines for Medium, then the word. Medium is faint, so what was raised or lowered stands out.
 
-const MARKS: Record<Priority, string> = {
-  highest: 'M3 8.5l5-4 5 4M3 13l5-4 5 4',
-  high: 'M3 10.5l5-4.5 5 4.5',
-  medium: 'M4 6.5h8M4 10h8',
-  low: 'M3 6l5 4.5 5-4.5',
-  lowest: 'M3 3.5l5 4 5-4M3 8l5 4 5-4',
+const MARKS: Record<Priority, LucideIcon> = { highest: ChevronsUp, high: ChevronUp, medium: Equal, low: ChevronDown, lowest: ChevronsDown }
+
+/** Nothing for a priority gad sends empty, as for some requests that agents proposed. */
+function Mark({ p }: { p: Priority | '' }) {
+  const Icon = p && MARKS[p]
+  return Icon ? <Icon /> : null
 }
-
-const Mark = ({ p }: { p: Priority }) => (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={MARKS[p]} />
-  </svg>
-)
-
-const Caret = () => (
-  <span aria-hidden="true" className="caret">
-    ▾
-  </span>
-)
 
 /** The marker and its word. */
 const Level = ({ p }: { p: Priority }) => (
@@ -42,6 +32,14 @@ export const PriorityMark = ({ value }: { value?: Priority | '' | null }) =>
       <Level p={value} />
     </span>
   ) : null
+
+/** A count of what has a priority, such as "2 highest", with the marker and colour. */
+export const PriorityCount = ({ value, children }: { value: Priority; children: string }) => (
+  <span className={`priority p-${value}`}>
+    <Mark p={value} />
+    <span>{children}</span>
+  </span>
+)
 
 /** Only the marker, after a title in a narrow list. Nothing for Medium. */
 export const PriorityIcon = ({ value }: { value?: Priority }) =>
@@ -93,6 +91,29 @@ export function PriorityMenu({ trigger, label, value, counts, foot, pick }: {
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
+  )
+}
+
+/** Sets the priority of everything picked, from the bar over a table. The menu says how many have each one now. */
+export function BulkPriority({ of, values, foot, disabled, pick }: {
+  of: string // what's picked: "the picked plans"
+  values: (Priority | '')[]
+  foot: string
+  disabled?: boolean
+  pick: (p: Priority) => void
+}) {
+  return (
+    <PriorityMenu
+      trigger={
+        <Button disabled={disabled}>
+          Priority <Caret />
+        </Button>
+      }
+      label={`Priority of ${of}`}
+      counts={Object.fromEntries(PRIORITIES.map((p) => [p, values.filter((v) => v === p).length || undefined]))}
+      foot={foot}
+      pick={pick}
+    />
   )
 }
 

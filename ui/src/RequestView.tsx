@@ -1,8 +1,14 @@
+import { ArrowLeft, ArrowRight, CircleCheck, Wrench } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { MarkIcon } from './components/icons'
+import { adminHref } from './adminData'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
 import { UndoDialog } from './UndoDialog'
-import { Clock, Coded, useNow } from './Agents'
+import { Coded, useNow } from './Agents'
+import type { Work } from './plan'
+import { runThatLeft } from './runs'
+import { Clock, Reviewed, Stages } from './Stages'
 import { get, send, setRequestPriority, useGet, type SetData } from './api'
 import { EntryBox } from './Thread'
 import { Columns, startOpen, type Open } from './Columns'
@@ -47,7 +53,7 @@ import {
 } from './requestsData'
 import { PriorityControl, PriorityIcon, PriorityMark } from './Priority'
 import { byPriority } from './priority'
-import { justClosed } from './states'
+import { justClosed, type Mark } from './states'
 import { Stale } from './Stale'
 import { problemText } from './status'
 import { useStickyHead } from './stickyHead'
@@ -61,6 +67,7 @@ export function RequestView({ number, tab }: { number: string; tab: 'request' | 
   const { data, error, set } = useGet<RequestPage>(`/api/requests/${encodeURIComponent(number)}`)
   const [open, setOpen] = useState(startOpen)
   const head = useStickyHead()
+  const agent = useRequestAgent(number)
   useEffect(() => {
     if (data) document.title = `${data.request.title} · gad`
   }, [data])
@@ -92,7 +99,7 @@ export function RequestView({ number, tab }: { number: string; tab: 'request' | 
       <header className="plan-head" ref={head}>
         {crumb}
         <h1>{data.request.title}</h1>
-        <AgentStatus number={number} status={data.request.status} />
+        <AgentStatus agent={agent} status={data.request.status} />
         <nav className="tabs" aria-label="Views of this request">
           <a href={requestPath(number)} aria-current={tab === 'request' ? 'page' : undefined}>
             Request
@@ -114,7 +121,7 @@ export function RequestView({ number, tab }: { number: string; tab: 'request' | 
           left={{ label: 'Contents', content: <Contents data={data} /> }}
           right={{ label: 'About this request', content: <AboutBox data={data} set={set} /> }}
         >
-          <RequestTab data={data} set={set} />
+          <RequestTab data={data} set={set} reviews={agent?.reviews ?? []} />
         </Columns>
       )}
       <Stale error={error} />
@@ -143,7 +150,7 @@ function Contents({ data }: { data: RequestPage }) {
   )
 }
 
-function RequestTab({ data, set }: { data: RequestPage; set: SetData<RequestPage> }) {
+function RequestTab({ data, set, reviews }: { data: RequestPage; set: SetData<RequestPage>; reviews: Work[] }) {
   return (
     <>
       <section>
@@ -152,7 +159,7 @@ function RequestTab({ data, set }: { data: RequestPage; set: SetData<RequestPage
       </section>
       <section>
         <h2 id="conversation">Conversation</h2>
-        <Conversation data={data} set={set} />
+        <Conversation data={data} set={set} reviews={reviews} />
       </section>
       {data.groups.length > 0 && (
         <section>
@@ -204,13 +211,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
           {r.check_only && ', as a draft'}
         </span>
         <span className={`st st-${data.undone_by ? 'closed' : turnOf(listed)}`}>
-          {mark} {text}
-          {r.status === 'review' && r.step === 'checking' && (
-            <>
-              {' '}
-              <Clock since={r.updated_at} />
-            </>
-          )}
+          <MarkIcon mark={mark} /> {text}
         </span>
         <span className="blocker-priority">
           <span>Priority</span>
@@ -266,7 +267,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
           </Button>
         )}
         {steps.length > 0 && (
-          <a className="btn" href="/activity">
+          <a className="btn" href={adminHref('activity')}>
             Show in Activity
           </a>
         )}
@@ -279,7 +280,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
               const [head, ...rest] = c.body.split('\n\n')
               return (
                 <li key={c.id}>
-                  <span>{c.verdict === 'fix' ? '🔧' : '✅'}</span>
+                  {c.verdict === 'fix' ? <Wrench className="fix" /> : <CircleCheck className="ok" />}
                   <span>
                     <Md text={head} />
                   </span>
@@ -312,7 +313,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
 }
 
 /** The reply box, then the messages, newest first. */
-function Conversation({ data, set }: { data: RequestPage; set: SetData<RequestPage> }) {
+function Conversation({ data, set, reviews }: { data: RequestPage; set: SetData<RequestPage>; reviews: Work[] }) {
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -361,6 +362,7 @@ function Conversation({ data, set }: { data: RequestPage; set: SetData<RequestPa
                 <span>{when(m.created_at)}</span>
               </header>
               <Html html={m.html} />
+              <Reviewed work={runThatLeft(reviews, m.id)} />
             </div>
           )
         })}
@@ -376,8 +378,12 @@ function Group({ data, group }: { data: RequestPage; group: BlockerGroup }) {
     if (group.key === 'outside') return ''
     const own = data.request.blockers?.find((b) => b.id === x.id)
     if (own && !unanswered(own)) {
-      const { mark, text } = blockerStatus(own)
-      return `${mark} ${text}`
+      const { turn, text } = blockerStatus(own)
+      return (
+        <>
+          <MarkIcon mark={turn} /> {text}
+        </>
+      )
     }
     return draft ? 'Holds up applying the drafts' : 'Holds up the request'
   }
@@ -391,7 +397,9 @@ function Group({ data, group }: { data: RequestPage; group: BlockerGroup }) {
               <span className="num">{b.plan ? `${b.plan} ${b.slug}` : b.slug} </span>
               <a href={b.plan ? outsideHref(b) : `${requestPath(slug)}/blockers#${b.slug}`}>{b.title}</a>
             </div>
-            <div className="soft">{holds(b) || `In the plan ${b.plan}`}</div>
+            <div className="soft">
+              <span>{holds(b) || `In the plan ${b.plan}`}</span>
+            </div>
           </li>
         ))}
       </ul>
@@ -483,19 +491,16 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
           <h3>{g.title}</h3>
           {sidebarOrder(g.blockers, data.request.blockers ?? []).map((x) => {
             const mine = data.request.blockers?.find((b) => b.id === x.id)
-            const { turn, mark, text: state, closed = '' }: { turn: string; mark: string; text: string; closed?: string } = drafts[x.id]?.error
-              ? { turn: 'you', mark: '⚠️', text: 'Not saved' }
+            const { turn, text: state, closed = '' }: { turn: Mark; text: string; closed?: string } = drafts[x.id]?.error
+              ? { turn: 'you', text: 'Not saved' }
               : g.key !== 'outside' && mine
                 ? blockerStatus(mine)
-                : { turn: 'closed', mark: '', text: `In the plan ${x.plan}` }
+                : { turn: 'closed', text: `In the plan ${x.plan}` }
             return g.key === 'outside' ? (
               <a key={x.id} className="pick" href={outsideHref(x)}>
                 <span className="num">{x.slug}</span>
                 <span>{x.title}</span>
-                <small className="st st-closed">
-                  <i>{mark}</i>
-                  <span>{state}</span>
-                </small>
+                <small className="plain st st-closed">{state}</small>
               </a>
             ) : (
               <a
@@ -513,7 +518,7 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
                   {x.title} <PriorityIcon value={mine?.priority} />
                 </span>
                 <small className={`st st-${turn}`}>
-                  <i>{mark}</i>
+                  <MarkIcon mark={drafts[x.id]?.error ? 'unsaved' : turn} />
                   <span>{state}</span>
                 </small>
               </a>
@@ -533,10 +538,10 @@ function BlockersTab({ data, set, open, setOpen }: { data: RequestPage; set: Set
       )}
       <nav className="actions steps" aria-label="Previous and next blocker">
         <Button disabled={i <= 0} onClick={() => go(own[i - 1])}>
-          ← Previous
+          <ArrowLeft /> Previous
         </Button>
         <Button disabled={i < 0 || i >= own.length - 1} onClick={() => go(own[i + 1])}>
-          Next →
+          Next <ArrowRight />
         </Button>
       </nav>
     </Columns>
@@ -630,7 +635,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
     },
   }
 
-  const { turn, mark, text: state } = blockerStatus(b)
+  const { turn, text: state } = blockerStatus(b)
   const head = (
     <>
       <h2 id="blocker-title" tabIndex={-1}>
@@ -641,7 +646,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
           {b.slug}. {where}
         </span>
         <span className={`st st-${turn}`}>
-          {mark} {state}
+          <MarkIcon mark={turn} /> {state}
         </span>
         <span className="blocker-priority">
           Priority{' '}
@@ -855,7 +860,7 @@ function OneBlocker({ data, b, set, where, saver }: { data: RequestPage; b: Requ
 
 /** What the request's agents are doing, asked of gad every few seconds while the page can be seen. What a run
  * did shows when it's done: the page loads again when the plans change. */
-function AgentStatus({ number, status }: { number: string; status: Request['status'] }) {
+function useRequestAgent(number: string): RequestAgent | undefined {
   const [agent, setAgent] = useState<RequestAgent>()
   useEffect(() => {
     const abort = new AbortController()
@@ -876,8 +881,13 @@ function AgentStatus({ number, status }: { number: string; status: Request['stat
       clearTimeout(timer)
     }
   }, [number])
+  return agent
+}
+
+/** The line about them under the request's title. Once the drafts wait on the user, it's what their review did. */
+function AgentStatus({ agent, status }: { agent?: RequestAgent; status: Request['status'] }) {
   const line = agent && agentLine(status, agent)
-  if (!line) return null
+  if (!line) return status === 'open' ? <Reviewed work={agent?.reviews.findLast((w) => w.task === 'check')} /> : null
   return (
     <div className={`agent-status ${line.kind}`} role="status">
       <span className="dot" aria-hidden="true" />
@@ -889,7 +899,8 @@ function AgentStatus({ number, status }: { number: string; status: Request['stat
             <Clock since={line.since} />
           </>
         )}
-        {line.kind === 'busy' && <span className="soft"> · it reads the plans and the code, and this page updates when it's done</span>}
+        {line.work?.why && <small className="sub">The review found: {line.work.why}</small>}
+        {line.work && <Stages work={line.work} reviewer={agent.reviewer} />}
         {line.run && (
           <span className="soft">
             {' · '}

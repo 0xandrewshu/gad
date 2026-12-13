@@ -25,6 +25,6 @@ test('a machine\'s state and link', () => {
   assert.deepEqual(machineState(m), { text: 'Joined', cls: '' })
   assert.deepEqual(machineState({ ...m, joined_at: null }), { text: 'Not joined', cls: '' }) // the backfill's, say
   assert.deepEqual(machineState({ ...m, this_server: true, revoked_at: '2026-12-03T00:00:00Z' }).text, 'Revoked')
-  assert.equal(machineHref({ id: 'a b', name: 'x' }), '/machines#m-a%20b')
+  assert.equal(machineHref({ id: 'a b', name: 'x' }), '/admin/machines#m-a%20b')
   assert.equal(repoName('github.com/acme/shop'), 'shop')
 })

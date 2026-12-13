@@ -58,7 +58,7 @@
 # repo's binary only when the repo root is a listed directory or sits anywhere under one. An
 # untrusted repo's config applies only a db.path inside the repo, and gad warns on every command
 # there, naming the keys it ignored. Listing a parent directory trusts every repo and
-# worktree under it: "~/code/apps" also covers sibling worktrees such as
+# worktree under it: "~/code" also covers sibling worktrees such as
 # ~/code/myrepo-my-branch. Entries must be absolute or start with ~/, and symlinks are
 # resolved before comparing. Only this global file is read for this key: a repo can't trust itself.
 # trusted_dirs = ["~/code/myrepo"]
@@ -71,6 +71,24 @@
 # agent can run shell commands, and a command can read those files. A trusted repo's config can set its
 # own, which replaces this one.
 # read_dirs = ["~/code"]
+#
+# The rest of [agents] is read from this global file only, so that a repo can't change what runs or what it costs.
+# It's for the agents that run on this machine: a client machine's daemon goes by its own.
+# How many work at a time, 1 to 20. More of them use up your Claude plan's limits sooner. Reviews of the answers on one
+# plan still run one after the other.
+# parallel = 2
+#
+# The model and effort (low, medium, high, xhigh or max) of each agent. A higher effort takes longer, and a run is
+# stopped after 10 minutes. With "" Claude Code picks its own default. A model it doesn't know fails the run, and the page
+# says so. Restart gad serve after a change. The table lines are commented out too, since an older gad refuses to run
+# with them: update every gad on this machine first.
+# [agents.author]       # writes replies, rewrites and questions
+# model = "claude-sonnet-5-5"
+# effort = "high"
+#
+# [agents.reviewer]     # checks what the author wrote, before you see it. model = "" turns that off
+# model = "claude-sonnet-5-5"
+# effort = "high"
 
 [plans]
 # `gad plans list` marks a plan stale ("stale": true) when its last change in gad's database is at

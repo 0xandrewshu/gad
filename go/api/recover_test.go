@@ -143,6 +143,29 @@ func TestRecoverCrash(t *testing.T) {
 	f.wait("")
 }
 
+// TestRecoverLaterStage: a run that went on to another stage is left for as long after that began as after its start.
+func TestRecoverLaterStage(t *testing.T) {
+	f := newAgentFixture(t)
+	f.crashed("1.1")
+	now := time.Now()
+	c, runner := f.restarted(now)
+	f = f.on(c, runner)
+	r, err := f.st.DB().Exec(`UPDATE run_stages SET created_at = ?, ended_at = NULL, outcome = NULL WHERE id = (SELECT max(id) FROM run_stages)`, now.Add(10*time.Minute).UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("%d live stages, %v", n, err)
+	}
+	c.Now = func() time.Time { return now.Add(recoverAfter + time.Second) }
+	if wait, err := c.recoverRuns(context.Background(), now); err != nil || wait < 9*time.Minute {
+		t.Errorf("wait %v, %v", wait, err)
+	}
+	if said, _ := f.recovered(); len(said) != 0 {
+		t.Errorf("taken back early: %q", said)
+	}
+}
+
 // TestRecoverOnce: a run that the start sent again, and that a stop cut off again, goes back to the user.
 func TestRecoverOnce(t *testing.T) {
 	f := newAgentFixture(t)
@@ -190,12 +213,40 @@ func TestRecoverRace(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []Config{a, b} {
-		if _, err := c.recoverRun(context.Background(), runs[0], now, origin); err != nil {
+		if _, _, err := c.recoverRun(context.Background(), runs[0], now, origin); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if said, commands := f.recovered(); len(said) != 1 || len(commands) != 1 {
 		t.Errorf("comments %q, changes %q", said, commands)
+	}
+}
+
+// TestRecoverStageSince: a run that begins another stage after the look that found it too old is left alone, and looked at
+// again when that one is too old.
+func TestRecoverStageSince(t *testing.T) {
+	f := newAgentFixture(t)
+	f.crashed("1.1")
+	now := time.Now()
+	c, _ := f.restarted(now)
+	ctx := context.Background()
+	var runs []store.CutOffRun
+	if err := f.st.View(ctx, func(tx *store.Tx) (err error) { runs, err = tx.CutOffServeRuns(ctx, now); return err }); err != nil || len(runs) != 1 {
+		t.Fatalf("%d runs, %v", len(runs), err)
+	}
+	if _, err := f.st.DB().Exec(`UPDATE run_stages SET created_at = ?, ended_at = NULL, outcome = NULL WHERE id = (SELECT max(id) FROM run_stages)`, now.Add(10*time.Minute).UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	c.Now = func() time.Time { return now.Add(recoverAfter + time.Second) }
+	origin, err := c.origin(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q, left, err := c.recoverRun(ctx, runs[0], now, origin); err != nil || q != nil || left < 9*time.Minute {
+		t.Errorf("%+v, %v left, %v", q, left, err)
+	}
+	if said, _ := f.recovered(); len(said) != 0 {
+		t.Errorf("taken back: %q", said)
 	}
 }
 
@@ -212,7 +263,8 @@ func TestRecoverLeavesJobs(t *testing.T) {
 				if runs, err = tx.CutOffServeRuns(context.Background(), now); err != nil || len(runs) != 1 {
 					return err
 				}
-				return tx.SendJob(context.Background(), store.Job{PlanID: runs[0].PlanID, Entity: store.RunQuestion, RowID: runs[0].RowID, Kind: "clarify"})
+				_, err = tx.SendJob(context.Background(), store.Job{PlanID: runs[0].PlanID, Entity: store.RunQuestion, RowID: runs[0].RowID, Kind: "clarify"})
+				return err
 			}); err != nil || len(runs) != 1 {
 				t.Fatalf("%d runs, %v", len(runs), err)
 			}

@@ -175,6 +175,7 @@ SELECT EXISTS (SELECT 1 FROM notes WHERE task_id = ? AND kind = 'log')
 `
 
 // Whether a task has a Work Log entry: unblocking returns it to in_progress if so, else todo
+// .
 func (q *Queries) TaskHasLog(ctx context.Context, taskID sql.NullString) (bool, error) {
 	row := q.db.QueryRowContext(ctx, taskHasLog, taskID)
 	var exists bool

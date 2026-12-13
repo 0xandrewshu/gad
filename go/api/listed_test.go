@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -50,7 +49,7 @@ func TestListedPlans(t *testing.T) {
 		{ID: plan.NewID(), PlanID: shop.Plan.ID, TaskID: plan.NullID(shop.Tasks[1].ID), BlockingBlockerID: plan.NullID(b1.ID)},
 		{ID: plan.NewID(), PlanID: shop.Plan.ID, BlockerID: plan.NullID(b2.ID), BlockingTaskID: plan.NullID(shop.Tasks[0].ID)},
 	}
-	other.Blockers = []plan.Blocker{{ID: plan.NewID(), PlanID: other.Plan.ID, Kind: plan.BlockerAction, Title: "Release it"}}
+	other.Blockers = []plan.Blocker{{ID: plan.NewID(), PlanID: other.Plan.ID, Kind: plan.BlockerAction, Title: "Release it", Priority: plan.PriorityHighest}}
 	st.SetChange(store.Change{Command: "blockers create", Session: "human"})
 	for _, d := range []plan.Document{shop, other} {
 		if _, err := st.Save(ctx, d); err != nil {
@@ -83,39 +82,29 @@ func TestListedPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	list := func(now time.Time) map[string]ListedPlan {
-		t.Helper()
-		h := New(Config{Store: st, Now: func() time.Time { return now }})
-		w := request(h, "GET", "/api/plans", "localhost")
-		var got struct{ Plans []ListedPlan }
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
-			t.Fatalf("%d %s", w.Code, w.Body)
-		}
-		out := map[string]ListedPlan{}
-		for _, p := range got.Plans {
-			out[p.Slug] = p
-		}
-		return out
+	w := request(New(Config{Store: st}), "GET", "/api/plans", "localhost")
+	var list struct{ Plans []ListedPlan }
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	got := list(time.Now())
+	got := map[string]ListedPlan{}
+	for _, p := range list.Plans {
+		got[p.Slug] = p
+	}
 	s, o, c := got["shop"], got["other"], got["other-try"]
 	if len(s.Workspaces) != 1 || s.Workspaces[0].Directory != "~/code/shop-search" || s.Workspaces[0].Branch == nil || *s.Workspaces[0].Branch != "feat/search" {
 		t.Errorf("shop's workspaces: %+v", s.Workspaces)
 	}
-	if len(s.Yours) != 1 || s.Yours[0].Title != "Which index?" || s.Yours[0].Number != "B1" || s.Yours[0].Kind != plan.BlockerQuestion {
+	if len(s.Yours) != 1 || s.Yours[0].Title != "Which index?" || s.Yours[0].Number != "B1" || s.Yours[0].Kind != plan.BlockerQuestion || s.Yours[0].Priority != plan.PriorityMedium {
 		t.Errorf("shop's questions for the user: %+v", s.Yours)
 	}
-	if !s.AgentWorking || s.AgentAt == nil || s.Repo == nil || *s.Repo != "github.com/acme/shop" {
+	if s.Repo == nil || *s.Repo != "github.com/acme/shop" {
 		t.Errorf("shop: %+v", s)
 	}
-	if len(o.Workspaces) != 0 || len(o.Yours) != 1 || o.Yours[0].Kind != plan.BlockerAction || o.AgentWorking || *o.Repo != "github.com/acme/other" {
+	if len(o.Workspaces) != 0 || len(o.Yours) != 1 || o.Yours[0].Kind != plan.BlockerAction || o.Yours[0].Priority != plan.PriorityHighest || *o.Repo != "github.com/acme/other" {
 		t.Errorf("other: %+v", o)
 	}
 	if c.CopyOf == nil || *c.CopyOf != "other" || o.CopyOf != nil {
 		t.Errorf("the copy: %v, other: %v", c.CopyOf, o.CopyOf)
-	}
-	// Twenty minutes on, no agent is working.
-	if later := list(time.Now().Add(20 * time.Minute))["shop"]; later.AgentWorking || later.AgentAt != nil || len(later.Workspaces) != 1 {
-		t.Errorf("later: %+v", later)
 	}
 }

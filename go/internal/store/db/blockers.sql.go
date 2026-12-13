@@ -41,7 +41,7 @@ func (q *Queries) DeleteUnwaitedBlockers(ctx context.Context, planID string) err
 }
 
 const getBlockerByID = `-- name: GetBlockerByID :one
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority FROM blockers WHERE id = ?
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority, checking_until FROM blockers WHERE id = ?
 `
 
 func (q *Queries) GetBlockerByID(ctx context.Context, id string) (Blocker, error) {
@@ -64,12 +64,13 @@ func (q *Queries) GetBlockerByID(ctx context.Context, id string) (Blocker, error
 		&i.Status,
 		&i.Step,
 		&i.Priority,
+		&i.CheckingUntil,
 	)
 	return i, err
 }
 
 const getBlockerBySlug = `-- name: GetBlockerBySlug :one
-SELECT b.id, b.plan_id, b.request_id, b.watched_task_id, b.slug, b.title, b.kind, b.body, b.relevant_files, b.outcome, b.resolved_at, b.created_at, b.updated_at, b.status, b.step, b.priority FROM blockers b JOIN plans p ON p.id = b.plan_id
+SELECT b.id, b.plan_id, b.request_id, b.watched_task_id, b.slug, b.title, b.kind, b.body, b.relevant_files, b.outcome, b.resolved_at, b.created_at, b.updated_at, b.status, b.step, b.priority, b.checking_until FROM blockers b JOIN plans p ON p.id = b.plan_id
 WHERE p.slug = ?1 AND b.slug = ?2
 `
 
@@ -99,6 +100,7 @@ func (q *Queries) GetBlockerBySlug(ctx context.Context, arg GetBlockerBySlugPara
 		&i.Status,
 		&i.Step,
 		&i.Priority,
+		&i.CheckingUntil,
 	)
 	return i, err
 }
@@ -123,7 +125,7 @@ func (q *Queries) GetBlockerWaitByID(ctx context.Context, id string) (BlockerWai
 }
 
 const getWatchedBlocker = `-- name: GetWatchedBlocker :one
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority FROM blockers WHERE watched_task_id = CAST(?1 AS TEXT) AND plan_id = CAST(?2 AS TEXT)
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority, checking_until FROM blockers WHERE watched_task_id = CAST(?1 AS TEXT) AND plan_id = CAST(?2 AS TEXT)
 `
 
 type GetWatchedBlockerParams struct {
@@ -152,6 +154,7 @@ func (q *Queries) GetWatchedBlocker(ctx context.Context, arg GetWatchedBlockerPa
 		&i.Status,
 		&i.Step,
 		&i.Priority,
+		&i.CheckingUntil,
 	)
 	return i, err
 }
@@ -296,7 +299,7 @@ func (q *Queries) ListBlockerWaitsByPlan(ctx context.Context, planID string) ([]
 }
 
 const listBlockersByPlan = `-- name: ListBlockersByPlan :many
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority FROM blockers WHERE plan_id = CAST(?1 AS TEXT) ORDER BY created_at, id
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority, checking_until FROM blockers WHERE plan_id = CAST(?1 AS TEXT) ORDER BY created_at, id
 `
 
 // A plan's blockers, oldest first (slug order would sort blocker-10 before blocker-2).
@@ -326,6 +329,7 @@ func (q *Queries) ListBlockersByPlan(ctx context.Context, planID string) ([]Bloc
 			&i.Status,
 			&i.Step,
 			&i.Priority,
+			&i.CheckingUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -341,7 +345,7 @@ func (q *Queries) ListBlockersByPlan(ctx context.Context, planID string) ([]Bloc
 }
 
 const listBlockersByRequest = `-- name: ListBlockersByRequest :many
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority FROM blockers WHERE request_id = ? ORDER BY created_at, id
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority, checking_until FROM blockers WHERE request_id = ? ORDER BY created_at, id
 `
 
 // A request's questions and actions, oldest first. The UNIQUE (request_id, slug) index finds them.
@@ -371,6 +375,7 @@ func (q *Queries) ListBlockersByRequest(ctx context.Context, requestID sql.NullS
 			&i.Status,
 			&i.Step,
 			&i.Priority,
+			&i.CheckingUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -386,7 +391,7 @@ func (q *Queries) ListBlockersByRequest(ctx context.Context, requestID sql.NullS
 }
 
 const listBlockersByTask = `-- name: ListBlockersByTask :many
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority FROM blockers b
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority, checking_until FROM blockers b
 WHERE b.id IN (SELECT w.blocker_id FROM blocker_waits w WHERE w.task_id = CAST(?1 AS TEXT))
 ORDER BY b.created_at, b.id
 `
@@ -418,6 +423,7 @@ func (q *Queries) ListBlockersByTask(ctx context.Context, taskID string) ([]Bloc
 			&i.Status,
 			&i.Step,
 			&i.Priority,
+			&i.CheckingUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -433,7 +439,7 @@ func (q *Queries) ListBlockersByTask(ctx context.Context, taskID string) ([]Bloc
 }
 
 const listBlockersByWatchedTask = `-- name: ListBlockersByWatchedTask :many
-SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority FROM blockers WHERE watched_task_id = CAST(?1 AS TEXT) ORDER BY created_at, id
+SELECT id, plan_id, request_id, watched_task_id, slug, title, kind, body, relevant_files, outcome, resolved_at, created_at, updated_at, status, step, priority, checking_until FROM blockers WHERE watched_task_id = CAST(?1 AS TEXT) ORDER BY created_at, id
 `
 
 // The task blockers of a task, one in each plan that has something waiting on it: what finishing it unblocks.
@@ -463,6 +469,51 @@ func (q *Queries) ListBlockersByWatchedTask(ctx context.Context, watchedTaskID s
 			&i.Status,
 			&i.Step,
 			&i.Priority,
+			&i.CheckingUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFiled = `-- name: ListFiled :many
+SELECT id, CAST(plan_id AS TEXT) AS plan_id, slug, created_at, CAST(checking_until AS TEXT) AS checking_until FROM blockers
+WHERE checking_until > strftime('%Y-%m-%dT%H:%M:%f000Z', 'now') AND plan_id IS NOT NULL AND outcome IS NULL AND resolved_at IS NULL ORDER BY id
+`
+
+type ListFiledRow struct {
+	ID            string
+	PlanID        string
+	Slug          string
+	CreatedAt     string
+	CheckingUntil string
+}
+
+// The questions and actions that are being checked before the user is asked, oldest first. Uses
+// blockers_checking. One that was replied to or closed meanwhile isn't: the user has it.
+func (q *Queries) ListFiled(ctx context.Context) ([]ListFiledRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFiled)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFiledRow{}
+	for rows.Next() {
+		var i ListFiledRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PlanID,
+			&i.Slug,
+			&i.CreatedAt,
+			&i.CheckingUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -829,6 +880,22 @@ func (q *Queries) ListWaitsOnTask(ctx context.Context, watchedTaskID string) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const setBlockerCheckingUntil = `-- name: SetBlockerCheckingUntil :exec
+UPDATE blockers SET checking_until = ? WHERE id = ?
+`
+
+type SetBlockerCheckingUntilParams struct {
+	CheckingUntil sql.NullString
+	ID            string
+}
+
+// Has a blocker checked before the user is asked, until a time (RFC 3339, UTC), or ends that (NULL). Not a change of
+// its contents: updated_at stays, and the history records nothing (migration 00023).
+func (q *Queries) SetBlockerCheckingUntil(ctx context.Context, arg SetBlockerCheckingUntilParams) error {
+	_, err := q.db.ExecContext(ctx, setBlockerCheckingUntil, arg.CheckingUntil, arg.ID)
+	return err
 }
 
 const setBlockerPriority = `-- name: SetBlockerPriority :exec

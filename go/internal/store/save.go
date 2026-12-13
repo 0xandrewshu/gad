@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gad/internal/plan"
@@ -82,7 +83,29 @@ func (s *Store) now() string {
 	if s.clock != nil {
 		t = s.clock()
 	}
-	return t.UTC().Format(timeFormat)
+	return s.last.after(t).UTC().Format(timeFormat)
+}
+
+// clockStep is the most that a clock is set back by to keep it right. WSL does that by 0.1 s, every 30 s.
+const clockStep = 5 * time.Second
+
+// lastTime keeps the times that one gad saves in order when the clock is set back a little: what's written later has a
+// later time. Otherwise an agent's start can look older than the answer it's about, and its reply is thrown away
+// (unfinished_runs). One that's set back further was wrong, and counts as it is.
+type lastTime struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (l *lastTime) after(t time.Time) time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t = t.Round(0) // the wall clock alone: it's what is saved
+	if back := l.t.Sub(t); back >= 0 && back < clockStep {
+		t = l.t.Add(time.Microsecond)
+	}
+	l.t = t
+	return t
 }
 
 // Save stores doc in one transaction and returns the plan as stored.

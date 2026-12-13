@@ -57,7 +57,7 @@ var nounDescriptions = map[string]string{
 var helpTopics = []string{"refs", "json-input", "markdown", "bulk", "session", "concurrency", "exit-codes"}
 
 // verbless are the commands that take no verb, each with a help/nouns file: not in commands.
-var verbless = []string{"schema", "serve", "update", "version"}
+var verbless = []string{"schema", "serve", "uninstall", "update", "version"}
 
 // retiredCommands are registered only to name their replacement; help doesn't list them.
 var retiredCommands = map[string]string{
@@ -111,7 +111,7 @@ func topHelp() string {
 	b.WriteString(`usage: gad <noun> <verb> [flags] [args]
 
 most used:
-  gad sync push plans/x.md   Save an edited plan
+  gad sync push plans/x.md   Save a plan
   gad tasks next <plan>      The next task
   gad tasks start <task>     Begin it
   gad tasks finish <task> --log "…"
@@ -127,8 +127,9 @@ most used:
 other commands:
   serve      The web page.
   schema     Fields and types.
-  version    Which gad this is.
-  update     Install the latest.
+  version    Its version.
+  update     Update gad.
+  uninstall  Remove it.
 
 more help:
   gad <noun> [<verb>] --help

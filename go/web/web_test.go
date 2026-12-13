@@ -33,8 +33,14 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/", http.StatusOK, "text/html", "<title>gad</title>"},
 		{"GET", "/assets/app.js", http.StatusOK, "text/javascript", "app()"},
 		{"GET", "/config.json", http.StatusOK, "application/json", `{"api_port":8990}`},
-		{"GET", "/inbox", http.StatusOK, "text/html", "<title>gad</title>"},
-		{"GET", "/server", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/blockers", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/inbox", http.StatusOK, "text/html", "<title>gad</title>"}, // links from when it was the Inbox
+		{"GET", "/admin", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/admin/runtime", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/admin/configs", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/admin/logs", http.StatusOK, "text/html", "<title>gad</title>"},
+		{"GET", "/admin/nope", http.StatusNotFound, "text/plain", "404"},
+		{"GET", "/server", http.StatusOK, "text/html", "<title>gad</title>"}, // links from before the Admin page
 		{"GET", "/plans/any-plan", http.StatusOK, "text/html", "<title>gad</title>"},
 		{"GET", "/plans/demo/note-1", http.StatusOK, "text/html", "<title>gad</title>"},
 		{"GET", "/nope", http.StatusNotFound, "text/plain", "404"},
@@ -82,7 +88,7 @@ func TestHost(t *testing.T) {
 func TestPolicy(t *testing.T) {
 	h := New(Config{UI: builtUI, APIPort: 8990})
 	for host, at := range map[string]string{"localhost:8989": "http://localhost:8990", "127.0.0.1:8989": "http://127.0.0.1:8990"} {
-		csp := get(h, "GET", "/inbox", host).Header().Get("Content-Security-Policy")
+		csp := get(h, "GET", "/blockers", host).Header().Get("Content-Security-Policy")
 		for _, d := range []string{"connect-src 'self' " + at, "img-src 'self' data: " + at, "frame-src 'self' " + at} {
 			if !strings.Contains(csp, d+";") {
 				t.Errorf("%s: policy %q has no %q", host, csp, d)

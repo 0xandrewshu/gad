@@ -60,10 +60,10 @@ func TestRoutes(t *testing.T) {
 	}{
 		// No part of the page is here.
 		{"GET", "/", http.StatusNotFound, "text/plain", "404"},
-		{"GET", "/inbox", http.StatusNotFound, "text/plain", "404"},
+		{"GET", "/blockers", http.StatusNotFound, "text/plain", "404"},
 		{"GET", "/config.json", http.StatusNotFound, "text/plain", "404"},
 		{"GET", "/api/plans", http.StatusOK, "application/json", `"plans":[]`},
-		{"GET", "/api/inbox", http.StatusOK, "application/json", `"plans":[]`},
+		{"GET", "/api/blockers", http.StatusOK, "application/json", `"plans":[]`},
 		{"GET", "/api/server", http.StatusOK, "application/json", `"pid":`},
 		{"GET", "/api/nope", http.StatusNotFound, "application/json", `"error"`},
 		{"GET", "/api/", http.StatusNotFound, "application/json", `"error"`},

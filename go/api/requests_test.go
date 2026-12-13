@@ -287,6 +287,7 @@ func TestRequestBlockers(t *testing.T) {
 // check waits for the check to end; and the agent gets the conversation so far.
 func TestConversation(t *testing.T) {
 	f := newAgentFixture(t)
+	f.agents.Author = agent.Model{Name: "claude-opus-5-5", Effort: "high"}
 	f.newRequest(store.NewRequest{Kind: store.RequestClose, CheckOnly: true}, "demo")
 	f.checkQueued()
 	check := f.runFor("1")
@@ -319,6 +320,9 @@ func TestConversation(t *testing.T) {
 	}
 	if reply == nil {
 		t.Fatal("no reply started")
+	}
+	if want := (agent.Model{Name: "claude-opus-5-5", Effort: "high"}); reply.req.Model != want {
+		t.Errorf("the reply runs as %+v", reply.req.Model)
 	}
 	if reply.req.Schema != replySchema || !strings.Contains(reply.req.Prompt, "The user, ") || !strings.Contains(reply.req.Prompt, "Is 1.2 really done?") ||
 		!strings.Contains(reply.req.Prompt, "# Plan demo") {
@@ -378,17 +382,17 @@ func TestDrafts(t *testing.T) {
 	if taskStatus(f.load("demo"), "1.3") == plan.StatusCompleted {
 		t.Fatal("a draft changed the plan")
 	}
-	// Apply and discard act on the drafts the page showed: without its updated_at, or with an older one (another
+	// Apply, discard and cancel act on the drafts the page showed: without its updated_at, or with an older one (another
 	// check put new drafts in their place), nothing changes.
 	for body, want := range map[string]int{`{}`: http.StatusBadRequest, `{"updated_at": "2000-01-01T00:00:00.000000Z"}`: http.StatusConflict} {
-		for _, what := range []string{"apply", "discard"} {
+		for _, what := range []string{"apply", "discard", "cancel"} {
 			if w := f.post("/api/requests/1/"+what, body); w.Code != want {
 				t.Errorf("%s %s: %d %s, want %d", what, body, w.Code, w.Body, want)
 			}
 		}
 	}
 	if r := f.status("1", "open/draft"); !r.Drafted() || taskStatus(f.load("demo"), "1.3") == plan.StatusCompleted {
-		t.Fatalf("a refused apply or discard changed something: %+v", r)
+		t.Fatalf("a refused apply, discard or cancel changed something: %+v", r)
 	}
 	if w := f.post("/api/requests/1/apply", seen("1")); w.Code != http.StatusOK {
 		t.Fatalf("apply: %d %s", w.Code, w.Body)

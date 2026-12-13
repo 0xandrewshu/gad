@@ -46,19 +46,20 @@ asking, and stop only for what can't be undone (a push, a merge, a deploy, produ
 ## Install
 
 For Linux and macOS, on x86-64 or ARM. There's no Windows build: on Windows, use WSL, with systemd turned on there if you want
-`gad daemon`. Installing and updating need github.com and raw.githubusercontent.com.
-
-Log in once with `gh auth login`. Then this installs the latest release to
-`~/.local/bin/gad`:
+`gad daemon` ([docs/web-page.md](docs/web-page.md)). Installing and updating need github.com and
+raw.githubusercontent.com. The agents that the web page starts run on
+[Claude Code](https://claude.com/claude-code), so install that too if you want them; the rest works without it. They read the environment your login shell sets up (zsh, bash or fish), and start
+the Claude Code on your computer (`claude -p`) with your own login and plan: gad doesn't change it, ship it or touch the
+login, and Anthropic's [terms for Claude Code](https://code.claude.com/docs/en/legal-and-compliance) apply to you. This installs the latest release to `~/.local/bin/gad`:
 
 ```sh
-echo "Authorization: Bearer $(gh auth token)" | curl -fsSL -H @- \
-  https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
 ```
 
 From then on gad updates itself: about once a day it looks for a new release in the background and
 installs it. `gad update` does it right away, and `auto = false` under `[update]` in
-`~/.config/gad/config.toml` turns it off ([Updates](docs/cli.md#updates)).
+`~/.config/gad/config.toml` turns it off ([Updates](docs/cli.md#updates)). `gad uninstall` removes gad and leaves your plans
+([Uninstall](docs/cli.md#uninstall)).
 
 For the skills, copy the folders in `.claude/skills/` to `~/.claude/skills/`, or to a project's own
 `.claude/skills/`. [docs/plan-skills.md](docs/plan-skills.md) says which ones need each other.
@@ -151,13 +152,13 @@ In `gad serve`:
 - **A plan's page:** + New request says what should change in that plan, or has it reviewed, and
   its Requests tab lists the plan's requests. The agent also links other plans your text is about;
   Remove takes a link off.
-- **Activity page:** what every agent did, by session. Undo takes back one change or a whole session,
+- **Admin page, Activity tab:** what every agent did, by session. Undo takes back one change or a whole session,
   and keeps later work; when later work is in the way, an agent can do the undo. `gad changes undo`
   does the same from a shell.
 
 ## Security
 
-gad is for one person, and it trusts the computer it runs on.
+To report a problem: [SECURITY.md](SECURITY.md). gad is for one person, and it trusts the computer it runs on.
 
 The agents `gad serve` starts have a full shell with your permissions and your login shell's environment, so they
 can do what an agent in your terminal can: read the code and anything around it, run commands, and use `gad`. They don't stop to ask before
@@ -167,10 +168,17 @@ and gad can only undo what changed in its database.
 An agent that replies to you on the page (a reply, a clarified question, a review, or "Something else instead") changes
 plans only by listing the changes in its reply, and gad makes them when it saves it. It makes one at once only when your
 own words in that thread ask for it and name what it changes (such as "skip 2.3", or "drop this" on the question
-itself; a new task or to-do needs no name), and proposes the rest for you to Apply or Discard. A few changes are never made,
+itself; a new task or to-do needs no name), and proposes the rest for you to Apply or Discard. There's one exception: when an
+unfinished task says something that an answer you gave makes wrong (you chose 14 days, and the task still says 180), the agent
+may correct its text to match. gad checks that it quotes your answer, and a second agent has to confirm that the edit follows
+from it and changes nothing else; without that, it's proposed too. A few changes are never made,
 such as deleting a plan or a question, or answering one for you. These limits are kept by the agent's instructions
 and by what gad does with its reply, but the agent still has a shell: it could run `gad` itself. Each change it makes
 is in the question's Conversation and in Activity, where you can undo it.
+
+By default a second agent reviews what an agent writes before you see it: new questions, also those filed by agents in your
+own terminals, and changes to plans. It's there for quality, and doesn't limit what
+agents can do. It takes extra runs from your Claude plan: `agents.reviewer.model = ""` in the global config turns it off.
 
 The page has no login. gad listens only on 127.0.0.1, with the page on one port (8989) and its API on another (8990),
 and refuses what other web sites send, but any account or program on your computer can use the API, including to have
@@ -188,10 +196,12 @@ Needs Go 1.21 or later, and Node 22.12 or later for the web UI.
 
 ```sh
 make tools hooks   # install the pinned tools and the git hooks
-make ui gad        # build the web UI, then the bin/gad that embeds it
-bin/gad serve      # show the plans in a web page, reloading as you edit the code
-make ci            # the checks CI runs (CI runs the tests as parallel jobs)
+make ui dev               # build the web UI and bin/gad, and give the checkout a database of its own
+bin/gad serve --db repo   # show the plans in a web page, reloading as you edit the code
+make ci                   # the checks CI runs (CI runs the tests as parallel jobs)
 ```
+
+Issues are welcome; pull requests aren't open yet: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Docs
 
@@ -201,5 +211,9 @@ make ci            # the checks CI runs (CI runs the tests as parallel jobs)
 - [Web page](docs/web-page.md): `gad serve`, the daemon, and the agents the page runs
 - [Plan skills](docs/plan-skills.md): how the skills fit together, and setting them up in a project
 - [Local development](docs/local_gad.md): this repo's own binary, database, ports and worktrees
-- [Installing and releasing](docs/releasing.md): tokens without `gh`, GitHub Actions, cutting a release
+- [Installing and releasing](docs/releasing.md): versions, GitHub Actions, cutting a release
 - [Schema](docs/guidelines/schema.md) and [CLI](docs/guidelines/cli-interface.md) conventions
+
+## License
+
+[MIT](LICENSE). gad contains code under other licenses: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

@@ -46,6 +46,7 @@ func (t *Tx) ProposeDraft(ctx context.Context, d Draft) (Request, error) {
 	err = t.q.InsertRequest(ctx, db.InsertRequestParams{
 		ID: id, Slug: slug, Title: d.Title, Kind: RequestUpdate, Status: StatusOpen, Step: nullStr(nonEmpty(StepDraft)),
 		Body: nullStr(nonEmpty(body)), CheckOnly: 1, Actor: actor, Session: nullStr(nonEmpty(t.by.Session)), CreatedAt: t.now, UpdatedAt: t.now,
+		Priority: string(plan.PriorityMedium),
 	})
 	if err != nil {
 		return Request{}, err

@@ -332,7 +332,7 @@ gad sync pull <plan-id> --dir /tmp/plans                # a closed plan needs --
 doesn't come back into `plans/` by accident.
 
 A plan can also be `paused`: set aside without being closed, for one you mean to come back to. A
-paused plan leaves the Inbox and the lists of active plans (`tasks list`, `tasks next` and
+paused plan leaves the Blockers page and the lists of active plans (`tasks list`, `tasks next` and
 `sync pull --all` with no plan named, and `plans list --status active`), and `tasks start` and `tasks next` refuse to start work on it,
 telling the agent to stop. An agent already on one of its tasks isn't stopped: pausing warns which
 tasks are in progress, and their agents can still finish them. Pausing only hides the plan: its
@@ -485,9 +485,27 @@ A **blocker** is something a task waits on: another task (in any plan), the user
 anything else (`external`, with a title). What only you can settle is a blocker of its own: a **question**
 (kind `user_question`), with its options and later your answer, or an **action** (kind `user_action`), with the steps to
 take. Each has a number that never changes (B1, B2), what to look at first, and any number of tasks that wait on it. It can wait on tasks and other blockers itself, and then it isn't your turn
-yet. Both can be in another plan. A question or action keeps the title, body and kind it was filed with. One that's no longer right is replaced (`gad blockers create` with `replaces` and `why`), and one that isn't needed is resolved as `Dropped: <why>`. Once the user has replied or commented on it, an agent does either only with `user_asked`, their words, or after `Request changes:`. Only the user can delete one.
+yet. Both can be in another plan. A question or action keeps the title, body and kind it was filed with.
+One that's no longer right is replaced (`gad blockers create` with `replaces` and `why`), and one that isn't needed is
+resolved as `Dropped: <why>`. Once the user has replied or commented on it, an agent does either only with `user_asked`,
+their words, or after `Request changes:`. After `Clarify:`, only the agents that `gad serve` starts may replace it without
+asking, when its own words were unclear ([gad web page](web-page.md)). Only the user can delete one.
 
-A question or action has a `status`: `not_ready` (waits on something), `open` (yours; `step` `failed` if a review
+gad checks how a new one is written, before you see it. From an agent it refuses what you couldn't answer: no body, an
+action without steps, options that the page can't show, a choice with no recommendation, several decisions in one, or
+an approval that names nothing to look at. The message says how to write it. It only warns about what may be fine, such as
+a long body or a task given by number alone, and about your own. This holds for `gad blockers create`, `gad plans create`
+and `update`, and a push. One that's stored already doesn't stop its plan from saving.
+
+**A second agent reads what's left before you're asked**, when a `gad serve` with a reviewer runs (in the last minute, on
+any machine with this database) and has a checkout of the plan's repo. The command doesn't wait for it: it returns at once, and says that the
+question is being reviewed first (`not_ready`, step `checking`). It holds up its tasks meanwhile. A clear question is yours
+after one look, and an unclear one is rewritten first, in place, once; `gad changes` has both texts. What's still wrong then, or
+why it couldn't be checked, is a comment on it. You're asked after 10 minutes however far that is, and after 30 seconds when no
+server takes it. Answer or comment earlier, and the review is dropped and the words stay. Questions filed together, or in a new plan,
+are read together.
+
+A question or action has a `status`: `not_ready` (waits on something, or with the `step` `checking` is being reviewed first), `open` (yours; `step` `failed` if a review
 couldn't finish), `ready` (replied on the page, not sent), `review` (an agent's; `gad tasks next` offers it), `done`
 or `dropped`. Only a review closes it, and its tasks stay blocked until then: `{"outcome": "A: …", "review": "what you
 checked"}` records and closes in one call, `{"outcome": null, "review": "…"}` asks again (once), and
@@ -849,9 +867,10 @@ It reads the checkout
 `gad serve` runs in, the checkouts of the request's plans' repos (and takes in their `AGENTS.md`), and the folders that
 `agents.read_dirs` (such as `["~/code"]`: in the global config, or a trusted repo's, which replaces it; relative to the
 repo root there) and the request's `folders` name. A `read_dirs` folder is read whole, so the agent can list it, but in
-every git repo inside it, at any depth (not through links), `.git` and what git ignores stay closed: gad
-asks git about each repo before every run, up to 500 in a folder. A folder inside a checkout (below
-the home folder), such as `~/code/gad/docs`, also has what that checkout ignores in it closed.
+every git repo inside it, at any depth (not through links), the file tools (Read, Grep and Glob) refuse `.git`, every
+`.env` and what git ignores: gad asks git about each repo before every run, up to 500 in a folder. A folder inside a
+checkout (below the home folder), such as `~/code/gad/docs`, also has what that checkout ignores in it refused.
+That holds the file tools only: an agent can run shell commands, and a command can read those files.
 
 A read folder or repo never stops a run. One gad can't check is left out: git fails there (such as a `.git` that isn't a
 repo), it's past the 500, or the checkout around it ignores it. gad's log says which and why, and so does the agent's
@@ -863,7 +882,7 @@ levels down, at most 50. Its prompt lists each folder and the repos found in it.
 closed.
 
 `gad serve` checks each queued request about its repo's plans, in the same queue as the questions, so two agents work at a
-time. gad gives the agent the plan, what points at it, its copies, agents working on it, where its tasks
+time, or as many as `agents.parallel` says. gad gives the agent the plan, what points at it, its copies, agents working on it, where its tasks
 were finished and whether that code reached main (asking GitHub with `gh` itself), and where code and docs mention it. Its
 reply is saved on the request: each thing it checked, `fine` or `fix`, as a comment, and each question for the user as
 one of the request's blockers, numbered B1, B2 within it, with options and a recommendation. An agent can file a question
@@ -876,7 +895,10 @@ by plan", with a `diff` block per plan. The agent's notes and the pages it links
 check gives a note of the same title its new text):
 `gad artifacts create '{"request_id": "16", "kind": "note", "title": "…", "text": "…"}'`, read back with
 `gad artifacts get r16:note-1 --text`. Both print the request, so a batch of them is for one request. With an open blocker the request is `open` (`questions`); with none, one that only checks is `open` (`draft`) when it
-proposes changes, and another keeps them for gad to make. A request that's cancelled stops its check, and a check that a stopped gad had started starts again.
+proposes changes, and another keeps them for gad to make. A request that's cancelled stops its check.
+When several servers share the database, one of them checks a request and the others leave it alone. A check that a stopped
+gad had started starts again: at once after a clean stop, and after a crash once 8 minutes have passed, when no agent can
+still be at it. A check whose reply can't be used is logged as `Check not used`, with the session that had the request last.
 
 The user answers each blocker on the page, as in the Blockers tab: `POST /api/requests/<number>/blockers/<B1>/answer` with
 an `option` and a `comment` saves "B: Wait. <comment>" as its outcome, and answering again changes it.
@@ -887,14 +909,14 @@ for another check, which gets the answers, takes up what was sent back, and asks
 
 A request that only checks (`check_only`) is a draft: when its check proposes changes, it's a `draft` and keeps them,
 and gad makes none until the user applies them with `POST /api/requests/<number>/apply`, or drops them with
-`…/discard`, which drops it. Both take the request's `updated_at` as the page showed it, and
+`…/discard`, which drops it. `…/cancel` drops one too, also while it asks something first. All three take the request's `updated_at` as the page showed it, and
 change nothing when another check has replaced the drafts since. When a plan changed since the check, apply changes nothing and
 says to check it again: `…/retry` queues another check. Any other request is carried out automatically once no blocker
 is open.
 
 `GET /api/requests/<number>` gives the page what its Request tab shows: `counts` for the Summary's cards (plans with a
 draft, open blockers, messages, artifacts), the `lead` line, the `messages` newest first, the blockers in `groups`
-(Ready for you, Needs review, In review, Done, Dropped, and Outside this request: the open questions and actions of the plans it's
+(Ready for you, Needs review, With an agent, Done, Dropped, and Outside this request: the open questions and actions of the plans it's
 about), and the `artifacts`, its notes and links and then its plans.
 
 The user can write on a request too, also once it's done: `POST /api/requests/<number>/comments` with a `body`. An agent
@@ -927,7 +949,7 @@ picked, its bar offers Close, Archive, Combine (plans of one repo) and Spin off 
 its tasks). The dialog makes one request for each plan to close or archive, and one to combine or spin off, and can ask
 only for a check. A request is titled by its action and target: "Close: Plan files and URLs", "Combine: 2 plans". The
 Requests page (`/requests`) lists the requests in tables by whose turn it is, each with how many of its blockers aren't settled, with "+ New request" opening the form in a
-drawer. Each request in the tables has a check box: picking some offers Close (cancel, for those that can be) and Reopen (for done or dropped ones, for when an agent closed one too soon). Both are calls to the API, not agents: Reopen only sets the request back to `open`, step `reopened`, clears its finish time, and adds a `reopened` line to the runs log (`gad runs list`); its blockers and comments stay as they were, and nothing is queued until Try again. A request's own page has the issues with their options, what the agent checked, what gad did, and Cancel, Undo and
+drawer. Each request in the tables has a check box: picking some offers Priority, Drop (for those in flight: a draft is discarded with its changes, after asking, and any other cancelled) and Reopen (for done or dropped ones but an undo, for when an agent closed one too soon). All are calls to the API, not agents: Reopen only sets the request back to `open`, step `reopened`, clears its finish time, and adds a `reopened` line to the runs log (`gad runs list`); its blockers and comments stay as they were, and nothing is queued until Try again. A request's own page has the issues with their options, what the agent checked, what gad did, and Cancel, Undo and
 "Submit to agent", which sends the answered ones and tries the failed ones again. The bar's count is what waits on the user. The API: `POST /api/requests`, and `POST
 /api/requests/<number>/cancel`, `/reopen`, `/retry` and `/priority` (with a `priority`). `GET /api/plans` gives each plan its open `request`.
 
@@ -1057,8 +1079,9 @@ The keys: `db.path`, `server.name` (with `[servers.<name>] url`, global only: "T
 machines; default 8990; [servers](servers.md)) (a trusted repo's gitignored `.config/gad/env` can also set them, as
 `GAD_UI_PORT=<port>` and `GAD_API_PORT=<port>`, for one checkout alone), `serve.hosts` (global only: the names
 `gad serve` answers to besides localhost, such as the one a TLS proxy in front of it passes on), `delegation.trusted_dirs` (global only), `agents.read_dirs` (the folders every request's agent reads, "What an agent
-reads" above; a trusted repo's replaces the global one; its old name, `delegation.read_dirs`, still works, with a warning) and
-`binary.path` (repo only), and `update.auto` and `update.check_hours` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
+reads" above; a trusted repo's replaces the global one; its old name, `delegation.read_dirs`, still works, with a warning), `agents.parallel`, `agents.author.model` and
+`.effort`, and `agents.reviewer.model` and `.effort` (global only: how many agents work at a time on this machine, and the Claude model and
+effort each runs as) and `binary.path` (repo only), and `update.auto` and `update.check_hours` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
 `go/internal/config/config.example.toml`, which a test keeps in step) and
 `go/internal/config/repo.example.toml`. An unknown key, or a malformed file, stops every command
 with exit 1. `plans.repo`, from before gad kept plans' files itself, still loads, with a warning ("Moving off a plans repo").
@@ -1168,7 +1191,7 @@ All the db targets take `DB=path` and default to `$GAD_DB`, then the shared `~/.
 repo's `.config/gad/config.toml` sets `binary.path`, the gad on your PATH runs that binary instead
 whenever you run gad inside the repo. It does this only if the repo is under a directory listed in
 the global `delegation.trusted_dirs`, because the repo's config is committed and could name any
-program. List a parent directory (`["~/code/apps"]`) to trust every repo and worktree beneath
+program. List a parent directory (`["~/code"]`) to trust every repo and worktree beneath
 it. The handover sets `GAD_DELEGATED=1`, which stops a second handover; set it yourself to run the
 binary you typed. A binary that isn't built yet gets a warning, and the installed gad runs instead.
 The handover reads only `binary.path` and `trusted_dirs`, leniently, so an installed gad older than
@@ -1200,8 +1223,15 @@ With `max_backups = 0` a full log is just deleted.
 (`GET /api/version`) that succeed: `request_id` (also in the `X-Request-Id` response header), `method`, `url` (with its query
 string), `proto`, `host`, `remote_addr`, `status`, `bytes` (of the response body), `duration_ms`,
 `user_agent` and `referer`. It never logs a body or a cookie. A 5xx is logged at `error`, a page's checks on
-its agents (`GET /api/plans/<slug>/agent`) at `debug`, and the rest at `info`, so `log.level = "warn"` leaves out all but the failures. A running server rotates the log too, and
+its agents (`GET /api/plans/<slug>/agent`, `/api/requests/<number>/agent` and `/api/blockers/work`) at `debug`, and the rest at `info`, so `log.level = "warn"` leaves out all but the failures. A running server rotates the log too, and
 follows along when another command does.
+
+A write to the database that waits a second or more for its turn, or takes that long, gets a `Slow database write` line at
+`warn`: `waited_ms`, `held_ms` (nobody else can write meanwhile), `caller` (the function in gad's code), `command`, `session`,
+and `error` when it failed. After a "database is locked" error, look for the line with the long `held_ms`, in the log of
+each gad that uses the database.
+A run of an agent tries again for up to 2 minutes when the database is locked, with a line `The database is locked, trying again`
+each time, so that a reply isn't lost.
 
 Each time you ask agents for checks and replies, gad writes these lines too, all with the `request_id` of the request that sent it. Every blocker
 gets a `claude -p` of its own, so `request_id` and `task` together name one run:
@@ -1209,12 +1239,16 @@ gets a `claude -p` of its own, so `request_id` and `task` together name one run:
 | `msg`               | When                                     | Fields, besides `request_id` and `plan`                              |
 |---------------------|------------------------------------------|----------------------------------------------------------------------|
 | `Blockers submitted` | you submitted                           | `blockers` (how many the page sent), `sent`, `refused`, `tasks` (those sent) |
-| `Agent request sent` | gad starts Claude Code on a blocker; at most two run at a time | `task`, `kind` (`clarify` or `review`)         |
+| `Agent request sent` | gad starts Claude Code on a blocker; at most `agents.parallel` (2) run at a time | `task`, `kind` (`clarify` or `review`)         |
 | `Agent request skipped` | an agent is already on that blocker      | `task`, `kind`, `under_way` (the `request_id` of that run)           |
 | `Agent response received` | it replied, and gad saved that     | `task`, `kind`, `state` (`done`), `duration_ms`                      |
 | `Agent request failed` | it gave no reply that gad could save; logged at `error` | the same (`failed`), `problem` and `detail`, which can quote up to 300 characters of what Claude Code said |
 | `Agent request stopped` | you or gad stopped it                | the same (`stopped`); no `duration_ms` if it hadn't started          |
 | `Agent response not used` | the question changed meanwhile     | the same (`changed`)                                                 |
+| `Agent asked again: the plan moved` | what its changes name changed meanwhile | `task`, `kind`, `moved` (what changed)                    |
+| `Draft reviewed`    | the second agent read what it wrote      | `task`, `kind`, `questions`, `changes`, `duration_ms`, `send_back` (how sure it was, 0 to 100, that each part would come back), `found` (how many problems) |
+| `Draft not reviewed` | it couldn't, so what it wrote is saved as it is; at `warn` | the same, with `error` for the last two   |
+| `The second try failed, so the first one's reply is saved` | at `warn` | `task`, `kind`, `error`                                          |
 
 The terminal that `gad serve` runs in shows these lines at `info` and above, whatever
 `log.level` is, each starting with its `msg` and without the longest fields. In dev mode, Vite serves the page itself, so only its API calls show.
@@ -1249,7 +1283,7 @@ gad version                  # which gad this is, and whether the installed one 
 - **It never checks by itself** when `$CI` is set, in a build from source, in a gad inside a checkout, or when it
   can't write to gad's directory or the global one.
 - **In a repo with its own gad** (`binary.path`), it's still the installed gad that's updated, by `gad update` too.
-- **After a failure,** such as no network or no token, it tries again an hour later, and says nothing. The reason is in
+- **After a failure,** such as no network, it tries again an hour later, and says nothing. The reason is in
   `gad config logs` and in `update.json`.
 - **After going back** to an older release, automatic updates pass over the ones up to the newest known then, and go
   on with the next. `gad update` installs the latest all the same. An older gad refuses a database that a newer one
@@ -1257,9 +1291,9 @@ gad version                  # which gad this is, and whether the installed one 
 - **A prerelease** (`-dev.N`, `-alpha.N`, `-beta.N` or `-rc.N`) is installed only when you name it. It updates itself to
   the next release, never to another prerelease, and doesn't create or upgrade the shared database:
   `docs/releasing.md`, "Prereleases".
-- **The token** is `$GH_TOKEN`, else `$GITHUB_TOKEN`, else the one `gh` has stored. One that can't read gad's
-  releases is passed over.
-- **A running `gad serve`** restarts by itself as the new gad, within 5 minutes and on the same address. Agents that are
+- **It needs no login.** Only when GitHub's hourly limit for requests without one is used up (everyone on your network
+  shares it) does gad use a token: `$GH_TOKEN`, else `$GITHUB_TOKEN`, else the one `gh` has stored.
+- **A running `gad serve`** restarts by itself as the new gad, within 10 minutes and on the same address. Agents that are
   working finish first. Waiting ones don't start: submit them again after the restart. An open page loads again, or
   offers to while it has something you haven't saved. If the new gad can't start or can't open the database, the old one
   goes on and says why on stderr. The first command of a new gad upgrades the database, so until the restart an older
@@ -1268,6 +1302,30 @@ gad version                  # which gad this is, and whether the installed one 
   else publishing a release.
 - **Its files** are in the global directory: `update.json` (the last check, the latest release, the last error and
   the release that's held back), `update.lock`, and `update.notice` until the next command has shown it.
+
+## Uninstall
+
+```sh
+gad uninstall               # stop the daemon and remove the installed gad
+gad uninstall --dry-run     # only say what it would remove
+gad uninstall --all --yes   # also delete the config folder, with all your plans
+```
+
+- **Without `--all`** it leaves the config folder (`~/.config/gad`) with the config, the logs, and the database with
+  your plans and its backups. It prints where the folder is and the command that deletes it, as there's no gad left to
+  do it. A gad you install later goes on with that folder.
+- **`--all` deletes the plans and every backup for good.** It doesn't prompt, so it needs `--yes` when the folder has
+  anything but gad's config, logs and update files, and it names what that is.
+- **`--all` refuses, and removes nothing,**
+  - when the folder could hold something else: `$GAD_HOME` names one that isn't called `gad` or `.gad`, a checkout's own
+    `.config/gad/`, a link, a git checkout, or a folder with the gad program or your home directory in it
+  - when `config.toml` can't be read, as it says which database and ports gad uses
+  - while a `gad serve` answers on the configured ports, or on this shell's `$GAD_UI_PORT` or `$GAD_API_PORT`. Stop one
+    on any other port yourself, and don't start one meanwhile.
+- **A database outside the folder** (`db.path`) is left, also with `--all`.
+- **It removes the installed gad,** also in a repo with its own gad (`binary.path`). It leaves builds from source,
+  each repo's `.config/gad/` and the skills you copied to `~/.claude/skills/`.
+- With `--json` it prints `{"exe", "daemon", "config_dir", "config_removed", "db", "dry_run"}`.
 
 ## Web page
 

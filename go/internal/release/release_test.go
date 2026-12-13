@@ -75,20 +75,27 @@ func TestParseVersion(t *testing.T) {
 	}
 }
 
-// TestDownload: the latest release and a named one, with the token from each place it can be. The fake GitHub
-// fails the test if the storage host gets the token.
+// TestDownload: the latest release and a named one, without a token, and with the token from each place it can be once the
+// limit without one is reached. The fake GitHub fails the test if it gets a token it doesn't need, or if the storage
+// host gets one.
 func TestDownload(t *testing.T) {
 	for _, tc := range []struct {
 		name, gh string
 		env      map[string]string
+		limit    bool
 	}{
-		{"GH_TOKEN", "", map[string]string{"GH_TOKEN": "test-token"}},
-		{"GITHUB_TOKEN", "", map[string]string{"GITHUB_TOKEN": "test-token"}},
-		{"gh", "test-token", nil},
-		{"another project's GH_TOKEN, then gh", "test-token", map[string]string{"GH_TOKEN": "other"}},
+		{"no token", "", nil, false},
+		{"tokens that aren't needed", "test-token", map[string]string{"GH_TOKEN": "expired"}, false},
+		{"GH_TOKEN", "", map[string]string{"GH_TOKEN": "test-token"}, true},
+		{"GITHUB_TOKEN", "", map[string]string{"GITHUB_TOKEN": "test-token"}, true},
+		{"gh", "test-token", nil, true},
+		{"another project's GH_TOKEN, then gh", "test-token", map[string]string{"GH_TOKEN": "other"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := fakeReleases(t, "new gad", false)
+			if tc.limit {
+				srv.Limit()
+			}
 			c := client(t, srv, tc.gh, tc.env)
 			latest, err := c.Latest(context.Background())
 			if err != nil || latest.Version != (Version{1, 2, 3}) {
@@ -107,25 +114,43 @@ func TestDownload(t *testing.T) {
 	}
 }
 
+// TestLimitDuringDownload: the limit can be reached between finding a release and downloading it.
+func TestLimitDuringDownload(t *testing.T) {
+	srv := fakeReleases(t, "new gad", false)
+	c := client(t, srv, "test-token", nil)
+	r, err := c.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Limit()
+	if bin, err := c.Download(context.Background(), r); err != nil || string(bin) != "new gad" {
+		t.Errorf("downloaded %q, %v", bin, err)
+	}
+}
+
 func TestDownloadFails(t *testing.T) {
-	good := map[string]string{"GH_TOKEN": "test-token"}
 	for _, tc := range []struct {
 		name    string
 		corrupt bool
+		limit   bool
 		env     map[string]string
 		version Version
 		drop    string // an asset the release doesn't have
 		want    string
 	}{
-		{"checksum", true, good, Version{1, 2, 3}, "", "checksum mismatch"},
-		{"no checksums", false, good, Version{1, 2, 3}, "checksums.txt", "has no checksums.txt"},
-		{"no archive for this platform", false, good, Version{1, 2, 3}, "gad_", "has no gad_"},
-		{"bad token", false, map[string]string{"GH_TOKEN": "wrong"}, Version{1, 2, 3}, "", "gh auth login"},
-		{"no token", false, nil, Version{1, 2, 3}, "", "gh auth login"},
-		{"no such version", false, good, Version{9, 9, 9}, "", "can't read release v9.9.9"},
+		{"checksum", true, false, nil, Version{1, 2, 3}, "", "checksum mismatch"},
+		{"no checksums", false, false, nil, Version{1, 2, 3}, "checksums.txt", "has no checksums.txt"},
+		{"no archive for this platform", false, false, nil, Version{1, 2, 3}, "gad_", "has no gad_"},
+		{"limit, and a bad token", false, true, map[string]string{"GH_TOKEN": "wrong"}, Version{1, 2, 3}, "", "gh auth login"},
+		{"limit, and no token", false, true, nil, Version{1, 2, 3}, "", "gh auth login"},
+		{"no such version", false, false, nil, Version{9, 9, 9}, "", "There's no such release"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := client(t, fakeReleases(t, "new", tc.corrupt), "", tc.env)
+			srv := fakeReleases(t, "new", tc.corrupt)
+			if tc.limit {
+				srv.Limit()
+			}
+			c := client(t, srv, "", tc.env)
 			r, err := c.Get(context.Background(), tc.version)
 			if err == nil {
 				for name := range r.assets {

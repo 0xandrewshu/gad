@@ -65,6 +65,7 @@ type Blocker struct {
 	Status        string
 	Step          sql.NullString
 	Priority      string
+	CheckingUntil sql.NullString
 }
 
 type BlockerWait struct {
@@ -168,6 +169,7 @@ type Machine struct {
 	CreatedAt  string
 	UpdatedAt  string
 	PolledAt   sql.NullString
+	ReviewerAt sql.NullString
 }
 
 type MachineInvite struct {
@@ -205,7 +207,7 @@ type OpenBlocker struct {
 	Body          sql.NullString
 	RelevantFiles sql.NullString
 	Status        string
-	Step          sql.NullString
+	Step          string
 	Outcome       sql.NullString
 	ResolvedAt    sql.NullString
 	CreatedAt     string
@@ -296,6 +298,25 @@ type Run struct {
 	Agent       sql.NullString
 	CreatedAt   string
 	MachineID   sql.NullString
+}
+
+type RunStage struct {
+	ID        string
+	PlanID    sql.NullString
+	MachineID sql.NullString
+	Entity    string
+	RowID     string
+	Session   string
+	Batch     sql.NullString
+	Kind      string
+	Stage     string
+	Model     sql.NullString
+	Effort    sql.NullString
+	EndedAt   sql.NullString
+	Outcome   sql.NullString
+	Note      sql.NullString
+	CreatedAt string
+	UpdatedAt string
 }
 
 type Task struct {

@@ -144,22 +144,32 @@ when they write one.
   See also: <headings in this plan that explain more, split by ";">
   ```
 
+  One decision in each question, its options lettered A, B, C in order. After a bullet list in the background, write a
+  line of text before the options, or markdown joins the two lists and the page shows no options.
+
   Keep the labels as they are, each starting its own line: the Blockers tab of `gad serve` shows each part
   in its own place, with the options to pick from. `Example:` and `See also:` are optional. Use the first
   when the options are hard to picture, and the second when the plan has background the question relies on
-  (`See also: Project Background`). `gad` warns when an open question isn't in this format, and saves it
-  anyway: fix the body when you see that.
+  (`See also: Project Background`). `gad` refuses a new one from an agent when the user couldn't
+  answer it as it's written, and says how to write it. What may be fine only gets a warning.
 
   For an approval, name the file to review; the options are
   `- Approve: <what happens then>` and `- Request changes: <what happens then>`. For an
   action, say why it needs the user and give the exact steps, with no options or recommendation. What to look at goes
-  in **Relevant files**, or is an artifact of the question: `gad` warns when an approval that can be answered
-  has neither.
+  in **Relevant files**, or is an artifact of the question: `gad` refuses an approval that can be answered and
+  has neither. Save the artifact first.
 - **What it holds up.** Every task that can't be done, or might have to be redone, without the answer, and
   no others. That includes the task you're working on: it shows as 🚫 until the answer comes. Other tasks
   that only wait on that task aren't named.
 - **What it waits on.** Only what has to be done before the user can answer or act, such as the mockup they
   approve: tasks, or other questions and actions. Until then it isn't their turn. Leave it out otherwise.
+- **Try it first.** The words can't be changed once it's filed. `gad blockers create --dry-run` gives the same refusals and
+  warnings, and saves nothing: put right what it says, then file it.
+- **Reviewed first.** With a `gad serve` running, gad has a second agent read a new one before the user sees it, and may
+  reword it once; its Conversation and `gad changes list` say so. gad prints that when you file it, and until it's done
+  its `status` is `not_ready` and its `step` `checking`, 10 minutes at most. Don't wait for it, and don't file it again.
+  Tell the user that it's being reviewed, not that it's waiting for them, and read it again (`gad blockers get
+  <plan>:B1`) before you quote it.
 - **Number.** gad gives it, so leave it out of a new entry. Without gad, use the plan's next free B number. Some
   older questions have a task's number (1.2), and keep it.
 - **Answer.** The user's answer goes in its **State**, on one line and in words, not just a letter: `resolved
@@ -194,13 +204,15 @@ when they write one.
     back with, `gad comments create '{"parent_id": "<its id>", "body": "…"}'`, or, when it was sent back with no
     comment (`gad blockers update`, a push), on the question itself, `{"blocker_id": "<its id>", "body": "…"}`. Write
     it for someone who hasn't seen the code. Read the thread first, and don't repeat an earlier reply. If their
-    question shows that this one is no longer right, say so in the reply and ask whether to replace it.
+    question shows that this one is no longer right, or that its own words were the problem, say so in the reply and
+    ask whether to replace it. An agent that `gad serve` starts for a `Clarify:` needn't ask: it replaces a question
+    whose words were unclear at once, with the reply on the new one.
   - **`Request changes:`** Make the changes to what it's about, such as a mockup. If the question itself has to change,
     replace it (**No longer right**, above), and stop there.
 
   Then empty the outcome, which puts the question back to the user. Don't resolve it. One that still waits on
   something can be sent back too. The user can also have `gad serve` answer a `Clarify:` one, so read it again
-  just before you save, and leave it alone if its outcome is empty by then.
+  just before you save, and leave it alone if its outcome is empty by then, or it was replaced (`Dropped: replaced by B2: …`).
 - **From a review.** An agent that `gad serve` started may file a question about something that an answer
   left open. Treat it like any other.
 

@@ -225,6 +225,7 @@ func (env Env) serve(ln, apiLn net.Listener, files api.Files, dbPath string, day
 	}
 	servers[0] = server(api.New(served))
 	watching.Go(func() { served.WatchJobs(watch) }) // last: it copies served
+	watching.Go(func() { served.WatchFiled(watch) })
 	// A step of the start: the questions whose agent a server that stopped was running (api.RecoverRuns).
 	started := env.now()
 	watching.Go(func() { served.RecoverRuns(watch, started) })
@@ -281,7 +282,7 @@ func (env Env) devPagePort() int {
 	return port
 }
 
-// about is what the Server page shows about this gad serve, which serves the database at dbPath.
+// about is what the Admin page's Runtime and Configs tabs show about this gad serve, which serves the database at dbPath.
 func (env Env) about(dbPath string) api.About {
 	a := api.About{Exe: env.exe(), StartedAt: env.now().UTC().Format(time.RFC3339), Database: dbPath}
 	if abs, err := filepath.Abs(dbPath); err == nil {
@@ -362,6 +363,8 @@ func (env Env) agents(files api.Files, dbPath string) *api.Agents {
 	c.Anywhere = env.Getenv(service.EnvDaemon) != ""
 	if env.Config != nil {
 		c.ReadDirs = env.Config.ReadDirs
+		c.Parallel = env.Config.Agents.Parallel
+		c.Author, c.Reviewer = agent.Model(env.Config.Agents.Author), agent.Model(env.Config.Agents.Reviewer)
 		if !env.Config.ServeAgents {
 			c.Off, c.Runner = true, noAgents{}
 		}

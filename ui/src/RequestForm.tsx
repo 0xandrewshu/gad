@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { Combobox } from '@base-ui/react/combobox'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from './components/Button'
@@ -124,7 +125,7 @@ export function RequestForm({
               <span key={s} className="chip">
                 {title(s)}
                 <button type="button" aria-label={`Remove ${title(s)}`} disabled={!!busy} onClick={() => setPicked(picked.filter((x) => x !== s))}>
-                  ×
+                  <X />
                 </button>
               </span>
             ))}

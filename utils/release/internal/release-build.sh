@@ -3,6 +3,8 @@
 # checksums.txt (SHA-256). release.yml publishes the result, check.yml runs it on every PR, and
 # install.sh downloads by these names.
 #
+# Each archive also has gad's license and those of the code it contains (make notices).
+#
 # The web page (make ui) must be built first: gad embeds it, and compiles without it.
 #
 # gad's SQLite driver is pure Go (modernc.org/sqlite), so every target builds without cgo.
@@ -17,7 +19,8 @@ fi
 version=$1
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
-cd "$(dirname "$0")/../../../go"
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$root/go"
 
 if [[ ! -f web/dist/index.html ]]; then
   echo "release-build: the web page isn't built (go/web/dist/index.html): run make ui" >&2
@@ -33,7 +36,7 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
   CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath \
     -ldflags "-s -w -X gad/cli.version=$version" -o "$work/gad" .
   archive=gad_${target/\//_}.tar.gz
-  tar -czf "$out/$archive" -C "$work" gad
+  tar -czf "$out/$archive" -C "$work" gad -C "$root" LICENSE THIRD_PARTY_NOTICES.txt
   archives+=("$archive")
 done
 

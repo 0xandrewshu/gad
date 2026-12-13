@@ -7,4 +7,4 @@ or when both have a workspace for the same repo, directory and branch; nothing c
 Workspace slugs keep the old machine's name. It can't be undone: try --dry-run first.
 
 example:
-  gad machines merge sams-macbook-pro mac-home-net-2
+  gad machines merge laptop desktop

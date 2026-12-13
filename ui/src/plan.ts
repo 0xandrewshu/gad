@@ -18,6 +18,7 @@ export type Page = {
   artifacts: number
   agent: PageAgent
   started: Started[]
+  reviews: Work[] // the runs that ended, oldest first
   next: Next | null
   created_at: string | null // YYYY-MM-DD
   created_time: string | null // the moment, when gad knows it: from the plan's ID, if that's on created_at's day
@@ -39,7 +40,7 @@ export type Next = { title: string; href: string; same: Record<string, { href: s
 export type Started = { task: string; where: string; machine: Machine | null; started_at: string }
 
 /** The agents that the page can start (go/api/agents.go). off is why it can't, and where is the other repo. */
-export type PageAgent = { off: '' | 'turned_off' | 'not_installed' | 'no_checkout' | 'other_repo'; where: string; max: number; runs: Run[] }
+export type PageAgent = { off: '' | 'turned_off' | 'not_installed' | 'no_checkout' | 'other_repo'; where: string; max: number; reviewer: boolean; runs: Run[]; work: Work[]; batch: Batch | null }
 
 /** An agent on a question, until it's done. Its reply is then in the question's thread. */
 export type Run = {
@@ -50,6 +51,45 @@ export type Run = {
   detail: string
   machine: string // where it runs or ran, "" unless client machines are in use
   note: string // a line about that
+}
+
+/** A stage of a run (PageStage in go/api/work.go). model and effort are '' while it's queued, ended_at and outcome while
+ * it's live. */
+export type Stage = {
+  stage: 'queued' | 'drafting' | 'checking' | 'rewriting'
+  model: string
+  effort: string
+  started_at: string
+  ended_at: string
+  outcome: '' | 'done' | 'passed' | 'flagged' | 'failed' | 'stopped' | 'changed' | 'lost'
+  note: string // what a check found, or why the stage failed
+}
+
+/** What came of a second agent's look at what the first one wrote: flagged when it still found a problem in the end, and
+ * '' when there was none. */
+export type Review = '' | 'passed' | 'rewritten' | 'flagged' | 'failed'
+
+/** A run on a question, an action or a request, with its stages, oldest first (PageWork in go/api/work.go). kind is filed
+ * for a question that's read before the user is asked: until is when they're asked at the latest, and it has no stage
+ * before a server takes it. review is as of now in a live one, and why what it found. reply is the comment that a run that ended left, or ''. */
+export type Work = {
+  task: string // a number, or for a request's: check or reply
+  kind: 'clarify' | 'review' | 'other' | 'check' | 'reply' | 'filed'
+  live: boolean
+  ahead: number
+  until: string
+  stages: Stage[]
+  review: Review
+  why: string
+  reply: string
+  first: string // the title a filed one had before it was rewritten, or ''
+}
+
+/** What a Submit sent, and where each of it is (PageBatch in go/api/work.go). ended_at is '' while any is worked on. */
+export type Batch = {
+  sent_at: string
+  ended_at: string
+  items: { task: string; state: Stage['stage'] | 'ready' | 'failed' | 'stopped' | 'changed'; review: Review }[]
 }
 
 /** html leaves out the Task List's table, which is between html and after_html. */
@@ -197,7 +237,7 @@ export type Status = 'completed' | 'skipped' | 'in_progress' | 'blocked' | 'paus
  * agents as on an active plan. */
 export const isClosed = (page: Page) => page.status === 'completed' || page.status === 'archived'
 
-/** Whether the plan is paused: set aside, still open. It isn't in the Inbox and agents don't start its tasks, but its
+/** Whether the plan is paused: set aside, still open. It isn't on the Blockers page and agents don't start its tasks, but its
  * questions go to agents as usual. */
 export const isPaused = (page: Page) => page.status === 'paused'
 

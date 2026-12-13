@@ -106,7 +106,7 @@ func (s PlanStatus) Valid() bool { return slices.Contains(PlanStatuses, s) }
 func (s PlanStatus) Closed() bool { return s == PlanCompleted || s == PlanArchived }
 
 // Worked reports whether agents work the plan now: active, or "" for a document read from a file, which has no status
-// line and is active once saved. A paused plan isn't: it's left out of the Inbox and the lists of work, and no task of it
+// line and is active once saved. A paused plan isn't: it's left off the Blockers page and the lists of work, and no task of it
 // starts. Its questions aren't held: what the user answers on it goes to agents as on an active plan.
 func (s PlanStatus) Worked() bool { return s == PlanActive || s == "" }
 

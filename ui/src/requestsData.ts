@@ -1,7 +1,8 @@
 // The Requests page's data, and what it shows of it. No React here, so it's tested with node.
-import { closedWords, LABEL, lastClosedFirst, MARK, TURN, words, type StateTurn } from './states.ts'
-import type { Comment, ConvEntry, Run } from './plan'
+import { closedWords, LABEL, lastClosedFirst, TURN, words, type Mark, type StateTurn } from './states.ts'
+import type { Comment, ConvEntry, Run, Work } from './plan'
 import { byPriority, type Priority } from './priority.ts'
+import { stageNow, stageText } from './runs.ts'
 import { newestFirst, withUndos } from './status.ts'
 
 export type RequestPlan = {
@@ -56,21 +57,30 @@ export type RequestAgent = {
   off: '' | 'turned_off' | 'not_installed' | 'no_checkout'
   max: number
   running: number
+  reviewer: boolean
   runs: (Run & { task: 'check' | 'reply'; ahead: number })[]
+  work: Work[] // the runs that go on, with their stages, also another server's
+  reviews: Work[] // those that ended, oldest first
 }
 
-/** agentLine is what the page says about a request's agents: the run under way first, then one that failed; null when
- * there's nothing to say. */
-export function agentLine(status: Request['status'], a: RequestAgent): { kind: 'busy' | 'wait' | 'failed' | 'off'; text: string; since?: string; run?: Run } | null {
-  const what = (r: { task: string }) => (r.task === 'check' ? 'checking this request' : 'writing a reply to you')
+/** agentLine is what the page says about a request's agents: the run under way first, also another server's, then one
+ * that failed; null when there's nothing to say. */
+export function agentLine(status: Request['status'], a: RequestAgent): { kind: 'busy' | 'wait' | 'failed' | 'off'; text: string; since?: string; run?: Run; work?: Work } | null {
+  const what = (r: { task: string }) => (r.task === 'check' ? 'writing the changes' : 'writing a reply to you')
+  const work = a.work.find((w) => stageText(w).since)
+  if (work) {
+    const made = work.task === 'check' ? 'drafts' : 'reply'
+    const { since } = stageText(work)
+    const text = { checking: `Another agent is reviewing the ${made}`, rewriting: `The agent is fixing its ${made}` }[stageNow(work)!.stage as string]
+    return { kind: 'busy', text: text ?? `An agent is ${what(work)}`, since, work }
+  }
   const running = a.runs.find((r) => r.state === 'running')
   if (running) return { kind: 'busy', text: `An agent is ${what(running)}`, since: running.started_at }
+  const waits = (ahead: number) => `Waiting for an agent to be free${ahead ? ` · ${ahead} ahead` : ''}`
   const waiting = a.runs.find((r) => r.state === 'waiting')
-  if (waiting)
-    return {
-      kind: 'wait',
-      text: `Waiting for an agent to start ${what(waiting)}: ${waiting.ahead ? `${waiting.ahead} ahead of it, ` : ''}${a.running} of ${a.max} at work now`,
-    }
+  if (waiting) return { kind: 'wait', text: `${waits(waiting.ahead)} · ${a.running} of ${a.max} at work now` }
+  const elsewhere = a.work.find((w) => w.live) // in another server's queue, whose agents this one can't count
+  if (elsewhere) return { kind: 'wait', text: waits(elsewhere.ahead) }
   const failed = a.runs.find((r) => r.state === 'failed' || r.state === 'stopped')
   if (failed) return { kind: 'failed', text: failed.task === 'check' ? 'The agent didn’t finish checking it' : 'The agent didn’t reply to your message', run: failed }
   if (status === 'review') {
@@ -201,16 +211,30 @@ export const reopenable = (r: Pick<Request, 'status'>) => r.status === 'done' ||
 export const cancellable = (r: Pick<Request, 'status' | 'step' | 'check_only'>) =>
   r.status === 'review' || (asking(r) && !r.check_only) || failed(r) || reopened(r)
 
+/** Whether the request isn't finished, so it can be dropped from the list, whatever it's at. */
+export const inFlight = (r: Pick<Request, 'status'>) => !reopenable(r)
+
+/** Whether dropping it loses changes drafted for the user: a draft, or one that asks something before its drafts can be
+ * applied. Reopening it doesn't bring them back (Request.HoldsDrafts in go/internal/store/carry.go). */
+export const holdsDrafts = (r: Pick<Request, 'status' | 'step' | 'check_only' | 'proposal'>) =>
+  drafted(r) || (asking(r) && r.check_only && (r.proposal?.changes?.length ?? 0) > 0)
+
+/** The call that drops a request: a draft is discarded, which takes its changes away too, and anything else cancelled. */
+export const dropCall = (r: Pick<Request, 'status' | 'step'>) => (drafted(r) ? 'discard' : 'cancel')
+
+/** Whether the list offers to reopen it. gad refuses an undo: that takes a new request. */
+export const canReopen = (r: Pick<Request, 'status' | 'kind'>) => reopenable(r) && r.kind !== 'undo'
+
 export type Turn = StateTurn
 
 /** Whose turn it is, from the stored status. */
 export const turnOf = (r: Pick<Request, 'status'>): Turn => TURN[r.status]
 
 /** The status line under a request: a mark and words, as the Blockers tab writes them. */
-export function statusOf(r: Listed, undoneBy = r.undone_by ?? ''): [string, string] {
-  if (undoneBy) return ['↩️', `Undone by ${undoneBy}`]
+export function statusOf(r: Listed, undoneBy = r.undone_by ?? ''): [Mark, string] {
+  if (undoneBy) return ['undone', `Undone by ${undoneBy}`]
   const turn = turnOf(r)
-  return [MARK[turn], words(turn, more(r))]
+  return [turn, words(turn, more(r))]
 }
 
 /** How far it is, or why it's the user's. */
@@ -219,7 +243,7 @@ function more(r: Listed): string {
   if (failed(r)) return 'agent failed'
   if (reopened(r)) return 'reopened'
   if (r.status === 'open' && r.issues > 0) return r.open === r.issues ? `${r.issues} ${r.issues === 1 ? 'blocker' : 'blockers'}` : `${r.open} of ${r.issues} left`
-  if (r.status === 'review') return r.step === 'applying' ? 'applying' : r.step === 'queued' ? 'queued' : 'checking'
+  if (r.status === 'review') return r.step === 'applying' || r.step === 'queued' ? r.step : '' // the request's page says which stage it's in (agentLine)
   return r.status === 'done' && r.step === 'unchanged' && r.check_only ? 'checked only' : ''
 }
 
@@ -474,11 +498,11 @@ const closedAt = (b: Pick<RequestBlocker, 'status' | 'resolved_at'>) =>
   TURN[b.status] === 'done' || TURN[b.status] === 'dropped' ? (b.resolved_at ?? '') : ''
 
 /** How one of a request's blockers stands. */
-export function blockerStatus(b: Pick<RequestBlocker, 'status' | 'step' | 'resolved_at'>): { turn: Turn; mark: string; text: string; closed: string } {
+export function blockerStatus(b: Pick<RequestBlocker, 'status' | 'step' | 'resolved_at'>): { turn: Turn; text: string; closed: string } {
   const turn = TURN[b.status]
   const closed = closedAt(b)
   const more = b.step === 'clarify' ? 'asked to clarify' : b.step === 'other' ? 'something else asked' : ''
-  return { turn, mark: MARK[turn], text: closed ? closedWords(turn, closed, more) : words(turn, more), closed }
+  return { turn, text: closed ? closedWords(turn, closed, more) : words(turn, more), closed }
 }
 
 /** A group's blockers as the sidebar lists them: the last closed first, and the open ones by priority, then as they came. */

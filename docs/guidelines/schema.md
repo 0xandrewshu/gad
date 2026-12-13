@@ -72,6 +72,14 @@ move the `updated_at` of what it's about. It names that by table and ID, as `cha
 thing needs no new column. Whether a start still matters is never stored: the view `unfinished_runs` works it out, and a new
 kind of thing is added there.
 
+`run_stages` has a row for each stage (queued, drafting, checking, rewriting) of a run that gad itself started, and names what
+it's about as `runs` does. The one that's live (`ended_at` is NULL) also says that a server has the work, so others leave it
+alone. Only one can be live for each thing and kind. A question's work is kept by its start in `runs` instead, as sessions
+in a terminal start on questions too: there a new run ends the stage that another left live. The check of a question that an agent
+filed (kind `filed`) has no start in `runs`, since nobody works on the question itself: there the live stage is the claim.
+A stage isn't in `DataVersion`, or each one would make every open page load all it shows again: a page that has work going on
+asks for the stages itself (`go/api/work.go`).
+
 ### Tables that tie two others together
 
 `artifact_tasks` ties an artifact to each task it matters to. Nothing names one of its rows but its two
@@ -165,6 +173,9 @@ are the two tables whose rows may point into **another** plan, so they follow th
   `user_question`, `user_action` and `external` until resolved, and any blocker resolved by hand is closed. That rule is the
   `open_blockers` view, and everything that asks "is this task blocked?" reads it. Don't copy the
   rule into Go or into another query.
+- **A status that ends at a time is worked out when it's read.** A question being checked is `not_ready` until
+  `blockers.checking_until`, and no write happens at that moment. The stored `status` can be behind, so read it through
+  `Tx.BlockerStamps` or `open_blockers`, which both compare the time, and never from `blockers` itself.
 - **A target that isn't stored is an orphan, not an error.** A link to something gad doesn't store
   (`PR #12`, a plan in another repo) has `orphan = 1`, its target as text in `to_ref`, and no
   target IDs. A `CHECK` keeps the two shapes apart: an orphan has `to_ref` and no IDs, a stored

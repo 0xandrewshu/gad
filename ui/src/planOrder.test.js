@@ -1,29 +1,28 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { actionBar, filterPlans, isOpen, machinesOf, nextSort, readFilters, readSort, sections, sortPlans, stateTags, tagsOf, toggleFold, workspaceName, writeQuery, writeSort } from './planOrder.ts'
+import { actionBar, filterPlans, isOpen, machinesOf, nextSort, percentDone, readFilters, readSort, sections, sortPlans, stateTags, tagsOf, toggleFold, workspaceName, writeQuery, writeSort } from './planOrder.ts'
 
 // An active plan's sub-state, as the server works it out (substate in go/api/server.go).
 const substate = (status, yours, done, total) =>
   status !== 'active' ? undefined : yours > 0 ? 'waiting_on_you' : total > 0 && done === total ? 'finished_not_closed' : 'in_progress'
 
-const p = (title, { status = 'active', created = '2026-12-01', updated = '2026-12-01T10:00:00Z', done = 0, total = 0, blockers = 0, repo = 'github.com/acme/shop', ws = [], yours = 0, working = false, slug = title, tags, priority = 'medium' } = {}) => ({
-  id: title, slug, title, status, tags, priority, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total, in_progress: 0 }, open_blockers: blockers,
+const p = (title, { status = 'active', created = '2026-12-01', updated = '2026-12-01T10:00:00Z', done = 0, total = 0, repo = 'github.com/acme/shop', ws = [], yours = 0, levels = Array(yours).fill('medium'), slug = title, tags, priority = 'medium' } = {}) => ({
+  id: title, slug, title, status, tags, priority, created_at: created, updated_at: updated, counts: { completed: done, skipped: 0, done, total, in_progress: 0 },
   stale: false, repo, workspaces: ws.map((b) => ({ slug: b, host: 'mac', machine: { id: `m-${b}`, name: b === 'y' ? 'travel' : 'studio' }, directory: `~/code/shop-${b}`, branch: `feat/${b}`, last_at: updated })),
-  yours: Array.from({ length: yours }, (_, i) => ({ number: `B${i + 1}`, kind: 'user_question', title: 'Which?' })), agent_working: working,
-  substate: substate(status, yours, done, total),
+  yours: levels.map((priority, i) => ({ number: `B${i + 1}`, title: 'Which?', priority })),
+  substate: substate(status, levels.length, done, total),
 })
 const order = (plans, sort) => sortPlans(plans, readSort(`?sort=${sort}`)).map((x) => x.title).join(' ')
 
 test('each column sorts both ways', () => {
   const plans = [
-    p('b', { created: '2026-12-01', updated: '2026-12-03T09:00:00.5Z', done: 9, total: 20, blockers: 2 }),
-    p('C', { created: '2026-12-02', updated: '2026-12-03T09:00:00Z', done: 3, total: 4, blockers: 10 }),
+    p('b', { created: '2026-12-01', updated: '2026-12-03T09:00:00.5Z', done: 9, total: 20 }),
+    p('C', { created: '2026-12-02', updated: '2026-12-03T09:00:00Z', done: 3, total: 4 }),
     p('a', { created: null, updated: '2026-12-02T09:00:00Z' }),
   ]
   assert.equal(order(plans, 'title'), 'a b C')
   assert.equal(order(plans, '-title'), 'C b a')
   assert.equal(order(plans, 'progress'), 'a b C') // by the share done, not the count
-  assert.equal(order(plans, '-blockers'), 'C b a')
   assert.equal(order(plans, 'created'), 'b C a') // a has no date: last both ways
   assert.equal(order(plans, '-created'), 'C b a')
   assert.equal(order(plans, '-updated'), 'b C a')
@@ -40,10 +39,25 @@ test('priority sorts the highest first on the first click, and filters', () => {
   assert.equal(readFilters('?priority=urgent').priority, '')
 })
 
+test('Attention sorts by what waits on you: the most at highest priority first, then at high, then in all', () => {
+  const plans = [
+    p('none'),
+    p('many', { yours: 5 }),
+    p('high', { levels: ['high'] }),
+    p('closed', { status: 'completed', levels: ['highest', 'highest'] }), // it waits on no one
+    p('highest', { levels: ['highest', 'medium'] }),
+    p('paused', { status: 'paused', levels: ['highest', 'highest'] }),
+  ]
+  assert.deepEqual(nextSort({ column: 'updated', down: true }, 'attention'), { column: 'attention', down: true })
+  assert.equal(order(plans, '-attention'), 'paused highest high many none closed')
+  const crowd = [p('high', { levels: Array(1001).fill('high') }), p('highest', { levels: ['highest'] })]
+  assert.equal(order(crowd, '-attention'), 'highest high', 'however many are at high')
+})
+
 test('equal plans keep their order, both ways', () => {
   const plans = [p('x'), p('y'), p('z')]
-  assert.equal(order(plans, 'blockers'), 'x y z')
-  assert.equal(order(plans, '-blockers'), 'x y z')
+  assert.equal(order(plans, 'attention'), 'x y z')
+  assert.equal(order(plans, '-attention'), 'x y z')
 })
 
 test('the sort in the address', () => {
@@ -111,10 +125,10 @@ test('sections by repo and by workspace', () => {
 
 test('find and filter', () => {
   const plans = [
-    p('Search autocomplete', { slug: '2026-11-24-search', ws: ['x'], yours: 1, working: true }),
+    p('Search autocomplete', { slug: '2026-11-24-search', ws: ['x'], yours: 1 }),
     p('Dark mode', { repo: 'github.com/acme/web', done: 2, total: 2 }),
-    p('CSV export', { status: 'completed', working: true }),
-    p('Billing', { status: 'paused', yours: 1, working: true }),
+    p('CSV export', { status: 'completed' }),
+    p('Billing', { status: 'paused', yours: 1 }),
     p('Onboarding', { done: 1, total: 3 }),
   ]
   const titles = (q) => filterPlans(plans, readFilters(q)).map((x) => x.title).join(', ')
@@ -128,7 +142,6 @@ test('find and filter', () => {
   assert.equal(titles('?state=you'), 'Search autocomplete') // not the paused one
   assert.equal(titles('?state=progress'), 'Onboarding')
   assert.equal(titles('?state=finished'), 'Dark mode')
-  assert.equal(titles('?state=working'), 'Search autocomplete') // an active one only
   assert.equal(titles('?state=paused'), 'Billing')
   assert.equal(titles('?state=closed'), 'CSV export')
   assert.equal(titles('?state=nope&group=nope'), 'Search autocomplete, Dark mode, CSV export, Billing, Onboarding')
@@ -205,14 +218,23 @@ test('the action bar with a plan that has a request: Pause and Resume stay, what
   assert.deepEqual(actionBar([shut, p('d')]), { state: [], tasks: [], asked: `1 of them has ${tail}` })
 })
 
-test('the State column: a paused plan says so, and its questions are yours as usual', () => {
+test('the percent done says 100 only when every task is', () => {
+  assert.equal(percentDone({ done: 4, total: 20 }), 20)
+  assert.equal(percentDone({ done: 199, total: 200 }), 99)
+  assert.equal(percentDone({ done: 3, total: 3 }), 100)
+  assert.equal(percentDone({ done: 0, total: 5 }), 0)
+  assert.equal(percentDone({ done: 0, total: 0 }), undefined)
+})
+
+test('the Attention column: a paused plan says so, and its questions are yours as usual', () => {
   const tags = (o) => stateTags(p('x', o)).map((t) => `${t.text} (${t.tone})`)
   assert.deepEqual(tags({ status: 'paused' }), ['Paused (plain)'])
-  assert.deepEqual(tags({ status: 'paused', yours: 2, working: true }), ['2 for you (you)', 'Paused (plain)', 'Agent working (run)'])
-  assert.deepEqual(tags({ yours: 2, working: true }), ['2 for you (you)', 'Agent working (run)'])
-  assert.deepEqual(tags({ yours: 1 }), ['Question for you (you)'])
+  assert.deepEqual(tags({ status: 'paused', yours: 2 }), ['2 for you (you)', 'Paused (plain)'])
+  assert.deepEqual(tags({ yours: 2 }), ['2 for you (you)'])
+  assert.deepEqual(tags({ yours: 1 }), ['1 for you (you)'])
+  assert.deepEqual(tags({ levels: ['high', 'low', 'highest', 'highest'] }), ['4 for you (you)', '2 highest (plain)', '1 high (plain)'])
   assert.deepEqual(tags({ done: 2, total: 2 }), ['Finished, not closed (plain)'])
-  assert.deepEqual(tags({ status: 'completed', yours: 1, working: true }), ['Completed (ok)']) // closed: nothing waits, nobody works
+  assert.deepEqual(tags({ status: 'completed', yours: 1 }), ['Completed (ok)']) // closed: nothing waits
   assert.deepEqual(tags({ status: 'archived' }), ['Archived (plain)'])
   const stale = (status) => stateTags({ ...p('x', { status }), stale: true }).map((t) => t.text)
   assert.deepEqual([stale('active'), stale('paused')], [['No recent changes'], ['Paused']]) // a paused plan is quiet on purpose

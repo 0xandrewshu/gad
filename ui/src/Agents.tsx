@@ -3,20 +3,12 @@ import { Button } from './components/Button'
 import { stop, submit } from './api'
 import type { Blockers } from './needs'
 import type { Live } from './live'
-import type { Run, Started, Task } from './plan'
+import type { Batch, Run, Started, Task } from './plan'
 import { SubmitButton } from './SubmitButton'
+import { stageNow, stageText, workOn } from './runs'
+import { BatchProgress, Clock, Stages } from './Stages'
 import { isLive, problemText, sends, statusOf, statusText, stored, toSubmit } from './status'
-import { clock, when } from './time'
-
-/** How long an agent has worked, and counting. */
-export function Clock({ since }: { since: string }) {
-  const [, tick] = useState(0)
-  useEffect(() => {
-    const timer = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  return <span className="clock">{clock(Math.max(0, (Date.now() - Date.parse(since)) / 1000))}</span>
-}
+import { when } from './time'
 
 /** The time now, again every so often: for what changes as time passes. */
 export function useNow(every = 15_000) {
@@ -43,7 +35,8 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
   const { page } = live
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const { off, where, max, runs } = page.agent
+  const { off, where, runs } = page.agent
+  const batch = useBatch(page)
   const blockers = blockersOf(page)
   const news = useNews(page, blockers)
   const { text } = sends(page, blockers)
@@ -104,38 +97,23 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
       </>
     )
   } else {
-    const working = runs.filter((r) => r.state === 'running').length
-    const waiting = runs.filter((r) => r.state === 'waiting').length
     // These two stop a whole batch, so they aren't only about one question.
     const machines = new Set(runs.filter(isLive).map((r) => r.machine))
     const on = machines.size === 1 ? [...machines][0] : '' // named when they're all on one
     const whole = runs.find((r) => r.problem === 'not_logged_in' || r.problem === 'usage_limit')
+    const going = runs.filter(isLive).length
     body = (
       <>
-        <div className={working + waiting > 0 ? 'busy' : undefined}>
-          <div role="status">
-            {working > 0 && (
-              <>
-                <b>
-                  {working === 1 ? '1 agent' : `${working} agents`} at work{on && ` on ${on}`}
-                </b>
-                <small>
-                  {waiting} waiting (max {max} at work)
-                </small>
-              </>
-            )}
-            {working === 0 && waiting > 0 && (
-              <b>
-                {waiting === 1 ? '1 agent' : `${waiting} agents`} waiting{on && ` for ${on}`}
-              </b>
+        {batch && (
+          <div className="batch">
+            <BatchProgress batch={batch} on={on} />
+            {going > 0 && (
+              <Button variant="text" onClick={halt}>
+                {going === 1 ? 'Stop it' : going === batch.items.length ? 'Stop all' : `Stop the other ${going}`}
+              </Button>
             )}
           </div>
-          {working + waiting > 0 && (
-            <Button variant="text" onClick={halt}>
-              Stop {working + waiting > 1 ? 'all' : 'it'}
-            </Button>
-          )}
-        </div>
+        )}
         {whole && !runs.some(isLive) && (
           <p className="failed" role="alert">
             <Coded text={problemText(whole)} />
@@ -161,6 +139,15 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
     </section>
   )
 }
+
+/** The batch to show: one that agents work on, and once they're done, the same one until more is sent or the page is
+ * loaded again. */
+function useBatch(page: Live['page']): Batch | null {
+  const { batch } = page.agent
+  if (batch && !batch.ended_at) seen.add(batch.sent_at)
+  return batch && seen.has(batch.sent_at) ? batch : null
+}
+const seen = new Set<string>() // by when it was sent: the panel is gone while another tab shows
 
 /** Says how the questions stand whose agent just ended, for screen readers: the list shows it. */
 function useNews(page: Live['page'], blockers: Blockers) {
@@ -226,6 +213,8 @@ export const onLine = (r?: Run) => !!r && (r.problem === 'machine' || (isLive(r)
 export function MachineLine({ live, run: r }: { live: Live; run: Run }) {
   const [error, setError] = useState('')
   const name = <b>{r.machine}</b>
+  const work = workOn(live.page, r.task)
+  const now = work ? stageText(work) : { text: 'writing', since: r.started_at }
   // Stops this question's agent only: the button under the list of blockers stops them all.
   const halt = () => stopAgents(live, r.task).catch((err: Error) => setError(`Not stopped: ${err.message}`))
   return (
@@ -234,14 +223,18 @@ export function MachineLine({ live, run: r }: { live: Live; run: Run }) {
       <div>
         {r.state === 'running' ? (
           <>
-            An agent is working on {name} · <Clock since={r.started_at} />
+            An agent is {now.text} on {name} · <Clock since={now.since ?? r.started_at} />
           </>
         ) : r.state === 'waiting' ? (
-          <>Waiting for {name}</>
+          <>
+            Waiting for {name}
+            {work && work.ahead > 0 && ` · ${work.ahead} ahead`}
+          </>
         ) : (
           r.detail
         )}
         {r.note && <small className="sub">{r.note}</small>}
+        {r.state === 'running' && work && <Stages work={work} />}
         {error && <small role="alert">{error}</small>}
       </div>
       {isLive(r) && <Button onClick={halt}>{r.state === 'running' ? 'Stop' : 'Don’t send this one'}</Button>}
@@ -270,27 +263,44 @@ export function RunBox({ live, run: r, back, waiting, other }: { live: Live; run
       </Button>
     </div>
   )
+  const work = workOn(live.page, r.task)
   const kept = `${back ? 'It’s still sent back, with your comment.' : 'Your answer still counts.'} The button under the list of blockers asks again.`
   switch (r.state) {
-    case 'running':
+    case 'running': {
+      const stage = work && stageNow(work)?.stage
+      const title =
+        stage === 'checking'
+          ? 'Another agent is reviewing the reply'
+          : stage === 'rewriting'
+            ? 'The agent is fixing its reply'
+            : other
+              ? 'An agent is doing what you asked'
+              : back
+                ? 'An agent is replying to you'
+                : 'An agent is going over your answer'
       return box(
-        other ? 'An agent is doing what you asked' : back ? 'An agent is replying to you' : 'An agent is checking your answer',
+        title,
         <>
-          <p>{!back ? 'Work waits for this check. Changing your answer stops the agent. ' : waiting ? '' : 'Answering it yourself stops the agent. '}You can leave this page, and the agent goes on.</p>
+          {stage === 'rewriting' && work!.why && <p>The review found: {work!.why}</p>}
+          {work ? <Stages work={work} reviewer={live.page.agent.reviewer} /> : <p className="soft">Writing <Clock since={r.started_at} /></p>}
+          <p className="soft">{!back ? 'Work waits for this. Changing your answer stops the agent.' : waiting ? 'You can leave this page, and the agent goes on.' : 'Answering it yourself stops the agent.'}</p>
           {stopButton('Stop')}
         </>,
-        { at: <Clock since={r.started_at} /> },
       )
-    case 'waiting':
+    }
+    case 'waiting': {
+      const { max } = live.page.agent
+      const ahead = work?.ahead ?? 0
       return box(
         'Waiting for an agent to be free',
         <>
           <p>
-            {live.page.agent.max === 2 ? 'Two' : live.page.agent.max} work at a time.{!back && ' Work waits for this check.'}
+            {max === 1 ? '1 agent works' : `${max} agents work`} at a time{ahead > 0 && `, and ${ahead === 1 ? '1 item is' : `${ahead} items are`} ahead of this one`}.{!back && ' Work waits for this.'}
           </p>
           {stopButton('Don’t send this one')}
         </>,
       )
+    }
     case 'stopped':
       return box('You stopped the agent', <p>{kept}</p>)
     case 'changed':

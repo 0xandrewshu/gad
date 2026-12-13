@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"gad/internal/agent"
 	"gad/internal/mdplan"
@@ -64,7 +65,16 @@ func (a *Agents) replyDue(ctx context.Context, st Store, r store.Request) error 
 		return nil
 	}
 	var last *plan.Comment
-	if err := st.View(ctx, func(tx *store.Tx) (err error) { last, err = tx.Unanswered(ctx, r.ID); return err }); err != nil || last == nil {
+	taken := false
+	if err := st.View(ctx, func(tx *store.Tx) (err error) {
+		if last, err = tx.Unanswered(ctx, r.ID); err != nil || last == nil {
+			return err
+		}
+		stages, err := tx.LiveRunStages(ctx, store.RunRequest, replyKind)
+		s, ok := stages[r.ID]
+		taken = ok && s.Claimed(time.Now(), recoverAfter)
+		return err
+	}); err != nil || last == nil || taken { // taken by another server, or by this one's that is just ending
 		return err
 	}
 	a.mu.Lock()
@@ -76,45 +86,152 @@ func (a *Agents) replyDue(ctx context.Context, st Store, r store.Request) error 
 		return nil
 	}
 	q := asked{plan: replyRuns, id: r.ID, slug: "request", number: r.Slug, what: "reply", updatedAt: last.ID, request: "reply-" + r.Slug + "-" + plan.NewID()[24:]}
-	a.start(q, func(ctx context.Context, _ string) error { return a.reply(ctx, st, r.ID, last.ID, q.session()) })
+	a.start(q, func(ctx context.Context, _ string) error { return a.reply(ctx, st, q) })
 	return nil
 }
 
-// reply asks an agent to answer the user's message to, and saves its answer as a reply to it.
-func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) error {
-	var prompt string
-	var dirs, others, folders []string
-	plans, versions := map[string]string{}, map[string]string{} // the plans it may change, as it read them
-	err := st.View(ctx, func(tx *store.Tx) (err error) {
-		if prompt, err = a.replyPrompt(ctx, tx, st, id, &dirs); err != nil {
-			return err
-		}
-		r, err := tx.Request(ctx, id)
+// reply asks an agent to answer the user's message on a request (q.updatedAt), has what it writes reviewed (reviewed), and
+// saves it as a reply to the message. Of several servers that see the message, one answers.
+func (a *Agents) reply(ctx context.Context, st Store, q asked) (err error) {
+	id, to, session := q.id, q.updatedAt, q.session()
+	live := liveStage{run: store.RunStage{Entity: store.RunRequest, RowID: id, Session: session, Kind: replyKind}}
+	err = a.update(ctx, st.Update, func(tx *store.Tx) error {
+		last, err := tx.Unanswered(ctx, id)
 		if err != nil {
 			return err
 		}
-		for _, p := range r.Plans {
-			if v, err := tx.PlanVersion(ctx, p.PlanID); err == nil && p.Role != "removed" {
-				plans[p.PlanID], versions[p.PlanID] = p.PlanSlug, v
-			}
+		if last == nil || last.ID != to { // another server answered it, or the user wrote more, which gets the answer
+			return errChanged
 		}
-		folders = r.Folders
-		var more string
-		dirs, others, more, err = a.dirsFor(ctx, tx, st, dirs)
-		prompt += more
-		return err
+		tx.As(a.change(session))
+		return tx.ClaimRun(ctx, live.at(store.StageDrafting, a.Author), recoverAfter)
 	})
+	var claimed *store.ClaimedError
+	if errors.As(err, &claimed) {
+		a.Log.Info("Reply left to another server", append(q.attrs(), "has_it", claimed.Session, "since", claimed.StartedAt)...)
+		return errChanged
+	}
 	if err != nil {
 		return err
 	}
-	if len(dirs) == 0 {
-		return &agent.Error{Problem: agent.Failed, Detail: errNoCheckout}
-	}
-	read, whole, more := a.opened(folders)
-	out, err := a.Runner.Run(ctx, agent.Request{Dir: dirs[0], AddDirs: dirs[1:], ReadDirs: append(others, read...), Folders: whole, Prompt: prompt + more, Schema: replySchema, Session: session})
-	if err != nil {
+	defer func() {
+		ctx := context.WithoutCancel(ctx)
+		saveErr := a.update(ctx, st.Update, func(tx *store.Tx) error {
+			tx.As(a.change(session))
+			return live.end(ctx, tx, err)
+		})
+		if saveErr != nil {
+			a.Log.Error("Agent's end not logged", append(q.attrs(), "error", saveErr.Error())...)
+		}
+	}()
+	next := func(ctx context.Context, d *draft, stage string, m agent.Model) error {
+		err := a.update(ctx, st.Update, func(tx *store.Tx) error {
+			if d != nil { // it would be asked again anyway
+				changes, err := readChanges(d.Output)
+				if err != nil {
+					return err
+				}
+				if _, err := d.read.moved(ctx, tx, store.WorkflowReply, changes, d.Reply); err != nil {
+					return err
+				}
+			}
+			tx.As(a.change(session))
+			return live.next(ctx, tx, stage, m)
+		})
+		if errors.Is(err, store.ErrStageLost) || errors.Is(err, store.ErrNotFound) {
+			return errChanged
+		}
+		if err == nil {
+			live.began()
+		}
 		return err
 	}
+	author := agent.Request{Schema: replySchema, Session: session, Model: a.Author}
+	write := func(ctx context.Context, after string, last bool) (draft, error) {
+		d := draft{read: seen{last: last}}
+		var prompt string
+		var dirs, others, folders []string
+		err := st.View(ctx, func(tx *store.Tx) (err error) {
+			if prompt, err = a.replyPrompt(ctx, tx, st, id, &dirs); err != nil {
+				return err
+			}
+			r, err := tx.Request(ctx, id)
+			if err != nil {
+				return err
+			}
+			if d.read.docs, err = requestPlans(ctx, tx, r); err != nil { // the plans it may change, as it reads them
+				return err
+			}
+			folders = r.Folders
+			var more string
+			dirs, others, more, err = a.dirsFor(ctx, tx, st, dirs)
+			prompt += more
+			return err
+		})
+		if err != nil {
+			return d, err
+		}
+		if len(dirs) == 0 {
+			return d, &agent.Error{Problem: agent.Failed, Detail: errNoCheckout}
+		}
+		dirsRead, whole, more := a.opened(folders)
+		author.Dir, author.AddDirs, author.ReadDirs, author.Folders = dirs[0], dirs[1:], append(others, dirsRead...), whole
+		r := author
+		r.Prompt = prompt + after + more
+		d.Reply, err = a.Runner.Run(ctx, r)
+		return d, err
+	}
+	save := func(out agent.Reply, read seen) error { return a.saveReply(ctx, st, id, to, session, out, read) }
+	rewrote := false
+	return a.twice(q.attrs(), func(before *movedError, last bool) error {
+		after := ""
+		if before != nil {
+			if err := next(ctx, nil, store.StageDrafting, a.Author); err != nil {
+				return err
+			}
+			after = before.prompt()
+		}
+		d, err := write(ctx, after, last)
+		if err != nil {
+			return err
+		}
+		d, err = a.reviewed(ctx, d, pipeline{
+			attrs: q.attrs(), author: author, next: next, ended: live.ended, rewrote: &rewrote,
+			written: func(d draft) (written, error) { return writtenOn(replyKind, "", d) },
+			material: func(ctx context.Context) (s string, err error) {
+				err = st.View(ctx, func(tx *store.Tx) error { s, err = requestMaterial(ctx, tx, id); return err })
+				return s, err
+			},
+			rewrite: func(ctx context.Context, after string) (draft, error) { return write(ctx, after, last) },
+		})
+		if err != nil {
+			return err
+		}
+		return save(d.Reply, d.read)
+	}, save)
+}
+
+// requestPlans are the plans of a request that are still on it, by slug.
+func requestPlans(ctx context.Context, tx *store.Tx, r store.Request) (map[string]plan.Document, error) {
+	docs := map[string]plan.Document{}
+	for _, p := range r.Plans {
+		if p.Role == "removed" {
+			continue
+		}
+		doc, err := tx.LoadByID(ctx, p.PlanID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		docs[p.PlanSlug] = doc
+	}
+	return docs, nil
+}
+
+// saveReply saves an agent's answer to the user's message to on a request, with its changes to the plans it read.
+func (a *Agents) saveReply(ctx context.Context, st Store, id, to, session string, out agent.Reply, read seen) error {
 	var rep struct {
 		Reply   string           `json:"reply"`
 		Changes []store.Proposed `json:"changes"`
@@ -122,7 +239,19 @@ func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) er
 	if err := json.NewDecoder(bytes.NewReader(out.Output)).Decode(&rep); err != nil || strings.TrimSpace(rep.Reply) == "" {
 		return &agent.Error{Problem: agent.BadReply, Detail: "the reply has no answer"}
 	}
-	return st.Update(ctx, func(tx *store.Tx) error {
+	return a.update(ctx, st.Update, func(tx *store.Tx) error {
+		// The user may have written more while the agent worked, or another server have taken the message over.
+		last, err := tx.Unanswered(ctx, id)
+		if err != nil {
+			return err
+		}
+		stages, err := tx.LiveRunStages(ctx, store.RunRequest, replyKind)
+		if err != nil {
+			return err
+		}
+		if s, ok := stages[id]; last == nil || last.ID != to || !ok || s.Session != session {
+			return errChanged
+		}
 		by := a.change(session)
 		by.Session = out.Session
 		tx.As(by)
@@ -137,8 +266,8 @@ func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) er
 		// Only the plans still on the request: one taken off while the agent worked can't change.
 		mine := map[string]string{}
 		for _, p := range r.Plans {
-			if slug, ok := plans[p.PlanID]; ok && p.Role != "removed" {
-				mine[p.PlanID] = slug
+			if _, ok := read.docs[p.PlanSlug]; ok && p.Role != "removed" {
+				mine[p.PlanID] = p.PlanSlug
 			}
 		}
 		var said []string
@@ -150,15 +279,22 @@ func (a *Agents) reply(ctx context.Context, st Store, id, to, session string) er
 				said = append(said, c.Body)
 			}
 		}
+		moved, err := read.moved(ctx, tx, store.WorkflowReply, rep.Changes, out)
+		if err != nil {
+			return err
+		}
+		answer := rep.Reply
+		if len(moved) > 0 {
+			answer = notMade(moved, rep.Changes, whereProposed) + answer
+		}
 		entries, err := replyChanges{
-			workflow: store.WorkflowReply, changes: rep.Changes, said: said, plans: mine,
-			fresh: func(planID, now string) (bool, error) { return versions[planID] == now, nil },
-			by:    a.agentChange(out.Session), where: fmt.Sprintf("request %s (/requests/%s)", r.Slug, r.Slug),
+			workflow: store.WorkflowReply, changes: rep.Changes, said: said, plans: mine, moved: moved,
+			by: a.agentChange(out.Session), where: fmt.Sprintf("request %s (/requests/%s)", r.Slug, r.Slug), left: read.left,
 		}.save(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.AnswerRequestComment(ctx, id, to, rep.Reply); err != nil {
+		if _, err := tx.AnswerRequestComment(ctx, id, to, answer); err != nil {
 			return err
 		}
 		for _, e := range entries {
@@ -199,7 +335,7 @@ func (a *Agents) replyPrompt(ctx context.Context, tx *store.Tx, st Store, id str
 		}
 	}
 	if len(slugs) > 0 {
-		b.WriteString(changesHow(slugs))
+		b.WriteString(changesHow(slugs) + correctionsHow)
 	}
 	cs, err := tx.RequestComments(ctx, r.ID)
 	if err != nil {

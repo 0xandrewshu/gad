@@ -10,6 +10,18 @@ import (
 	"database/sql"
 )
 
+const anyReviewer = `-- name: AnyReviewer :one
+SELECT EXISTS (SELECT 1 FROM machines WHERE reviewer_at >= ? AND revoked_at IS NULL) AS found
+`
+
+// Whether one ran somewhere since a time. A database has a handful of machines.
+func (q *Queries) AnyReviewer(ctx context.Context, reviewerAt sql.NullString) (bool, error) {
+	row := q.db.QueryRowContext(ctx, anyReviewer, reviewerAt)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}
+
 const deleteMachine = `-- name: DeleteMachine :exec
 DELETE FROM machines WHERE id = ?
 `
@@ -306,6 +318,20 @@ func (q *Queries) MergeMachineJobs(ctx context.Context, arg MergeMachineJobsPara
 	return err
 }
 
+const mergeMachineRunStages = `-- name: MergeMachineRunStages :exec
+UPDATE run_stages SET machine_id = ? WHERE machine_id = ?
+`
+
+type MergeMachineRunStagesParams struct {
+	MachineID   sql.NullString
+	MachineID_2 sql.NullString
+}
+
+func (q *Queries) MergeMachineRunStages(ctx context.Context, arg MergeMachineRunStagesParams) error {
+	_, err := q.db.ExecContext(ctx, mergeMachineRunStages, arg.MachineID, arg.MachineID_2)
+	return err
+}
+
 const mergeMachineRuns = `-- name: MergeMachineRuns :exec
 UPDATE runs SET machine_id = ? WHERE machine_id = ?
 `
@@ -362,6 +388,21 @@ type SeeMachineParams struct {
 // Not a change to what the machine is, so updated_at stays.
 func (q *Queries) SeeMachine(ctx context.Context, arg SeeMachineParams) error {
 	_, err := q.db.ExecContext(ctx, seeMachine, arg.LastSeenAt, arg.ID)
+	return err
+}
+
+const seeReviewer = `-- name: SeeReviewer :exec
+UPDATE machines SET reviewer_at = ? WHERE id = ?
+`
+
+type SeeReviewerParams struct {
+	ReviewerAt sql.NullString
+	ID         string
+}
+
+// A gad serve with a reviewer runs there. Not a change to what the machine is, so updated_at stays.
+func (q *Queries) SeeReviewer(ctx context.Context, arg SeeReviewerParams) error {
+	_, err := q.db.ExecContext(ctx, seeReviewer, arg.ReviewerAt, arg.ID)
 	return err
 }
 

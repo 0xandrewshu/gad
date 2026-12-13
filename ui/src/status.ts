@@ -1,13 +1,12 @@
 // Whose turn it is on each blocker, for the Blockers tab. No React here, so that Node's test runner can run
 // it (status.test.js).
 
-import { isWaiting, priorityOf, type Blocker, type Blockers, type Yours } from './needs.ts'
-import { isClosed, type Comment, type Page, type Question, type Run, type Started } from './plan.ts'
+import { blockerHref, isFiled, isWaiting, priorityOf, type Blocker, type Blockers, type Yours } from './needs.ts'
+import { isClosed, type Comment, type Page, type PageAgent, type Question, type Run, type Started } from './plan.ts'
 import { byPriority } from './priority.ts'
-import { closedWords, LABEL, lastClosedFirst, MARK, TURN, words, type StateTurn } from './states.ts'
+import { closedWords, LABEL, lastClosedFirst, TURN, words, type StateTurn } from './states.ts'
+import { stageText, workOn } from './runs.ts'
 import { clock } from './time.ts'
-
-export { MARK }
 
 /** Whose turn it is: a stored state's, or a blocker outside the plan, or one nobody can answer in a closed plan. */
 export type Turn = StateTurn | 'outside' | 'closed'
@@ -20,6 +19,13 @@ export const runOf = (page: Page, task: string): Run | undefined => page.agent.r
 /** The agent of another session that has a question, when this page has none at work on it. */
 export const startedOn = (page: Page, task: string): Started | undefined => (isLive(runOf(page, task)) ? undefined : page.started.find((s) => s.task === task))
 export const isLive = (r?: Run) => r?.state === 'running' || r?.state === 'waiting'
+
+/** What agents are at work on in a plan, also on other servers and machines: each question or action, and what for. The
+ * plan is loaded again when one of these is gone, since an agent is done with it. */
+export const atWork = (a: PageAgent): string[] => [
+  ...a.runs.filter(isLive).map((r) => r.task),
+  ...a.work.filter((w) => w.live).map((w) => `${w.task} ${w.kind}`),
+]
 
 /** What the user wrote last on a question, if it's still what counts or an agent replied to it. */
 /** A thread as the page lists it, newest first, by the time each comment shows: the user's last change, an agent's
@@ -84,6 +90,32 @@ export const lastSaid = (q: Question): Comment | undefined => q.replies.findLast
 export const replyTo = (c?: Comment): Comment | undefined =>
   c?.replies.findLast((r) => r.kind === 'rewrite' || r.kind === 'review' || (c.kind === 'send_back' && r.kind === 'comment' && r.actor !== 'user'))
 
+/** The number of the question or action that took this one's place ("B6"), '' when none did. Its outcome says so
+ * (store.ReplaceQuestion). */
+const tookPlace = (outcome: string) => /^Dropped: replaced by ([\w.]+): /.exec(outcome)?.[1] ?? ''
+
+type Place = { number: string; href: string; why: string }
+
+/** Every question and action of a plan that another took the place of. */
+const replaced = (page: Page): (Place & { by: string })[] => [
+  ...page.questions.map((t) => ({ number: t.slug, href: blockerHref(t.slug), outcome: t.comments_html ?? '' })),
+  // An action's outcome comes without the word that says it's dropped.
+  ...page.actions.map((a) => ({ number: a.number, href: blockerHref(a.id), outcome: a.state === 'dropped' ? `Dropped: ${a.outcome_html}` : '' })),
+].flatMap(({ number, href, outcome }) => {
+  const by = tookPlace(outcome)
+  return by ? [{ number, href, by, why: outcome.replace(/^[^:]*:[^:]*: */, '') }] : []
+})
+
+/** What took the place of the question or action with this number, and why. */
+export function replacedBy(page: Page, number: string): Place | undefined {
+  const old = replaced(page).find((r) => r.number === number)
+  const action = page.actions.find((a) => a.number === old?.by)
+  return old && { number: old.by, href: blockerHref(action?.id ?? old.by), why: old.why }
+}
+
+/** What the question or action with this number took the place of, and why. */
+export const replaces = (page: Page, number: string): Place | undefined => replaced(page).find((r) => r.by === number)
+
 export function statusOf(page: Page, b: Blocker): Status {
   const s = activeStatus(page, b)
   return isClosed(page) && (s.turn === 'you' || s.turn === 'ready' || s.turn === 'later') ? { turn: 'closed', text: 'Not open for answers' } : s
@@ -96,7 +128,13 @@ function activeStatus(page: Page, b: Blocker): Status {
   const { status, step, submit } = b.kind === 'ask' ? b.waits : q!
   const number = b.kind === 'ask' ? b.waits.number : b.key // runs and starts go by number
   const run = runOf(page, number)
+  const work = workOn(page, number)
   const other = startedOn(page, number)
+  if (isFiled({ status, step }) && !isLive(run)) {
+    // Its only words are where its review is: "Reviewing 0:22".
+    const { text, since } = work ? stageText(work) : { text: 'queued' }
+    return { turn: 'filed', text: text[0].toUpperCase() + text.slice(1), since }
+  }
   const turn: StateTurn = isLive(run) ? 'review' : TURN[status]
   const closed = turn === 'done' || turn === 'dropped' ? (b.kind === 'ask' ? b.waits : q!).resolved_at || undefined : undefined
   const at = (more = '', since?: string): Status => ({ turn, text: closed ? closedWords(turn, closed, more) : words(turn, more), since, closed })
@@ -104,7 +142,12 @@ function activeStatus(page: Page, b: Blocker): Status {
   const note = noteResult(repliesOf(b))?.entry?.kind // what came of a note for Something else instead
   switch (turn) {
     case 'review':
-      if (run?.state === 'running') return at(back === 'other' ? 'an agent is doing what you asked' : back ? 'being answered' : 'being checked', run.started_at)
+      if (work) {
+        const { text, since } = stageText(work)
+        return at(text, since)
+      }
+      // Just sent, or on a server from before it kept the stages.
+      if (run?.state === 'running') return at('writing', run.started_at)
       if (run?.state === 'waiting') return at('queued')
       if (other) return at('an agent has it')
       return at(back === 'changes' || page.agent.off || !submit ? 'for the next agent' : '')
@@ -115,12 +158,16 @@ function activeStatus(page: Page, b: Blocker): Status {
       if (b.kind === 'question' && isWaiting(b.task)) return { turn: 'later', text: words('later') }
       if (step === 'failed') return at('agent failed')
       if (note === 'unchanged') return at('an agent changed nothing')
+      const old = replaces(page, number)
+      if (old && !repliesOf(b).some((c) => c.kind === 'answer' || c.kind === 'send_back')) return at(`replaces ${old.number}`)
       if (!q) return at()
       const said = lastSaid(q)
       return at(run?.state === 'changed' ? 'changed' : replyTo(said)?.kind === 'rewrite' ? 'rewritten' : !said && q.replies.some((c) => c.kind === 'raised') ? 'new' : '')
     }
-    case 'dropped':
-      return at(note === 'changed' ? 'for your note' : '')
+    case 'dropped': {
+      const next = replacedBy(page, number)
+      return at(next ? `replaced by ${next.number}` : note === 'changed' ? 'for your note' : '')
+    }
     case 'done': {
       const check = q && replyTo(lastSaid(q))
       if (check?.kind !== 'review') return at(note === 'changed' ? 'for your note' : '')
@@ -130,10 +177,16 @@ function activeStatus(page: Page, b: Blocker): Status {
   return at()
 }
 
-/** "In review · being checked 0:14". */
+/** "With an agent · writing 0:14". */
 export const statusText = (s: Status, now = Date.now()) => s.text + (s.since ? ` ${clock(Math.max(0, (now - Date.parse(s.since)) / 1000))}` : '')
 
-export type Group = { title: string; items: Blocker[] }
+/** The same for the list, whose heading says already that an agent has it: "Writing". */
+export const underHeading = (s: Status): Status => {
+  const text = s.turn === 'review' && s.text.startsWith(`${LABEL.review} · `) ? s.text.slice(LABEL.review.length + 3) : s.text
+  return { ...s, text: text.charAt(0).toUpperCase() + text.slice(1) }
+}
+
+export type Group = { turn: Turn; title: string; items: Blocker[] }
 
 /** How many blockers wait for a reply now: as many as the list has under "Ready for you", and those with a proposal
  * that waits on the user. */
@@ -143,12 +196,12 @@ export const countOnYou = (page: Page, { you, later }: Blockers) =>
 /** The list, by state, with the highest priority first, and the done and dropped ones with the last closed first. A group with nothing in it is left out. */
 export function groupsOf(page: Page, { you, later, outside }: Blockers): Group[] {
   const all = [...you, ...later, ...outside]
-  const turns: Turn[] = ['you', 'ready', 'review', 'later', 'outside', 'done', 'dropped', 'closed']
+  const turns: Turn[] = ['you', 'ready', 'review', 'filed', 'later', 'outside', 'done', 'dropped', 'closed']
   const title = (t: Turn) => (t === 'outside' ? 'Outside this plan' : t === 'closed' ? 'Closed' : LABEL[t])
   const status = new Map(all.map((b) => [b, statusOf(page, b)]))
   const closed = (b: Blocker) => status.get(b)!.closed ?? ''
   const of = (turn: Turn) => all.filter((b) => status.get(b)!.turn === turn).sort((a, b) => lastClosedFirst(closed(a), closed(b)) || byPriority(priorityOf(a), priorityOf(b)))
-  return turns.map((turn) => ({ title: title(turn), items: of(turn) })).filter((g) => g.items.length > 0)
+  return turns.map((turn) => ({ turn, title: title(turn), items: of(turn) })).filter((g) => g.items.length > 0)
 }
 
 /** What the button sends to agents: the replies and finished actions that no review has closed. */
@@ -198,7 +251,7 @@ export function problemText(r: Run): string {
     case 'usage_limit':
       return `You’ve reached your Claude plan’s usage limit. Try again once it resets.${said}`
     case 'too_slow':
-      return 'The agent hadn’t replied after 5 minutes, so gad stopped it.'
+      return 'The agent hadn’t replied after 10 minutes, so gad stopped it.'
     case 'taken':
       return 'Another agent started on it first.'
     case 'bad_reply':

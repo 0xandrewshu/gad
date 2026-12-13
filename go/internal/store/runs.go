@@ -185,6 +185,7 @@ func (t *Tx) EndRun(ctx context.Context, entity, rowID, planID string) error {
 type CutOffRun struct {
 	ID, PlanID, RowID, Session string
 	StartedAt                  time.Time
+	Since                      time.Time // when the stage it was in began (RunStage); StartedAt for a run from before gad kept them
 	Ended                      bool
 }
 
@@ -201,7 +202,11 @@ func (t *Tx) CutOffServeRuns(ctx context.Context, before time.Time) ([]CutOffRun
 		if err != nil {
 			return nil, fmt.Errorf("run %s: %w", r.ID, err)
 		}
-		out = append(out, CutOffRun{ID: r.ID, PlanID: r.PlanID, RowID: r.RowID, Session: r.Session, StartedAt: at, Ended: r.Ended != 0})
+		since, err := time.Parse(time.RFC3339Nano, r.Since)
+		if err != nil {
+			return nil, fmt.Errorf("run %s: %w", r.ID, err)
+		}
+		out = append(out, CutOffRun{ID: r.ID, PlanID: r.PlanID, RowID: r.RowID, Session: r.Session, StartedAt: at, Since: since, Ended: r.Ended != 0})
 	}
 	return out, nil
 }

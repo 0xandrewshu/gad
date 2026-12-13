@@ -5,6 +5,8 @@ import { Bits, Html } from './Html'
 import type { Live } from './live'
 import { blockerHref, findTask, list, named } from './needs'
 import { isDone, type Comment, type Page, type Task } from './plan'
+import { runThatLeft } from './runs'
+import { Reviewed } from './Stages'
 import { conversation, newestFirst, withUndos } from './status.ts'
 import { took, when } from './time'
 import { UndoDialog } from './UndoDialog'
@@ -204,6 +206,7 @@ const Said = ({ page, c, now, run }: { page: Page; c: Comment; now: boolean; run
       <div className={c.verdict === 'concern' || c.kind === 'raised' ? 'agent warn' : 'agent'}>
         <Head title={titleOf(c)} at={[when(c.created_at), c.started_at && `took ${took(c.started_at, c.created_at)}`].filter(Boolean).join(', ')} />
         <Html html={c.body_html} />
+        <Reviewed work={runThatLeft(page.reviews, c.id)} />
         {c.kind === 'review' && <Raised page={page} c={c} now={now} />}
       </div>
     )}

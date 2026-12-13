@@ -19,7 +19,7 @@ import (
 // used in such repos would stay as it is. It never waits for the network, and nothing that goes wrong here
 // stops the command.
 func AutoUpdate(env Env, args []string) {
-	if len(args) == 0 || IsUpdate(args) || isVersionArg(args[0]) {
+	if len(args) == 0 || IsUpdate(args) || IsUninstall(args) || isVersionArg(args[0]) {
 		return
 	}
 	if env.Getenv(envRestart) != "" {

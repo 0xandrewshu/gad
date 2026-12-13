@@ -58,8 +58,8 @@ func listedWorkspaces(pws []store.PlanWorkspace, byID map[string]store.Workspace
 }
 
 // planWorkspaces are the workspaces that worked on one plan, the latest first.
-func planWorkspaces(ctx context.Context, tx *store.Tx, now time.Time, planID string) ([]ListedWorkspace, error) {
-	states, err := tx.PlanStates(ctx, now, agentWindow)
+func planWorkspaces(ctx context.Context, tx *store.Tx, planID string) ([]ListedWorkspace, error) {
+	states, err := tx.PlanStates(ctx)
 	if err != nil {
 		return nil, err
 	}

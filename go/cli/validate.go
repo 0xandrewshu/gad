@@ -157,7 +157,11 @@ func validatePlan(ctx context.Context, env Env, st *store.Store, file string) Va
 	}
 
 	for _, b := range doc.Blockers {
-		for _, msg := range ops.QuestionWarnings(doc, b) {
+		refused := len(mdplan.CheckQuestion(doc, b).Refuse) // the first ones
+		for i, msg := range ops.QuestionWarnings(doc, b) {
+			if i < refused {
+				msg += " (from an agent, gad refuses a new one like this)"
+			}
 			r.Warnings = append(r.Warnings, file+": "+msg)
 		}
 	}

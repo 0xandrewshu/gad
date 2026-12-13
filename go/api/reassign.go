@@ -32,6 +32,10 @@ func (c Config) reassign(ctx context.Context, tx *store.Tx, j store.SentJob, mac
 	if u, ok := runs[j.RowID]; ok && u.Session != "serve-"+j.ID {
 		return nil, tx.EndJob(ctx, j.ID, why)
 	}
+	stage, err := jobStage(ctx, tx, j)
+	if err != nil {
+		return nil, err
+	}
 	if j.ClaimedAt != "" {
 		if err := c.endRun(ctx, tx, j, by, why); err != nil {
 			return nil, err
@@ -74,14 +78,18 @@ func (c Config) reassign(ctx context.Context, tx *store.Tx, j store.SentJob, mac
 	}
 	if ok {
 		next.MachineID = pick.ID
-		return nil, tx.SendJob(ctx, next)
+		id, err := tx.SendJob(ctx, next)
+		if err != nil {
+			return nil, err
+		}
+		return nil, jobQueued(ctx, tx, id, stage.Batch, next)
 	}
 	off := "no_agents"
 	if c.Agents != nil {
 		if off, _ = c.Agents.off(origin, c.Agents.checkout(ctx, tx, origin)); off == "" {
-			q.send, q.request = c.Agents.send(q.key()), plan.NewID()
+			q.send, q.request, q.batch = c.Agents.send(q.key()), plan.NewID(), stage.Batch
 			q.failed = func() { c.handBack(q) }
-			return &q, nil
+			return &q, c.queued(ctx, tx, q)
 		}
 	}
 	reasons := []string{}
@@ -91,7 +99,7 @@ func (c Config) reassign(ctx context.Context, tx *store.Tx, j store.SentJob, mac
 		}
 	}
 	next.Error = strings.Join(reasons, " ") + " No other machine with this repo is polling, and " + serverCant(off, repo) + "."
-	if err := tx.SendJob(ctx, next); err != nil {
+	if _, err := tx.SendJob(ctx, next); err != nil {
 		return nil, err
 	}
 	return nil, setInReview(ctx, tx, j.PlanID, []string{j.RowID}, store.StatusOpen, store.StepFailed)
@@ -104,7 +112,7 @@ func (c Config) startHere(here []*asked) {
 		if c.Agents.sentSince(q) {
 			continue // the user sent it again since, and that send has it
 		}
-		c.Agents.start(q, func(ctx context.Context, started string) error { return c.answerAsked(ctx, q, started) })
+		c.startAsked(q)
 	}
 }
 

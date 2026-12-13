@@ -40,6 +40,7 @@ SELECT CAST(
   || '.' || COALESCE((SELECT MAX(rowid) FROM comments), 0)
   || '.' || COALESCE((SELECT group_concat(priority || rowid) FROM requests WHERE priority <> 'medium'), '')
   || '.' || COALESCE((SELECT group_concat(priority || rowid) FROM blockers INDEXED BY blockers_request_priority WHERE request_id IS NOT NULL AND priority <> 'medium'), '')
+  || '.' || (SELECT COUNT(*) || coalesce(MAX(checking_until), '') FROM blockers WHERE checking_until > strftime('%Y-%m-%dT%H:%M:%f000Z', 'now'))
 AS TEXT) AS version
 `
 
@@ -49,7 +50,8 @@ AS TEXT) AS version
 // which isn't in a change, the last update of a request, whose status isn't either, and the last comment, since one on
 // a request isn't in a change either: a message or an agent's reply. Each is one step in a b-tree. The
 // priorities of requests and of their blockers, which move no updated_at, come from two small indexes: requests_priority
-// and blockers_request_priority.
+// and blockers_request_priority. The questions being checked come from a third, blockers_checking: the end of a check
+// isn't a change either, and time alone can end one.
 func (q *Queries) DataVersion(ctx context.Context) (string, error) {
 	row := q.db.QueryRowContext(ctx, dataVersion)
 	var version string

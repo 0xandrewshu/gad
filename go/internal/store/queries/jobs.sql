@@ -63,3 +63,14 @@ SELECT machine_id, error FROM agent_jobs WHERE entity = ? AND row_id = ? AND sen
 -- of a plan at a time) has had its claim deadline only since then. agent_jobs_plan_id finds them.
 SELECT CAST(COALESCE(MAX(ended_at), '') AS TEXT) AS ended_at FROM agent_jobs
 WHERE plan_id = sqlc.arg(plan_id) AND kind IN (sqlc.slice(kinds)) AND ended_at IS NOT NULL;
+
+-- name: EndJobStage :exec
+-- The live stage of one job's run. Another run can have the thing by now, whose stage goes on.
+UPDATE run_stages SET ended_at = sqlc.arg(ended_at), outcome = sqlc.arg(outcome), note = sqlc.arg(note), updated_at = sqlc.arg(ended_at)
+WHERE entity = sqlc.arg(entity) AND row_id = sqlc.arg(row_id) AND session = sqlc.arg(session) AND ended_at IS NULL;
+
+-- name: EndJobStages :exec
+-- The live stage of the runs of one thing's jobs, whose session is "serve-" and the job's ID.
+UPDATE run_stages SET ended_at = sqlc.arg(ended_at), outcome = sqlc.arg(outcome), note = sqlc.arg(note), updated_at = sqlc.arg(ended_at)
+WHERE run_stages.entity = sqlc.arg(entity) AND run_stages.row_id = sqlc.arg(row_id) AND run_stages.ended_at IS NULL
+AND run_stages.session IN (SELECT 'serve-' || j.id FROM agent_jobs j WHERE j.entity = sqlc.arg(entity) AND j.row_id = sqlc.arg(row_id));

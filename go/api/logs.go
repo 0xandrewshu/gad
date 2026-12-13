@@ -10,7 +10,7 @@ import (
 	"strconv"
 )
 
-// logsPattern is the route the Server page asks every few seconds while it shows the log.
+// logsPattern is the route the Admin page's Logs tab asks every few seconds while it shows the log.
 const logsPattern = "GET /api/server/logs"
 
 // logTail is how much of the end of the log getLogs reads: enough for maxLogLines lines of a few hundred bytes.

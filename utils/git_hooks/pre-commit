@@ -6,7 +6,7 @@
 # Skip some:  SKIP=secrets,size git commit ...     Skip all:  git commit --no-verify
 #
 # Each check runs only when matching files are staged, in this order:
-#   size     block files over 100 KB (go/go.sum exempt). Plans are split, never bypassed.
+#   size     block files over 100 KB (go/go.sum and THIRD_PARTY_NOTICES.txt exempt: both are generated). Plans are split, never bypassed.
 #   format   gofumpt + goimports (per .golangci.yml) on staged .go files: fixed and re-staged
 #            when the whole file is staged; when it also has unstaged edits, the staged copy
 #            is only checked (and blocks), so those edits are never swept into the commit.
@@ -40,7 +40,7 @@ need() {
 if ! skipped size; then
   big=() big_plan=false
   for f in "${files[@]}"; do
-    [[ $f == go/go.sum ]] && continue
+    [[ $f == go/go.sum || $f == THIRD_PARTY_NOTICES.txt ]] && continue
     # The staged blob's size, not the working tree's.
     size=$(git cat-file -s ":$f" 2>/dev/null) || continue
     if ((size > MAX_SIZE)); then

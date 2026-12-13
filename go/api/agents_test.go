@@ -253,7 +253,7 @@ func TestClarify(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	r := f.run(0)
-	for _, want := range []string{"What's it?", "Title: Keep it?", "- A: Keep `it` | all.", "Task 1.3: Build it (blocked)", "isn't in this checkout as a file", "you can't change it"} {
+	for _, want := range []string{"What's it?", "Title: Keep it?", "- A: Keep `it` | all.", "Task 1.3: Build it (blocked)", "isn't in this checkout as a file", "This one stays, in the words it was asked in"} {
 		if !strings.Contains(r.req.Prompt, want) {
 			t.Errorf("the prompt has no %q", want)
 		}
@@ -300,7 +300,7 @@ func TestClarifyAgain(t *testing.T) {
 	f.clarify("1.1")
 	f.send("1.1")
 	r := f.run(0)
-	for _, want := range []string{"ask them whether to replace", "posted under their comment"} {
+	for _, want := range []string{"ask them whether to drop it", "posted under their comment"} {
 		if !strings.Contains(r.req.Prompt, want) {
 			t.Errorf("the prompt has no %q", want)
 		}

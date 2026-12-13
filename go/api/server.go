@@ -45,7 +45,7 @@ type Config struct {
 	Agents    *Agents          // the agents the page can start; nil starts none
 	User      plan.Comment     // who the page's comments are from, and where: only the fields that say that
 	Version   string           // this gad's, so that an open page can tell when it's another one
-	About     About            // what the Server page shows: the binary, the database and the config in effect
+	About     About            // what the Admin page's Runtime and Configs tabs show: the binary, the database and the config in effect
 	Log       *slog.Logger     // gets a line for each request; nil logs none
 	PollLog   *slog.Logger     // gets those for a client daemon's polls, which would fill Log; nil: they go to Log, at debug
 	// Hosts are the names the server answers to besides localhost and 127.0.0.1 (serve.hosts), lowercase: the name a
@@ -103,7 +103,8 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/requests/{number}/submit", c.submitRequest)
 	mux.HandleFunc("POST /api/requests/{number}/comments", c.postRequestComment)
 	mux.HandleFunc("GET /api/requests/{number}/artifacts/{slug}", c.getRequestArtifact)
-	mux.HandleFunc("GET /api/inbox", c.getInbox)
+	mux.HandleFunc("GET /api/blockers", c.getBlockers)
+	mux.HandleFunc(blockersWorkPattern, c.getBlockersWork)
 	mux.HandleFunc("GET /api/plans", c.listPlans)
 	mux.HandleFunc("POST /api/plans/tags", c.editTags)
 	mux.HandleFunc("GET /api/plans/{slug}", c.getPlan)
@@ -161,6 +162,9 @@ const agentsPattern = "GET /api/plans/{slug}/agent"
 // requestAgentPattern is the route a request's page asks every few seconds.
 const requestAgentPattern = "GET /api/requests/{number}/agent"
 
+// blockersWorkPattern is the route the Blockers page asks every few seconds while something on it is being read.
+const blockersWorkPattern = "GET /api/blockers/work"
+
 // getVersion is GET /api/version: {"version": "…", "pid": …, "changes": "…"}. version is this gad's, and an open page
 // loads again when it's another; pid lets the gad daemon check that the server is its own. changes differs after any
 // change to the plans, and the page then loads its data again.
@@ -173,7 +177,7 @@ func (c Config) getVersion(w http.ResponseWriter, r *http.Request) {
 	writeValue(w, http.StatusOK, VersionInfo{Version: c.Version, PID: os.Getpid(), Changes: v, Protocol: Protocol, Protocols: Protocols})
 }
 
-// About is what the Server page shows about this gad serve. The cli fills it in when the server starts.
+// About is what the Admin page's Runtime and Configs tabs show about this gad serve. The cli fills it in when the server starts.
 type About struct {
 	Exe       string `json:"exe"`        // the binary that's serving
 	StartedAt string `json:"started_at"` // when it started serving
@@ -210,19 +214,14 @@ func (c Config) listPlans(w http.ResponseWriter, r *http.Request) {
 	writeValue(w, http.StatusOK, map[string][]ListedPlan{"plans": out})
 }
 
-// agentWindow is how recent an agent's save must be for the Plans page to say that an agent is working on the plan.
-const agentWindow = 15 * time.Minute
-
 // ListedPlan is a plan as GET /api/plans lists it: as gad plans list does, with what the Plans page shows besides
 // . copy_of is in the header.
 type ListedPlan struct {
 	plan.StoredPlan
-	Workspaces   []ListedWorkspace `json:"workspaces"`    // where agents started or finished its tasks, the latest first
-	Yours        []ListedYours     `json:"yours"`         // its open questions and actions that wait on the user now
-	AgentWorking bool              `json:"agent_working"` // an agent saved to it in the last 15 minutes
-	AgentAt      *string           `json:"agent_at"`      // when, if so
-	Request      *ListedReq        `json:"request"`       // its unfinished request, if any
-	CreatedTime  *string           `json:"created_time"`  // the moment it was made, from its ID, when that's on its Created day; else null
+	Workspaces  []ListedWorkspace `json:"workspaces"`   // where agents started or finished its tasks, the latest first
+	Yours       []ListedYours     `json:"yours"`        // its open questions and actions that wait on the user now
+	Request     *ListedReq        `json:"request"`      // its unfinished request, if any
+	CreatedTime *string           `json:"created_time"` // the moment it was made, from its ID, when that's on its Created day; else null
 	// Substate is where an active plan stands, which the Plans page groups it by under its status: SubstateWaitingOnYou,
 	// SubstateFinished or SubstateInProgress. "" (left out) for a paused or closed plan.
 	Substate string `json:"substate,omitempty"`
@@ -272,9 +271,10 @@ type ListedWorkspace struct {
 
 // ListedYours is an open question or action for the user.
 type ListedYours struct {
-	Number string           `json:"number"` // B1
-	Kind   plan.BlockerKind `json:"kind"`
-	Title  string           `json:"title"`
+	Number   string           `json:"number"` // B1
+	Kind     plan.BlockerKind `json:"kind"`
+	Title    string           `json:"title"`
+	Priority plan.Priority    `json:"priority"` // its own, which the page counts the high ones by
 }
 
 // listed adds what the Plans page shows to each plan.
@@ -284,7 +284,7 @@ func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPl
 	var machines map[string]plan.Machine
 	open := map[string]*ListedReq{}
 	err := c.Store.View(ctx, func(tx *store.Tx) (err error) {
-		if states, err = tx.PlanStates(ctx, c.Now(), agentWindow); err != nil {
+		if states, err = tx.PlanStates(ctx); err != nil {
 			return err
 		}
 		if workspaces, machines, err = workspacesByID(ctx, tx); err != nil {
@@ -315,10 +315,7 @@ func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPl
 		if s := states[p.ID]; s != nil {
 			l.Workspaces = listedWorkspaces(s.Workspaces, workspaces, machines)
 			for _, y := range s.Yours {
-				l.Yours = append(l.Yours, ListedYours{y.Slug, plan.BlockerKind(y.Kind), y.Title})
-			}
-			if s.AgentAt != "" {
-				l.AgentWorking, l.AgentAt = true, &s.AgentAt
+				l.Yours = append(l.Yours, ListedYours{y.Slug, plan.BlockerKind(y.Kind), y.Title, plan.Priority(y.Priority)})
 			}
 		}
 		l.Substate = substate(l)
@@ -368,15 +365,16 @@ func (c Config) pageIn(ctx context.Context, tx *store.Tx, slug string, origin pl
 		return Page{}, err
 	}
 	origin.UpdatedAt = updated // at the moment the page is
-	away, err := c.elsewhere(ctx, tx, doc.Plan.ID, origin)
+	away, err := c.elsewhere(ctx, tx, doc, origin)
 	if err != nil {
 		return Page{}, err
 	}
-	page := newPage(p, away.on(c.Agents.page(doc, origin, c.Agents.checkout(ctx, tx, origin))), started, next, doc, origin, inserted)
+	page := newPage(p, away.on(c.Agents, c.Agents.page(doc, origin, c.Agents.checkout(ctx, tx, origin))), started, next, doc, origin, inserted)
+	page.Reviews = withReplies(away.work, planReplies(doc, p))
 	if page.PausedAt, err = pausedAt(ctx, tx, doc.Plan.ID, doc.Plan.Status, updated); err != nil {
 		return page, err
 	}
-	page.Workspaces, err = planWorkspaces(ctx, tx, c.Now(), doc.Plan.ID)
+	page.Workspaces, err = planWorkspaces(ctx, tx, doc.Plan.ID)
 	return page, err
 }
 
@@ -397,6 +395,8 @@ type Page struct {
 	Workspaces []ListedWorkspace `json:"workspaces"`
 	// PausedAt is when a paused plan was paused (RFC 3339, UTC); null for one that isn't.
 	PausedAt *string `json:"paused_at"`
+	// Reviews are the runs that ended, oldest first, with what came of each one's review and the reply it left.
+	Reviews []PageWork `json:"reviews"`
 }
 
 // newPage puts a plan's page together. inserted is when gad inserted the plan (Tx.PlanInsertedAt), or "".
@@ -405,7 +405,7 @@ func newPage(p mdplan.Page, agent PageAgent, started []PageStarted, next *PageNe
 	if inserted == "" {
 		created = createdTime(doc.Plan, time.Local)
 	}
-	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt, []ListedWorkspace{}, nil}
+	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt, []ListedWorkspace{}, nil, []PageWork{}}
 }
 
 // pausedAt is when a paused plan was paused, for Page.PausedAt: its history says, or in the transaction that paused it,

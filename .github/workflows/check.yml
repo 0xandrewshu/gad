@@ -200,7 +200,7 @@ jobs:
       # not a job, which would bill its own minute. No cache: npm ci takes seconds.
       - name: Set up Node
         if: ${{ !cancelled() }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
@@ -208,6 +208,11 @@ jobs:
       - name: Web page
         if: ${{ !cancelled() }}
         run: make ui
+
+      # After Web page, which installs the npm packages.
+      - name: Third-party notices
+        if: ${{ !cancelled() }}
+        run: utils/release/internal/third-party-notices.sh --check
 
       # The release build itself, for all its platforms, so a PR can't break it unnoticed. One step,
       # not a matrix: each matrix job would bill its own minute.
@@ -218,7 +223,7 @@ jobs:
       # Preinstalled on the runner. actionlint already covers the workflows' own scripts.
       - name: shellcheck
         if: ${{ !cancelled() }}
-        run: shellcheck bin/release_cli.sh utils/release/external/install.sh utils/release/internal/release-build.sh utils/checks/*.sh
+        run: shellcheck bin/release_cli.sh utils/release/external/install.sh utils/release/internal/*.sh utils/checks/*.sh
 
       # Accepted vulnerability IDs and the pinned govulncheck version are in the script.
       - name: govulncheck

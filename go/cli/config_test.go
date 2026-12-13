@@ -48,7 +48,7 @@ func TestConfigShow(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
 	global, repo := filepath.Join(base, "g"), filepath.Join(base, "repo")
-	writeCfg(t, filepath.Join(global, "config.toml"), "[log]\nlevel = \"warn\"\n")
+	writeCfg(t, filepath.Join(global, "config.toml"), "[log]\nlevel = \"warn\"\n[agents]\nparallel = 3\n")
 	writeCfg(t, filepath.Join(repo, ".config", "gad", "config.toml"), "[db]\npath = \".config/gad/gad.db\"\n")
 	env, out, errb := configEnv(t, global, repo, map[string]string{"GAD_ACTOR": "me", "GAD_DELEGATED_FROM": "/usr/bin/gad"})
 	if code := Run(env, []string{"config", "show", "--json"}); code != ExitOK {
@@ -70,6 +70,9 @@ func TestConfigShow(t *testing.T) {
 		config.KeyLogMaxSizeMB: {float64(5), "default"},
 		config.KeyStaleDays:    {float64(14), "default"},
 		config.KeyServePort:    {float64(8989), "default"},
+		config.KeyParallel:     {float64(3), "global"},
+		config.KeyAuthorModel:  {"claude-sonnet-5-5", "default"},
+		config.KeyReviewEffort: {"high", "default"},
 		config.KeyUpdateAuto:   {true, "default"},
 		config.KeyUpdateHours:  {float64(24), "default"},
 	} {

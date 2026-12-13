@@ -1,6 +1,6 @@
 -- +goose Up
 
--- A plan that was stopped unfinished is archived, where it was shelved plans.status is now active (being worked), completed (done) or archived (stopped unfinished; it keeps its open
+-- A plan that was stopped unfinished is archived, where it was shelved. plans.status is now active (being worked), completed (done) or archived (stopped unfinished; it keeps its open
 -- tasks). The comment in 00001_schema.sql still has the old name.
 --
 -- The history is renamed too, although its rows never change otherwise: a plan rebuilt from it, or a change that's undone,

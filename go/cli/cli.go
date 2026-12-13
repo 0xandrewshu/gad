@@ -75,7 +75,7 @@ type Env struct {
 	// PollLogger gets the lines for the client daemons' polls, which would fill Logger's file. Nil: they go to Logger, at debug.
 	PollLogger *slog.Logger
 	// Warnings, such as the config's, were printed before the command ran: they're logged after its start line,
-	// with its source, so the Server page can say which gad they came from.
+	// with its source, so the Admin page's Logs tab can say which gad they came from.
 	Warnings []string
 	// Now is the clock for judging staleness (`plans list`). Nil means time.Now; tests fix it.
 	Now func() time.Time
@@ -271,6 +271,9 @@ func dispatch(env Env, args []string) int {
 	}
 	if args[0] == "update" {
 		return runUpdate(env, args[1:])
+	}
+	if args[0] == "uninstall" {
+		return runUninstall(env, args[1:])
 	}
 	noun := args[0]
 	verbs, ok := commands[noun]
@@ -605,7 +608,20 @@ func openStore(env Env, path string) (*store.Store, error) {
 		st.SetForce(*env.force)
 	}
 	st.SetWarn(func(msg string) { fmt.Fprintf(env.Stderr, "gad: warning: %s\n", msg) }) //nolint:errcheck // stderr: nowhere left to report a failed write
+	if env.Logger != nil {
+		st.SetSlow(func(w store.WriteTiming) { logSlowWrite(env.Logger, w) })
+	}
 	return st, nil
+}
+
+// logSlowWrite logs a write transaction that waited long for the database's write lock, or held it long: what held it
+// when another gad's write fails with "database is locked".
+func logSlowWrite(log *slog.Logger, w store.WriteTiming) {
+	attrs := []any{"waited_ms", w.Waited.Milliseconds(), "held_ms", w.Held.Milliseconds(), "caller", w.Caller, "command", w.By.Command, "session", w.By.Session}
+	if w.Err != nil {
+		attrs = append(attrs, "error", w.Err.Error())
+	}
+	log.Warn("Slow database write", attrs...)
 }
 
 // fail prints an error and returns ExitError.

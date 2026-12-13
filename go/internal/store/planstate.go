@@ -1,9 +1,6 @@
 package store
 
-import (
-	"context"
-	"time"
-)
+import "context"
 
 // What the Plans page shows of each plan besides its header.
 
@@ -11,17 +8,16 @@ import (
 type PlanState struct {
 	Workspaces []PlanWorkspace // where agents worked on it, the latest first
 	Yours      []Yours         // the open questions and actions that wait on the user now
-	AgentAt    string          // when an agent last saved to it, if that was in the window PlanStates was given; else ""
 }
 
 // PlanWorkspace is a workspace that worked on a plan, and when it last did.
 type PlanWorkspace struct{ ID, LastAt string }
 
 // Yours is an open question or action whose turn it is.
-type Yours struct{ Slug, Kind, Title string }
+type Yours struct{ Slug, Kind, Title, Priority string }
 
-// PlanStates returns the state of each plan that has any, by plan ID. An agent's save counts when it's at most window old.
-func (t *Tx) PlanStates(ctx context.Context, now time.Time, window time.Duration) (map[string]*PlanState, error) {
+// PlanStates returns the state of each plan that has any, by plan ID.
+func (t *Tx) PlanStates(ctx context.Context) (map[string]*PlanState, error) {
 	out := map[string]*PlanState{}
 	get := func(id string) *PlanState {
 		if out[id] == nil {
@@ -45,17 +41,10 @@ func (t *Tx) PlanStates(ctx context.Context, now time.Time, window time.Duration
 	}
 	for _, y := range yours {
 		if !y.PlanID.Valid {
-			continue // a request's: the Inbox lists those on their own
+			continue // a request's: the Blockers page lists those on their own
 		}
 		s := get(y.PlanID.String)
-		s.Yours = append(s.Yours, Yours{y.Slug, y.Kind, y.Title})
-	}
-	saves, err := t.q.ListAgentSaves(ctx, now.Add(-window).UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range saves {
-		get(a.PlanID).AgentAt = a.LastAt
+		s.Yours = append(s.Yours, Yours{y.Slug, y.Kind, y.Title, y.Priority})
 	}
 	return out, nil
 }

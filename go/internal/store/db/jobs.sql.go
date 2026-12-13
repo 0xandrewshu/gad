@@ -65,6 +65,59 @@ func (q *Queries) EndJob(ctx context.Context, arg EndJobParams) error {
 	return err
 }
 
+const endJobStage = `-- name: EndJobStage :exec
+UPDATE run_stages SET ended_at = ?1, outcome = ?2, note = ?3, updated_at = ?1
+WHERE entity = ?4 AND row_id = ?5 AND session = ?6 AND ended_at IS NULL
+`
+
+type EndJobStageParams struct {
+	EndedAt sql.NullString
+	Outcome sql.NullString
+	Note    sql.NullString
+	Entity  string
+	RowID   string
+	Session string
+}
+
+// The live stage of one job's run. Another run can have the thing by now, whose stage goes on.
+func (q *Queries) EndJobStage(ctx context.Context, arg EndJobStageParams) error {
+	_, err := q.db.ExecContext(ctx, endJobStage,
+		arg.EndedAt,
+		arg.Outcome,
+		arg.Note,
+		arg.Entity,
+		arg.RowID,
+		arg.Session,
+	)
+	return err
+}
+
+const endJobStages = `-- name: EndJobStages :exec
+UPDATE run_stages SET ended_at = ?1, outcome = ?2, note = ?3, updated_at = ?1
+WHERE run_stages.entity = ?4 AND run_stages.row_id = ?5 AND run_stages.ended_at IS NULL
+AND run_stages.session IN (SELECT 'serve-' || j.id FROM agent_jobs j WHERE j.entity = ?4 AND j.row_id = ?5)
+`
+
+type EndJobStagesParams struct {
+	EndedAt sql.NullString
+	Outcome sql.NullString
+	Note    sql.NullString
+	Entity  string
+	RowID   string
+}
+
+// The live stage of the runs of one thing's jobs, whose session is "serve-" and the job's ID.
+func (q *Queries) EndJobStages(ctx context.Context, arg EndJobStagesParams) error {
+	_, err := q.db.ExecContext(ctx, endJobStages,
+		arg.EndedAt,
+		arg.Outcome,
+		arg.Note,
+		arg.Entity,
+		arg.RowID,
+	)
+	return err
+}
+
 const endJobs = `-- name: EndJobs :exec
 UPDATE agent_jobs SET ended_at = ?, updated_at = ? WHERE entity = ? AND row_id = ? AND ended_at IS NULL
 `

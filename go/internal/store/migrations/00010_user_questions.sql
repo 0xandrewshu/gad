@@ -1,8 +1,7 @@
 -- +goose Up
 
--- A question for the user is a blocker of kind user_question, like an action, and the Task List has only work
--- It was a task of
--- kind decision. Each keeps its ID and its number. plan.ConvertDecisions does the same to a file from before this.
+-- A question for the user is a blocker of kind user_question, like an action, and the Task List has only work.
+-- It was a task of kind decision. Each keeps its ID and its number. plan.ConvertDecisions does the same to a file from before this.
 --
 -- No table changes. The comments on tasks.kind, comments.task_id and comments.blocker_id still say "decision" and "user":
 -- changing those means replacing both tables, which the next migration that has to can do.

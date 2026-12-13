@@ -1,10 +1,10 @@
+import { Pause } from 'lucide-react'
 import { setPlanPriority } from './api'
 import { CopyPrompt } from './CopyPrompt'
 import { Bits, Html } from './Html'
 import { blockersOf, headline, startPrompt, stateOf, workOf } from './needs'
 import { saveNow, type Live } from './live'
 import { machineHref, onMachine } from './machinesData'
-import { PauseMark } from './Pause'
 import { isClosed, isDone, isPaused, taskHref, type Page, type Task } from './plan'
 import { PriorityControl, PriorityMark } from './Priority'
 import { isoMinute, when } from './time'
@@ -79,7 +79,7 @@ function Paused({ page, doing }: { page: Page; doing: Task[] }) {
   return (
     <div className="paused-note">
       <p>
-        <strong>Paused{page.paused_at && <span title={page.paused_at}> on {isoMinute(page.paused_at)}</span>}.</strong> It isn’t in the Inbox, and agents don’t start its tasks. Its questions and comments still go to agents as
+        <strong>Paused{page.paused_at && <span title={page.paused_at}> on {isoMinute(page.paused_at)}</span>}.</strong> It isn’t on the Blockers page, and agents don’t start its tasks. Its questions and comments still go to agents as
         usual.
       </p>
       {doing.length > 0 && (
@@ -145,7 +145,7 @@ export function PlanMeta({ live }: { live: Live }) {
     <div className="plan-meta">
       <span>Status</span>
       <span className={`st ${cls}`}>
-        {page.status === 'paused' && <PauseMark />}
+        {page.status === 'paused' && <Pause />}
         {text}
       </span>
       <span>Priority</span>

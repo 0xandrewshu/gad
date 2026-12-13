@@ -1,15 +1,18 @@
 import { useRef, useState } from 'react'
+import { MarkIcon } from './components/icons'
 import { send, setRequestPriority, useGet } from './api'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
+import { Dialog } from './components/Dialog'
 import { RequestDrawer } from './components/RequestDrawer'
 import { useLatest } from './latest'
 import type { Plan } from './planOrder'
-import { PriorityControl } from './Priority'
+import { BulkPriority, PriorityControl } from './Priority'
 import type { Priority } from './priority'
 import { RequestForm } from './RequestForm'
-import { cancellable, eachPlan, groups, nextSort, readSort, reopenable, requestPath, sortOf, sortRequests, statusOf, turnOf, writeSort, type Listed, type Sort, type SortColumn } from './requestsData'
+import { canReopen, dropCall, eachPlan, groups, holdsDrafts, inFlight, nextSort, readSort, requestPath, sortOf, sortRequests, statusOf, turnOf, writeSort, type Listed, type RequestPage, type Sort, type SortColumn } from './requestsData'
 import { Stale } from './Stale'
+import { inOrder } from './tagEdit'
 import { LocalDay } from './components/LocalDay'
 import { TopBar } from './TopBar'
 
@@ -29,6 +32,8 @@ export function Requests() {
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState('')
+  const [dropping, setDropping] = useState(false)
+  const [queue] = useState(inOrder) // a row's change waits for a change of many, and so stays when it was made later
   function close() {
     setAsking(false)
     history.replaceState(null, '', `/requests${sort ? writeSort(sort) : ''}`)
@@ -38,18 +43,16 @@ export function Requests() {
     setSort(next)
     history.replaceState(null, '', writeSort(next))
   }
+  /** Shows a request as a call left it, until the list loads again. */
+  const show = ({ request }: RequestPage) => list.set({ requests: (latest.current ?? []).map((r) => (r.slug === request.slug ? { ...r, ...request } : r)) }, 'saved')
   /** Saves a request's priority, and shows it in the list. It throws the reason when gad refuses. */
-  async function savePriority(number: string, priority: Priority) {
-    const { request } = await setRequestPriority(number, priority)
-    list.set({ requests: (latest.current ?? []).map((r) => (r.slug === number ? { ...r, ...request } : r)) }, 'saved')
-  }
-  // A request that can be closed, or one that has finished and can be reopened, can be picked. One that has moved on
-  // since drops out of the pick.
-  const closable = new Set((all ?? []).filter(cancellable).map((r) => r.slug))
-  const reopens = new Set((all ?? []).filter(reopenable).map((r) => r.slug))
-  const can = new Set([...closable, ...reopens])
-  const toClose = [...picked].filter((n) => closable.has(n))
-  const toReopen = [...picked].filter((n) => reopens.has(n))
+  const savePriority = async (number: string, priority: Priority) => show(await setRequestPriority(number, priority))
+  // Any request can be picked. What the bar offers depends on where the picked ones are: one in flight can be dropped, and
+  // a finished one reopened.
+  const chosen = (all ?? []).filter((r) => picked.has(r.slug))
+  const toDrop = chosen.filter(inFlight)
+  const toReopen = chosen.filter(canReopen)
+  const drafts = toDrop.filter(holdsDrafts)
   const pick = (numbers: string[], on: boolean) => {
     setPicked((now) => {
       const next = new Set(now)
@@ -57,15 +60,20 @@ export function Requests() {
       return next
     })
   }
-  // Each is one call to the API, in turn, and a mechanical one: no agent is started. One that fails doesn't stop the rest.
-  async function change(numbers: string[], what: 'cancel' | 'reopen', done: string) {
+  /** One call to the API for each, in turn: no agent is started, and one that fails doesn't stop the rest. With clear, those
+   * done leave the pick; what was picked or cleared meanwhile stays as the user left it. */
+  async function change(of: Listed[], one: (r: Listed) => Promise<void>, verb: string, clear: boolean) {
     setBusy(true)
     setSaid('')
-    const { ok, failed } = await eachPlan(numbers, (n) => send(`/api/requests/${n}/${what}`, {}))
-    // Only the requests that were done leave the pick: what was picked or cleared meanwhile stays as the user left it.
-    setPicked((now) => new Set([...now].filter((n) => !ok.some((o) => o.plan === n))))
-    if (failed.length) setSaid(`Couldn't ${done} ${failed.map((f) => `${f.plan} (${f.error})`).join(', ')}.${ok.length ? ` ${ok.length} done.` : ''}`)
+    const { ok, failed } = await queue(() => eachPlan(of.map((r) => r.slug), (n) => one(of.find((r) => r.slug === n)!)))
+    if (clear) setPicked((now) => new Set([...now].filter((n) => !ok.some((o) => o.plan === n))))
+    if (failed.length) setSaid(`Couldn't ${verb} ${failed.map((f) => `${f.plan} (${f.error})`).join(', ')}.${ok.length ? ` ${ok.length} done.` : ''}`)
     setBusy(false)
+  }
+  // Each names the request as the list showed it, by updated_at, so drafts made since aren't lost with it.
+  const drop = () => {
+    setDropping(false)
+    return change(toDrop, async (r) => show(await send(`/api/requests/${r.slug}/${dropCall(r)}`, { updated_at: r.updated_at })), 'drop', true)
   }
   return (
     <>
@@ -83,23 +91,50 @@ export function Requests() {
             + New request
           </Button>
         </div>
-        {toClose.length + toReopen.length > 0 && (
+        {chosen.length > 0 && (
           <div className="action-bar" role="toolbar" aria-label="Act on the requests you picked">
-            <b>{toClose.length + toReopen.length} selected</b>
-            {toClose.length > 0 && (
-              <Button disabled={busy} onClick={() => change(toClose, 'cancel', 'close')}>
-                Close {toClose.length === 1 ? 'request' : 'requests'}
+            <b>{chosen.length} selected</b>
+            <BulkPriority
+              of="the picked requests"
+              values={chosen.map((r) => r.priority)}
+              foot="Sets all the picked requests at once."
+              disabled={busy}
+              pick={(p) => void change(chosen, (r) => savePriority(r.slug, p), 'change the priority of', false)}
+            />
+            {toDrop.length > 0 && (
+              <Button disabled={busy} title="Stops them where they are. Nothing they propose is applied" onClick={() => (drafts.length > 0 ? setDropping(true) : void drop())}>
+                Drop {toDrop.length < chosen.length && `${toDrop.length} in flight`}
               </Button>
             )}
             {toReopen.length > 0 && (
-              <Button disabled={busy} onClick={() => change(toReopen, 'reopen', 'reopen')}>
-                Reopen {toReopen.length === 1 ? 'request' : 'requests'}
+              <Button disabled={busy} onClick={() => void change(toReopen, async (r) => show(await send(`/api/requests/${r.slug}/reopen`, {})), 'reopen', true)}>
+                Reopen {toReopen.length < chosen.length && `${toReopen.length} finished`}
               </Button>
             )}
-            <Button variant="text" onClick={() => setPicked(new Set())}>
+            <Button variant="text" className="clear" onClick={() => setPicked(new Set())}>
               Clear
             </Button>
           </div>
+        )}
+        {dropping && drafts.length > 0 && (
+          <Dialog className="ask" title={toDrop.length === 1 ? `Drop request ${toDrop[0].slug}?` : `Drop ${toDrop.length} requests?`} close={() => setDropping(false)}>
+            <p>
+              {toDrop.length === 1 ? 'It has' : drafts.length === toDrop.length ? 'They have' : `${drafts.length} of them ${drafts.length === 1 ? 'has' : 'have'}`} changes drafted for you. Dropping discards those changes, and reopening doesn’t bring them back.
+            </p>
+            <ul>
+              {drafts.map((r) => (
+                <li key={r.slug}>
+                  {r.slug}. {r.title}
+                </li>
+              ))}
+            </ul>
+            <div className="actions">
+              <Button variant="go" disabled={busy} onClick={() => void drop()}>
+                Drop
+              </Button>
+              <Button onClick={() => setDropping(false)}>Cancel</Button>
+            </div>
+          </Dialog>
         )}
         {said && <p role="alert" className="failed">{said}</p>}
         <p className="soft">Ask an agent about your plans and repos: explain how something works, make or change plans, or look into a problem.</p>
@@ -122,10 +157,10 @@ export function Requests() {
                 </h2>
                 <DataTable
                   className="requests-list"
-                  columns={columns(rows, can, picked, pick, savePriority)}
+                  columns={columns(rows, picked, pick, (n, p) => queue(() => savePriority(n, p)))}
                   rows={sortRequests(rows, now)}
                   rowKey={(r) => r.slug}
-                  rowProps={(r) => ({ className: picked.has(r.slug) && can.has(r.slug) ? 'on' : undefined })}
+                  rowProps={(r) => ({ className: picked.has(r.slug) ? 'on' : undefined })}
                   sort={now}
                   onSort={(key) => sortBy(now, key as SortColumn)} // only the sortable columns call it
                 />
@@ -142,21 +177,11 @@ export function Requests() {
   )
 }
 
-const columns = (rows: Listed[], can: Set<string>, picked: Set<string>, pick: (numbers: string[], on: boolean) => void, savePriority: (number: string, p: Priority) => Promise<void>): Column<Listed>[] => [
+const columns = (rows: Listed[], picked: Set<string>, pick: (numbers: string[], on: boolean) => void, savePriority: (number: string, p: Priority) => Promise<void>): Column<Listed>[] => [
   {
     key: 'pick',
-    label: (() => {
-      const here = rows.filter((r) => can.has(r.slug)).map((r) => r.slug)
-      return here.length > 0 ? (
-        <input type="checkbox" aria-label="Select all in this section" checked={here.every((n) => picked.has(n))} onChange={(e) => pick(here, e.target.checked)} />
-      ) : (
-        <span className="sr-only">Select</span>
-      )
-    })(),
-    cell: (r) =>
-      can.has(r.slug) && (
-        <input type="checkbox" aria-label={`Select request ${r.slug}`} checked={picked.has(r.slug)} onChange={(e) => pick([r.slug], e.target.checked)} />
-      ),
+    label: <input type="checkbox" aria-label="Select all in this section" checked={rows.every((r) => picked.has(r.slug))} onChange={(e) => pick(rows.map((r) => r.slug), e.target.checked)} />,
+    cell: (r) => <input type="checkbox" aria-label={`Select request ${r.slug}`} checked={picked.has(r.slug)} onChange={(e) => pick([r.slug], e.target.checked)} />,
   },
   { key: 'number', label: '#', sortable: true, cell: (r) => r.slug, td: () => ({ className: 'num' }) },
   { key: 'title', label: 'Request', primary: true, cell: (r) => <a href={requestPath(r.slug)}>{r.title}</a> },
@@ -180,7 +205,7 @@ const columns = (rows: Listed[], can: Set<string>, picked: Set<string>, pick: (n
       const [mark, text] = statusOf(r)
       return (
         <span className={`st st-${turnOf(r)}`}>
-          {mark} {text}
+          <MarkIcon mark={mark} /> {text}
         </span>
       )
     },

@@ -86,6 +86,9 @@ func TestClarifyChanges(t *testing.T) {
 	if !r.Drafted() || r.Kind != store.RequestUpdate || r.Actor != "agent" {
 		t.Errorf("proposal: %+v", r)
 	}
+	if r.Priority != plan.PriorityMedium {
+		t.Errorf("the proposal's priority is %q, want medium", r.Priority)
+	}
 	if e := pageEntry(t, f, "1.1", plan.CommentProposed); e == nil || e.What != "proposal" || e.Count != 1 || e.Request == nil || e.Request.Slug != r.Slug || e.Request.Step != store.StepDraft {
 		t.Errorf("the proposal on the page: %+v", e)
 	}

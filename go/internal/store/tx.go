@@ -31,6 +31,7 @@ type Tx struct {
 	changeID string          // the ID this change gets, when Undo already gave it one
 	request  string          // the request this change is made for; see UndoRequest
 	allowed  map[string]bool // see AllowBlockerChange
+	rewords  string          // the blocker that RewriteQuestion gives new words
 
 	machineOf  *Machine   // the machine that machineRef is of, once machine has looked it up
 	machineRef machineRef // see machine
@@ -92,13 +93,16 @@ func (s *Store) UpdateAs(ctx context.Context, c Change, fn func(*Tx) error) erro
 	return s.update(ctx, c, fn)
 }
 
-func (s *Store) update(ctx context.Context, by Change, fn func(*Tx) error) error {
+func (s *Store) update(ctx context.Context, by Change, fn func(*Tx) error) (err error) {
 	s.dailyBackup(ctx)
 	place := by.place() // before the write lock: it runs git
+	locked, free, done := s.timeWrite()
+	defer func() { done(by, err) }() // deferred first, so it runs after the rollback
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	locked()
 	defer tx.Rollback()
 	if err := s.checkStill(ctx, tx); err != nil {
 		return err
@@ -131,6 +135,8 @@ func (s *Store) update(ctx context.Context, by Change, fn func(*Tx) error) error
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	free()
+	by = t.by
 	s.report(t)
 	if s.saved != nil {
 		s.saved(t.planIDs)
@@ -160,11 +166,14 @@ func (s *Store) report(t *Tx) {
 // DryRun runs fn exactly as Update would, write lock and all, then rolls back whatever fn wrote,
 // even when fn returns nil. Documents fn got back from Tx.Save show the result as it would have
 // been stored. It's for --dry-run: the checks and writes are the real ones, but nothing is kept.
-func (s *Store) DryRun(ctx context.Context, fn func(*Tx) error) error {
+func (s *Store) DryRun(ctx context.Context, fn func(*Tx) error) (err error) {
+	locked, _, done := s.timeWrite()
+	defer func() { done(s.change, err) }()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	locked()
 	defer tx.Rollback()
 	if err := s.checkStill(ctx, tx); err != nil {
 		return err
@@ -186,7 +195,7 @@ func (s *Store) View(ctx context.Context, fn func(*Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	t := &Tx{q: db.New(tx)}
+	t := &Tx{q: db.New(tx), now: s.now()}
 	if err := fn(t); err != nil {
 		return err
 	}

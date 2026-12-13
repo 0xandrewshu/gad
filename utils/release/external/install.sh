@@ -1,13 +1,13 @@
 #!/bin/sh
 # Install gad from its GitHub releases into ~/.local/bin, or update it there.
 #
-#   echo "Authorization: Bearer $(gh auth token)" | curl -fsSL -H @- \
-#     https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
 #
-# Downloads need a token that can read the release: $GH_TOKEN, else $GITHUB_TOKEN,
-# else `gh auth token`. Other settings, all optional (put them after the pipe: `| GAD_VERSION=… sh`):
+# Settings, all optional (put them after the pipe: `| GAD_VERSION=… sh`):
 #   GAD_VERSION       the release to install, such as v0.1.0 or v0.2.0-alpha.1 (default: the latest)
 #   GAD_INSTALL_DIR   where to put gad (default: ~/.local/bin)
+#   GH_TOKEN          used only when GitHub's hourly limit for downloads without a login is reached,
+#                     else $GITHUB_TOKEN, else `gh auth token`
 #
 # See docs/releasing.md.
 set -eu
@@ -20,16 +20,30 @@ die() {
   exit 1
 }
 
-# fetch <accept> <url> <file>: the token goes to curl on stdin, so it's never in `ps`. curl drops
-# the header when GitHub redirects a download to its storage host.
-fetch() {
+# get <token> <accept> <url> <file>: prints the HTTP status, and fails when it's an error. The token goes to
+# curl on stdin, so it's never in `ps`. curl drops the header when GitHub redirects a download to its storage host.
+# Without a token, curl doesn't retry: a 429 would wait out its retries (about 15 seconds) before fetch tries a token.
+get() {
   auth=
-  [ -z "$token" ] || auth="header = \"Authorization: Bearer $token\""
-  printf '%s\n' "$auth" | curl -fsSL --retry 3 -K - -H "Accept: $1" -o "$3" "$2"
+  retry=0
+  [ -z "$1" ] || { auth="header = \"Authorization: Bearer $1\""; retry=3; }
+  printf '%s\n' "$auth" | curl -fsSL --retry "$retry" -K - -H "Accept: $2" -o "$4" -w '%{http_code}' "$3"
 }
 
-# asset <name>: download a release asset to $tmp/<name>. Assets are served by ID, so
-# this finds the ID in the release's JSON: an asset's "url" comes just before its "name".
+# fetch <accept> <url> <file>: without a token, unless GitHub's limit for that is reached (403 or 429).
+fetch() {
+  status=$(get "$token" "$@") && return 0
+  [ -z "$token" ] || return 1
+  case "$status" in 403 | 429) ;; *) return 1 ;; esac
+  token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+  if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
+    token=$(gh auth token 2>/dev/null </dev/null) || token=
+  fi
+  [ -n "$token" ] && get "$token" "$@" >/dev/null
+}
+
+# asset <name>: download a release asset to $tmp/<name>, by its ID in the release's JSON: an asset's "url"
+# comes just before its "name".
 asset() {
   id=$(tr ',{}' '[\n*]' <"$tmp/release.json" | awk -v want="$1" '
     /^ *"url": *"[^"]*\/releases\/assets\/[0-9]+"/ { id = $0; sub(/" *$/, "", id); sub(/.*\//, "", id) }
@@ -56,11 +70,7 @@ main() {
     *) die "no build for $(uname -m)" ;;
   esac
 
-  token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
-  if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
-    token=$(gh auth token 2>/dev/null </dev/null) || token=
-  fi
-
+  token=
   tmp=$(mktemp -d)
   new=
   trap 'rm -rf "$tmp"; [ -z "$new" ] || rm -f "$new"' EXIT
@@ -69,7 +79,7 @@ main() {
   release=latest
   [ -z "${GAD_VERSION:-}" ] || release="tags/v${GAD_VERSION#v}"
   fetch application/vnd.github+json "$API/$release" "$tmp/release.json" ||
-    die "can't read release ${GAD_VERSION:-latest} of $REPO. A 404 means there's no such release, or no token that can read the release: run 'gh auth login', or set GH_TOKEN"
+    die "can't read release ${GAD_VERSION:-latest} of $REPO. A 404 means there's no such release. A 403 or 429 means GitHub's hourly limit for your network is reached: try again later, run 'gh auth login', or set GH_TOKEN"
   tag=$(tr ',{}' '[\n*]' <"$tmp/release.json" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
   [ -n "$tag" ] || die "can't find the version in GitHub's answer"
   if [ -z "${GAD_VERSION:-}" ]; then

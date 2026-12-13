@@ -138,41 +138,6 @@ func (q *Queries) InsertPlan(ctx context.Context, arg InsertPlanParams) error {
 	return err
 }
 
-const listAgentSaves = `-- name: ListAgentSaves :many
-SELECT i.plan_id, CAST(MAX(c.created_at) AS TEXT) AS last_at FROM changes c JOIN change_items i ON i.change_id = c.id
-WHERE c.created_at >= ?1 AND c.session IS NOT NULL AND c.session <> 'human'
-GROUP BY i.plan_id
-`
-
-type ListAgentSavesRow struct {
-	PlanID string
-	LastAt string
-}
-
-// The last change that an agent, not a person, made to each plan since a time (RFC 3339).
-func (q *Queries) ListAgentSaves(ctx context.Context, since string) ([]ListAgentSavesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listAgentSaves, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListAgentSavesRow{}
-	for rows.Next() {
-		var i ListAgentSavesRow
-		if err := rows.Scan(&i.PlanID, &i.LastAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPlanStatuses = `-- name: ListPlanStatuses :many
 SELECT CAST(COALESCE(json_extract(row, '$.status'), '') AS TEXT) AS status, created_at FROM change_items
 WHERE plan_id = ? AND entity = 'plans' AND row_id = plan_id
@@ -300,7 +265,8 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 }
 
 const listYours = `-- name: ListYours :many
-SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title FROM open_blockers b
+SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title, r.priority FROM open_blockers b
+JOIN blockers r ON r.id = b.id
 WHERE b.kind IN ('user_question', 'user_action') AND b.status IN ('open', 'ready')
   AND NOT EXISTS (
     SELECT 1 FROM blocker_waits w WHERE w.waiting_blocker_id = b.id AND w.blocker_id IN (SELECT o.id FROM open_blockers o))
@@ -308,10 +274,11 @@ ORDER BY b.plan_id, b.slug
 `
 
 type ListYoursRow struct {
-	PlanID sql.NullString
-	Slug   string
-	Kind   string
-	Title  string
+	PlanID   sql.NullString
+	Slug     string
+	Kind     string
+	Title    string
+	Priority string
 }
 
 // Each open question and action for the user whose turn it is: it doesn't wait on a task or another blocker that's
@@ -330,6 +297,7 @@ func (q *Queries) ListYours(ctx context.Context) ([]ListYoursRow, error) {
 			&i.Slug,
 			&i.Kind,
 			&i.Title,
+			&i.Priority,
 		); err != nil {
 			return nil, err
 		}

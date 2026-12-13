@@ -43,6 +43,7 @@ type BlockerBatch struct {
 	removed   []plan.Blocker // blockers this batch deleted
 	replies   []reply        // questions and actions whose outcome this batch changed or reviewed
 	person    bool           // run by the user, not an agent
+	filing    bool           // its items are new blockers
 	replacing []replaced     // see replacement
 }
 
@@ -713,6 +714,7 @@ func (b *BlockerBatch) Finish(ids []string) ([]plan.StoredBlocker, error) {
 			*b.Docs[id] = now
 		}
 	}
+	filed := map[string][]plan.Blocker{} // plan ID -> what this batch adds to it
 	for i, id := range ids {
 		_, body := b.in.Items[i]["body"]
 		_, kind := b.in.Items[i]["kind"]
@@ -721,10 +723,26 @@ func (b *BlockerBatch) Finish(ids []string) ([]plan.StoredBlocker, error) {
 		}
 		for _, d := range b.Docs {
 			for _, x := range d.Blockers {
-				if x.ID == id {
-					WarnQuestion(b.Tx, *d, x)
+				if x.ID != id {
+					continue
+				}
+				// One with a created_at is restored from delete output: the user was asked it before.
+				_, restored := b.in.Items[i]["created_at"]
+				if b.filing && !restored {
+					if err := RefuseQuestion(b.Tx, *d, x); err != nil {
+						return nil, b.in.ItemErr(i, err)
+					}
+				}
+				WarnQuestion(b.Tx, *d, x)
+				if b.filing && !restored {
+					filed[d.Plan.ID] = append(filed[d.Plan.ID], x)
 				}
 			}
+		}
+	}
+	for _, id := range b.Order {
+		if err := HoldForReview(b.Ctx, b.Tx, b.Docs[id].Plan.Slug, filed[id]); err != nil {
+			return nil, err
 		}
 	}
 	for _, x := range b.removed {
@@ -824,6 +842,7 @@ func GetBlockers(ctx context.Context, tx *store.Tx, _ Deps, in IDsGetInput) ([]p
 
 // CreateBlockers adds every item of b's input as a new blocker, and saves.
 func CreateBlockers(b *BlockerBatch) ([]plan.StoredBlocker, error) {
+	b.filing = true
 	ids := make([]string, len(b.in.Items))
 	for i := range b.in.Items {
 		id, err := b.Create(i)

@@ -26,11 +26,13 @@ var noHistory = map[string]string{
 	"machines":         "not part of a plan, and never deleted: the history points at them (migration 00017)",
 	"machine_invites":  "a log itself, and not part of a plan",
 	"agent_jobs":       "run state, not part of a plan (migration 00019)",
+	"run_stages":       "run state, not part of a plan (migration 00023)",
 	"goose_db_version": "goose's list of migrations",
 }
 
-// derivedColumns follow from the rest of their row, so the history doesn't record them (migration 00018).
-var derivedColumns = map[string][]string{"blockers": {"status", "step"}}
+// derivedColumns follow from the rest of their row, so the history doesn't record them (migration 00018). Nor does it
+// record checking_until, which only says how far a question's check is (migration 00023).
+var derivedColumns = map[string][]string{"blockers": {"status", "step", "checking_until"}}
 
 const addHistory = "(docs/guidelines/schema.md, Log tables)"
 

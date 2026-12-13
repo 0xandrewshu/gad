@@ -48,6 +48,10 @@ type Work struct {
 	Directories []string `json:"directories"`
 	Prompt      string   `json:"prompt"`
 	Schema      string   `json:"schema"`
+	// Role is RoleReviewer for an agent that reads what another wrote; "" for the author.
+	Role string `json:"role,omitempty"`
+	// State is for the daemon to send back with the reply, as it is.
+	State json.RawMessage `json:"state,omitempty"`
 }
 
 // JobReply is what a job came to: an output that fits its schema, or why there's none.
@@ -59,11 +63,15 @@ type JobReply struct {
 	// Declined: the machine can't run it at all (no checkout, no Claude Code), and never started. The job moves on to
 	// the next machine, or this server, instead of coming back to the user.
 	Declined bool `json:"declined,omitempty"`
+	// State is the Work's.
+	State json.RawMessage `json:"state,omitempty"`
 }
 
-// JobDone answers a JobReply. Used is false for a job that was over by then: nothing was saved.
+// JobDone answers a JobReply. Used is false for a job that was over by then: nothing was saved. With Next, the job goes on
+// with that, and nothing is saved yet.
 type JobDone struct {
-	Used bool `json:"used"`
+	Used bool  `json:"used"`
+	Next *Work `json:"next,omitempty"`
 }
 
 // jobChange is who a job's writes are by: an agent on the machine whose token the call has. The command isn't serve,
@@ -157,7 +165,7 @@ func (c Config) poll(w http.ResponseWriter, r *http.Request) {
 			})) {
 				continue
 			}
-			work, ok, err := c.claim(ctx, tx, j, listed)
+			work, ok, err := c.claim(ctx, tx, j, listed, daemonOf(r))
 			if err != nil {
 				return err
 			}
@@ -180,7 +188,7 @@ func (c Config) poll(w http.ResponseWriter, r *http.Request) {
 
 // claim hands a job to its daemon: it logs the start, so that other agents see the question is taken, and writes the
 // prompt. ok is false for a job that's over instead: the question changed, or another agent has it.
-func (c Config) claim(ctx context.Context, tx *store.Tx, j store.SentJob, listed []plan.StoredPlan) (Work, bool, error) {
+func (c Config) claim(ctx context.Context, tx *store.Tx, j store.SentJob, listed []plan.StoredPlan, d *Daemon) (Work, bool, error) {
 	doc, err := tx.LoadByID(ctx, j.PlanID)
 	if err != nil {
 		return Work{}, false, err
@@ -200,11 +208,19 @@ func (c Config) claim(ctx context.Context, tx *store.Tx, j store.SentJob, listed
 	} else if err != nil {
 		return Work{}, false, err
 	}
-	work := Work{ID: j.ID, Kind: j.Kind, Plan: doc.Plan.Slug, Item: b.Slug}
-	if i := slices.IndexFunc(listed, func(p plan.StoredPlan) bool { return p.ID == j.PlanID }); i >= 0 && listed[i].Repo != nil {
-		work.Repo = *listed[i].Repo
+	stage, err := jobStage(ctx, tx, j)
+	if err != nil {
+		return Work{}, false, err
 	}
-	if work.Directories, err = tx.Checkouts(ctx, j.MachineID, work.Repo); err != nil {
+	stage.Stage = store.StageDrafting
+	if d != nil {
+		stage.Model, stage.Effort = d.Author.Name, d.Author.Effort
+	}
+	if err := tx.ClaimRun(ctx, stage, 0); err != nil {
+		return Work{}, false, err
+	}
+	work, err := c.workOn(ctx, tx, j, doc, b, listed)
+	if err != nil {
 		return Work{}, false, err
 	}
 	// "" for the checkout: the server reads none of the daemon's files, so the plan goes in whole.
@@ -213,6 +229,11 @@ func (c Config) claim(ctx context.Context, tx *store.Tx, j store.SentJob, listed
 		return Work{}, false, err
 	}
 	work.Prompt, work.Schema = c.runPrompt(j.Kind, doc, b, "", thread)
+	if d != nil {
+		if work.State, err = json.Marshal(jobState{Stage: store.StageDrafting, Prompted: tx.Now()}); err != nil {
+			return Work{}, false, err
+		}
+	}
 	return work, true, tx.ClaimJob(ctx, j.ID)
 }
 
@@ -220,7 +241,7 @@ func (c Config) claim(ctx context.Context, tx *store.Tx, j store.SentJob, listed
 // again when it didn't hear the answer.
 func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 	var in JobReply
-	if err := readBody(w, r, &in); err != nil {
+	if err := readBodyOf(w, r, &in, maxJobReply); err != nil {
 		writeRefusal(w, err, Page{})
 		return
 	}
@@ -228,9 +249,10 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 	m, _ := MachineOf(ctx)
 	id := r.PathValue("job")
 	used := false
+	var next *Work    // what the job goes on with
 	var here []*asked // for this server to run, once saved
 	err := c.Store.Update(ctx, func(tx *store.Tx) error {
-		used, here = false, nil
+		used, here, next = false, nil, nil
 		if err := stillMachine(ctx, tx); err != nil {
 			return err
 		}
@@ -244,7 +266,12 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 		if !j.Live {
 			return nil
 		}
-		if in.Declined {
+		state, err := stateOf(in, j)
+		if err != nil {
+			return err
+		}
+		first := state.Stage == store.StageDrafting
+		if in.Declined && first {
 			listed, err := tx.List(ctx)
 			if err != nil {
 				return err
@@ -255,7 +282,7 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 			}
 			return err
 		}
-		if in.Problem != "" {
+		if in.Problem != "" && first {
 			return c.giveBack(ctx, tx, j, c.jobChange(ctx, j.ID), failureText(m.Title, in))
 		}
 		doc, err := tx.LoadByID(ctx, j.PlanID)
@@ -278,24 +305,34 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 		if u, ok := runs[j.RowID]; !ok || u.Session != q.session() {
 			return tx.EndJob(ctx, j.ID, "")
 		}
+		p, then, outcome, note, err := c.jobStep(ctx, tx, j, doc, in, state, daemonOf(r), m.Title)
+		if err != nil {
+			return err
+		}
+		if then != stepSave {
+			next, err = c.handOn(ctx, tx, j, doc, b, p, then, state, daemonOf(r), outcome, note)
+			return err
+		}
+		if err := endJobStage(ctx, tx, j, outcome, note); err != nil {
+			return err
+		}
 		by := c.jobChange(ctx, j.ID)
 		if err := c.endRun(ctx, tx, j, by, ""); err != nil {
 			return err
 		}
-		by.Session = in.Session
+		by.Session = p.d.Session
 		tx.As(by)
 		// The saves of a local run, with this machine as who wrote the comments.
 		name := by.Agent
 		remote := c
 		remote.Agents = &Agents{AgentConfig: AgentConfig{By: plan.Comment{Actor: by.Actor, Agent: &name, Host: &by.Host}}}
 		said := plan.Comment{ParentID: plan.NullID(j.CommentID), StartedAt: &j.ClaimedAt}
-		reply := agent.Reply{Output: in.Output, Session: in.Session}
 		used = true
-		return remote.saveRun(ctx, j.Kind, tx, doc, b, reply, said)
+		return remote.saveRun(ctx, j.Kind, tx, doc, b, p.d.Reply, said, p.d.read)
 	})
 	var bad *agent.Error
 	if errors.As(err, &bad) { // a reply that doesn't fit: nothing was saved, and the question goes back
-		used = false
+		used, next = false, nil
 		err = c.Store.Update(ctx, func(tx *store.Tx) error {
 			if err := stillMachine(ctx, tx); err != nil {
 				return err
@@ -313,8 +350,11 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 	}
 	c.syncRemote(ctx)
 	c.startHere(here)
-	writeValue(w, http.StatusOK, JobDone{Used: used})
+	writeValue(w, http.StatusOK, JobDone{Used: used, Next: next})
 }
+
+// maxJobReply is the most of a job's reply: an answer, and the draft before it that its state has.
+const maxJobReply = 8 * maxBody
 
 // failureText says why a run on a machine came to nothing.
 func failureText(machine string, r JobReply) string {

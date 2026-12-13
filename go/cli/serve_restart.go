@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"gad/internal/agent"
 	"gad/internal/release"
 )
 
@@ -20,7 +21,7 @@ const (
 	// lookEvery is how often the server looks whether its gad was replaced.
 	lookEvery = 2 * time.Second
 	// restartWithin is what the user is told, also by gad update. drainFor leaves some of it for the rest.
-	restartWithin = 5 * time.Minute
+	restartWithin = agent.DefaultTimeout
 	drainFor      = restartWithin - 20*time.Second
 	// tryFor is how long the new gad may take to open the database, which it may first have to upgrade.
 	tryFor = 2 * time.Minute
@@ -75,7 +76,7 @@ func (f follow) wait(ctx context.Context) bool {
 		}
 		f.agents.Drain()
 		if n := f.agents.Running(); n > 0 {
-			f.say("gad is now %s: restarting as soon as the agents are done (%d running), in at most 5 minutes", v, n)
+			f.say("gad is now %s: restarting as soon as the agents are done (%d running), in at most %d minutes", v, n, int(restartWithin.Minutes()))
 		}
 		for end := time.Now().Add(f.drainFor); f.agents.Running() > 0 && time.Now().Before(end); {
 			if !next() {

@@ -70,17 +70,12 @@ ORDER BY plan_id, last_at DESC;
 -- name: ListYours :many
 -- Each open question and action for the user whose turn it is: it doesn't wait on a task or another blocker that's
 -- still open. By plan, then number.
-SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title FROM open_blockers b
+SELECT DISTINCT b.plan_id, b.slug, b.kind, b.title, r.priority FROM open_blockers b
+JOIN blockers r ON r.id = b.id
 WHERE b.kind IN ('user_question', 'user_action') AND b.status IN ('open', 'ready')
   AND NOT EXISTS (
     SELECT 1 FROM blocker_waits w WHERE w.waiting_blocker_id = b.id AND w.blocker_id IN (SELECT o.id FROM open_blockers o))
 ORDER BY b.plan_id, b.slug;
-
--- name: ListAgentSaves :many
--- The last change that an agent, not a person, made to each plan since a time (RFC 3339).
-SELECT i.plan_id, CAST(MAX(c.created_at) AS TEXT) AS last_at FROM changes c JOIN change_items i ON i.change_id = c.id
-WHERE c.created_at >= sqlc.arg(since) AND c.session IS NOT NULL AND c.session <> 'human'
-GROUP BY i.plan_id;
 
 -- name: ListPlanStatuses :many
 -- A plan's status after each change to its row, newest first, with when: Tx.PausedSince. The plan's own rows are a

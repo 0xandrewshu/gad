@@ -65,7 +65,7 @@ func TestServeRestarts(t *testing.T) {
 	if v := version(); v != "v0.2.0" {
 		t.Fatalf("serves %s", v)
 	}
-	m.update(updateOutput{From: "v0.2.0", To: "v0.3.0", Updated: true}, "restarts by itself as v0.3.0 within 5 minutes")
+	m.update(updateOutput{From: "v0.2.0", To: "v0.3.0", Updated: true}, "restarts by itself as v0.3.0 within 10 minutes")
 	if again := opened(); again != url {
 		t.Errorf("now at %s, was at %s", again, url)
 	}

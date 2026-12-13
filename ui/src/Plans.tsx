@@ -1,4 +1,6 @@
+import { Pause } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type RefObject } from 'react'
+import { Fold } from './components/icons'
 import { LABEL, TURN } from './states'
 import { Button } from './components/Button'
 import { CopyIcon } from './components/CopyIcon'
@@ -9,7 +11,6 @@ import { RequestDrawer } from './components/RequestDrawer'
 import { Tag } from './components/Tag'
 import { ActionBar, changeStatus, madePath, PauseDialog, RequestDialog, type Action } from './PlanActions'
 import { editTags, setPlansPriority, useGet } from './api'
-import { PauseMark } from './Pause'
 import { useNow } from './Agents'
 import {
   closed,
@@ -18,6 +19,7 @@ import {
   machinesOf,
   nextSort,
   NO_FILTERS,
+  percentDone,
   readFilters,
   readSort,
   sections,
@@ -42,7 +44,7 @@ import { Stale } from './Stale'
 import { PlanTags, TagFilter } from './TagFilter'
 import { BulkTagEditor, RowTagEditor, type SaveTags } from './TagEditor'
 import { inOrder, withTags } from './tagEdit'
-import { PriorityControl, PriorityMark, PriorityMenu } from './Priority'
+import { BulkPriority, PriorityControl, PriorityCount, PriorityMark } from './Priority'
 import { PRIORITIES, priorityLabel, type Priority } from './priority'
 import { TopBar } from './TopBar'
 
@@ -233,7 +235,6 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
               <option value="you">Waiting on you</option>
               <option value="progress">In progress</option>
               <option value="finished">Finished, not closed</option>
-              <option value="working">An agent is working</option>
             </optgroup>
             <optgroup label="Paused">
               <option value="paused">All paused</option>
@@ -268,17 +269,9 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
           form={(action) => openForm(action, chosen.map((p) => p.slug))}
           pause={(to) => (to === 'paused' && chosen.some((p) => p.counts.in_progress > 0) ? setPausing(true) : setStatus(to))}
           priority={
-            <PriorityMenu
-              trigger={
-                <Button>
-                  Priority{' '}
-                  <span aria-hidden="true" className="caret">
-                    ▾
-                  </span>
-                </Button>
-              }
-              label="Priority of the picked plans"
-              counts={Object.fromEntries(PRIORITIES.map((p) => [p, chosen.filter((c) => c.priority === p).length || undefined]))}
+            <BulkPriority
+              of="the picked plans"
+              values={chosen.map((c) => c.priority)}
               foot="Sets all the picked plans at once. Undo it on Activity."
               pick={(p) => {
                 setRefused([])
@@ -323,7 +316,7 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
               <span className="fold-toggle" aria-hidden="true" />
             ) : (
               <button type="button" className="fold-toggle" aria-expanded={isOpen(key, filters)} aria-label={`${isOpen(key, filters) ? 'Collapse' : 'Expand'} ${title} plans`} onClick={() => change(toggleFold(key, filters))}>
-                <span aria-hidden="true">{isOpen(key, filters) ? '▾' : '▸'}</span>
+                <Fold open={isOpen(key, filters)} />
               </button>
             )
           return (
@@ -374,7 +367,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
 }) {
   const can = plans.map((p) => p.slug)
   const now = useNow(60_000) // the cells' blue fades as time passes, even when no plan changes
-  const columns: TableColumn<Plan, Column | 'pick' | 'repo' | 'state' | 'actions'>[] = [
+  const columns: TableColumn<Plan, Column | 'pick' | 'repo' | 'actions'>[] = [
     {
       key: 'pick',
       label: can.length > 0 && (
@@ -425,10 +418,23 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
       key: 'progress',
       label: 'Progress',
       sortable: true,
-      cell: (p) => `${p.counts.done} of ${p.counts.total}`,
-      td: (p) => ({ className: 'nowrap', title: `${p.counts.completed} completed, ${p.counts.skipped} skipped` }),
+      cell: ({ counts }) =>
+        counts.total ? (
+          <>
+            {percentDone(counts)}%
+            <span className="sub">
+              {counts.done} of {counts.total}
+            </span>
+          </>
+        ) : (
+          <span className="soft">No tasks</span>
+        ),
+      td: ({ counts }) => ({
+        className: 'nowrap done-share',
+        style: { '--share': percentDone(counts) ?? 0 } as CSSProperties,
+        title: `${counts.completed} completed, ${counts.skipped} skipped`,
+      }),
     },
-    { key: 'blockers', label: 'Blockers', sortable: true, cell: (p) => p.open_blockers, td: (p) => ({ className: p.open_blockers ? undefined : 'soft' }) },
     {
       key: 'created',
       label: <span title={FRESH_KEY('was created')}>Created</span>,
@@ -444,7 +450,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
       cell: (p) => <LocalDay time={p.updated_at} />,
       td: (p) => freshTd(p.updated_at, now),
     },
-    { key: 'state', label: 'State', cell: (p) => <StateTags p={p} /> },
+    { key: 'attention', label: <span title="Sorts by what waits on you: the most at highest priority first, then at high, then in all">Attention</span>, sortable: true, cell: (p) => <StateTags p={p} /> },
     {
       key: 'actions',
       label: 'Actions',
@@ -472,7 +478,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
 
 /** A state's mark in its band: the pause bars for Paused. Active and Closed have none, so their sub-states' titles line
  * up with their own. */
-const StateMark = ({ state }: { state: string }) => (state === 'paused' ? <PauseMark /> : null)
+const StateMark = ({ state }: { state: string }) => (state === 'paused' ? <Pause /> : null)
 
 /** What a state's band says it means, with its sub-states' counts. */
 function bandNote(s: Section): string {
@@ -481,7 +487,7 @@ function bandNote(s: Section): string {
     case 'active':
       return `Agents work on these.${counts ? ` ${counts}.` : ''}`
     case 'paused':
-      return 'Not in the Inbox, and agents don’t start their tasks. Pick one and choose Resume to put it back.'
+      return 'Not on the Blockers page, and agents don’t start their tasks. Pick one and choose Resume to put it back.'
     default:
       return 'Nobody works on these.'
   }
@@ -555,9 +561,9 @@ function StateTags({ p }: { p: Plan }) {
   )
   return [
     req,
-    ...stateTags(p).map(({ text, tone, title }) => (
+    ...stateTags(p).map(({ text, tone, title, priority }) => (
       <Tag key={text} tone={tone} title={title}>
-        {text}
+        {priority ? <PriorityCount value={priority}>{text}</PriorityCount> : text}
       </Tag>
     )),
   ]

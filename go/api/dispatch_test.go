@@ -129,72 +129,8 @@ func TestDispatch(t *testing.T) {
 // A daemon polls for its job, runs it and replies. A job whose daemon goes silent comes back.
 func TestPollAndReply(t *testing.T) {
 	ctx := context.Background()
-	f := newAgentFixture(t)
-	st := f.st
-	token := join(t, st, "01a24ead-0000-7000-8000-00000000000a", "laptop")
-	var now time.Time
-	c := Config{Store: st, Agents: f.agents, Now: func() time.Time {
-		if now.IsZero() {
-			return time.Now()
-		}
-		return now
-	}}
-	h := New(c)
-	call := func(path, body string) string {
-		t.Helper()
-		r := httptest.NewRequest(http.MethodPost, "http://localhost"+path, strings.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set(ProtocolHeader, "1")
-		r.Header.Set("Authorization", "Bearer "+token)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
-		}
-		return w.Body.String()
-	}
-	poll := func(body string) (out PollOut) {
-		t.Helper()
-		if err := json.Unmarshal([]byte(call(PollPath, body)), &out); err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-	// The machine has the plan's repo.
-	st.SetChange(store.Change{
-		Actor: "agent", Command: "tasks update", Session: "s", Machine: &store.Machine{ID: "01a24ead-0000-7000-8000-00000000000a", Host: "laptop"},
-		Place: func() store.Place {
-			return store.Place{Host: "laptop", Repo: "github.com/acme/shop", Directory: "~/shop", Branch: "main"}
-		},
-	})
-	if err := st.Update(ctx, func(tx *store.Tx) error {
-		doc, err := tx.Load(ctx, "demo")
-		if err != nil {
-			return err
-		}
-		if err := tx.SetPlanOrigin(ctx, doc.Plan.ID, "github.com/acme/shop", "main", ""); err != nil {
-			return err
-		}
-		doc.Plan.Title += "."
-		_, err = tx.SaveByID(ctx, doc)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	st.SetChange(store.Change{Actor: "user", Command: "serve", Session: "human"})
-	poll(`{"running": [], "free": 2}`) // the daemon is up
-	sendAs := func(n string, prepare func()) {
-		t.Helper()
-		prepare()
-		body := fmt.Sprintf(`{"questions": [{"task": %q, "updated_at": %q}]}`, n, f.task(n).Question.UpdatedAt)
-		r := httptest.NewRequest(http.MethodPost, "http://localhost/api/plans/demo/agent", strings.NewReader(body))
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != http.StatusOK {
-			t.Fatalf("%d %s", w.Code, w.Body)
-		}
-	}
+	f := newJobFixture(t)
+	st, c, call, poll, sendAs := f.st, f.c, f.call, f.poll, f.sendAs
 	send := func(n string) { t.Helper(); sendAs(n, func() { f.clarify(n) }) }
 	state := func() (open, failed int) {
 		t.Helper()
@@ -224,6 +160,25 @@ func TestPollAndReply(t *testing.T) {
 		t.Errorf("%d comments from the machine, %v", said, err)
 	}
 
+	// What the reply's change names moved while the machine worked: its history says so, and nothing is made.
+	sendAs("1.8", func() { f.answer("1.8", "clarify", askRename) })
+	work = poll(`{"running": [], "free": 2}`).Work
+	f.meanwhile(retitle("1.3", "Build it well"))
+	renamed := `{"output": ` + string(mustJSON(t, renameReply("I renamed 1.3.", "Build all of it"))) + `, "session": "claude-2"}`
+	if got := call(JobPath+work[0].ID, renamed); !strings.Contains(got, `"used":true`) {
+		t.Errorf("reply: %s", got)
+	}
+	if all, short := f.comments(); !strings.Contains(short, "comment: **Nothing was changed.** Task 1.3 (Build it) changed") || all[len(all)-1].Kind != plan.CommentProposed || f.title("1.3") != "Build it well" {
+		t.Errorf("1.3 is %q:\n%s", f.title("1.3"), short)
+	}
+	// What it doesn't name didn't stop it.
+	sendAs("1.9", func() { f.answer("1.9", "clarify", askRename) })
+	work = poll(`{"running": [], "free": 2}`).Work
+	f.meanwhile(retitle("1.5", "Ship all of it"))
+	if got := call(JobPath+work[0].ID, renamed); !strings.Contains(got, `"used":true`) || f.title("1.3") != "Build all of it well" {
+		t.Errorf("1.3 is %q: %s", f.title("1.3"), got)
+	}
+
 	send("1.7")
 	work = poll(`{"running": [], "free": 2}`).Work
 	if len(work) != 1 {
@@ -244,7 +199,7 @@ func TestPollAndReply(t *testing.T) {
 	if open, _ := state(); open != 1 {
 		t.Errorf("expired too soon: %d live", open)
 	}
-	now = time.Now().Add(2 * time.Minute)
+	f.now = time.Now().Add(2 * time.Minute)
 	if err := c.expireJobs(ctx, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +210,7 @@ func TestPollAndReply(t *testing.T) {
 
 	// One review of a plan at a time: the second is handed out once the first is
 	// saved, with the question it filed in its prompt.
-	now = time.Time{}
+	f.now = time.Time{}
 	for _, n := range []string{"1.1", "1.9"} {
 		sendAs(n, func() { f.answer(n, "B", "") })
 	}
@@ -268,11 +223,11 @@ func TestPollAndReply(t *testing.T) {
 		t.Errorf("the second review while the first runs: %+v", again.Work)
 	}
 	// Waiting past its claim deadline isn't missing it: the deadline counts from when the first one ends.
-	now = time.Now().Add(ClaimDeadline + time.Second)
+	f.now = time.Now().Add(ClaimDeadline + time.Second)
 	if err := c.expireJobs(ctx, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	now = time.Time{}
+	f.now = time.Time{}
 	raisedOne := `{"output": {"verdict": "concern", "settled": false, "reply": "See a.go.", "questions": [{"title": "Which copy?", "design": ` + strconv.Quote(raised) + `, "tasks": []}]}, "session": "claude-2"}`
 	if got := call(JobPath+first.ID, raisedOne); !strings.Contains(got, `"used":true`) {
 		t.Fatalf("reply: %s", got)

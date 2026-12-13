@@ -89,15 +89,16 @@ func (v Version) Compare(w Version) int { return slices.Compare(v[:], w[:]) }
 // Release is one GitHub release.
 type Release struct {
 	Version Version
-	assets  map[string]int64 // file name to asset ID: files are served only by ID
+	assets  map[string]int64 // file name to asset ID
 }
 
-// Client reads gad's releases from GitHub. It needs a token that can read the releases.
+// Client reads gad's releases from GitHub. They're public, so it asks without a token, and takes one only when GitHub's
+// hourly limit for requests without one is used up: everyone behind the same address shares that limit.
 type Client struct {
 	api    string
 	http   *http.Client
-	tokens []func() string // tried in order until one works
-	token  *string         // the one that worked
+	tokens []func() string // tried in order once the limit is reached
+	token  string          // the one that worked, or "" while none was needed
 	err    error           // why it can't ask anything
 }
 
@@ -110,7 +111,7 @@ func NewClient(getenv func(string) string) *Client {
 	if v := getenv("GAD_GITHUB_API_URL"); v != "" {
 		c.api = strings.TrimRight(v, "/")
 		if !safeForToken(c.api) {
-			c.err = errors.New("$GAD_GITHUB_API_URL must be an https address: a token is sent there")
+			c.err = errors.New("$GAD_GITHUB_API_URL must be an https address: a token may be sent there")
 		}
 	}
 	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
@@ -167,11 +168,28 @@ func (s statusError) Error() string {
 	return fmt.Sprintf("GitHub answered %d %s", int(s), http.StatusText(int(s)))
 }
 
-// refused reports whether another token could do better. GitHub answers 404 for a repo that a
-// token can't read.
+// limited reports whether GitHub's limit for this caller is used up, so that a token could do better.
+func limited(err error) bool {
+	var s statusError
+	return errors.As(err, &s) && (s == http.StatusForbidden || s == http.StatusTooManyRequests)
+}
+
+// refused reports whether GitHub doesn't take the token at all, such as one that has expired.
 func refused(err error) bool {
 	var s statusError
-	return errors.As(err, &s) && (s == http.StatusUnauthorized || s == http.StatusForbidden || s == http.StatusNotFound)
+	return errors.As(err, &s) && s == http.StatusUnauthorized
+}
+
+// explain adds to an answer of GitHub's what it means for someone who wants a release.
+func explain(err error) error {
+	var s statusError
+	switch {
+	case limited(err):
+		return fmt.Errorf("%w. Its hourly limit for this network is probably used up: try again later, run gh auth login, or set GH_TOKEN", err)
+	case errors.As(err, &s) && s == http.StatusNotFound:
+		return fmt.Errorf("%w. There's no such release", err)
+	}
+	return err
 }
 
 // Latest is the newest release that isn't a prerelease. GitHub passes over those itself, as long as they're marked as
@@ -197,13 +215,9 @@ func (c *Client) release(ctx context.Context, path, what string) (*Release, erro
 	if c.err != nil {
 		return nil, c.err
 	}
-	body, err := c.authorized(ctx, c.api+"/repos/"+repo+"/releases/"+path)
-	if refused(err) {
-		return nil, fmt.Errorf("can't read %s of %s: %w. There's no such release, or no token that can read the release: "+
-			"run gh auth login, or set GH_TOKEN", what, repo, err)
-	}
+	body, err := c.fetch(ctx, c.api+"/repos/"+repo+"/releases/"+path, "application/vnd.github+json", maxJSON, lookupTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("can't read %s of %s: %w", what, repo, err)
+		return nil, fmt.Errorf("can't read %s of %s: %w", what, repo, explain(err))
 	}
 	var doc struct {
 		Tag    string `json:"tag_name"`
@@ -226,37 +240,28 @@ func (c *Client) release(ctx context.Context, path, what string) (*Release, erro
 	return r, nil
 }
 
-// authorized gets url with the first token that GitHub accepts for it, and keeps that one for the
-// next requests.
-func (c *Client) authorized(ctx context.Context, url string) ([]byte, error) {
-	get := func(token string) ([]byte, error) {
-		return c.get(ctx, url, "application/vnd.github+json", token, maxJSON, lookupTimeout)
+// fetch gets url without a token, or with the one that worked before. When the limit is reached, it tries the tokens, and
+// keeps the first that GitHub accepts for the next requests.
+func (c *Client) fetch(ctx context.Context, url, accept string, limit int64, timeout time.Duration) ([]byte, error) {
+	body, err := c.get(ctx, url, accept, c.token, limit, timeout)
+	if c.token != "" || !limited(err) {
+		return body, err
 	}
-	if c.token != nil {
-		return get(*c.token)
-	}
-	var first error
 	for _, find := range c.tokens {
 		token := find()
 		if token == "" {
 			continue
 		}
-		body, err := get(token)
-		if err == nil {
-			c.token = &token
-			return body, nil
+		body, tokenErr := c.get(ctx, url, accept, token, limit, timeout)
+		if refused(tokenErr) || limited(tokenErr) {
+			continue
 		}
-		if !refused(err) {
-			return nil, err
+		if tokenErr == nil {
+			c.token = token
 		}
-		if first == nil {
-			first = err
-		}
+		return body, tokenErr
 	}
-	if first != nil {
-		return nil, first
-	}
-	return get("")
+	return nil, err
 }
 
 // get reads url. The token goes to that host only (dropToken): GitHub redirects a download to its storage host.
@@ -325,14 +330,10 @@ func (c *Client) asset(ctx context.Context, r *Release, name string, limit int64
 	if !ok {
 		return nil, fmt.Errorf("release %s has no %s", r.Version, name)
 	}
-	token := ""
-	if c.token != nil {
-		token = *c.token
-	}
 	url := fmt.Sprintf("%s/repos/%s/releases/assets/%d", c.api, repo, id)
-	b, err := c.get(ctx, url, "application/octet-stream", token, limit, downloadTimeout)
+	b, err := c.fetch(ctx, url, "application/octet-stream", limit, downloadTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("can't download %s of %s: %w", name, r.Version, err)
+		return nil, fmt.Errorf("can't download %s of %s: %w", name, r.Version, explain(err))
 	}
 	return b, nil
 }

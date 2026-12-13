@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"gad/internal/agent"
 	"gad/internal/plan"
@@ -21,8 +20,10 @@ import (
 
 // changesProp is the "changes" property of a reply's schema.
 const changesProp = `"changes":{"type":"array","description":"The changes to the plans for gad to make, in order. Leave it out, or empty, for none.",` +
-	`"items":{"type":"object","additionalProperties":false,"required":["op","asked","why"],"properties":{` + changeProps + `,
-          "asked": {"type": "string", "description": "The user's own words in this thread that ask for this change, copied exactly, including the number of the task or question it changes (such as 2.3 or B3); empty when they didn't ask for it. With them gad makes it, without them it proposes it."}}}}`
+	`"items":{"type":"object","additionalProperties":false,"required":["op","asked","relies_on","why"],"properties":{` + changeProps + `,
+          "asked": {"type": "string", "description": "The user's own words in this thread that ask for this change, copied exactly, including the number of the task or question it changes (such as 2.3 or B3); empty when they didn't ask for it. With them gad makes it, without them it proposes it."},
+          "answer": {"type": "string", "description": "edit only: the question whose answer by the user makes the old text wrong, as <plan>:<number>; asked then quotes that answer. Leave it out for any other change."},
+          "relies_on": {"type": "array", "items": {"type": "string"}, "description": "The other tasks, questions and sections that you went by to write this change, each as <plan>:<number> or <plan>:<the section's title>, such as my-plan:2.3 or my-plan:Work Log. Leave out what the change itself names. Empty when there are none."}}}}`
 
 // changesHow tells the agent how to change the plans: through its reply only, and what gad does with each change.
 // plans are the slugs of the plans it may change.
@@ -33,23 +34,36 @@ How to change plans: never with gad in your shell, not even a command that looks
 the user's own words in this thread that ask for it, copied exactly, and those words name what it changes: the task or
 question by its number (such as 2.3 or B3), or the plan by its slug. A change to the question this thread is on, or
 a new task, to-do or section, needs no name. Any other change is proposed: the user applies or
-discards it. So change only what they asked for, or what their request needs, and say in your reply what you changed or
+discards it. Others work on the plan while you do. When something that a change names, or that its "relies_on" lists,
+changed since you read it, gad makes none of your changes and asks you again, so list in "relies_on" what you went by. Change only what they asked for, or what their request needs, and say in your reply what you changed or
 proposed. Only %s can change. You can never delete a plan, a question or an action, answer a question for the user,
 change a question's words, edit or delete comments, make or cancel requests, or change gad's settings, machines,
 database or server: say so in your reply if they ask.
 `, strings.Join(plans, " and "))
 }
 
+// correctionsHow tells the agent about the one change that gad makes though the user didn't ask for it (store.Corrects). A
+// run that makes all of its changes or none (otherPrompt) doesn't get it.
+const correctionsHow = `
+There's one more change that gad makes at once: a correction that an answer of the user's calls for. When a task that isn't
+finished still says something that their answer to a question of the plan makes wrong (they chose 14 days, and the task says
+that a script copies 180), list an edit of that task, with the question in "answer" (my-plan:B3) and the words of their answer
+in "asked", copied exactly. Change only what the answer makes wrong, and nothing else in that text. Another agent checks
+that the edit follows from the answer, and the user can undo it. If that agent isn't sure, it's proposed instead, so say in
+your reply that you corrected the task to match their answer, not that they asked for it.
+`
+
 // replyChanges is what gad needs to save a reply's changes.
 type replyChanges struct {
 	workflow store.Workflow
 	changes  []store.Proposed
-	said     []string                               // the user's own words in the thread
-	own      string                                 // the question the thread is on, as <plan>:<number>; "" for a request's
-	plans    map[string]string                      // the plans it may change: ID to slug
-	fresh    func(planID, now string) (bool, error) // whether the plan, at version now, is as the agent read it
-	by       store.Change                           // the agent, with its reply's session
-	where    string                                 // a link to where it was asked, for the proposal's body
+	moved    []string          // what they stand on that isn't as the agent read it (seen.moved): with any, none is made
+	said     []string          // the user's own words in the thread
+	own      string            // the question the thread is on, as <plan>:<number>; "" for a request's
+	plans    map[string]string // the plans it may change: ID to slug
+	by       store.Change      // the agent, with its reply's session
+	where    string            // a link to where it was asked, for the proposal's body
+	left     leftover          // what the review of the reply left to tell the user
 }
 
 // convEntry is a Conversation entry to post after the reply.
@@ -76,9 +90,13 @@ func (rc replyChanges) save(ctx context.Context, tx *store.Tx) ([]convEntry, err
 	if len(rc.changes) == 0 {
 		return nil, nil
 	}
-	sorted := store.SortChanges(rc.workflow, rc.changes, rc.said, rc.own)
+	corrections, rest, err := rc.corrections(ctx, tx, rc.changes)
+	if err != nil {
+		return nil, err
+	}
+	sorted := store.SortChanges(rc.workflow, rest, rc.said, rc.own)
 	refused := sorted.Refused
-	versions, stale := map[string]string{}, false
+	versions, stale := map[string]string{}, len(rc.moved) > 0
 	keep := func(list []store.Proposed) []store.Proposed {
 		var out []store.Proposed
 		for _, p := range list {
@@ -97,8 +115,6 @@ func (rc replyChanges) save(ctx context.Context, tx *store.Tx) ([]convEntry, err
 					bad = err
 					break
 				}
-				ok, err := rc.fresh(id, v)
-				stale = stale || !ok || err != nil
 				versions[id] = v
 			}
 			if bad != nil { // a plan it can't read, such as one deleted while the agent worked
@@ -110,7 +126,7 @@ func (rc replyChanges) save(ctx context.Context, tx *store.Tx) ([]convEntry, err
 		return out
 	}
 	toMake, propose := keep(sorted.Make), keep(sorted.Propose)
-	if stale { // the plan moved while the agent worked: nothing is made without the user's look
+	if stale { // they may be wrong by now: nothing is made without the user's look
 		toMake, propose = nil, append(toMake, propose...)
 	}
 	var out []convEntry
@@ -124,10 +140,29 @@ func (rc replyChanges) save(ctx context.Context, tx *store.Tx) ([]convEntry, err
 		} else {
 			out = append(out, convEntry{plan.CommentChanged, lines(made.Steps) + plan.EntryTrailer(plan.CommentChanged, made.ChangeID)})
 		}
-		for id := range versions { // what it made moved them, and a proposal is about them as they are now
-			if versions[id], err = tx.PlanVersion(ctx, id); err != nil {
-				return nil, err
+	}
+	if len(toMake) > 0 && len(corrections) > 0 {
+		// What was just made can have finished the task, or changed the answer: those wait for the user after all.
+		var late []store.Proposed
+		if corrections, late, err = rc.corrections(ctx, tx, corrections); err != nil {
+			return nil, err
+		}
+		propose = append(propose, keep(late)...)
+	}
+	if len(corrections) > 0 { // on their own, so that Undo takes back only what the user didn't ask for
+		entry, err := rc.correct(ctx, tx, corrections)
+		switch {
+		case err != nil: // such as text that isn't there: the reply and the other changes still count
+			for _, p := range corrections {
+				refused = append(refused, store.Refusal{Change: p, Why: err.Error()})
 			}
+		case entry.body != "":
+			out = append(out, entry)
+		}
+	}
+	for id := range versions { // what it made moved them, and a proposal is about them as they are now
+		if versions[id], err = tx.PlanVersion(ctx, id); err != nil {
+			return nil, err
 		}
 	}
 	if len(propose) > 0 {
@@ -147,7 +182,7 @@ func (rc replyChanges) save(ctx context.Context, tx *store.Tx) ([]convEntry, err
 		}
 		why := "No words of yours asked for these, so they wait for you: apply or discard them."
 		if stale {
-			why = "The plan changed while the agent worked, so nothing was made: these wait for you."
+			why = list(rc.moved) + " changed while the agent worked, so nothing was made: these wait for you."
 		}
 		out = append(out, convEntry{plan.CommentProposed, body + "\n" + why + "\n\n" + plan.EntryTrailer(plan.CommentProposed, r.ID)})
 	}
@@ -159,14 +194,84 @@ func (rc replyChanges) save(ctx context.Context, tx *store.Tx) ([]convEntry, err
 		if len(out) == 0 {
 			return []convEntry{{plan.CommentUnchanged, "Nothing changed.\n\n" + b.String()}}, nil
 		}
-		last := &out[len(out)-1]
-		if head, trailer, ok := strings.Cut(last.body, "<!-- gad:"); ok {
-			last.body = head + b.String() + "\n<!-- gad:" + trailer
-		} else {
-			last.body += b.String()
-		}
+		out[len(out)-1].add(b.String())
+	}
+	if note := rc.left.note(notOnQuestions); note != "" && len(out) > 0 {
+		out[len(out)-1].add("\n" + note + "\n")
 	}
 	return out, nil
+}
+
+// corrections splits off the changes that are made because they match an answer of the user's: code checks the quote
+// (store.Corrects), and the reviewer has confirmed that the edit follows from it. Without a reviewer there are none.
+func (rc replyChanges) corrections(ctx context.Context, tx *store.Tx, changes []store.Proposed) (corrections, rest []store.Proposed, err error) {
+	if len(rc.moved) > 0 || len(rc.left.confirmed) == 0 {
+		return nil, changes, nil
+	}
+	for _, p := range changes {
+		ok := false
+		for id, slug := range rc.plans {
+			if was, _, _ := strings.Cut(p.Answer, ":"); was != slug || !slices.Contains(rc.left.confirmed, changeKey(p)) {
+				continue
+			}
+			doc, err := tx.LoadByID(ctx, id) // with what this save did to the question
+			if err != nil {
+				return nil, nil, err
+			}
+			comments, err := tx.Comments(ctx, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			ok = store.Corrects(p, doc, comments)
+		}
+		if ok {
+			corrections = append(corrections, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	return corrections, rest, nil
+}
+
+// correct makes the corrections as one change, and returns the entry that says so; an empty one when all of it was so
+// already.
+func (rc replyChanges) correct(ctx context.Context, tx *store.Tx, corrections []store.Proposed) (convEntry, error) {
+	versions := map[string]string{}
+	var after []string
+	for _, p := range corrections {
+		ids, err := rc.plansOf(p)
+		if err != nil {
+			return convEntry{}, err
+		}
+		for _, id := range ids {
+			if versions[id], err = tx.PlanVersion(ctx, id); err != nil {
+				return convEntry{}, err
+			}
+		}
+		_, number, _ := strings.Cut(p.Answer, ":")
+		if s := fmt.Sprintf("%s (“%s”)", number, entryLine(p.Asked)); !slices.Contains(after, s) {
+			after = append(after, s)
+		}
+	}
+	var made store.Made
+	err := tx.Try(ctx, func() (err error) {
+		made, err = tx.MakeChanges(ctx, store.ChangeSet{Changes: corrections, Versions: versions, By: rc.by})
+		return err
+	})
+	if err != nil || made.ChangeID == "" {
+		return convEntry{}, err
+	}
+	return convEntry{plan.CommentChanged, lines(made.Steps) + "\nYou didn’t ask for this: it matches your answer to " + list(after) + ".\n" +
+		plan.EntryTrailer(plan.CommentChanged, made.ChangeID)}, nil
+}
+
+// add puts text at the entry's end, before the trailer that says what it's about.
+func (e *convEntry) add(text string) {
+	if head, trailer, ok := strings.Cut(e.body, "<!-- gad:"); ok {
+		e.body = head + text + "\n<!-- gad:" + trailer
+	} else {
+		e.body += text
+	}
 }
 
 // plansOf are the IDs of the plans a change is about, which must be ones it may change.
@@ -256,35 +361,11 @@ func theirWords(cs []plan.Comment, id string) []string {
 	return out
 }
 
-// notMovedSince is a fresh check for a run that started at since: the plan hasn't changed after it. Runs don't touch
-// a plan's updated_at, so the run's own start doesn't count.
-func notMovedSince(since *string) func(string, string) (bool, error) {
-	return func(_, now string) (bool, error) {
-		if since == nil {
-			return false, nil
-		}
-		s, errS := time.Parse(time.RFC3339Nano, *since)
-		v, errV := time.Parse(time.RFC3339Nano, now)
-		return errS == nil && errV == nil && !v.After(s), nil // a time it can't read counts as moved
-	}
-}
-
-// planFresh reports whether a plan hasn't changed since the agent read it, at since (a run's start). Call it before the
-// save writes anything: the save's own writes move the plan.
-func planFresh(ctx context.Context, tx *store.Tx, planID string, since *string) (bool, error) {
-	v, err := tx.PlanVersion(ctx, planID)
-	if err != nil {
-		return false, err
-	}
-	return notMovedSince(since)(planID, v)
-}
-
 // questionChanges saves the changes of a run on a plan's question b (clarify or review), as the agent: it may change
-// that plan only, and the user's words are what they wrote on b. fresh is planFresh, from before the save wrote.
-func (c Config) questionChanges(ctx context.Context, tx *store.Tx, doc plan.Document, b *plan.Blocker, reply agent.Reply, fresh bool, w store.Workflow) ([]convEntry, error) {
-	changes, err := readChanges(reply.Output)
-	if err != nil || len(changes) == 0 {
-		return nil, err
+// that plan only, and the user's words are what they wrote on b. on has the reply: b, or what took its place. moved is seen.moved, from before the save wrote.
+func (c Config) questionChanges(ctx context.Context, tx *store.Tx, doc plan.Document, b, on plan.Blocker, changes []store.Proposed, reply agent.Reply, moved []string, left leftover, w store.Workflow) ([]convEntry, error) {
+	if len(changes) == 0 {
+		return nil, nil
 	}
 	cs, err := tx.Comments(ctx, doc.Plan.ID)
 	if err != nil {
@@ -292,9 +373,9 @@ func (c Config) questionChanges(ctx context.Context, tx *store.Tx, doc plan.Docu
 	}
 	return replyChanges{
 		workflow: w, changes: changes, said: theirWords(cs, b.ID), own: doc.Plan.Slug + ":" + b.Slug,
-		plans: map[string]string{doc.Plan.ID: doc.Plan.Slug}, fresh: func(string, string) (bool, error) { return fresh, nil },
+		plans: map[string]string{doc.Plan.ID: doc.Plan.Slug}, moved: moved, left: left,
 		by:    c.Agents.agentChange(reply.Session),
-		where: fmt.Sprintf("%s:%s (/plans/%s#blockers-%s)", doc.Plan.Slug, b.Slug, doc.Plan.Slug, b.Slug),
+		where: fmt.Sprintf("%s:%s (/plans/%s#blockers-%s)", doc.Plan.Slug, on.Slug, doc.Plan.Slug, on.Slug),
 	}.save(ctx, tx)
 }
 

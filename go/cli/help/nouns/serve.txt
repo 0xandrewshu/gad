@@ -10,5 +10,5 @@ Blockers tab saves your answers; a button there
 has Claude Code, reading only this checkout, reply to a question or check an answer, within your
 Claude plan's limits (docs/cli.md). Other sites' writes are refused.
 A taken port exits 1, but beside the gad daemon, or after another --port, the next free ones are
-used (--port 0: any). It restarts within 5 minutes of an update. It logs to stderr.
+used (--port 0: any). Restarts within 10 minutes of an update. It logs to stderr.
 A gad built in a checkout follows code changes (dev mode), without --port 0 (GAD_SERVE_PLAIN=1: no).

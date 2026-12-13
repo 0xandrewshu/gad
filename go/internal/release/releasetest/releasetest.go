@@ -17,24 +17,27 @@ import (
 	"testing"
 )
 
-// Token is the only one that the fake takes.
+// Token is the only one that the fake takes. It's asked for only after Limit.
 const Token = "test-token"
 
 const base = "/repos/0xandrewshu/gad/releases"
 
-// GitHub serves releases the way GitHub does: JSON and assets need the token, and a
-// download redirects to another host, which must not get the token.
+// GitHub serves releases the way GitHub does for a public repo: to anyone, until the limit for requests without a token is
+// reached (Limit). It refuses a token it doesn't know, and a download redirects to another host, which must not get the
+// token.
 type GitHub struct {
 	URL string
 
-	mu       sync.Mutex
-	assets   [][]byte          // an asset's ID is its index
-	releases map[string]string // tag to JSON
-	latest   string
-	corrupt  bool
-	hold     chan struct{}
-	lookups  int
-	archives int
+	mu        sync.Mutex
+	assets    [][]byte          // an asset's ID is its index
+	releases  map[string]string // tag to JSON
+	latest    string
+	corrupt   bool
+	limited   bool
+	limitHTTP int // the status that a limited request gets
+	hold      chan struct{}
+	lookups   int
+	archives  int
 }
 
 // New starts a fake with no releases.
@@ -56,8 +59,17 @@ func New(t testing.TB) *GitHub {
 	storageURL := strings.Replace(storage.URL, "127.0.0.1", "localhost", 1)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+Token {
-			http.NotFound(w, r)
+		g.mu.Lock()
+		limited, limitHTTP := g.limited, g.limitHTTP
+		g.mu.Unlock()
+		switch auth := r.Header.Get("Authorization"); {
+		case auth == "" && limited:
+			http.Error(w, "API rate limit exceeded", limitHTTP)
+			return
+		case auth != "" && !limited:
+			t.Error("a token was sent that wasn't needed")
+		case auth != "" && auth != "Bearer "+Token:
+			http.Error(w, "Bad credentials", http.StatusUnauthorized)
 			return
 		}
 		if id, ok := strings.CutPrefix(r.URL.Path, base+"/assets/"); ok {
@@ -104,6 +116,16 @@ func New(t testing.TB) *GitHub {
 
 // Corrupt makes the checksums of releases published from now on wrong.
 func (g *GitHub) Corrupt() { g.corrupt = true }
+
+// Limit uses up the limit for requests without a token: they get a 403 from now on.
+func (g *GitHub) Limit() { g.LimitWith(http.StatusForbidden) }
+
+// LimitWith is Limit, with the given status: GitHub answers 403 or 429.
+func (g *GitHub) LimitWith(status int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.limited, g.limitHTTP = true, status
+}
 
 // Publish adds a release for this platform, whose gad has the given content, and makes it the latest unless it's a
 // prerelease.

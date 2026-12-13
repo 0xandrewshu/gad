@@ -1,6 +1,8 @@
+import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fold, MarkIcon } from './components/icons'
 import { Button } from './components/Button'
-import { Agents, Clock, MachineLine, onLine, RunBox, StartedBox, stopAgents, useNow } from './Agents'
+import { Agents, MachineLine, onLine, RunBox, StartedBox, stopAgents, useNow } from './Agents'
 import { Refused, save } from './api'
 import { BlockerPriority, Holds, numberOf, titleOf } from './BlockersSection'
 import { Columns, type Open } from './Columns'
@@ -10,10 +12,12 @@ import { Bits, capital, Html } from './Html'
 import type { Live } from './live'
 import { allTasks, blockerHref, blockersOf, findTask, isOpen, isWaiting, labelOf, list, named, priorityOf, promptFor, stateOf, stillNeeds, taskLink, tasksAfter, waitsFor, type Bit, type Blocker, type Blockers, type Draft, type Drafts, type Outside, type Yours } from './needs'
 import { PriorityIcon } from './Priority'
-import { justClosed } from './states'
+import { justClosed, type Mark } from './states'
 import { useCurrentInView } from './Sidebars'
 import { GoesOn } from './Summary'
-import { groupsOf, isLive, lastSaid, MARK, noteResult, repliesOf, replyTo, runOf, startedOn, statusOf, waitingProposals } from './status'
+import { workOn } from './runs'
+import { Clock, Reviewed } from './Stages'
+import { groupsOf, isLive, lastSaid, noteResult, replacedBy, replaces, repliesOf, replyTo, runOf, startedOn, statusOf, underHeading, waitingProposals } from './status'
 import { AnswerBox, OptionCard } from './OptionCard'
 import { From, Thread } from './Thread'
 import { dated, when } from './time'
@@ -87,7 +91,7 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
           <>
             <div ref={picks}>
               {groups.map((g) => (
-                <Group key={g.title} title={g.title} items={g.items} at={b.key} page={page} />
+                <Group key={g.title} title={g.title} items={g.items} at={b.key} page={page} folds={g.turn === 'filed'} />
               ))}
             </div>
             {!shut && <Agents live={live} blockersOf={blockersOf} />}
@@ -108,9 +112,11 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
       {!shut && b.kind !== 'outside' && <Banner live={live} b={b} />}
       {shut && <Shut page={page} b={b} draft={draft} noted={!box.post} />}
       {!shut && (!yours || (b.kind === 'question' && isWaiting(b.task))) && <Later page={page} b={b} />}
+      {b.kind !== 'outside' && <Reviewed work={page.reviews.findLast((w) => w.kind === 'filed' && w.task === numberOf(b))} />}
+      {b.kind !== 'outside' && <Replaces page={page} number={numberOf(b)} />}
       {b.kind === 'question' && b.task.question && <From page={page} comments={b.task.question.replies} />}
       {b.kind === 'question' && b.task.question && <Why q={b.task.question} />}
-      {b.kind === 'question' && b.task.status === 'skipped' && <Dropped why={b.task.comments_html} q={b.task.question!} />}
+      {b.kind === 'question' && b.task.status === 'skipped' && <Dropped page={page} number={b.key} why={b.task.comments_html} q={b.task.question!} />}
       {shut && b.kind === 'question' && b.task.status !== 'skipped' && <Asked q={b.task.question!} />}
       {b.kind === 'question' &&
         (!shut && b.task.status !== 'skipped' ? (
@@ -122,7 +128,7 @@ export function BlockersTab({ live, at, blockers, drafts, setDrafts, open, setOp
           </>
         ))}
       {b.kind === 'ask' && <Todo a={b.waits} />}
-      {shut && b.kind === 'ask' && b.waits.state !== 'open' && <Done a={b.waits} />}
+      {shut && b.kind === 'ask' && b.waits.state !== 'open' && <Done page={page} a={b.waits} />}
       {b.kind === 'ask' && (
         <>
           {!shut && yours?.kind === 'ask' && <Settle key={b.key} live={live} b={yours} draft={draft} change={(d) => change(b.key, d)} />}
@@ -151,8 +157,8 @@ function besidesOutcome(a: Action) {
 const Steps = ({ all, at }: { all: Blocker[]; at: number }) =>
   all.length > 1 && (
     <nav className="actions steps" aria-label="Previous and next blocker">
-      <Step to={all[at - 1]}>← Previous</Step>
-      <Step to={all[at + 1]}>Next →</Step>
+      <Step to={all[at - 1]}><ArrowLeft /> Previous</Step>
+      <Step to={all[at + 1]}>Next <ArrowRight /></Step>
     </nav>
   )
 
@@ -162,12 +168,26 @@ const Step = ({ to, children }: { to?: Blocker; children: ReactNode }) => (
   </Button>
 )
 
-function Group({ title, items, at, page }: { title: string; items: Blocker[]; at: string; page: Page }) {
+/** With folds, the list stays shut until it's opened, or one in it shows. */
+function Group({ title, items, at, page, folds }: { title: string; items: Blocker[]; at: string; page: Page; folds: boolean }) {
   const now = useNow()
+  const within = items.some((b) => b.key === at)
+  const [open, setOpen] = useState(within)
+  useLayoutEffect(() => {
+    if (within) setOpen(true)
+  }, [within])
   return (
     <>
-      <h3>{title}</h3>
-      {items.map((b) => (
+      {folds ? (
+        <h3>
+          <button type="button" className="fold-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Fold open={open} /> {title} <span className="num">{items.length}</span>
+          </button>
+        </h3>
+      ) : (
+        <h3>{title}</h3>
+      )}
+      {(!folds || open) && items.map((b) => (
         <a key={b.key} className={`pick${justClosed(statusOf(page, b).closed ?? '', now) ? ' fresh' : ''}`} href={blockerHref(b.key)} aria-current={b.key === at || undefined}>
           <span className="num">{numberOf(b)}</span>
           <span>
@@ -181,8 +201,8 @@ function Group({ title, items, at, page }: { title: string; items: Blocker[]; at
 }
 
 /** A blocker's status in words. An agent at work has a clock that runs. */
-function TurnText({ page, b }: { page: Page; b: Blocker }) {
-  const s = statusOf(page, b)
+function TurnText({ page, b, listed = false }: { page: Page; b: Blocker; listed?: boolean }) {
+  const s = listed ? underHeading(statusOf(page, b)) : statusOf(page, b)
   return (
     <>
       {s.text}
@@ -212,7 +232,7 @@ function TurnNow({ page, b }: { page: Page; b: Blocker }) {
   return (
     <span>
       <span className={`st st-${turn}`}>
-        {MARK[turn]} <TurnText page={page} b={b} />
+        <MarkIcon mark={turn} /> <TurnText page={page} b={b} />
       </span>
       {what && (
         <>
@@ -241,6 +261,17 @@ function Banner({ live, b }: { live: Live; b: Yours }) {
   const proposals = waitingProposals(cs)
   const came = noteResult(cs)?.entry
   const conv = () => proposals.length > 0 && toEntry(proposals[proposals.length - 1].id) // the newest
+  if (turn === 'filed') {
+    const until = workOn(page, numberOf(b))?.until
+    return (
+      <div className="banner busy">
+        <span className="dot" aria-hidden="true" />
+        <span className="grow">
+          Another agent is making sure this {b.kind === 'ask' ? 'action' : 'question'} is clear.{until && <> It’s yours by {when(until)} at the latest.</>} You can {b.kind === 'ask' ? 'do' : 'answer'} it now, and that ends the review.
+        </span>
+      </div>
+    )
+  }
   if (turn === 'review' && back === 'other' && run?.state === 'running' && !onLine(run))
     return (
       <div className="banner busy" role="status">
@@ -293,29 +324,29 @@ function PickNote({ page, b }: { page: Page; b: Blocker }) {
 
 function PickLine({ page, b }: { page: Page; b: Blocker }) {
   const { turn } = statusOf(page, b)
-  const line = (mark: string, text: ReactNode, className?: string) => (
+  const line = (mark: Mark, text: ReactNode, className?: string) => (
     <small className={className}>
-      <i>{mark}</i>
+      <MarkIcon mark={mark} />
       <span>{text}</span>
     </small>
   )
   if (turn === 'later' && b.kind !== 'outside') {
     const waits = waitsFor(page, b.kind === 'ask' ? b.waits : b.task)
-    return line(MARK.later, <>Not ready{waits.length > 0 ? <> · waiting for <Bits bits={waits.map(unlinked)} /></> : ' · on hold'}</>, 'st st-later')
+    return line('later', <>Not ready{waits.length > 0 ? <> · waiting for <Bits bits={waits.map(unlinked)} /></> : ' · on hold'}</>, 'st st-later')
   }
   const run = runOf(page, b.key)
   const on = isLive(run) && run!.machine // where its agent is, when client machines are in use
   if (turn !== 'later' && turn !== 'outside')
     return line(
-      MARK[turn],
+      turn,
       <>
-        <TurnText page={page} b={b} />
+        <TurnText page={page} b={b} listed />
         {on && ` · ${on}`}
       </>,
       `st st-${turn}`,
     )
   const request = b.kind === 'outside' ? b.waits.request : null
-  if (request && request.status !== 'completed') return line(MARK.agent, `Asked an agent, as ${request.task}`, 'st st-agent')
+  if (request && request.status !== 'completed') return line('agent', `Asked an agent, as ${request.task}`, 'st st-agent')
   return (
     <small className="plain">
       <Holds blocker={b} plain />
@@ -789,12 +820,12 @@ function Settle({ live, b, draft, change }: Omit<FormProps<Extract<Yours, { kind
     }
     setSaving(false)
   }
-  if (a.state === 'dropped') return <Done a={a} />
+  if (a.state === 'dropped') return <Done page={page} a={a} />
   if (a.state === 'done') {
     const started = b.holds.some(hasStarted)
     return (
       <>
-        <Done a={a} />
+        <Done page={page} a={a} />
         <div className="state" role="status">
           <p>
             {a.status !== 'done' && 'Not reviewed yet: send it to an agent with the button under the list. '}
@@ -879,9 +910,9 @@ function Settle({ live, b, draft, change }: Omit<FormProps<Extract<Yours, { kind
 }
 
 /** How an action went, or why nobody needs it anymore. */
-const Done = ({ a }: { a: Action }) =>
+const Done = ({ page, a }: { page: Page; a: Action }) =>
   a.state === 'dropped' ? (
-    <Dropped why={a.outcome_html} />
+    <Dropped page={page} number={a.number} why={a.outcome_html} />
   ) : (
     <div className="saved said">
       <header>
@@ -894,26 +925,54 @@ const Done = ({ a }: { a: Action }) =>
 
 const hasStarted = (t: Task) => t.status === 'in_progress' || t.status === 'completed'
 
-/** What an agent resolved because nobody needs it anymore. */
-const Dropped = ({ why, q }: { why: string; q?: Question }) => (
-  <>
-    <div className="saved">
-      <b>This was dropped: nobody needs it anymore</b>
-      {why && (
-        <p>
-          <Html as="span" html={capital(why.replace(/^Dropped:\s*/, ''))} />
-        </p>
+/** Above one that took another's place: which, and why. */
+function Replaces({ page, number }: { page: Page; number: string }) {
+  const old = replaces(page, number)
+  return (
+    old && (
+      <p className="soft">
+        In place of <a href={old.href}>{old.number}</a>: <Html as="span" html={old.why} />
+      </p>
+    )
+  )
+}
+
+/** What an agent resolved because nobody needs it anymore, or because another took its place. */
+const Dropped = ({ page, number, why, q }: { page: Page; number: string; why: string; q?: Question }) => {
+  const next = replacedBy(page, number)
+  return (
+    <>
+      <div className="saved">
+        {next ? (
+          <>
+            <b>
+              <a href={next.href}>{next.number}</a> took its place
+            </b>
+            <p>
+              <Html as="span" html={capital(next.why)} />
+            </p>
+          </>
+        ) : (
+          <>
+            <b>This was dropped: nobody needs it anymore</b>
+            {why && (
+              <p>
+                <Html as="span" html={capital(why.replace(/^Dropped:\s*/, ''))} />
+              </p>
+            )}
+            <p>There’s nothing to answer.</p>
+          </>
+        )}
+      </div>
+      {q && q.options.length > 0 && (
+        <>
+          <h3>The options were</h3>
+          <Options q={q} />
+        </>
       )}
-      <p>There’s nothing to answer.</p>
-    </div>
-    {q && q.options.length > 0 && (
-      <>
-        <h3>The options were</h3>
-        <Options q={q} />
-      </>
-    )}
-  </>
-)
+    </>
+  )
+}
 
 /** "Tasks 1.6 (sketch the migration) and 1.7 (build it)". */
 const Tasks = ({ tasks }: { tasks: Task[] }) => (

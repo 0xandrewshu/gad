@@ -37,6 +37,16 @@ type Request struct {
 	Prompt  string
 	Schema  string // the JSON schema of the reply
 	Session string // recorded on what the agent changes with gad
+	Model   Model
+	// ReadOnly gives it no shell, only the tools that read files, so it can't change anything: for an agent that reviews
+	// another's work.
+	ReadOnly bool
+}
+
+// Model is what a run is done with, as the config has it (agents.author, agents.reviewer). Empty is Claude Code's default.
+type Model struct {
+	Name   string `json:"name"`
+	Effort string `json:"effort"`
 }
 
 // Reply is what it answered.
@@ -92,8 +102,8 @@ type Claude struct {
 }
 
 const (
-	// DefaultTimeout is far more than a reply takes: 30 seconds at most.
-	DefaultTimeout = 5 * time.Minute
+	// DefaultTimeout is far more than most replies take. A reply that works at a high effort can run for minutes.
+	DefaultTimeout = 10 * time.Minute
 
 	maxOutput = 4 << 20
 	maxErrors = 64 << 10
@@ -227,12 +237,15 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 		}
 	}
 	var env []string // more of the agent's environment
-	if c.Gad != "" && (c.DB != "" || c.Server != "") {
+	if !r.ReadOnly && c.Gad != "" && (c.DB != "" || c.Server != "") {
 		if env, err = c.gadOnPath(tmp, r.Session, shellenv.Get(base, "PATH")); err != nil {
 			return Reply{}, failed(err)
 		}
 	}
-	r.Prompt += skippedPrompt(skipped) + shellPrompt
+	r.Prompt += skippedPrompt(skipped)
+	if !r.ReadOnly {
+		r.Prompt += shellPrompt
+	}
 	settings, err := settings(dirs, closed, out)
 	if err != nil {
 		return Reply{}, failed(err)
@@ -249,9 +262,12 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 		}
 	}
 
-	cmd := exec.CommandContext(ctx, bin, args(settingsFile, instructionsFile, r.Schema, dirs[1:])...) //nolint:gosec // claude on the user's PATH, with fixed flags; the prompt is on stdin
+	// Nobody else picks what runs: bin is always claude, from an absolute folder on the user's PATH, and it starts without
+	// a shell. What varies (the model, the effort, the folders) is one argument each, and the prompt is on stdin.
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	cmd := exec.CommandContext(ctx, bin, args(settingsFile, instructionsFile, r, dirs[1:])...) //nolint:gosec // as above
 	if c.Log != nil {
-		c.Log.Debug("Starting an agent", "claude", bin, "folder", dir, "path", shellenv.Get(base, "PATH"))
+		c.Log.Debug("Starting an agent", "claude", bin, "model", r.Model.Name, "effort", r.Model.Effort, "folder", dir, "path", shellenv.Get(base, "PATH"))
 	}
 	cmd.Dir, cmd.Env = dir, append(environ(base, dir), env...)
 	cmd.Stdin = strings.NewReader(r.Prompt)
@@ -293,21 +309,31 @@ func stopOr(ctx context.Context, err error) error {
 	return &Error{Stopped, ""}
 }
 
-// args are the flags that give the agent a shell and the tools to read files, without the hooks, MCP
+// args are the flags that give the agent the tools to read files, and a shell unless r is ReadOnly, without the hooks, MCP
 // servers, plugins and skills of the user or the project. An older Claude Code that doesn't know one of them refuses to start.
-func args(settingsFile, instructionsFile, schema string, addDirs []string) []string {
+func args(settingsFile, instructionsFile string, r Request, addDirs []string) []string {
+	tools := "Read,Grep,Glob"
+	if !r.ReadOnly {
+		tools += ",Bash"
+	}
 	a := []string{
 		"-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands",
-		"--tools", "Read,Grep,Glob,Bash", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+		"--tools", tools, "--permission-mode", "dontAsk", "--permission-prompts", "none",
 		"--settings", settingsFile,
 	}
 	if instructionsFile != "" {
 		a = append(a, "--append-system-prompt-file", instructionsFile)
 	}
+	if r.Model.Name != "" {
+		a = append(a, "--model", r.Model.Name)
+	}
+	if r.Model.Effort != "" {
+		a = append(a, "--effort", r.Model.Effort)
+	}
 	for _, d := range addDirs {
 		a = append(a, "--add-dir", d)
 	}
-	return append(a, "--output-format", "json", "--json-schema", schema, "--no-session-persistence")
+	return append(a, "--output-format", "json", "--json-schema", r.Schema, "--no-session-persistence")
 }
 
 // keep are the variables that Claude Code needs to log in, or to find where it's set up.

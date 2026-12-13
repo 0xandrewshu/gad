@@ -1,0 +1,24 @@
+name: Bug
+description: Something in gad doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran or clicked, what you expected, and what happened instead. Leave out anything private from your plans.
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version and system
+      description: The output of `gad version`, and your operating system.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Lines from `gad config logs`, if they help. Read them first, since they can quote your plans and paths.
+      render: text

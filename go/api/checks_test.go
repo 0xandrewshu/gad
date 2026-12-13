@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"gad/internal/agent"
+	"gad/internal/gitrepo"
 	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -307,6 +309,47 @@ func TestCheckAcrossRepos(t *testing.T) {
 	}
 }
 
+// TestLinkFails: a check that names a plan whose code isn't here fails, and so does its stage.
+func TestLinkFails(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t)
+	f.addPlan("far")
+	if err := f.st.Update(ctx, func(tx *store.Tx) error {
+		id, err := tx.PlanIDBySlug(ctx, "far")
+		if err != nil {
+			return err
+		}
+		return tx.SetPlanOrigin(ctx, id, "github.com/acme/far", "main", "")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.agents.Checkout = func(_ context.Context, _ *store.Tx, p plan.StoredPlan) string {
+		if p.Slug == "far" {
+			return ""
+		}
+		return f.agents.Dir
+	}
+	if err := f.st.Update(ctx, func(tx *store.Tx) error {
+		demo, err := tx.PlanIDBySlug(ctx, "demo")
+		if err != nil {
+			return err
+		}
+		_, err = tx.CreateRequest(ctx, store.NewRequest{Kind: store.RequestUpdate, Body: new("Tidy up far, too."), Plans: []string{demo}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.checkQueued()
+	f.runFor("1").reply(map[string]any{"summary": "", "checks": []any{}, "changes": []any{}, "plans": []string{"far"}})
+	if r := f.status("1", "open/failed"); !strings.Contains(*r.Error, "whose repo has no checkout") {
+		t.Errorf("failed with %q", *r.Error)
+	}
+	f.agents.wg.Wait()
+	if s := f.stages(); !strings.HasPrefix(s[len(s)-1], "check drafting failed: failed: it's about plan far") {
+		t.Errorf("stages %q", s)
+	}
+}
+
 // TestRequestsWithoutACheckout: the background server checks requests in the checkouts of the plans' repos, and one
 // about no plan in whichever it finds; with none anywhere, the check fails and says so.
 func TestRequestsWithoutACheckout(t *testing.T) {
@@ -538,5 +581,149 @@ func TestCheckPromptHasActionAndTalk(t *testing.T) {
 		if !strings.Contains(p, want) {
 			t.Errorf("no %q in the prompt:\n%s", want, p)
 		}
+	}
+}
+
+// TestCheckPromptHoldsNoLock: others can write while a check's prompt is built. It asks git and GitHub, which took over a
+// minute with the write lock held, and every other gad's write failed.
+func TestCheckPromptHoldsNoLock(t *testing.T) {
+	f := newAgentFixture(t)
+	other := f.st
+	wrote := make(chan error, 10)
+	if err := f.st.Update(t.Context(), func(tx *store.Tx) error {
+		id, err := tx.PlanIDBySlug(t.Context(), "demo")
+		if err != nil {
+			return err
+		}
+		return tx.SetPlanOrigin(t.Context(), id, "github.com/acme/api", "main", "") // another repo's, so that its checkout is looked for
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.agents.Checkout = func(context.Context, *store.Tx, plan.StoredPlan) string {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		select {
+		case wrote <- other.Update(ctx, func(*store.Tx) error { return nil }):
+		default:
+		}
+		return f.agents.Dir
+	}
+	f.newRequest(store.NewRequest{Kind: store.RequestArchive}, "demo")
+	f.checkQueued()
+	f.runFor("1")
+	close(wrote)
+	n := 0
+	for err := range wrote {
+		n++
+		if err != nil {
+			t.Errorf("a write while the prompt was built: %v", err)
+		}
+	}
+	if n < 2 { // once to see whether the plan's code is here, and once for the prompt
+		t.Errorf("the checkout was looked for %d times", n)
+	}
+}
+
+func TestOncePerBranch(t *testing.T) {
+	asked := map[string]int{}
+	prs := oncePerBranch(func(_ context.Context, branch string) ([]gitrepo.PR, error) {
+		asked[branch]++
+		if branch == "gone" {
+			return nil, errors.New("gh: no")
+		}
+		return []gitrepo.PR{{Number: len(branch)}}, nil
+	})
+	for range 3 {
+		if got, err := prs(t.Context(), "main"); err != nil || len(got) != 1 || got[0].Number != 4 {
+			t.Errorf("main: %v, %v", got, err)
+		}
+		if _, err := prs(t.Context(), "gone"); err == nil {
+			t.Error("gone: want its error each time")
+		}
+	}
+	if asked["main"] != 1 || asked["gone"] != 1 {
+		t.Errorf("asked %v", asked)
+	}
+}
+
+// TestOneServerChecks: of two servers on one database, one checks a request, and the other leaves it alone until that
+// one's run ended, or until no run could still be at it. Once each kept starting it again, so that the other's
+// finished check was refused.
+func TestOneServerChecks(t *testing.T) {
+	f := newAgentFixture(t)
+	c, r := f.restarted(time.Now())
+	g := f.on(c, r)
+	f.newRequest(store.NewRequest{Kind: store.RequestClose, CheckOnly: true}, "demo")
+	runs := func(r *fakeRunner) int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.runs) }
+
+	f.checkQueued()
+	first := f.runFor("1")
+	was, _ := f.requestNow("1")
+	g.checkQueued()
+	// Also when the other server had queued it before this one started: its start is refused.
+	if err := g.agents.check(context.Background(), f.st, was.ID, "serve-other"); !errors.Is(err, errChanged) {
+		t.Errorf("the other server's check: %v, want it refused", err)
+	}
+	if now, _ := f.requestNow("1"); now.UpdatedAt != was.UpdatedAt || runs(g.runner) != 0 {
+		t.Errorf("the other server started %d agents, and the request moved from %s to %s", runs(g.runner), was.UpdatedAt, now.UpdatedAt)
+	}
+	first.reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{}})
+	f.status("1", "done/unchanged")
+	if n := runs(f.runner); n != 1 {
+		t.Errorf("%d checks, want 1", n)
+	}
+}
+
+// TestCheckLeftByAServer: a check whose server stopped is started again by another, at once when the server ended its
+// run, and after a crash once no run could still be at it.
+func TestCheckLeftByAServer(t *testing.T) {
+	for name, crash := range map[string]bool{"a stop": false, "a crash": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t)
+			f.newRequest(store.NewRequest{Kind: store.RequestClose, CheckOnly: true}, "demo")
+			f.checkQueued()
+			first := f.runFor("1")
+			f.agents.Close()
+			<-first.ended
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if res, err := f.st.DB().Exec(q, args...); err != nil {
+					t.Fatal(err)
+				} else if n, _ := res.RowsAffected(); n != 1 {
+					t.Fatalf("%s changed %d rows, want 1", q, n)
+				}
+			}
+			c, r := f.restarted(time.Now())
+			g := f.on(c, r)
+			if crash {
+				exec(`UPDATE run_stages SET ended_at = NULL, outcome = NULL WHERE stage = 'drafting'`)
+				g.checkQueued()
+				g.agents.mu.Lock()
+				if len(g.agents.runs) != 0 {
+					t.Error("started while the other server could still be at it")
+				}
+				g.agents.mu.Unlock()
+				exec(`UPDATE run_stages SET created_at = ? WHERE stage = 'drafting'`, time.Now().Add(-recoverAfter-time.Second).UTC().Format("2006-01-02T15:04:05.000000Z"))
+			}
+			g.checkQueued()
+			g.runFor("1").reply(map[string]any{"summary": "", "checks": []any{fine}, "changes": []any{}})
+			g.status("1", "done/unchanged")
+
+			var got string
+			want := "queued done, drafting stopped, queued done, drafting done"
+			if crash {
+				want = "queued done, drafting lost, queued done, drafting done"
+			}
+			for range 300 { // the run ends just after the request
+				if err := f.st.DB().QueryRow(`SELECT group_concat(stage || ' ' || coalesce(outcome, 'live'), ', ') FROM (SELECT * FROM run_stages ORDER BY id)`).Scan(&got); err != nil {
+					t.Fatal(err)
+				}
+				if got == want {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Errorf("stages %q, want %q", got, want)
+		})
 	}
 }

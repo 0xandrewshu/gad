@@ -235,6 +235,7 @@ type question struct {
 
 	options     []option
 	recommended string
+	shape
 }
 
 type option struct {
@@ -264,7 +265,7 @@ func parseQuestion(body string, pages map[string]string) *question {
 	q := &question{pageBuilder: pageBuilder{src: src, root: pageMD.Parser().Parse(text.NewReader(src))}}
 	q.tidy(pages)
 
-	into := &q.background
+	into, loose := &q.background, 0
 	for n := q.root.FirstChild(); n != nil; n = q.root.FirstChild() {
 		q.root.RemoveChild(q.root, n)
 		switch n := n.(type) {
@@ -272,6 +273,7 @@ func parseQuestion(body string, pages map[string]string) *question {
 			for _, p := range q.splitParts(n) {
 				m := partRe.FindStringSubmatch(q.leading(p))
 				if m == nil {
+					q.noteLoose(q, p, &loose)
 					*into = append(*into, p)
 					continue
 				}
@@ -287,16 +289,22 @@ func parseQuestion(body string, pages map[string]string) *question {
 			}
 		case *gast.List:
 			keys := q.optionKeys(n)
+			if keys != nil {
+				q.freeParts(n)
+			}
 			switch {
 			case keys == nil:
+				q.note(q, n)
 				*into = append(*into, n)
 			case q.options == nil:
+				q.inExample = into == &q.example
 				for item := n.FirstChild(); item != nil; item = item.NextSibling() {
 					q.options = append(q.options, q.option(item))
 				}
 				into = &q.more
 			case into == &q.example && q.thens(n, keys):
 			default:
+				q.again = q.again || into != &q.example
 				*into = append(*into, n)
 			}
 		default:
@@ -323,48 +331,6 @@ const QuestionFormat = "the background first, then \"- A: <option>. Cost: <cost>
 //
 //go:embed question_rules.md
 var QuestionRules string
-
-// QuestionProblems says what's hard to answer about how an open question is written; nil for any other
-// blocker.
-func QuestionProblems(b plan.Blocker) []string {
-	if b.Kind != plan.BlockerQuestion || b.ResolvedAt != nil || b.Replied() && !b.SentBack() {
-		return nil
-	}
-	if b.Body == nil {
-		return []string{"has no body, so the user sees only its title"}
-	}
-	q := parseQuestion(*b.Body, nil)
-	var out []string
-	if len(q.options) > 0 && len(q.background) == 0 {
-		out = append(out, "has no background before its options")
-	}
-	if len(q.options) == 1 {
-		out = append(out, "has only one option")
-	}
-	// An approval's options are words, and need no recommendation.
-	if len(q.options) > 0 && len(q.options[0].key) == 1 && len(q.recommendation) == 0 {
-		out = append(out, "has options and no recommendation")
-	}
-	if len(q.options) == 0 && len(q.recommendation) > 0 {
-		out = append(out, "has a recommendation and no options that gad can read")
-	}
-	return out
-}
-
-// NothingToApprove is what's wrong with an open approval that the user can answer now, and that names
-// nothing to look at: no file or link. "" for any other blocker.
-func NothingToApprove(doc plan.Document, b plan.Blocker) string {
-	if b.Kind != plan.BlockerQuestion || b.ResolvedAt != nil || b.Replied() ||
-		b.Body == nil || b.RelevantFiles != nil || strings.Contains(*b.Body, "](") || strings.Contains(*b.Body, "://") ||
-		slices.ContainsFunc(doc.Waits, func(w plan.Wait) bool { return string(w.BlockerID) == b.ID && waitOpen(w, doc) }) {
-		return ""
-	}
-	q := parseQuestion(*b.Body, nil)
-	if !slices.ContainsFunc(q.options, func(o option) bool { return strings.EqualFold(o.key, optionApprove) }) {
-		return ""
-	}
-	return "asks for an approval and links nothing to look at: add the file or web page to its relevant_files"
-}
 
 // HasOptions reports whether a question's body has options to pick from.
 func HasOptions(body string) bool { return len(parseQuestion(body, nil).options) > 0 }
@@ -413,9 +379,22 @@ func (q *question) cut(block gast.Node, n int) {
 	}
 }
 
+// freeParts moves the lines from the first label on out of a list's last item, to after the list: with no blank line
+// before "Recommendation:", markdown takes it for more of the last option.
+func (q *question) freeParts(l *gast.List) {
+	last := l.LastChild().LastChild()
+	if last == nil || last.Kind() != gast.KindTextBlock && last.Kind() != gast.KindParagraph {
+		return
+	}
+	next := q.root.FirstChild() // the list is out of the tree already
+	for _, p := range q.splitParts(last)[1:] {
+		q.root.InsertBefore(q.root, next, p)
+	}
+}
+
 // splitParts cuts a paragraph before each line that starts with a label, since a label needs no
 // blank line before it.
-func (q *question) splitParts(p *gast.Paragraph) []gast.Node {
+func (q *question) splitParts(p gast.Node) []gast.Node {
 	out := []gast.Node{p}
 	for c := p.FirstChild(); c != nil; c = c.NextSibling() {
 		before, ok := c.PreviousSibling().(*gast.Text)

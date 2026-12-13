@@ -106,7 +106,7 @@ func TestServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range listed.Plans {
-		for _, k := range []string{"workspaces", "yours", "agent_working", "agent_at", "request", "created_time", "substate"} {
+		for _, k := range []string{"workspaces", "yours", "request", "created_time", "substate"} {
 			if _, ok := p[k]; !ok {
 				t.Errorf("GET /api/plans has no %s", k)
 			}

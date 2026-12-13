@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"gad/internal/plan"
 	"gad/internal/store"
@@ -88,7 +87,7 @@ func TestTasksUpdateWorkedIn(t *testing.T) {
 	}
 	var states map[string]*store.PlanState
 	err = st.View(context.Background(), func(tx *store.Tx) (err error) {
-		states, err = tx.PlanStates(context.Background(), time.Now(), time.Hour)
+		states, err = tx.PlanStates(context.Background())
 		return err
 	})
 	st.Close() //nolint:errcheck // test cleanup after reads

@@ -393,19 +393,76 @@ func HasID(d plan.Document, id string) bool {
 		slices.ContainsFunc(d.Artifacts, func(a plan.Artifact) bool { return a.ID == id })
 }
 
-// WarnNewQuestions warns about each question of saved that's new or asks something else than before.
-func WarnNewQuestions(tx *store.Tx, before *plan.Document, saved plan.Document) {
+// CheckNewQuestions checks each question and action of saved that's new or asks something else than before: an error
+// when an agent files one that the user can't answer (RefuseQuestion), and a warning for the rest. An agent's new ones are
+// then held for gad's reviewer (HoldForReview).
+func CheckNewQuestions(ctx context.Context, tx *store.Tx, before *plan.Document, saved plan.Document) error {
 	asked := map[string]plan.Blocker{}
 	if before != nil {
 		for _, b := range before.Blockers {
 			asked[b.ID] = b
 		}
 	}
+	var errs []string
+	var filed []plan.Blocker
 	for _, b := range saved.Blockers {
-		if was, ok := asked[b.ID]; !ok || was.Kind != b.Kind || !eqStr(was.Body, b.Body) {
+		was, ok := asked[b.ID]
+		if !ok {
+			filed = append(filed, b)
+			if err := RefuseQuestion(tx, saved, b); err != nil {
+				errs = append(errs, fmt.Sprintf("%s (%s): %v", b.Slug, b.Title, err))
+				continue
+			}
+		}
+		if !ok || was.Kind != b.Kind || !eqStr(was.Body, b.Body) {
 			WarnQuestion(tx, saved, b)
 		}
 	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return HoldForReview(ctx, tx, saved.Plan.Slug, filed)
+}
+
+// HoldForReview has gad's reviewer read the open questions and actions among filed, which an agent has just filed on a
+// plan, before the user is asked. It tells the agent. Without a server that
+// has a reviewer they're asked at once, as are the user's own.
+func HoldForReview(ctx context.Context, tx *store.Tx, slug string, filed []plan.Blocker) error {
+	if tx.ForUser() {
+		return nil
+	}
+	var ids, numbers []string
+	for _, b := range filed {
+		if b.Kind.OnUser() && b.ResolvedAt == nil && b.Outcome == nil {
+			ids, numbers = append(ids, b.ID), append(numbers, b.Slug)
+		}
+	}
+	held, err := tx.HoldForReview(ctx, ids...)
+	if held {
+		tx.Warn("%s %s: gad's reviewer reads what you filed before the user is asked, and may have it reworded. That takes a few minutes, "+
+			"%d at most, and needs nothing from you. The tasks it holds up wait meanwhile. Don't tell the user that it's ready for them: "+
+			"its step is \"checking\" until it is (gad blockers get %s:%s)",
+			slug, strings.Join(numbers, ", "), int(store.FiledLimit.Minutes()), slug, numbers[0])
+	}
+	return err
+}
+
+// RefuseQuestion is why an agent can't file b: the user couldn't answer it as it's written. The user can, and gets
+// warnings instead, and so can gad for them.
+func RefuseQuestion(tx *store.Tx, doc plan.Document, b plan.Blocker) error {
+	bad := mdplan.CheckQuestion(doc, b).Refuse
+	if len(bad) == 0 || tx.ForUser() {
+		return nil
+	}
+	return fmt.Errorf("the %s %s", whatAsked(b), strings.Join(bad, ", and "))
+}
+
+// whatAsked is what a blocker of the user is called in a message.
+func whatAsked(b plan.Blocker) string {
+	if b.Kind == plan.BlockerAction {
+		return "action"
+	}
+	return "question"
 }
 
 // MergeSpliced saves src, the markdown of base with a change made in it, into the stored plan. Problems on and after line
@@ -435,7 +492,9 @@ func MergeSpliced(ctx context.Context, tx *store.Tx, d Deps, src []byte, line in
 	}
 	m, err := MergeMarkdown(ctx, tx, d, "<stdin>", &doc, base, stored, nil, cache.Options{}, MergeAll{})
 	if err == nil {
-		WarnNewQuestions(tx, &stored, m.Saved)
+		if err := CheckNewQuestions(ctx, tx, &stored, m.Saved); err != nil {
+			return Merged{}, fmt.Errorf("<stdin>: %w", err)
+		}
 	}
 	return m, err
 }
@@ -464,21 +523,18 @@ func CheckSlugFree(ctx context.Context, tx *store.Tx, id, slug string) error {
 	return fmt.Errorf("plans update: a plan with slug %s already exists (%s)", slug, other)
 }
 
-// WarnQuestion warns about a question that isn't written as a choice. It's saved anyway: the user can
-// still answer it in words.
+// WarnQuestion warns about a question or action that isn't written so that the user can answer it. It's saved anyway.
 func WarnQuestion(tx *store.Tx, doc plan.Document, b plan.Blocker) {
 	for _, msg := range QuestionWarnings(doc, b) {
 		tx.Warn("%s %s", doc.Plan.Slug, msg)
 	}
 }
 
+// QuestionWarnings are what mdplan.CheckQuestion finds, each starting with the number.
 func QuestionWarnings(doc plan.Document, b plan.Blocker) []string {
 	var out []string
-	if ps := mdplan.QuestionProblems(b); len(ps) > 0 {
-		out = append(out, fmt.Sprintf("%s: the question %s. Write %s", b.Slug, strings.Join(ps, ", and "), mdplan.QuestionFormat))
-	}
-	if p := mdplan.NothingToApprove(doc, b); p != "" {
-		out = append(out, b.Slug+": the question "+p)
+	for _, p := range mdplan.CheckQuestion(doc, b).All() {
+		out = append(out, fmt.Sprintf("%s: the %s %s", b.Slug, whatAsked(b), p))
 	}
 	return out
 }

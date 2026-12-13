@@ -27,8 +27,8 @@ func (t *Tx) AllowBlockerChange(ids ...string) {
 	}
 }
 
-// forUser reports whether the user makes this change themselves, or gad does what they asked it to.
-func (t *Tx) forUser() bool {
+// ForUser reports whether the user makes this change themselves, or gad does what they asked it to.
+func (t *Tx) ForUser() bool {
 	return t.by.Session == "human" || t.by.Actor == "user" || t.by.Actor == "gad"
 }
 
@@ -40,7 +40,7 @@ func Theirs(c plan.Comment) bool {
 // mayLetGo reports whether this change may drop or replace the question or action, or free what it holds up. stored is
 // its outcome as saved.
 func (t *Tx) mayLetGo(ctx context.Context, planID, id, stored string) (bool, error) {
-	if t.forUser() || t.allowed[id] {
+	if t.ForUser() || t.allowed[id] {
 		return true, nil
 	}
 	return t.userLetsGo(ctx, planID, id, stored) // questionops.go
@@ -49,7 +49,7 @@ func (t *Tx) mayLetGo(ctx context.Context, planID, id, stored string) (bool, err
 // keepReply puts a reply that an agent clears or writes over into the thread, when it isn't there yet, so that it
 // still counts as written by the user (mayLetGo).
 func (t *Tx) keepReply(ctx context.Context, planID, id, reply string) error {
-	if t.forUser() || reply == "" || strings.HasPrefix(reply, plan.MarkDropped) {
+	if t.ForUser() || reply == "" || strings.HasPrefix(reply, plan.MarkDropped) {
 		return nil
 	}
 	cs, err := t.Comments(ctx, planID)

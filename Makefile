@@ -13,7 +13,7 @@ GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/i
 # `make ui gad` must finish the page before gad embeds it, even with -j in MAKEFLAGS.
 .NOTPARALLEL:
 
-.PHONY: gad dev dev-shared ui ui-check tools hooks lint generate check-generated sql-check test test-docker check ci ci-static db db-status db-down db-redo
+.PHONY: gad dev dev-shared ui ui-check notices tools hooks lint generate check-generated sql-check test test-outside test-docker check ci ci-static db db-status db-down db-redo
 
 # The Go module is in go/; `go -C go` runs the go command there.
 
@@ -43,6 +43,10 @@ ui: ui/node_modules
 ui-check: ui/node_modules
 	cd ui && npm run check
 
+# The licenses of what gad contains, for the release archives. Run it after adding or removing a dependency.
+notices: ui/node_modules
+	@utils/release/internal/third-party-notices.sh > THIRD_PARTY_NOTICES.txt.new && mv THIRD_PARTY_NOTICES.txt.new THIRD_PARTY_NOTICES.txt || { rm -f THIRD_PARTY_NOTICES.txt.new; exit 1; }
+
 ui/node_modules: ui/package.json ui/package-lock.json
 	cd ui && npm ci
 	@touch $@
@@ -71,6 +75,12 @@ check-generated:
 test:
 	go -C go test ./...
 
+# The tests that compare gad with a file outside go/ (a skill, AGENTS.md, install.sh). Go's test cache only sees changes
+# inside the module, so it replays an old pass when just such a file changed: these run each time.
+test-outside:
+	go -C go test -count=1 ./internal/mdplan ./internal/release
+	go -C go test -count=1 -run '^(TestStepsMatchTheSkill|TestAgentLines)$$' ./api ./cli
+
 # A gad server and two machines as Linux containers, each with its own hostname and checkout. Needs Docker, so ci doesn't run it. KEEP=1 leaves them running, with the page published.
 test-docker:
 	utils/make/docker-machines.sh
@@ -88,12 +98,14 @@ check:
 	@echo "== sql-check"; utils/checks/sql-check.sh
 	@echo "== sqlc diff"; $(MAKE) --no-print-directory check-generated
 	@echo "== go test"; go -C go test ./...
+	@echo "== tests of files outside go/"; $(MAKE) --no-print-directory test-outside
 
 # Every check CI runs on the whole codebase (not just the changed lines, as the hooks do), with -race, fast
 # ones first. Needs `make tools`. CI runs gitleaks, the size check and govulncheck as separate
 # steps: they need the PR's commit range or the allowlist (.github/workflows/check.yml).
 # GO_TEST_FLAGS adds flags to go test, such as -coverprofile.
 ci: ci-static
+	@echo "== tests of files outside go/"; $(MAKE) --no-print-directory test-outside
 	@echo "== go test -race"; go -C go test -race $(GO_TEST_FLAGS) -timeout 25m ./... # on one CI runner gad/cli alone took 10 minutes
 
 # Every check in ci but the tests: CI's static job. Its test jobs run the tests in shards

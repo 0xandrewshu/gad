@@ -249,3 +249,27 @@ func TestCarryOutEdit(t *testing.T) {
 		t.Errorf("verification is %q", *got)
 	}
 }
+
+// TestHoldsDrafts: the requests whose drafted changes are lost when they're dropped.
+func TestHoldsDrafts(t *testing.T) {
+	some := json.RawMessage(`{"changes": [{}]}`)
+	for _, c := range []struct {
+		status, step string
+		checkOnly    bool
+		proposal     json.RawMessage
+		want         bool
+	}{
+		{StatusOpen, StepDraft, true, some, true},
+		{StatusOpen, StepQuestions, true, some, true}, // drafted, but it asks something first
+		{StatusReady, StepAnswers, true, some, true},
+		{StatusOpen, StepQuestions, true, nil, false},
+		{StatusOpen, StepQuestions, false, some, false}, // its changes were to be made at once
+		{StatusReview, StepChecking, true, some, false},
+		{StatusDropped, "", true, some, false},
+	} {
+		r := Request{Status: c.status, Step: &c.step, CheckOnly: c.checkOnly, Proposal: c.proposal}
+		if got := r.HoldsDrafts(); got != c.want {
+			t.Errorf("%s/%s, check only %t, proposal %s: %t, want %t", c.status, c.step, c.checkOnly, c.proposal, got, c.want)
+		}
+	}
+}

@@ -36,7 +36,7 @@ export function BlockersSection({ live, html }: { live: Live; html: string }) {
       )}
       {back.length > 0 && (
         <>
-          <h3>In review</h3>
+          <h3>With an agent</h3>
           <Rows live={live} blockers={back} />
         </>
       )}

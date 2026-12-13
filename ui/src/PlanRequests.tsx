@@ -1,5 +1,7 @@
+import { ChevronDown } from 'lucide-react'
 import { Menu } from '@base-ui/react/menu'
 import { useRef, useState } from 'react'
+import { MarkIcon } from './components/icons'
 import { send, setRequestPriority, type SetData } from './api'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
@@ -31,7 +33,7 @@ export function NewRequest({ slug, plans, sent }: { slug: string; plans: Plan[];
         </Button>
         <Menu.Root onOpenChange={(o) => o && (picked.current = false)}>
           <Menu.Trigger render={<Button variant="go" className="split-more" ref={arrow} aria-label="More kinds of request" />}>
-            <span aria-hidden="true">▾</span>
+            <ChevronDown />
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Positioner className="menu-at" align="end" sideOffset={4}>
@@ -104,7 +106,7 @@ export function RequestsTab({ planID, requests, error, set }: {
         const [mark, text] = statusOf(r)
         return (
           <span className={`st st-${turnOf(r)}`}>
-            {mark} {text}
+            <MarkIcon mark={mark} /> {text}
           </span>
         )
       },

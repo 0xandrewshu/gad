@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { get, type SetData } from './api'
 import type { Page, PageAgent } from './plan'
-import { isLive } from './status'
+import { atWork } from './status'
 
 export type Live = {
   page: Page
@@ -32,7 +32,8 @@ export async function saveNow(live: Live, send: () => Promise<Page>) {
 }
 
 /** The plan, with the agents that work on it kept up to date. useGet does that for what's in the database,
- * which doesn't have how far an agent is. */
+ * which tells of a run's start and end but not of the stages in between: those are asked for here, while there's work, so
+ * that each one doesn't make every open page load its whole plan. */
 export function useLive(page: Page, setPage: SetData<Page>, hold: (save: Promise<unknown>) => void): Live {
   const latest = useRef(page)
   const changes = useRef(0)
@@ -48,7 +49,7 @@ export function useLive(page: Page, setPage: SetData<Page>, hold: (save: Promise
     changes.current++
     latest.current = page
   }, [page])
-  const busy = page.agent.runs.some(isLive)
+  const busy = atWork(page.agent).length > 0
   useEffect(() => {
     if (!busy) return
     const path = `/api/plans/${encodeURIComponent(latest.current.slug)}`
@@ -60,8 +61,8 @@ export function useLive(page: Page, setPage: SetData<Page>, hold: (save: Promise
       const current = () => !abort.signal.aborted && changes.current === at && saves.current.size === 0
       try {
         const agent = await get<PageAgent>(`${path}/agent`, abort.signal)
-        const was = latest.current.agent.runs.filter(isLive)
-        const ended = was.some((r) => !isLive(agent.runs.find((x) => x.task === r.task)))
+        const still = atWork(agent)
+        const ended = atWork(latest.current.agent).some((key) => !still.includes(key))
         const now = ended ? await get<Page>(path, abort.signal) : { ...latest.current, agent }
         if (current()) put(now, ended ? 'loaded' : 'part')
       } catch {

@@ -91,20 +91,7 @@ These are the rules for "design", which they call the body:
 
 `, opening, maxRaised, mdplan.QuestionRules)
 	c.material(&b, doc, q, dir)
-	replacedBy := plan.MarkDropped + " replaced by " + q.Slug + ":"
-	for _, o := range doc.Blockers {
-		if o.Outcome != nil && strings.HasPrefix(*o.Outcome, replacedBy) {
-			text := "Title: " + o.Title + "\n"
-			if o.Body != nil {
-				text += "\n" + *o.Body + "\n"
-			}
-			if said := allSaid(thread, o.ID); said != "" { // their last words on it too
-				text += "\nWhat was said on it:\n\n" + said
-			}
-			fmt.Fprintf(&b, "This one replaces %s, shown here so that you can see what was meant first:\n\n", o.Slug)
-			tagged(&b, "replaced", text)
-		}
-	}
+	replacedMaterial(&b, doc, q, thread)
 	if said := threadOf(thread, q.ID); said != "" {
 		b.WriteString("What was said about this question or action before, oldest first:\n\n")
 		tagged(&b, "thread", said)
@@ -112,9 +99,45 @@ These are the rules for "design", which they call the body:
 	b.WriteString("What the user answered:\n\n")
 	tagged(&b, "answer", *q.Outcome)
 
+	if others := otherQuestions(doc, q.ID); others != "" {
+		b.WriteString("The plan's other questions. This is newer than the plan's file:\n\n")
+		tagged(&b, "questions", others)
+	}
+	b.WriteString(changesHow([]string{"plan " + doc.Plan.Slug}) + correctionsHow)
+	return b.String()
+}
+
+// replacedMaterial is what q replaces, with what was said on it.
+func replacedMaterial(b *strings.Builder, doc plan.Document, q *plan.Blocker, thread []plan.Comment) {
+	for _, o := range replacedBy(doc, q) {
+		text := "Title: " + o.Title + "\n"
+		if o.Body != nil {
+			text += "\n" + *o.Body + "\n"
+		}
+		if said := allSaid(thread, o.ID); said != "" { // their last words on it too
+			text += "\nWhat was said on it:\n\n" + said
+		}
+		fmt.Fprintf(b, "%s replaces %s, shown here so that you can see what was meant first:\n\n", q.Slug, o.Slug)
+		tagged(b, "replaced", text)
+	}
+}
+
+// replacedBy are the questions and actions that q took the place of.
+func replacedBy(doc plan.Document, q *plan.Blocker) []plan.Blocker {
+	var out []plan.Blocker
+	for _, o := range doc.Blockers {
+		if o.Outcome != nil && strings.HasPrefix(*o.Outcome, plan.MarkDropped+" replaced by "+q.Slug+":") {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// otherQuestions are the plan's questions but q, each with its answer, one to a line.
+func otherQuestions(doc plan.Document, but ...string) string {
 	var others strings.Builder
 	for _, o := range doc.Blockers {
-		if o.Kind != plan.BlockerQuestion || o.ID == q.ID {
+		if o.Kind != plan.BlockerQuestion || slices.Contains(but, o.ID) {
 			continue
 		}
 		state := "open"
@@ -126,12 +149,7 @@ These are the rules for "design", which they call the body:
 		}
 		fmt.Fprintf(&others, "- Question %s: %s (%s)\n", o.Slug, o.Title, state)
 	}
-	if others.Len() > 0 {
-		b.WriteString("The plan's other questions. This is newer than the plan's file:\n\n")
-		tagged(&b, "questions", others.String())
-	}
-	b.WriteString(changesHow([]string{"plan " + doc.Plan.Slug}))
-	return b.String()
+	return others.String()
 }
 
 // wroteSince reports whether the user wrote on blocker id after the time since.
@@ -146,29 +164,73 @@ func wroteSince(cs []plan.Comment, id, since string) bool {
 	})
 }
 
+// raisedQuestion is a question that a review raises, as the agent wrote it.
+type raisedQuestion struct {
+	Title, Design string
+	Tasks         []string
+}
+
+// text is its title and body as they're filed.
+func (q raisedQuestion) text() (title, body string) {
+	title = strings.TrimSpace(strings.TrimPrefix(strings.Join(strings.Fields(q.Title), " "), "Decision:"))
+	return title, strings.TrimSpace(q.Design)
+}
+
+// unfiled is what's wrong with it as one of the plan's questions, each a sentence. before are those raised before it.
+// refused is the first reason for which saveReview can't file it, "" for none.
+func (q raisedQuestion) unfiled(doc plan.Document, before []raisedQuestion) (out []string, refused string) {
+	title, body := q.text()
+	switch err := mdplan.CheckField(body); {
+	case title == "":
+		refused = "a question has no title"
+	case body == "":
+		refused = fmt.Sprintf("the question %q is empty", title)
+	case err != nil:
+		refused = err.Error()
+	}
+	clash := func(why string) { // with the plan, or with another of them
+		out = append(out, why)
+		if refused == "" {
+			refused = why
+		}
+	}
+	if i := slices.IndexFunc(doc.Blockers, func(o plan.Blocker) bool { return o.Kind == plan.BlockerQuestion && strings.EqualFold(o.Title, title) }); i >= 0 && title != "" {
+		clash(fmt.Sprintf("It asks %q, which is question %s.", title, doc.Blockers[i].Slug))
+	}
+	if slices.ContainsFunc(before, func(o raisedQuestion) bool { t, _ := o.text(); return strings.EqualFold(t, title) }) && title != "" {
+		clash(fmt.Sprintf("It asks %q twice.", title))
+	}
+	if body != "" && !mdplan.HasOptions(body) && len(newQuestion{title: title, body: body}.wrong(doc)) == 0 {
+		out = append(out, "The question has no options to pick from.")
+	}
+	for _, number := range q.Tasks {
+		if !slices.ContainsFunc(doc.Tasks, func(t plan.Task) bool { return t.Slug == number && t.Kind.InTaskList() }) &&
+			!slices.ContainsFunc(doc.Blockers, func(b plan.Blocker) bool { return b.Kind.OnUser() && b.Slug == number }) {
+			clash(fmt.Sprintf("It says that Task %s needs the answer, and the plan has none.", number))
+		}
+	}
+	return out, refused
+}
+
 // saveReview posts a review under the answer it's about, and files its questions. said has what both need.
-func (c Config) saveReview(ctx context.Context, tx *store.Tx, doc plan.Document, about *plan.Blocker, reply agent.Reply, said plan.Comment) error {
+func (c Config) saveReview(ctx context.Context, tx *store.Tx, doc plan.Document, about *plan.Blocker, reply agent.Reply, said plan.Comment, read seen) error {
 	var out struct {
 		Verdict   string
 		Settled   bool
 		Reply     string
-		Questions []struct {
-			Title, Design string
-			Tasks         []string
-		}
+		Questions []raisedQuestion
+		Changes   []store.Proposed
 	}
 	if err := json.Unmarshal(reply.Output, &out); err != nil {
 		return badReply("%v", err)
 	}
 	// It judged the thread as it was when it started. With more from the user since, it mustn't close it.
-	if said.StartedAt != nil {
-		comments, err := tx.Comments(ctx, doc.Plan.ID)
-		if err != nil {
-			return err
-		}
-		if wroteSince(comments, about.ID, *said.StartedAt) {
-			return &agent.Error{Problem: agent.Failed, Detail: "you wrote on it while it was being checked: send it again"}
-		}
+	comments, err := tx.Comments(ctx, doc.Plan.ID)
+	if err != nil {
+		return err
+	}
+	if wroteSince(comments, about.ID, read.at) {
+		return &agent.Error{Problem: agent.Failed, Detail: "you wrote on it while it was being checked: send it again"}
 	}
 	if out.Reply = strings.TrimSpace(out.Reply); out.Reply == "" {
 		return badReply("it has no reply")
@@ -183,16 +245,19 @@ func (c Config) saveReview(ctx context.Context, tx *store.Tx, doc plan.Document,
 		out.Verdict = plan.VerdictConcern
 	}
 
-	fresh, err := planFresh(ctx, tx, doc.Plan.ID, said.StartedAt) // before this save writes
+	moved, err := read.moved(ctx, tx, store.WorkflowReview, out.Changes, reply) // before this save writes
 	if err != nil {
 		return err
+	}
+	if len(moved) > 0 {
+		out.Reply = notMade(moved, out.Changes, whereProposed) + out.Reply
 	}
 	reviewed := *about // adding to doc.Blockers can move what it points to
 	var raised []plan.Blocker
 	var started []string
-	for _, q := range out.Questions {
-		title := strings.TrimSpace(strings.TrimPrefix(strings.Join(strings.Fields(q.Title), " "), "Decision:"))
-		design := strings.TrimSpace(q.Design)
+	var notes []string // what each one is filed with, though it's wrong
+	for n, q := range out.Questions {
+		title, design := q.text()
 		d := plan.Blocker{ID: plan.NewID(), PlanID: doc.Plan.ID, Title: title, Kind: plan.BlockerQuestion, Body: &design}
 		if title == "" {
 			return badReply("a question has no title")
@@ -203,11 +268,11 @@ func (c Config) saveReview(ctx context.Context, tx *store.Tx, doc plan.Document,
 			}
 			return badReply("it asks %q, which is question %s", title, doc.Blockers[i].Slug)
 		}
-		if why := badQuestion(d); why != "" {
-			return badReply("%s", why)
+		if design == "" {
+			return badReply("the question %q is empty", title)
 		}
-		if !mdplan.HasOptions(design) {
-			return badReply("the question %q has no options", title)
+		if err := mdplan.CheckField(design); err != nil {
+			return badReply("%s", err)
 		}
 		doc.Blockers = append(doc.Blockers, d)
 		for _, number := range q.Tasks {
@@ -231,6 +296,8 @@ func (c Config) saveReview(ctx context.Context, tx *store.Tx, doc plan.Document,
 			}
 		}
 		raised = append(raised, d)
+		on := onQuestion(n)
+		notes = append(notes, read.left.note(func(s string) bool { return s == on }))
 	}
 	if len(started) > 0 {
 		out.Reply += fmt.Sprintf("\n\nAn agent had already started on %s, so the new question doesn't stop it. gad doesn't tell that agent.", strings.Join(started, " and "))
@@ -249,7 +316,7 @@ func (c Config) saveReview(ctx context.Context, tx *store.Tx, doc plan.Document,
 	if _, err := tx.SaveResolved(ctx, doc, closed, plan.NewID); err != nil {
 		return err
 	}
-	entries, err := c.questionChanges(ctx, tx, doc, b, reply, fresh, store.WorkflowReview)
+	entries, err := c.questionChanges(ctx, tx, doc, *b, *b, out.Changes, reply, moved, read.left, store.WorkflowReview)
 	if err != nil {
 		return err
 	}
@@ -259,10 +326,13 @@ func (c Config) saveReview(ctx context.Context, tx *store.Tx, doc plan.Document,
 	if err != nil {
 		return err
 	}
-	for _, d := range raised {
+	for i, d := range raised {
 		from := plan.Comment{
 			BlockerID: plan.NullID(d.ID), ParentID: plan.NullID(review.ID), Kind: plan.CommentRaised,
 			Body: fmt.Sprintf("An agent reviewed the answer to question %s (%s), and found this left open.", reviewed.Slug, reviewed.Title),
+		}
+		if notes[i] != "" {
+			from.Body += "\n\n" + notes[i]
 		}
 		if _, err := c.Agents.say(ctx, tx, from, reply.Session); err != nil {
 			return err

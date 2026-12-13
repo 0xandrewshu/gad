@@ -1,6 +1,6 @@
 -- +goose Up
 
--- A blocker is resolved, not cleared The open_blockers view and the history triggers name the column too,
+-- A blocker is resolved, not cleared. The open_blockers view and the history triggers name the column too,
 -- and the triggers also as a key in the JSON they write, so they're made again.
 DROP TRIGGER blockers_history_insert;
 DROP TRIGGER blockers_history_update;

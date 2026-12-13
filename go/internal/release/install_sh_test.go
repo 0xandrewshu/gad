@@ -1,11 +1,14 @@
 package release
 
 import (
+	"cmp"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gad/internal/release/releasetest"
 )
@@ -32,7 +35,7 @@ func runInstall(t *testing.T, srv *releasetest.GitHub, dir string, env ...string
 	cmd := exec.Command("sh")
 	cmd.Stdin = script
 	cmd.Env = append([]string{
-		"PATH=/usr/bin:/bin", "HOME=" + dir, "GITHUB_API_URL=" + srv.URL, "GH_TOKEN=test-token",
+		"PATH=/usr/bin:/bin", "HOME=" + dir, "GITHUB_API_URL=" + srv.URL,
 	}, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -80,6 +83,40 @@ func TestInstallLatestPrerelease(t *testing.T) {
 	}
 }
 
+// TestInstallLimit: a token is used once the limit for requests without one is reached, and only then (the fake GitHub
+// fails the test for one it doesn't need).
+func TestInstallLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit bool
+		code  int // the status of a limited request; 403 if 0
+		env   string
+		want  string
+	}{
+		{"an expired token that isn't needed", false, 0, "GH_TOKEN=expired", "Installed gad v1.2.3"},
+		{"a token", true, 0, "GH_TOKEN=test-token", "Installed gad v1.2.3"},
+		{"a token after a 429", true, http.StatusTooManyRequests, "GH_TOKEN=test-token", "Installed gad v1.2.3"},
+		{"no token", true, 0, "X=", "gh auth login"},
+		{"a bad token", true, 0, "GH_TOKEN=wrong", "gh auth login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := fakeReleases(t, "new", false)
+			if tc.limit {
+				srv.LimitWith(cmp.Or(tc.code, http.StatusForbidden))
+			}
+			start := time.Now()
+			out, err := runInstall(t, srv, t.TempDir(), tc.env)
+			if !strings.Contains(out, tc.want) || (err == nil) != strings.HasPrefix(tc.want, "Installed") {
+				t.Errorf("err %v, want %q in:\n%s", err, tc.want, out)
+			}
+			// A 429 without a token goes to the token at once: curl's retries would wait about 7 seconds.
+			if d := time.Since(start); d > 4*time.Second {
+				t.Errorf("took %v: the install waited out curl's retries before trying the token", d)
+			}
+		})
+	}
+}
+
 // TestInstallFails: whatever goes wrong, the gad already installed stays as it was.
 func TestInstallFails(t *testing.T) {
 	for _, tc := range []struct {
@@ -89,7 +126,6 @@ func TestInstallFails(t *testing.T) {
 		want    string
 	}{
 		{"checksum", true, "", "checksum mismatch"},
-		{"bad token", false, "GH_TOKEN=wrong", "gh auth login"},
 		{"no such version", false, "GAD_VERSION=v9.9.9", "can't read release v9.9.9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

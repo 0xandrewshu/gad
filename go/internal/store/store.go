@@ -30,6 +30,7 @@ type Store struct {
 	path  string           // the file; "" in memory
 	known int64            // the newest version of the database that this gad knows; 0: not checked
 	clock func() time.Time // nil means time.Now; tests set it
+	last  lastTime         // what now returned last
 
 	backup string // see Backup
 
@@ -39,6 +40,9 @@ type Store struct {
 	warn  func(string)   // gets each status the blocked sync moves; see SetWarn
 	force bool           // see SetForce
 	saved func([]string) // see SetSaved
+
+	slow      func(WriteTiming) // see SetSlow
+	slowAfter time.Duration     // SlowWrite when 0; tests set it
 
 	// beforeCommit, when tests set it, runs after Update's fn succeeds and before the commit; an
 	// error from it fails the Update as a write error would, after every write has run.

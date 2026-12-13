@@ -222,18 +222,18 @@ func TestReviewStarted(t *testing.T) {
 	}
 }
 
-// TestBadReview: a review that isn't right is refused as a whole.
+// TestBadReview: a review that gad can't save is refused as a whole, after its agent had the chance to put it right.
 func TestBadReview(t *testing.T) {
 	for _, tc := range []struct {
 		name, detail string
 		out          map[string]any
 	}{
-		{"verdict", "its verdict", review("bad")},
+		{"verdict", "its verdict", review("bad")}, // not a review at all: not asked again
 		{"no reply", "no reply", map[string]any{"verdict": "fine", "reply": "", "questions": []string{}}},
 		{"a question the plan has", "which is question 1.2", review("concern", question("which Version?", raised))},
 		{"twice the same", "twice", review("concern", question("Why?", raised), question("Why?", raised))},
 		{"no title", "no title", review("concern", question(" ", raised))},
-		{"no options", "has no options", review("concern", question("Why?", "Say it."))},
+		{"empty", "is empty", review("concern", question("Why?", " "))},
 		{"a heading", "is a heading", review("concern", question("Why?", "x\n## y\n"+raised))},
 		{"no such task", "Task 9.9", review("concern", question("Why?", raised, "9.9"))},
 		{"too many", "4 questions", review("concern", question("1?", raised), question("2?", raised), question("3?", raised), question("4?", raised))},
@@ -244,6 +244,13 @@ func TestBadReview(t *testing.T) {
 			n := len(f.doc().Blockers)
 			f.send("1.1")
 			f.run(0).reply(tc.out)
+			if tc.name != "verdict" && tc.name != "no reply" {
+				again := f.run(1)
+				if !strings.Contains(again.req.Prompt, "<findings>\n- On question ") {
+					t.Errorf("the second prompt has no findings:\n%s", again.req.Prompt)
+				}
+				again.reply(tc.out)
+			}
 			f.wait("1.1 failed bad_reply")
 			if d := f.agents.page(f.doc(), plan.StoredPlan{}, f.agents.Dir).Runs[0].Detail; !strings.Contains(d, tc.detail) {
 				t.Errorf("detail %q", d)

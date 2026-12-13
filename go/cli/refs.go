@@ -429,9 +429,17 @@ func createRequestBlockers(env Env, dbPath string, dryRun bool, in ops.BulkInput
 					return nil, in.ItemErr(i, err)
 				}
 				b.Priority = plan.Priority(priority)
+				asked := plan.Blocker{Kind: b.Kind, Title: b.Title, Body: b.Body}
+				if err := ops.RefuseQuestion(tx, plan.Document{}, asked); err != nil {
+					return nil, in.ItemErr(i, err)
+				}
 				made, err := tx.AddRequestBlocker(ctx, ref, b)
 				if err != nil {
 					return nil, in.ItemErr(i, err)
+				}
+				asked.Slug = made.Slug
+				for _, msg := range ops.QuestionWarnings(plan.Document{}, asked) {
+					tx.Warn("request %s: %s", ref, msg)
 				}
 				if r.ID != "" && made.RequestID != r.ID { // the output is the one request
 					return nil, in.ItemErr(i, fmt.Errorf("request %s isn't request %s, which the first item names: one request at a time", ref, r.Slug))

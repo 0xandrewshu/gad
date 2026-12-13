@@ -1,10 +1,11 @@
 // The machines that run gad against this server: GET /api/machines, and how
-// the pages name where something was done, the machine first ("on studio, feat/search"). Kept apart from React so
+// the pages name where something was done, the machine first ("on laptop, feat/search"). Kept apart from React so
 // node's test runner can check it.
 
+import { adminHref } from './adminData.ts'
 import type { Machine } from './plan'
 
-/** A machine as the Machines page shows it (PageMachine in go/api/machinesview.go). */
+/** A machine as the Admin page's Machines tab shows it (PageMachine in go/api/machinesview.go). */
 export type PageMachine = {
   id: string
   name: string
@@ -20,16 +21,16 @@ export type PageMachine = {
   in_progress: { plan: string; plan_title: string; task: string; title: string; started_at: string; branch: string | null }[]
 }
 
-/** A machine's link on the Machines page. */
-export const machineHref = (m: Machine) => `/machines#m-${encodeURIComponent(m.id)}`
+/** A machine's link on the Admin page's Machines tab. */
+export const machineHref = (m: Machine) => `${adminHref('machines')}#m-${encodeURIComponent(m.id)}`
 
-/** Where something was done, the machine first: "on studio, feat/search", or what of that is known. */
+/** Where something was done, the machine first: "on laptop, feat/search", or what of that is known. */
 export function onMachine(machine: Machine | null | undefined, branch: string | null | undefined): string {
   if (machine) return branch ? `on ${machine.name}, ${branch}` : `on ${machine.name}`
   return branch ?? ''
 }
 
-/** The machines of some workspaces, once each, in the order first seen: "studio and travel-mac". */
+/** The machines of some workspaces, once each, in the order first seen: "laptop and desktop". */
 export function machineNames(ws: { machine: Machine | null }[]): string {
   const names = [...new Set(ws.map((w) => w.machine?.name).filter((n): n is string => !!n))]
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`

@@ -84,7 +84,7 @@ func TestReplyEdges(t *testing.T) {
 func TestUndoDeletedReply(t *testing.T) {
 	t.Parallel()
 	u := newUndoDB(t)
-	q := blockerOf(t, u.run("setup", "blockers", "create", `{"kind": "user_question", "plan_id": "p", "title": "Keep it?"}`))
+	q := blockerOf(t, u.run("setup", "blockers", "create", `{"kind": "user_question", "plan_id": "p", "title": "Keep it?", "body": "It is old. Should it stay?"}`))
 	u.run("setup", "blockers", "update", q.ID, `{"outcome": "Yes"}`)
 	u.undo(u.do("human", "blockers", "delete", q.ID))
 	if b := blockerOf(t, u.run("setup", "blockers", "get", q.ID)); b.Status != "ready" {

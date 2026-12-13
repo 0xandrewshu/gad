@@ -1,6 +1,6 @@
 -- +goose Up
 
--- Requests : the user asks to close, archive, combine or spin off plans. An agent that can only read
+-- Requests: the user asks to close, archive, combine or spin off plans. An agent that can only read
 -- checks it and proposes the changes, and gad makes them. What it can't settle is an issue: a comment on the request,
 -- which the user answers.
 --

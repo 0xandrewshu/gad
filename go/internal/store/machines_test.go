@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"gad/internal/plan"
 )
@@ -238,7 +239,22 @@ func TestMergeMachines(t *testing.T) {
 	if _, err := s.DB().Exec("UPDATE machines SET revoked_at = '2026-12-09T00:00:00Z' WHERE id = ?", old.ID); err != nil {
 		t.Fatal(err)
 	}
+	ctx := context.Background()
+	if err := s.Update(ctx, func(tx *Tx) error {
+		return tx.ClaimRun(ctx, RunStage{Entity: RunRequest, RowID: "r", Session: "serve-x", Kind: "check", Stage: StageQueued, MachineID: old.ID}, time.Minute)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := merge(old.ID, cur.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.View(ctx, func(tx *Tx) error {
+		st, err := tx.LastRunStage(ctx, RunRequest, "r", "check")
+		if err == nil && (st == nil || st.MachineID != cur.ID) {
+			t.Errorf("the stage of a run on it: %+v, want it on the remaining machine", st)
+		}
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	var n, left int

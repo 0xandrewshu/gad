@@ -211,8 +211,19 @@ func reopenRequest(tx *store.Tx, r *http.Request, _ requestIn) error {
 	return err
 }
 
-func cancelRequest(tx *store.Tx, r *http.Request, _ requestIn) error {
-	_, err := tx.CancelRequest(r.Context(), r.PathValue("number"))
+// cancelRequest drops a request. One that holds drafts is dropped only as the page showed it, as discard does: a check may
+// have drafted them since, and the user was never asked about losing them.
+func cancelRequest(tx *store.Tx, r *http.Request, in requestIn) error {
+	req, err := tx.Request(r.Context(), r.PathValue("number"))
+	if err != nil {
+		return err
+	}
+	if req.HoldsDrafts() {
+		if err := unchanged(req.UpdatedAt, in.UpdatedAt, "request"); err != nil {
+			return err
+		}
+	}
+	_, err = tx.CancelRequest(r.Context(), req.ID)
 	return err
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { Fold, TaskIcon } from './components/icons'
 import { Bits, Html } from './Html'
-import { labelOf, needsOf, STATE, stateOf } from './needs'
+import { labelOf, needsOf, stateOf } from './needs'
 import { isDone, taskHref, type Page, type Section, type Task } from './plan'
 
 /** The plan's headings. Task Breakdown and the Work Log list their phases: the tasks are in the other
@@ -35,7 +36,9 @@ function ContentsSection({ section: s, at }: { section: Section; at: string }) {
       <div className="contents-head">
         {link(s.anchor, s.title, open ? at === s.anchor : reading)}
         {s.entries.length > 0 && !phases && (
-          <button type="button" aria-label={`Entries in ${s.title}`} aria-expanded={open} aria-controls={list} onClick={() => setPinned(!open)} />
+          <button type="button" aria-label={`Entries in ${s.title}`} aria-expanded={open} aria-controls={list} onClick={() => setPinned(!open)}>
+            <Fold open={open} />
+          </button>
         )}
       </div>
       {phases && <div className="contents-phases">{s.groups.map((g) => link(g.anchor, g.title, at === g.anchor || g.entries.includes(at)))}</div>}
@@ -76,7 +79,7 @@ function OutlineTask({ page, task: t, current }: { page: Page; task: Task; curre
   return (
     <div className={`task${isDone(t) ? ' done' : ''}`} aria-current={current || undefined}>
       <span role="img" aria-label={label} title={label}>
-        {STATE[stateOf(t)].mark}
+        <TaskIcon state={stateOf(t)} />
       </span>
       <div>
         <a className="name" href={taskHref(t)} title={t.title}>
@@ -104,7 +107,9 @@ export function useCurrentInView(at: string) {
     const [s, c] = [side.getBoundingClientRect(), current.getBoundingClientRect()]
     const head = 48 // the sticky "Contents … Hide"
     if (c.top < s.top + head) side.scrollTop -= s.top + head - c.top
-    else if (c.bottom > s.bottom) side.scrollTop += c.bottom - s.bottom + 8
+    // Its end may be below the window, or behind the Blockers tab's Agents panel.
+    const bottom = Math.min(s.bottom, innerHeight, side.querySelector('.send')?.getBoundingClientRect().top ?? innerHeight)
+    if (c.top >= s.top + head && c.bottom > bottom) side.scrollTop += c.bottom - bottom + 8
   }, [at])
   return ref
 }

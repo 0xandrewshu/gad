@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cancellable, reopenable, agentLine, answerCall, CLARIFY, NEW, OTHER, otherNote, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, requestsOfPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, sidebarOrder, REVIEW, conversationOf, nextSort, readSort, sortOf, sortRequests, writeSort } from './requestsData.ts'
+import { canReopen, cancellable, dropCall, holdsDrafts, inFlight, reopenable, agentLine, answerCall, CLARIFY, NEW, OTHER, otherNote, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, requestsOfPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, sidebarOrder, REVIEW, conversationOf, nextSort, readSort, sortOf, sortRequests, writeSort } from './requestsData.ts'
 
 const r = (slug, state, more = {}) => ({
   slug,
@@ -17,13 +17,13 @@ test('whose turn, and the status line', () => {
   assert.equal(turnOf(r('1', 'ready/answers', { issues: 2 })), 'ready')
   assert.equal(turnOf(r('1', 'review/checking')), 'review')
   assert.equal(turnOf(r('1', 'done/unchanged')), 'done')
-  assert.deepEqual(statusOf(r('1', 'open/questions', { issues: 2, open: 2 })), ['🚨', 'Ready for you · 2 blockers'])
-  assert.deepEqual(statusOf(r('1', 'open/questions', { issues: 2, open: 1 })), ['🚨', 'Ready for you · 1 of 2 left'])
-  assert.deepEqual(statusOf(r('1', 'open/failed')), ['🚨', 'Ready for you · agent failed'])
-  assert.deepEqual(statusOf(r('1', 'ready/answers', { issues: 2 })), ['📨', 'Needs review'])
-  assert.deepEqual(statusOf(r('1', 'done'), '14'), ['↩️', 'Undone by 14'])
-  assert.deepEqual(statusOf(r('1', 'review/applying')), ['⌛', 'In review · applying'])
-  assert.deepEqual(statusOf(r('1', 'dropped')), ['✖️', 'Dropped'])
+  assert.deepEqual(statusOf(r('1', 'open/questions', { issues: 2, open: 2 })), ['you', 'Ready for you · 2 blockers'])
+  assert.deepEqual(statusOf(r('1', 'open/questions', { issues: 2, open: 1 })), ['you', 'Ready for you · 1 of 2 left'])
+  assert.deepEqual(statusOf(r('1', 'open/failed')), ['you', 'Ready for you · agent failed'])
+  assert.deepEqual(statusOf(r('1', 'ready/answers', { issues: 2 })), ['ready', 'Needs review'])
+  assert.deepEqual(statusOf(r('1', 'done'), '14'), ['undone', 'Undone by 14'])
+  assert.deepEqual(statusOf(r('1', 'review/applying')), ['review', 'With an agent · applying'])
+  assert.deepEqual(statusOf(r('1', 'dropped')), ['dropped', 'Dropped'])
 })
 
 test('groups: the user first, the finished ones newest first, and empty ones left out', () => {
@@ -33,7 +33,7 @@ test('groups: the user first, the finished ones newest first, and empty ones lef
     [
       ['Ready for you', ['2', '4']],
       ['Needs review', ['6']],
-      ['In review', ['5']],
+      ['With an agent', ['5']],
       ['Done and dropped', ['9', '3']],
     ],
   )
@@ -97,7 +97,7 @@ test('the latest check, and changes in words', () => {
 test('a draft is the user\'s turn, and the Summary cards', () => {
   const d = r('1', 'open/draft')
   assert.equal(turnOf(d), 'you')
-  assert.deepEqual(statusOf(d), ['🚨', 'Ready for you · draft ready'])
+  assert.deepEqual(statusOf(d), ['you', 'Ready for you · draft ready'])
   assert.deepEqual(
     cards({ draft_plans: 1, blockers: 3, messages: 4, artifacts: 0 }).map((c) => `${c.n} ${c.text} ${c.href}`),
     ['1 plan with a draft #artifacts', '3 blockers #blockers', '4 messages #conversation', '0 artifacts #artifacts'],
@@ -130,10 +130,16 @@ test('planMatches: every word in the title or slug, titles that start with it fi
 })
 
 test('agentLine: the run under way, one waiting, one that failed, or a queued request with none yet', () => {
-  const a = (runs, more = {}) => ({ off: '', max: 2, running: 2, runs, ...more })
+  const a = (runs, more = {}) => ({ off: '', max: 2, running: 2, reviewer: true, runs, work: [], reviews: [], ...more })
   const run = (task, state, more = {}) => ({ task, state, started_at: '', problem: '', detail: '', ahead: 0, ...more })
-  assert.deepEqual(agentLine('review', a([run('check', 'running', { started_at: 't' })])), { kind: 'busy', text: 'An agent is checking this request', since: 't' })
-  assert.equal(agentLine('open', a([run('reply', 'waiting', { ahead: 1 })])).text, 'Waiting for an agent to start writing a reply to you: 1 ahead of it, 2 of 2 at work now')
+  assert.deepEqual(agentLine('review', a([run('check', 'running', { started_at: 't' })])), { kind: 'busy', text: 'An agent is writing the changes', since: 't' })
+  assert.equal(agentLine('open', a([run('reply', 'waiting', { ahead: 1 })])).text, 'Waiting for an agent to be free · 1 ahead · 2 of 2 at work now')
+  // The stages say more, also of a run on another server.
+  const stage = (stage) => ({ work: [{ task: 'check', kind: 'check', live: true, ahead: 0, stages: [{ stage, started_at: 't' }] }] })
+  assert.equal(agentLine('review', a([], stage('drafting'))).text, 'An agent is writing the changes')
+  assert.equal(agentLine('review', a([], stage('checking'))).text, 'Another agent is reviewing the drafts')
+  assert.equal(agentLine('review', a([], stage('rewriting'))).text, 'The agent is fixing its drafts')
+  assert.deepEqual(agentLine('open', a([], stage('queued'))), { kind: 'wait', text: 'Waiting for an agent to be free' })
   assert.equal(agentLine('open', a([run('check', 'failed', { problem: 'usage_limit' })])).kind, 'failed')
   assert.equal(agentLine('review', a([])).text, 'Queued: an agent starts on it in a few seconds')
   assert.equal(agentLine('review', a([], { off: 'not_installed' })).kind, 'off')
@@ -216,14 +222,14 @@ test('answerCall: Something else instead sends it back with its note; otherNote 
 
 test("a request's blocker reads as its stored state", () => {
   const at = (status, step = null) => {
-    const { mark, text } = blockerStatus({ status, step })
-    return `${mark} ${text}`
+    const { turn, text } = blockerStatus({ status, step })
+    return `${turn}: ${text}`
   }
-  assert.equal(at('open'), '🚨 Ready for you')
-  assert.equal(at('ready', 'clarify'), '📨 Needs review · asked to clarify')
-  assert.equal(at('review'), '⌛ In review')
-  assert.equal(at('done'), '✅ Done')
-  assert.equal(at('dropped'), '✖️ Dropped')
+  assert.equal(at('open'), 'you: Ready for you')
+  assert.equal(at('ready', 'clarify'), 'ready: Needs review · asked to clarify')
+  assert.equal(at('review'), 'review: With an agent')
+  assert.equal(at('done'), 'done: Done')
+  assert.equal(at('dropped'), 'dropped: Dropped')
 })
 
 test('a finished request is reopened, an open one closed, and a reopened one is closed or tried again', () => {
@@ -233,6 +239,29 @@ test('a finished request is reopened, an open one closed, and a reopened one is 
   assert.equal(cancellable({ status: 'review', step: 'queued', check_only: false }), true)
   assert.equal(cancellable({ status: 'open', step: 'reopened', check_only: false }), true)
   assert.equal(cancellable({ status: 'done', step: 'changed', check_only: false }), false)
+})
+
+test('any request in flight can be dropped from the list, and a draft goes with its changes', () => {
+  const at = (status, step) => [inFlight({ status }), dropCall({ status, step })]
+  assert.deepEqual(at('open', 'draft'), [true, 'discard'])
+  for (const [status, step] of [['open', 'questions'], ['open', 'failed'], ['open', 'reopened'], ['ready', 'answers'], ['review', 'queued'], ['review', 'checking']])
+    assert.deepEqual(at(status, step), [true, 'cancel'], `${status}/${step}`)
+  assert.equal(inFlight({ status: 'done' }), false)
+  assert.equal(inFlight({ status: 'dropped' }), false)
+  assert.equal(canReopen({ status: 'done', kind: 'update' }), true)
+  assert.equal(canReopen({ status: 'done', kind: 'undo' }), false, 'gad refuses it')
+  assert.equal(canReopen({ status: 'open', kind: 'update' }), false)
+})
+
+test('dropping asks first when drafted changes would be lost', () => {
+  const proposal = { changes: [{}] }
+  const at = (status, step, check_only, p = proposal) => holdsDrafts({ status, step, check_only, proposal: p })
+  assert.equal(at('open', 'draft', true), true)
+  assert.equal(at('open', 'questions', true), true, 'drafted, but it asks something first')
+  assert.equal(at('ready', 'answers', true), true)
+  assert.equal(at('open', 'questions', true, null), false, 'nothing drafted')
+  assert.equal(at('open', 'questions', false), false, 'not a draft: its changes were to be made at once')
+  assert.equal(at('review', 'checking', true, null), false)
 })
 
 test('a plan lists the requests about it, newest first, and counts the ones waiting on you', () => {

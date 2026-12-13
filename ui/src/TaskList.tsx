@@ -1,7 +1,8 @@
 import { setTaskPriority } from './api'
 import { DataTable, type Column } from './components/DataTable'
+import { TaskIcon } from './components/icons'
 import { Bits, Html } from './Html'
-import { labelOf, needsOf, STATE, stateOf } from './needs'
+import { labelOf, needsOf, stateOf } from './needs'
 import { saveNow, type Live } from './live'
 import { isClosed, taskHref, type Page, type Task, type WorkedIn } from './plan'
 import { PriorityControl, PriorityMark } from './Priority'
@@ -18,7 +19,7 @@ export function TaskList({ live }: { live: Live }) {
       label: 'Status',
       cell: (t) => (
         <>
-          {STATE[stateOf(t)].mark} {labelOf(t)}
+          <TaskIcon state={stateOf(t)} /> {labelOf(t)}
         </>
       ),
     },

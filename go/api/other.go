@@ -94,7 +94,7 @@ func namedQuestions(doc plan.Document, q *plan.Blocker, note string) string {
 }
 
 // saveOther saves the reply of a run on a question sent back with Other:. All its changes are made, or none.
-func (c Config) saveOther(ctx context.Context, tx *store.Tx, doc plan.Document, b *plan.Blocker, reply agent.Reply, said plan.Comment) error {
+func (c Config) saveOther(ctx context.Context, tx *store.Tx, doc plan.Document, b *plan.Blocker, reply agent.Reply, said plan.Comment, read seen) error {
 	var out struct {
 		Reply   string           `json:"reply"`
 		Result  string           `json:"result"`
@@ -112,17 +112,21 @@ func (c Config) saveOther(ctx context.Context, tx *store.Tx, doc plan.Document, 
 	if b.Outcome == nil || !plan.IsOther(*b.Outcome) {
 		return errChanged
 	}
-	fresh, err := planFresh(ctx, tx, doc.Plan.ID, said.StartedAt) // before this save writes
-	if err != nil {
-		return err
+	var moved []string
+	if out.Result != otherBack {
+		var err error
+		if moved, err = read.moved(ctx, tx, store.WorkflowOther, out.Changes, reply); err != nil { // before this save writes
+			return err
+		}
 	}
 	ref := doc.Plan.Slug + ":" + b.Slug
 	var why []string // why nothing is made
 	switch {
 	case out.Result == otherBack:
 		why = append(why, "the agent couldn't do what your note asks: its reply says why")
-	case !fresh:
-		why = append(why, "the plan changed while the agent worked: send it again")
+	case len(moved) > 0:
+		why = append(why, list(moved)+" changed while the agent worked: send it again")
+		out.Reply = notMade(moved, out.Changes, sendAgain) + out.Reply
 	case len(out.Changes) == 0 && out.Result == otherKeep:
 		why = append(why, "the agent listed no change")
 	}
@@ -184,6 +188,9 @@ func (c Config) saveOther(ctx context.Context, tx *store.Tx, doc plan.Document, 
 		entry = convEntry{plan.CommentUnchanged, "Nothing changed: " + strings.Join(why, "; ") + "."}
 	} else {
 		entry = convEntry{plan.CommentChanged, lines(made.Steps) + plan.EntryTrailer(plan.CommentChanged, made.ChangeID)}
+		if note := read.left.note(anything); note != "" {
+			entry.add("\n" + note + "\n")
+		}
 	}
 	answer := said
 	answer.Kind, answer.Body = plan.CommentPlain, out.Reply

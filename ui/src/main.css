@@ -190,6 +190,54 @@ table {
   width: 100%;
   font-size: 0.93rem;
 }
+/* An icon (components/icons.tsx): as high as its text, in its colour. */
+.lucide {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  vertical-align: -0.2em;
+}
+/* On a button that opens a menu: small and soft, so that it isn't read as a priority's mark. */
+.lucide.caret {
+  width: 0.85em;
+  height: 0.85em;
+  color: var(--soft);
+}
+/* The browser's triangle, as Lucide's chevron-right. Agents' notes have these too, where there's no component. */
+summary {
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::before {
+  content: '';
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.2em;
+  vertical-align: -0.2em;
+  background: var(--soft);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+details[open] > summary::before {
+  transform: rotate(90deg);
+}
+/* Where a task stands: its words beside it have no colour. */
+.task-you {
+  color: var(--you);
+}
+.task-in_progress,
+.task-back,
+.task-filed {
+  color: var(--link);
+}
+.task-completed {
+  color: var(--done);
+}
+:is(.task-skipped, .task-ready, .task-blocked, .task-paused) {
+  color: var(--soft);
+}
 /* DataTable's sort headers. */
 .data th button {
   padding: 0;
@@ -199,11 +247,8 @@ table {
 .data th[aria-sort] {
   color: var(--ink);
 }
-.data th[aria-sort] button::after {
-  content: ' ↑' / '';
-}
-.data th[aria-sort='descending'] button::after {
-  content: ' ↓' / '';
+.data th .lucide {
+  margin-left: 0.2em;
 }
 th,
 td {
@@ -313,7 +358,7 @@ h2 small {
 .tag-state.ok {
   color: var(--done);
 }
-/* A machine: the one the server runs on, and one whose token was stopped (Machines page). */
+/* A machine: the one the server runs on, and one whose token was stopped (Admin page, Machines tab). */
 .tag-state.server {
   background: var(--pick);
   color: var(--link);
@@ -396,6 +441,10 @@ ul.workspaces .soft {
   table-layout: fixed;
   min-width: 42rem;
 }
+/* A title takes several lines, so the rest of its row stands level with its middle. */
+.plans td {
+  vertical-align: middle;
+}
 /* The first column has the check boxes that pick plans for a request. */
 .plans th.c-pick {
   width: 2.2rem;
@@ -409,6 +458,15 @@ ul.workspaces .soft {
 .plans td.fresh {
   box-shadow: inset 0 0 0 100vmax color-mix(in srgb, #4aa8ff calc(50% - (var(--fresh) - 1) * 5%), transparent);
 }
+/* How much of a plan is done, behind its Progress cell: --share is the percent (percentDone in planOrder.ts), so there's no
+   green at 0 and the most at 100. A shadow, as for the times. */
+.plans td.done-share {
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, #2fb65d calc(var(--share) * 0.32%), transparent);
+}
+/* The grey nears the text's own colour as the green grows, or it's too faint to read on it. */
+.plans td.done-share .sub {
+  color: color-mix(in srgb, var(--ink) calc(var(--share) * 0.6%), var(--soft));
+}
 .plans th.c-title {
   width: auto;
 }
@@ -418,19 +476,25 @@ ul.workspaces .soft {
 .plans th.c-repo {
   width: 14%;
 }
-/* Wide enough for two or three tags on a line. */
-.plans th.c-state {
-  width: 26%;
+/* The most tags a plan usually has, on one line: what waits on you, then how many at highest and at high. */
+.plans th.c-attention {
+  width: 18rem;
 }
-.plans th.c-progress,
-.plans th.c-blockers {
+/* Room for two, so the titles keep theirs. */
+@media (max-width: 1250px) {
+  .plans th.c-attention {
+    width: 13rem;
+  }
+}
+.plans th.c-progress {
   width: 6.5rem;
 }
 .plans th.c-created,
 .plans th.c-updated {
   width: 6.5rem;
 }
-/* Padded on both sides, so their dates sit inside the colour behind the cell. */
+/* Padded on both sides, so their text sits inside the colour behind the cell. */
+.plans .c-progress,
 .plans .c-created,
 .plans .c-updated {
   padding-left: 0.5rem;
@@ -443,7 +507,7 @@ ul.workspaces .soft {
   text-align: center;
 }
 .plans td.c-actions {
-  padding-top: 0.25rem;
+  padding-top: 0;
   padding-bottom: 0;
 }
 /* A button that is only an icon (components/CopyIcon.tsx). */
@@ -480,8 +544,7 @@ ul.workspaces .soft {
     margin-top: 0.2rem;
   }
   .plans .c-created,
-  .plans .c-blockers,
-  .plans .c-state {
+  .plans .c-attention {
     display: none;
   }
   .plans th.c-progress {
@@ -552,8 +615,15 @@ tbody tr:target > td {
   white-space: nowrap;
 }
 .away::after {
-  content: ' ↗';
-  font-size: 0.85em;
+  content: '';
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-left: 0.1em;
+  vertical-align: -0.15em;
+  background: currentColor;
+  /* Lucide's arrow-up-right: these links are also in the HTML gad writes, where there's no component. */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10M7 17 17 7'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .gone {
   color: var(--soft);
@@ -800,16 +870,11 @@ tbody tr:target > td {
   flex: 1;
 }
 .contents-head button {
+  display: grid;
+  place-items: center;
   width: 1.6rem;
   height: 1.6rem;
-}
-.contents-head button::before {
-  content: '›';
-  display: block;
-  line-height: 1;
-}
-.contents-head button[aria-expanded='true']::before {
-  transform: rotate(90deg);
+  padding: 0;
 }
 .contents-entries {
   margin: 0 0 0.4rem 0.75rem;
@@ -945,8 +1010,8 @@ tbody tr:target > td {
 .pick small.plain {
   display: block;
 }
-.pick small i {
-  font-style: normal;
+.pick small .lucide {
+  margin-top: 0.1em;
 }
 /* Proposals in a blocker's Conversation that wait on the user (BlockersTab's PickNote). */
 .pick .pill {
@@ -1011,6 +1076,7 @@ tbody tr:target > td {
   color: var(--you);
 }
 :is(.pick, .turn, .requests-list) .st-review,
+:is(.pick, .turn, .requests-list) .st-filed,
 :is(.pick, .turn, .requests-list) .st-agent {
   color: var(--link);
 }
@@ -1021,19 +1087,33 @@ tbody tr:target > td {
   font-variant-numeric: tabular-nums;
 }
 
-/* The agents at work, and the button for more (Agents.tsx). The sidebar starts below the plan's name and ends below the window until
-   the page is scrolled, so its end needs room. */
+/* The agents at work, and the button for more (Agents.tsx): always in view, below however many blockers there are. It's
+   placed by the window, since the sidebar ends below the window until the page is scrolled. The list's end has room for it. */
 .blockers-tab .side-left {
-  padding-bottom: 14rem;
+  --panel: min(17rem, 50vh);
+  padding-bottom: calc(var(--panel) + 2rem);
+  scroll-padding-bottom: calc(var(--panel) + 2rem); /* for the one that has the keyboard's focus */
 }
 .blockers-tab .side-left h3 {
   margin-top: 1.5rem;
 }
+.blockers-tab .side-left .fold-toggle {
+  width: auto;
+  margin: 0;
+  background: none;
+  color: inherit;
+}
 .side .send {
-  margin: 2rem 0 0;
-  padding: 1.25rem 0.5rem 1.5rem;
-  border: solid var(--line);
-  border-width: 1px 0;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: calc(var(--side-width) - 1px); /* the sidebar's border */
+  max-height: var(--panel);
+  overflow-y: auto;
+  padding: 1rem 1.25rem;
+  border-top: 1px solid var(--line);
+  background: var(--side);
   line-height: 1.4;
 }
 .blockers-tab .send h3 {
@@ -1391,6 +1471,126 @@ textarea {
 .entry .actions {
   margin-top: 0.7rem;
 }
+/* Where an agent's work is (Stages.tsx): the steps of a run, each with its time, and the model under it. */
+.stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.1rem;
+  margin: 0.55rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.93em;
+}
+.agent ul.stages {
+  margin-top: 0.55rem;
+}
+.stages li {
+  margin: 0;
+  color: var(--soft);
+}
+.stages li.now {
+  color: var(--link);
+  font-weight: 600;
+}
+.stages .lucide {
+  margin-right: 0.25em;
+}
+.stages li.done .lucide {
+  color: var(--done);
+}
+.stages li.failed .lucide {
+  color: var(--bad);
+}
+.stages li.now::before {
+  content: '';
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+  background: var(--link);
+  animation: agent-pulse 1.4s ease-in-out infinite;
+}
+.stages small {
+  display: block;
+  color: var(--soft);
+  font-size: 0.88em;
+  font-weight: 400;
+}
+/* .failed is an error's box elsewhere. */
+.stages li.failed {
+  padding: 0;
+  background: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stages li.now::before {
+    animation: none;
+  }
+}
+/* What a second agent's review did: a line that opens to the steps. */
+.reviewed {
+  margin: 0.6rem 0 0;
+  color: var(--soft);
+  font-size: 0.93em;
+}
+.reviewed summary {
+  cursor: pointer;
+}
+.reviewed p {
+  margin: 0.3rem 0 0;
+}
+.reviewed.warn {
+  padding: 0.45rem 0.7rem;
+  border-radius: 6px;
+  background: var(--you-bg);
+}
+.reviewed.warn summary {
+  color: var(--you);
+}
+/* How far a Submit's batch is: a piece for each thing it sent. */
+.batch {
+  margin-bottom: 1rem;
+}
+.batch p {
+  margin: 0;
+}
+.bar {
+  display: flex;
+  gap: 3px;
+  height: 8px;
+  margin: 0.5rem 0 0.45rem;
+}
+.bar i {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--line);
+}
+.bar .ready {
+  background: var(--done);
+}
+.bar :is(.checking, .rewriting) {
+  background: var(--link);
+}
+.bar .drafting {
+  background: color-mix(in srgb, var(--link) 45%, var(--bg));
+}
+.bar :is(.failed, .stopped, .changed) {
+  margin: 0;
+  padding: 0;
+  background: var(--bad);
+}
+details.fold {
+  margin-top: 1.5rem;
+}
+details.fold > summary {
+  cursor: pointer;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+details.fold > summary :is(.num, small) {
+  color: var(--soft);
+  font-weight: 400;
+}
 .agent.from {
   margin-bottom: 1.5rem;
 }
@@ -1480,6 +1680,9 @@ a.btn:hover {
     height: auto;
     border: 0;
   }
+  .side .send {
+    width: 100%;
+  }
 }
 
 /* Over the page, so that it doesn't move when this comes and goes. */
@@ -1499,7 +1702,7 @@ a.btn:hover {
   display: none;
 }
 
-/* The Activity page */
+/* The Admin page's Activity tab */
 
 :root {
   --bad: light-dark(#a3271d, #f2958c);
@@ -1807,6 +2010,15 @@ ins {
   padding: 0.55rem 0;
   border-bottom: 1px solid var(--line);
 }
+.checks .lucide {
+  margin-top: 0.2em;
+}
+.checks .ok {
+  color: var(--done);
+}
+.checks .fix {
+  color: var(--you);
+}
 .checks small {
   grid-column: 2;
   color: var(--soft);
@@ -1817,7 +2029,7 @@ ins {
   margin: 0.4rem 0;
 }
 
-/* The Inbox: a table for each tab, with a line under each row for its description. */
+/* The Blockers page: a table with a line under each row for its description. */
 .intro {
   margin: 1rem 0 0;
 }
@@ -1843,44 +2055,51 @@ ins {
   color: var(--ink);
   font-weight: 600;
 }
-.inbox {
+.blockers-table {
   table-layout: fixed;
   min-width: 44rem;
 }
-.inbox .c-number {
+.blockers-table .c-pick {
+  width: 2.2rem;
+}
+.blockers-table tr.on td,
+.blockers-table tr.on + tr.under td {
+  background: var(--pick);
+}
+.blockers-table .c-number {
   width: 3.5rem;
 }
 /* Wide enough for most plans' titles on one line. */
-.inbox .c-plan {
+.blockers-table .c-plan {
   width: 24%;
 }
-.inbox .c-kind,
-.inbox .c-priority {
+.blockers-table .c-kind,
+.blockers-table .c-priority {
   width: 7rem;
 }
-.inbox .c-type {
+.blockers-table .c-type,
+.blockers-table .c-status { /* "Reviewing 1:57", of those an agent is reading */
   width: 8rem;
 }
-.inbox .c-holds,
-.inbox .c-status {
+.blockers-table .c-holds {
   width: 9rem;
 }
 /* Wide enough for this year's dates on one line ("Dec 15, 11:27 PM"); one with a year wraps, so no cell is
    wider than its column and the table never scrolls sideways. */
-.inbox .c-at {
-  width: 8.5rem;
+.blockers-table .c-at {
+  width: 9.2rem;
 }
-.inbox tr.main td {
+.blockers-table tr.main td {
   padding-bottom: 0;
   border-bottom: 0;
 }
-.inbox td.c-title {
+.blockers-table td.c-title {
   font-weight: 600;
 }
-.inbox td.c-title a {
+.blockers-table td.c-title a {
   color: var(--ink);
 }
-.inbox tr.under td {
+.blockers-table tr.under td {
   padding-top: 0.1rem;
   padding-bottom: 0.6rem;
   color: var(--soft);
@@ -1888,38 +2107,35 @@ ins {
 }
 /* The least useful columns go first, so that the title keeps its room. */
 @media (max-width: 1000px) {
-  .inbox .c-holds {
+  .blockers-table .c-holds {
     display: none;
   }
   /* The line under a row still spans the hidden columns, which would share the spare width with the title's. */
-  .inbox .c-title {
+  .blockers-table .c-title {
     width: 100%;
   }
-  .inbox .c-plan {
+  .blockers-table .c-plan {
     width: 65%;
   }
 }
 @media (max-width: 760px) {
-  .inbox {
+  .blockers-table {
     min-width: 0;
   }
-  .inbox .c-at,
-  .inbox .c-kind,
-  .inbox .c-type {
+  .blockers-table .c-at,
+  .blockers-table .c-kind,
+  .blockers-table .c-type {
     display: none;
   }
 }
 @media (max-width: 560px) {
-  .inbox .c-plan {
+  .blockers-table .c-plan {
     display: none;
   }
-  .inbox .c-priority {
+  .blockers-table .c-priority {
     width: 6.6rem;
   }
-  .inbox .c-status {
-    width: 7rem;
-  }
-  .inbox .c-number {
+  .blockers-table .c-number {
     width: 3.2rem;
   }
 }
@@ -2318,7 +2534,7 @@ a.plan-tag:hover {
 .paused-note p + p {
   margin-top: 0.35rem;
 }
-/* The Server page: label and value rows. */
+/* The Admin page's Runtime and Configs tabs: label and value rows. */
 .fields th.c-from {
   width: 14rem;
 }
@@ -2334,7 +2550,7 @@ a.plan-tag:hover {
   white-space: nowrap;
 }
 
-/* The Server page's log: one row a line, its details wrapping under a long value. */
+/* The Admin page's Logs tab: one row a line, its details wrapping under a long value. */
 .log td.c-details {
   font: 0.82rem ui-monospace, Menlo, monospace;
   overflow-wrap: anywhere;
@@ -2520,13 +2736,10 @@ section.substate h3 small {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
-.tag-filter > span:not(.caret) {
+.tag-filter > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.tag-filter .caret {
-  font-size: 0.75em;
 }
 .tag-filter.set {
   color: var(--link);
@@ -2608,7 +2821,7 @@ section.substate h3 small {
 .tag-menu-foot .btn {
   padding: 0.25rem 0.8rem;
 }
-/* A plan's tags under its title: outlined pills, apart from the State column's filled tags. A picked one is blue. */
+/* A plan's tags under its title: outlined pills, apart from the Attention column's filled tags. A picked one is blue. */
 .plan-tags {
   display: flex;
   flex-wrap: wrap;
@@ -2718,9 +2931,14 @@ the editor, in the Tags menu's popup. */
   gap: 0.25rem;
   white-space: nowrap;
 }
-.priority svg,
-.priority-menu svg {
-  flex: none;
+/* In the text's line, so the tag stands level with the ones beside it. */
+.tag-state .priority {
+  display: inline;
+}
+.tag-state .priority .lucide {
+  height: 1em;
+  margin-right: 0.2em;
+  vertical-align: -0.125em;
 }
 button.priority {
   margin: -0.2rem 0 -0.2rem -0.4rem;
@@ -2734,11 +2952,6 @@ button.priority:hover,
 button.priority[data-popup-open] {
   border-color: var(--line);
   background: var(--bg);
-}
-button.priority .caret {
-  color: var(--soft);
-  font-size: 0.75em;
-  font-weight: 400;
 }
 .priority-error {
   display: block;

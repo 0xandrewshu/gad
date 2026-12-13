@@ -92,7 +92,7 @@ func runConfigShow(env Env, args []string) int {
 	return output(env, presented(false, out, writeConfigShow))
 }
 
-// configShown is what `gad config show` prints for cfg, which the Server page shows too. The error says why its
+// configShown is what `gad config show` prints for cfg, which the Admin page's Configs tab shows too. The error says why its
 // mode is empty: whether this gad was built in a checkout can't be told.
 func (env Env) configShown(cfg *config.Resolved) (configShow, error) {
 	mode := "global"

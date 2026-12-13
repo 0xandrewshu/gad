@@ -1,5 +1,6 @@
 import { Popover } from '@base-ui/react/popover'
 import { useRef, useState, type KeyboardEvent } from 'react'
+import { Caret } from './components/icons'
 import { Button } from './components/Button'
 import type { Tagged } from './api'
 import type { Plan } from './planOrder'
@@ -36,9 +37,7 @@ export function BulkTagEditor({ plans, all, save }: { plans: Plan[]; all: { tag:
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger render={<Button className={open ? 'on' : undefined} />}>
         Tags{' '}
-        <span aria-hidden="true" className="caret">
-          ▾
-        </span>
+        <Caret />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner className="menu-at" align="start" sideOffset={6}>

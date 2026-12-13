@@ -31,10 +31,10 @@ type Job struct {
 	Error         string // why no machine took it; a job with one is over at once
 }
 
-// SendJob records a send, in place of whatever was live for the same thing.
-func (t *Tx) SendJob(ctx context.Context, j Job) error {
+// SendJob records a send, in place of whatever was live for the same thing, and returns its ID.
+func (t *Tx) SendJob(ctx context.Context, j Job) (string, error) {
 	if err := t.EndJobs(ctx, j.Entity, j.RowID); err != nil {
-		return err
+		return "", err
 	}
 	var ended *string
 	if j.Error != "" {
@@ -44,16 +44,20 @@ func (t *Tx) SendJob(ctx context.Context, j Job) error {
 	if j.TakeOver {
 		takeOver = 1
 	}
-	return t.q.InsertJob(ctx, db.InsertJobParams{
-		ID: t.newID(), PlanID: nullStr(nonEmpty(j.PlanID)), Entity: j.Entity, RowID: j.RowID,
+	id := t.newID()
+	return id, t.q.InsertJob(ctx, db.InsertJobParams{
+		ID: id, PlanID: nullStr(nonEmpty(j.PlanID)), Entity: j.Entity, RowID: j.RowID,
 		MachineID: nullStr(nonEmpty(j.MachineID)), Kind: j.Kind, CommentID: nullStr(nonEmpty(j.CommentID)),
 		SentUpdatedAt: j.SentUpdatedAt, TakeOver: takeOver, EndedAt: nullStr(ended), Error: nullStr(nonEmpty(j.Error)),
 		CreatedAt: t.now, UpdatedAt: t.now,
 	})
 }
 
-// EndJobs ends what's live for one blocker or request.
+// EndJobs ends what's live for one blocker or request, and the stages of its runs as stopped.
 func (t *Tx) EndJobs(ctx context.Context, entity, rowID string) error {
+	if err := t.endJobStages(ctx, entity, rowID, StageStopped, ""); err != nil {
+		return err
+	}
 	return t.q.EndJobs(ctx, db.EndJobsParams{EndedAt: nullStr(&t.now), UpdatedAt: t.now, Entity: entity, RowID: rowID})
 }
 
@@ -197,8 +201,28 @@ func (t *Tx) SeeJob(ctx context.Context, id string) error {
 	return t.q.SeeJob(ctx, db.SeeJobParams{SeenAt: nullStr(&t.now), ID: id})
 }
 
-// EndJob ends one job, with why it came back to the user, if it did.
+func (t *Tx) endJobStages(ctx context.Context, entity, rowID, outcome, note string) error {
+	return t.q.EndJobStages(ctx, db.EndJobStagesParams{EndedAt: nullStr(&t.now), Outcome: nullStr(&outcome), Note: nullStr(nonEmpty(note)), Entity: entity, RowID: rowID})
+}
+
+// EndJob ends one job, with why it came back to the user, if it did. The stage its run is in ends with it: as failed
+// when there's a why, else as about something that changed. One that went well is ended before (EndRunStage).
 func (t *Tx) EndJob(ctx context.Context, id, why string) error {
+	j, err := t.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	if j.Live {
+		outcome := StageChanged
+		if why != "" {
+			outcome = StageFailed
+		}
+		if err := t.q.EndJobStage(ctx, db.EndJobStageParams{
+			EndedAt: nullStr(&t.now), Outcome: nullStr(&outcome), Note: nullStr(nonEmpty(why)), Entity: j.Entity, RowID: j.RowID, Session: "serve-" + id,
+		}); err != nil {
+			return err
+		}
+	}
 	return t.q.EndJob(ctx, db.EndJobParams{EndedAt: nullStr(&t.now), Error: nullStr(nonEmpty(why)), UpdatedAt: t.now, ID: id})
 }
 

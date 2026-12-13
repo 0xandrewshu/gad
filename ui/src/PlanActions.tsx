@@ -135,7 +135,7 @@ export function PauseDialog({ picked, close, pause }: { picked: Plan[]; close: (
   const n = picked.length
   return (
     <Dialog className="ask" title={n === 1 ? `Pause ${picked[0].title}?` : `Pause ${n} plans?`} close={close}>
-      <p>{n === 1 ? 'It leaves' : 'They leave'} the Inbox, and agents don’t start {n === 1 ? 'its' : 'their'} tasks. Their questions and comments still go to agents as usual.</p>
+      <p>{n === 1 ? 'It leaves' : 'They leave'} the Blockers page, and agents don’t start {n === 1 ? 'its' : 'their'} tasks. Their questions and comments still go to agents as usual.</p>
       {working?.map(({ plan, tasks }) => (
         <p key={plan.id} className="in-progress">
           {tasks.length === 1 ? 'Task' : 'Tasks'} {andList(tasks)}

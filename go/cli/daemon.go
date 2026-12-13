@@ -36,7 +36,7 @@ const (
 func IsDaemon(args []string) bool { return len(args) > 0 && args[0] == "daemon" }
 
 // DaemonConfig is the config the daemon will have: no repo's, and nothing that's only set in this shell. Stopping
-// the daemon needs none, so a config that can't be read is only a warning then.
+// the daemon needs none, and neither does gad uninstall, so a config that can't be read is only a warning then.
 func DaemonConfig(getenv func(string) string, args []string) (cfg *config.Resolved, warning string, err error) {
 	cfg, err = config.Load(func(k string) string {
 		if k == "GAD_DB" || k == "GAD_UI_PORT" || k == "GAD_API_PORT" || k == "GAD_SERVER" && len(args) > 1 && args[1] != "poll" {
@@ -44,6 +44,10 @@ func DaemonConfig(getenv func(string) string, args []string) (cfg *config.Resolv
 		}
 		return getenv(k)
 	}, "/")
+	if err != nil && IsUninstall(args) {
+		warning = fmt.Sprintf("config: %v. Uninstalling without it", err)
+		cfg, err = config.Defaults(getenv)
+	}
 	if err != nil && len(args) > 1 && args[1] == "stop" {
 		warning = fmt.Sprintf("config: %v. Stopping the daemon without it", err)
 		cfg, err = config.Defaults(getenv)

@@ -108,3 +108,28 @@ func (t *Tx) BlockerChanges(ctx context.Context, planID string, ids []string) ([
 	}
 	return out, nil
 }
+
+// FirstTitles are the titles that some of a plan's blockers were filed with, by their IDs, from the history.
+func (t *Tx) FirstTitles(ctx context.Context, planID string, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := t.q.ListBlockerHistory(ctx, db.ListBlockerHistoryParams{PlanID: planID, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if _, ok := out[r.RowID]; ok {
+			continue
+		}
+		var b struct {
+			Title string `json:"title"`
+		}
+		if err := json.Unmarshal([]byte(r.Row), &b); err != nil {
+			return nil, fmt.Errorf("change %s: blocker %s: %w", r.ChangeID, r.RowID, err)
+		}
+		out[r.RowID] = b.Title
+	}
+	return out, nil
+}

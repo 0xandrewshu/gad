@@ -20,7 +20,7 @@ func TestLaterFailure(t *testing.T) {
 		{"a server run in progress after a machine's failure", live, later, thisServer},
 	} {
 		e := elsewhere{used: true, runs: []PageRun{c.job}}
-		got := e.on(PageAgent{Runs: []PageRun{c.local}}).Runs
+		got := e.on(nil, PageAgent{Runs: []PageRun{c.local}}).Runs
 		if len(got) != 1 || got[0].Machine != c.want {
 			t.Errorf("%s: %+v, want the run on %s", c.name, got, c.want)
 		}

@@ -60,6 +60,11 @@ const (
 	KeyBinaryPath   = "binary.path"
 	KeyTrustedDirs  = "delegation.trusted_dirs"
 	KeyReadDirs     = "agents.read_dirs"
+	KeyParallel     = "agents.parallel"
+	KeyAuthorModel  = "agents.author.model"
+	KeyAuthorEffort = "agents.author.effort"
+	KeyReviewModel  = "agents.reviewer.model"
+	KeyReviewEffort = "agents.reviewer.effort"
 	KeyStaleDays    = "plans.stale_after_days"
 	KeyServePort    = "serve.port"
 	KeyServeHosts   = "serve.hosts"
@@ -71,7 +76,7 @@ const (
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyLogHours, KeyPollHours, KeyPollBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyServeAPIPort, KeyUpdateAuto, KeyUpdateHours}
+var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyLogHours, KeyPollHours, KeyPollBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyParallel, KeyAuthorModel, KeyAuthorEffort, KeyReviewModel, KeyReviewEffort, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyServeAPIPort, KeyUpdateAuto, KeyUpdateHours}
 
 // Sources of a value.
 const (
@@ -127,6 +132,7 @@ type file struct {
 	} `toml:"delegation"`
 	Agents struct {
 		ReadDirs *[]string `toml:"read_dirs"`
+		agentsTable
 	} `toml:"agents"`
 	Plans struct {
 		StaleAfterDays *int    `toml:"stale_after_days"`
@@ -157,6 +163,18 @@ type updateTable struct {
 	CheckHours *int  `toml:"check_hours"`
 }
 
+// agentsTable is what only the global config may have of [agents]: what its agents run as, and how many at a time.
+type agentsTable struct {
+	Parallel *int       `toml:"parallel"`
+	Author   modelTable `toml:"author"`
+	Reviewer modelTable `toml:"reviewer"`
+}
+
+type modelTable struct {
+	Model  *string `toml:"model"`
+	Effort *string `toml:"effort"`
+}
+
 // Resolved is the merged config. Paths are absolute, except a DBPath taken from $GAD_DB, which
 // is used as given (relative to the working directory), as it always has been.
 type Resolved struct {
@@ -182,6 +200,8 @@ type Resolved struct {
 	// ReadDirs are the folders every agent gad serve starts may read, besides the checkouts it reads
 	// anyway (agents.read_dirs): the repo layer's when it's trusted, else the global one; ~ expanded.
 	ReadDirs []string
+	// Agents is the rest of [agents], from the global config only.
+	Agents Agents
 	// StaleDays is plans.stale_after_days: `gad plans list` marks a plan stale when its
 	// updated_at is at least this many days old.
 	StaleDays int
@@ -338,10 +358,11 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 		Sources: map[string]string{
 			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault, KeyLogHours: SourceDefault, KeyPollHours: SourceDefault, KeyPollBackups: SourceDefault,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyReadDirs: SourceDefault, KeyStaleDays: SourceDefault,
+			KeyParallel: SourceDefault, KeyAuthorModel: SourceDefault, KeyAuthorEffort: SourceDefault, KeyReviewModel: SourceDefault, KeyReviewEffort: SourceDefault,
 			KeyServePort: SourceDefault, KeyServeAPIPort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault, KeyServer: SourceUnset,
 			KeyServeHosts: SourceDefault, KeyServeAgents: SourceDefault,
 		},
-		TrustedDirs: []string{}, ReadDirs: []string{}, Update: defaultUpdate, Servers: map[string]string{}, ServeHosts: []string{}, ServeAgents: true,
+		TrustedDirs: []string{}, ReadDirs: []string{}, Agents: DefaultAgents, Update: defaultUpdate, Servers: map[string]string{}, ServeHosts: []string{}, ServeAgents: true,
 	}, nil
 }
 
@@ -379,6 +400,9 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		if g.Serve.Agents != nil {
 			r.ServeAgents, r.Sources[KeyServeAgents] = *g.Serve.Agents, SourceGlobal
 		}
+		if err := r.readAgents(g.Agents.agentsTable); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
+		}
 		if err := r.apply(g, global, SourceGlobal, home); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
 		}
@@ -411,6 +435,10 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		}
 		if f.Serve.Agents != nil {
 			return nil, fmt.Errorf("%s: %s is read from the global config only: it's about this machine, not a repo", path, KeyServeAgents)
+		}
+		if f.Agents.agentsTable != (agentsTable{}) {
+			return nil, fmt.Errorf("%s: [agents] parallel, author and reviewer are read from the global config only: "+
+				"a repo doesn't decide which model runs, or what it costs", path)
 		}
 		if f.Servers != nil {
 			return nil, fmt.Errorf("%s: [servers] is read from the global config only: a repo can pick a server with [server] name, "+
@@ -479,6 +507,7 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
 		KeyLogHours: int(r.LogWindow.Hours()), KeyPollHours: int(r.PollWindow.Hours()), KeyPollBackups: r.PollBackups,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyReadDirs: r.ReadDirs, KeyStaleDays: r.StaleDays,
+		KeyParallel: r.Agents.Parallel, KeyAuthorModel: r.Agents.Author.Name, KeyAuthorEffort: r.Agents.Author.Effort, KeyReviewModel: r.Agents.Reviewer.Name, KeyReviewEffort: r.Agents.Reviewer.Effort,
 		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyServeAgents: r.ServeAgents, KeyServeAPIPort: r.ServeAPIPort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
 		KeyServer: r.Server,
 	}

@@ -44,6 +44,12 @@ type Proposed struct {
 	// Asked quotes the user's own words that ask for this change, in a reply outside a request: with them it's made,
 	// without, proposed (SortChanges).
 	Asked string `json:"asked"`
+	// Answer is the question, as <plan>:<number>, whose answer an edit follows from; then Asked quotes that answer
+	// (Corrects).
+	Answer string `json:"answer,omitempty"`
+	// ReliesOn is what the agent read to write the change, apart from what it changes: <plan>:<number>, or
+	// <plan>:<a section's title>. When one of these moved while it worked, the change can't be made (Moved).
+	ReliesOn []string `json:"relies_on,omitempty"`
 }
 
 // CarryOut makes the changes a request's last check proposed, once it has no open issue, and marks it done. Each change
@@ -868,6 +874,13 @@ func (t *Tx) RetryRequest(ctx context.Context, ref string) (Request, error) {
 // one that only checks, with a proposal of at least one change. Apply the drafts carries them out (CarryOut), and
 // Discard the drafts drops them (DiscardDrafts).
 func (r Request) Drafted() bool { return r.Status == StatusOpen && deref(r.Step) == StepDraft }
+
+// HoldsDrafts reports whether dropping a request loses changes drafted for the user: it's a draft, or one that only checks
+// and has drafted some, but asks something before they can be applied. Reopening it clears them.
+func (r Request) HoldsDrafts() bool {
+	asking := r.Status == StatusReady || r.Status == StatusOpen && deref(r.Step) == StepQuestions
+	return r.Drafted() || asking && r.CheckOnly && hasChanges(r.Proposal)
+}
 
 // hasChanges reports whether a proposal has at least one change.
 func hasChanges(proposal json.RawMessage) bool {

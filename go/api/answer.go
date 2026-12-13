@@ -422,7 +422,7 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if paused, err = pausedAt(ctx, tx, doc.Plan.ID, page.Status, origin.UpdatedAt); err != nil { // page has fn's status
 			return err
 		}
-		if away, err = c.elsewhere(ctx, tx, doc.Plan.ID, origin); err != nil {
+		if away, err = c.elsewhere(ctx, tx, doc, origin); err != nil {
 			return err
 		}
 		started, err = c.Agents.startedOn(ctx, tx, doc)
@@ -431,8 +431,8 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 	if err == nil && saved != nil {
 		saved()
 	}
-	p := newPage(page, away.on(c.Agents.page(doc, origin, dir)), started, next, doc, origin, inserted)
-	p.PausedAt = paused
+	p := newPage(page, away.on(c.Agents, c.Agents.page(doc, origin, dir)), started, next, doc, origin, inserted)
+	p.PausedAt, p.Reviews = paused, withReplies(away.work, planReplies(doc, page))
 	return p, err
 }
 
@@ -441,7 +441,7 @@ func writeRefusal(w http.ResponseWriter, err error, page Page) {
 	switch {
 	case errors.Is(err, store.ErrUpgraded):
 		writeError(w, http.StatusServiceUnavailable, "A newer gad has upgraded the database, so this gad serve can't save to it. "+
-			"If it doesn't restart by itself within 5 minutes, restart it")
+			"If it doesn't restart by itself within 10 minutes, restart it")
 	case !errors.As(err, &r):
 		writeError(w, http.StatusInternalServerError, err.Error())
 	case r.status == http.StatusConflict:
@@ -457,10 +457,15 @@ func writeRefusal(w http.ResponseWriter, err error, page Page) {
 // readBody decodes a JSON body. Another site can't send application/json without the browser asking
 // this server first, which is one more reason to take nothing else.
 func readBody(w http.ResponseWriter, r *http.Request, in any) error {
+	return readBodyOf(w, r, in, maxBody)
+}
+
+// readBodyOf is readBody with another limit, in bytes.
+func readBodyOf(w http.ResponseWriter, r *http.Request, in any, most int64) error {
 	if t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || t != "application/json" {
 		return refuse(http.StatusUnsupportedMediaType, "the body must be application/json")
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, most))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(in)
 	if err == nil {
@@ -472,7 +477,7 @@ func readBody(w http.ResponseWriter, r *http.Request, in any) error {
 	}
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
-		return refuse(http.StatusRequestEntityTooLarge, "the answer is too long: at most %d KB", maxBody>>10)
+		return refuse(http.StatusRequestEntityTooLarge, "the answer is too long: at most %d KB", most>>10)
 	}
 	return refuse(http.StatusBadRequest, "invalid body: %v", err)
 }
