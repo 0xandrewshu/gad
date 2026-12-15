@@ -31,16 +31,14 @@ export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(
 
 export const took = (from: string, to: string) => clock(Math.max(0, (Date.parse(to) - Date.parse(from)) / 1000))
 
-/** How many steps freshness has. The first is the last 15 minutes, and each step after it doubles: 30 minutes, an hour,
- * 2 hours and so on, the last ending at 7680 minutes (about 5 days). */
-export const FRESH_STEPS = 10
+/** Where each step of freshness ends, in minutes: 15 minutes, 1 hour, 4 hours, then 1, 2 and 5 days. */
+const FRESH_MINUTES = [15, 60, 240, 1440, 2880, 7200]
+export const FRESH_STEPS = FRESH_MINUTES.length
 
-/** How recently something changed, on a log scale, for the colour that marks it: step 1 within 15 minutes, step 2
- * within 30, step 3 within 60, doubling to step FRESH_STEPS. Undefined once it's older, or when the time isn't known.
- * A time ahead of now (a clock that's off) counts as just now. */
+/** How recently something changed, for the colour that marks it: the step it's in, from 1 to FRESH_STEPS. Undefined
+ * once it's older, or when the time isn't known. A time ahead of now (a clock that's off) counts as just now. */
 export function freshness(at: string, now = Date.now()): number | undefined {
   const minutes = (now - Date.parse(at)) / 60_000
-  if (Number.isNaN(minutes)) return undefined
-  const step = minutes < 15 ? 1 : Math.floor(Math.log2(minutes / 15)) + 2
-  return step > FRESH_STEPS ? undefined : step
+  const step = FRESH_MINUTES.findIndex((end) => minutes < end) // NaN is under none
+  return step < 0 ? undefined : step + 1
 }

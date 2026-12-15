@@ -33,6 +33,8 @@ type Tx struct {
 	allowed  map[string]bool // see AllowBlockerChange
 	rewords  string          // the blocker that RewriteQuestion gives new words
 
+	stale map[string]db.BlockersStaleStatus // see staleStatuses
+
 	machineOf  *Machine   // the machine that machineRef is of, once machine has looked it up
 	machineRef machineRef // see machine
 }

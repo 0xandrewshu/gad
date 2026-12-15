@@ -52,6 +52,23 @@ func TestBlockerChecking(t *testing.T) {
 	}
 	is("filed", "open/", true)
 	before := last(d).Title
+
+	// A write sees what it just changed, though it asked before.
+	update(func(tx *Tx) error {
+		for _, want := range []string{"open", "not_ready"} {
+			stamps, err := tx.BlockerStamps(ctx, d.Plan.ID)
+			if err != nil {
+				return err
+			}
+			if got := stamps[id].Status; got != want {
+				t.Errorf("within a write: %s, want %s", got, want)
+			}
+			if err := tx.SetBlockerChecking(ctx, id, time.Now().Add(time.Minute)); err != nil {
+				return err
+			}
+		}
+		return tx.SetBlockerChecked(ctx, id)
+	})
 	checking(time.Minute)
 	is("being checked", "not_ready/checking", false)
 

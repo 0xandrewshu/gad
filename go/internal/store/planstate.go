@@ -16,6 +16,19 @@ type PlanWorkspace struct{ ID, LastAt string }
 // Yours is an open question or action whose turn it is.
 type Yours struct{ Slug, Kind, Title, Priority string }
 
+// BlockerRows is how many rows the Blockers page has for each plan that has any, by plan ID.
+func (t *Tx) BlockerRows(ctx context.Context) (map[string]int, error) {
+	rows, err := t.q.CountBlockerRowsByPlan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(rows))
+	for _, r := range rows {
+		out[r.PlanID] = int(r.N)
+	}
+	return out, nil
+}
+
 // PlanStates returns the state of each plan that has any, by plan ID.
 func (t *Tx) PlanStates(ctx context.Context) (map[string]*PlanState, error) {
 	out := map[string]*PlanState{}

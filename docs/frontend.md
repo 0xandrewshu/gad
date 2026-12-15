@@ -1,7 +1,7 @@
 # Frontend preferences
 
 How tables and page layout should look and behave in `ui/`. Follow these for a new page or table, and
-check the existing ones against them when one changes.
+check the existing ones against them when one changes. Colors, type, spacing and corners are in [design.md](design.md).
 
 ## Layout
 
@@ -16,6 +16,8 @@ check the existing ones against them when one changes.
 - A group that's rarely wanted (closed plans) starts folded.
 
 ## Highlights
+
+What hover, picked, focus, disabled and just changed look like is in [design.md](design.md), "States".
 
 - Highlight an item (picked, hovered, or just changed) with a solid tint over its whole box, as the
   picked blocker in a Blockers tab's sidebar is. Not with a coloured bar on one edge, such as an inset
@@ -41,6 +43,10 @@ check the existing ones against them when one changes.
 - Hovering highlights the whole row.
 - A click anywhere on a row opens it, where there's something to open. A check box, an icon or another
   link in the row does its own thing.
+- Show what's needed to pick a row, and leave the rest to the page it opens. A row of the Blockers
+  table is its title on one line, cut short with the whole title as its tooltip, and under it what it
+  belongs to, by the title up to its first colon. No description, number or type columns.
+- Links in the Blockers table are underlined only on hover.
 
 ## In the code
 

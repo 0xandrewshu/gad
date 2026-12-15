@@ -1,18 +1,22 @@
 import { adminHref } from './adminData'
 import { useGet } from './api'
-import { blockerRows, proposalRows, type BlockersData } from './blockersData'
+import { blockerRows, type BlockersData } from './blockersData'
 import { Tag } from './components/Tag'
 import { yours, type Listed } from './requestsData'
 
+/** The Blockers page hands over what it loaded, to count its rows. The other pages only ask for the number. */
+type Props = { at: 'plans' | 'requests' | 'admin' } | { at: 'blockers'; waiting: BlockersData | undefined }
+
 /** gad's pages. The counts after Blockers and Requests are what waits on the user: plans' and requests' blockers, and requests. */
-export function TopBar({ at }: { at: 'plans' | 'blockers' | 'requests' | 'admin' }) {
+export function TopBar(props: Props) {
+  const { at } = props
   const { data } = useGet<{ requests: Listed[] }>('/api/requests')
-  const waiting = useGet<BlockersData>('/api/blockers').data
+  const counted = useGet<{ count: number }>(props.at === 'blockers' ? null : '/api/blockers/count').data
   const n = data ? yours(data.requests) : 0
-  const blockers = waiting ? blockerRows(waiting).length + proposalRows(waiting.plans).length : 0
+  const blockers = props.at !== 'blockers' ? (counted?.count ?? 0) : props.waiting ? blockerRows(props.waiting).length : 0
   return (
     <nav className="top" aria-label="gad">
-      <b>gad</b>
+      <b className="logo">gad</b>
       <a href="/" aria-current={at === 'plans' ? 'page' : undefined}>
         Plans
       </a>

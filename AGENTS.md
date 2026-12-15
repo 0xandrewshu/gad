@@ -9,7 +9,7 @@ that let them answer or review without opening an agent's terminal.
   web page `gad serve` shows is in `ui/` (TypeScript and React). `go/api` is the API's port and `go/web` the
   page's: keep them apart. `make ui` builds it into
   `go/web/dist`, which is gitignored and embedded by the next `make gad`.
-- Tables and page layout in `ui/` follow `docs/frontend.md`.
+- Tables and page layout in `ui/` follow `docs/frontend.md`, and colors, type, spacing and corners `docs/design.md`.
 - Shell scripts: commands a person runs go in `bin/` (`wt`, `release_cli.sh`, and the built
   `gad`), and the ones make, the hooks and CI run go in `utils/` (`checks/`, `git_hooks/`,
   `release/`, and `make/` for the ones only a make target runs, such as `dev-setup.sh`).

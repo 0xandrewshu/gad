@@ -136,7 +136,7 @@ func TestAskedAgain(t *testing.T) {
 				return
 			}
 			if !strings.HasPrefix(all[1].Body, "**Nothing was changed.** Task 1.5 (Ship all of it) changed while the agent worked") || !strings.HasSuffix(all[1].Body, "I renamed 1.3.") ||
-				!strings.Contains(all[1].Body, "- edit demo:1.3") || all[2].Kind != plan.CommentProposed || f.title("1.3") != "Build it" {
+				!strings.Contains(all[1].Body, "- Change text in demo:1.3") || all[2].Kind != plan.CommentProposed || f.title("1.3") != "Build it" {
 				t.Errorf("1.3 is %q:\n%s", f.title("1.3"), short)
 			}
 			if e := pageEntry(t, f, "1.1", plan.CommentProposed); e == nil || e.Request == nil || e.Request.Step != store.StepDraft {

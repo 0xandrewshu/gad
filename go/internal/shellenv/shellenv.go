@@ -172,11 +172,12 @@ func Read(ctx context.Context, shell, dir string, base []string, timeout time.Du
 	cmd := exec.CommandContext(ctx, shell, args...) //nolint:gosec // the user's own login shell, with a fixed script
 	cmd.Dir = dir
 	cmd.Env = starting(base)
-	// stdin is /dev/null: an rc file that asks something gets no answer. Its own process group, so that stopping it
-	// also stops what the rc files started.
+	// stdin is /dev/null: an rc file that asks something gets no answer. Its own session, so that it has no terminal: a
+	// server run in one would have its interactive shell stopped for reaching for it. A session is a process group too,
+	// so that stopping the shell also stops what the rc files started.
 	stdout, stderr := &capped{max: maxOutput}, &capped{max: maxErrors}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = stopGrace
 	runErr := cmd.Run()

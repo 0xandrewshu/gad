@@ -2,7 +2,7 @@ package api
 
 import (
 	"context"
-	"errors"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -12,7 +12,7 @@ import (
 )
 
 // BlockersPlan is an active plan as the Blockers page gets it: its header, and its page's (mdplan.Page) questions and
-// actions. The page decides what's open with the same code as a plan's own page (ui/src/needs.ts).
+// actions that aren't done or dropped. Every active plan is there, for the page's filters. The page decides what's open with the same code as a plan's own page (ui/src/needs.ts).
 type BlockersPlan struct {
 	Slug      string              `json:"slug"`
 	Title     string              `json:"title"`
@@ -45,44 +45,93 @@ type BlockersRow struct {
 	CreatedAt string        `json:"created_at"`
 }
 
-// getBlockers is GET /api/blockers: every active plan's questions and actions, and the blockers of open requests that
+// getBlockers is GET /api/blockers: every active plan's unsettled questions and actions, and the blockers of open requests that
 // wait on the user, read at one moment.
 func (c Config) getBlockers(w http.ResponseWriter, r *http.Request) {
-	plans, err := c.Store.List(r.Context())
 	out, requests := []BlockersPlan{}, []BlockersRequest{}
-	if err == nil {
-		err = c.Store.View(r.Context(), func(tx *store.Tx) error {
-			work, err := c.filedWork(r.Context(), tx)
-			if err != nil {
-				return err
+	err := c.Store.View(r.Context(), func(tx *store.Tx) error {
+		plans, err := tx.List(r.Context())
+		if err != nil {
+			return err
+		}
+		work, err := c.filedWork(r.Context(), tx)
+		if err != nil {
+			return err
+		}
+		for _, p := range plans {
+			if !p.Status.Worked() {
+				continue
 			}
-			for _, p := range plans {
-				if !p.Status.Worked() {
-					continue
-				}
+			in := BlockersPlan{
+				Slug: p.Slug, Title: p.Title, Repo: p.Repo, Tags: p.Tags,
+				Questions: []mdplan.PageTask{}, Actions: []mdplan.PageAction{}, Work: []PageWork{}, Summaries: map[string]string{},
+			}
+			// Rendering a plan's page is the slow part, and a plan with no open blockers has nothing here to show.
+			if p.OpenBlockers > 0 {
 				doc, page, err := c.loadPage(r.Context(), tx, p.Slug, p)
-				if errors.Is(err, store.ErrNotFound) {
-					continue // deleted since it was listed
-				}
 				if err != nil {
 					return err
 				}
-				filed := work[p.ID]
-				if filed == nil {
-					filed = []PageWork{}
+				in.Questions = slices.DeleteFunc(page.Questions, func(q mdplan.PageTask) bool { return q.Question == nil || settled(q.Question.Status) })
+				in.Actions = slices.DeleteFunc(page.Actions, func(a mdplan.PageAction) bool { return settled(a.Status) })
+				numbers := map[string]bool{}
+				for _, q := range in.Questions {
+					numbers[q.Slug] = true
 				}
-				out = append(out, BlockersPlan{p.Slug, p.Title, p.Repo, p.Tags, page.Questions, page.Actions, filed, summaries(doc)})
+				for _, a := range in.Actions {
+					numbers[a.Number] = true
+				}
+				in.Summaries = summaries(doc)
+				maps.DeleteFunc(in.Summaries, func(number, _ string) bool { return !numbers[number] })
+				if filed := work[p.ID]; filed != nil {
+					in.Work = filed
+				}
 			}
-			requests, err = blockersRequests(r.Context(), tx, plans)
-			return err
-		})
-	}
+			out = append(out, in)
+		}
+		requests, err = blockersRequests(r.Context(), tx, plans)
+		return err
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeValue(w, http.StatusOK, map[string]any{"plans": out, "requests": requests})
 }
+
+// getBlockersCount is GET /api/blockers/count: how many rows GET /api/blockers gives the Blockers page, for the count in the
+// other pages' top bar, which then loads no plan.
+func (c Config) getBlockersCount(w http.ResponseWriter, r *http.Request) {
+	count := 0
+	err := c.Store.View(r.Context(), func(tx *store.Tx) error {
+		plans, err := tx.List(r.Context())
+		if err != nil {
+			return err
+		}
+		rows, err := tx.BlockerRows(r.Context())
+		if err != nil {
+			return err
+		}
+		for _, p := range plans {
+			if p.Status.Worked() {
+				count += rows[p.ID]
+			}
+		}
+		requests, err := blockersRequests(r.Context(), tx, plans)
+		for _, q := range requests {
+			count += len(q.Blockers)
+		}
+		return err
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeValue(w, http.StatusOK, map[string]int{"count": count})
+}
+
+// settled says whether a blocker's status is one that nothing reopens by itself.
+func settled(status string) bool { return status == store.StatusDone || status == store.StatusDropped }
 
 // blockersRequests are the open requests with blockers that wait on the user, by number.
 func blockersRequests(ctx context.Context, tx *store.Tx, plans []plan.StoredPlan) ([]BlockersRequest, error) {

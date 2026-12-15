@@ -106,6 +106,21 @@ func TestNoUI(t *testing.T) {
 	}
 }
 
+// TestCached: a browser keeps the files named after their contents, and asks again for the page that names them.
+func TestCached(t *testing.T) {
+	h := New(Config{UI: builtUI, APIPort: 8990})
+	for path, want := range map[string]string{
+		"/assets/app.js":  "public, max-age=31536000, immutable",
+		"/assets/gone.js": "",
+		"/":               "",
+		"/plans/any-plan": "",
+	} {
+		if got := get(h, "GET", path, "localhost").Header().Get("Cache-Control"); got != want {
+			t.Errorf("GET %s: Cache-Control %q, want %q", path, got, want)
+		}
+	}
+}
+
 // TestImports: the page's package stays apart from the API and the database.
 func TestImports(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", ".").Output()

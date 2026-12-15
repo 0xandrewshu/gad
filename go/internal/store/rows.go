@@ -21,15 +21,9 @@ func (t *Tx) BlockerStamps(ctx context.Context, planID string) (map[string]Stamp
 	if err != nil {
 		return nil, err
 	}
-	// The stored status can be behind what this write changed so far, or the clock (blockers.checking_until). It's only
-	// worked out here, not stored: a View can't write.
-	stale, err := t.q.ListStaleBlockerStatuses(ctx)
+	now, err := t.staleStatuses(ctx)
 	if err != nil {
 		return nil, err
-	}
-	now := make(map[string]db.BlockersStaleStatus, len(stale))
-	for _, s := range stale {
-		now[s.ID] = s
 	}
 	m := make(map[string]Stamps, len(rows)+len(waits))
 	for _, r := range rows {
@@ -45,6 +39,28 @@ func (t *Tx) BlockerStamps(ctx context.Context, planID string) (map[string]Stamp
 		m[w.ID] = s
 	}
 	return m, nil
+}
+
+// staleStatuses is what the stored status and step should be instead, by blocker ID, where they're behind what this
+// write changed so far, or the clock (blockers.checking_until). It's only worked out here, not stored: a View can't
+// write. The query reads every plan's blockers, so a read-only transaction asks once, however many plans it loads. A
+// write asks each time, since its own changes move the answer.
+func (t *Tx) staleStatuses(ctx context.Context) (map[string]db.BlockersStaleStatus, error) {
+	if t.stale != nil {
+		return t.stale, nil
+	}
+	rows, err := t.q.ListStaleBlockerStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stale := make(map[string]db.BlockersStaleStatus, len(rows))
+	for _, s := range rows {
+		stale[s.ID] = s
+	}
+	if !t.write {
+		t.stale = stale
+	}
+	return stale, nil
 }
 
 // LinkStamps returns the timestamps of every link of a plan, by link ID.

@@ -77,6 +77,13 @@ WHERE b.kind IN ('user_question', 'user_action') AND b.status IN ('open', 'ready
     SELECT 1 FROM blocker_waits w WHERE w.waiting_blocker_id = b.id AND w.blocker_id IN (SELECT o.id FROM open_blockers o))
 ORDER BY b.plan_id, b.slug;
 
+-- name: CountBlockerRowsByPlan :many
+-- How many rows the Blockers page has for each plan: its questions and actions that are open, or have a reply that isn't
+-- sent. Unlike ListYours, one with such a reply counts also when it has come to wait on something, as the page lists it.
+SELECT CAST(plan_id AS TEXT) AS plan_id, COUNT(DISTINCT id) AS n FROM open_blockers
+WHERE plan_id IS NOT NULL AND kind IN ('user_question', 'user_action') AND status IN ('open', 'ready')
+GROUP BY plan_id;
+
 -- name: ListPlanStatuses :many
 -- A plan's status after each change to its row, newest first, with when: Tx.PausedSince. The plan's own rows are a
 -- few of its items, which change_items_plan_change finds by plan_id.

@@ -42,7 +42,7 @@ func TestClarifyChanges(t *testing.T) {
 	f.wait("")
 	all, short := f.comments()
 	if len(all) != 4 || all[1].Body != "It's the cache." || all[2].Kind != plan.CommentChanged || !strings.HasPrefix(all[2].Body, "- demo: added the to-do") ||
-		all[3].Kind != plan.CommentProposed || !strings.HasPrefix(all[3].Body, "- note demo Cache. Why: worth noting") {
+		all[3].Kind != plan.CommentProposed || !strings.HasPrefix(all[3].Body, "- Add the section “Cache” to demo\n  - Text: It's small.\n  - Why: worth noting\n") {
 		t.Fatalf("comments:\n%s", short)
 	}
 	for _, c := range all[1:] {
@@ -261,4 +261,38 @@ func pageEntry(t *testing.T, f agentFixture, n string, kind plan.CommentKind) *m
 		return nil
 	}
 	return find(f.task(n).Question.Replies)
+}
+
+// TestShownAsText: only a "<" outside code is escaped, and a change of spacing alone says so.
+func TestShownAsText(t *testing.T) {
+	for in, want := range map[string]string{
+		"a<b `c<d` e<f":   "a\\<b `c<d` e\\<f",
+		"Use ``a<b``.":    "Use ``a<b``.",
+		"``a`<b`` <c":     "``a`<b`` \\<c",
+		"one ` alone <x":  "one ` alone \\<x",
+		"\\` then <y `z`": "\\` then \\<y `z`",
+		"already \\<here": "already \\<here",
+	} {
+		if got := shownAsText(in); got != want {
+			t.Errorf("shownAsText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	got := proposedLines([]store.Proposed{{Op: "edit", Plan: "demo", Old: "Use `a  b`.", New: "Use `a b`."}})
+	if !strings.Contains(got, "  - Note: only the spacing or line breaks differ\n") {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+// TestProposedLines: an entry says what each change does to the plan, not only what it's about.
+func TestProposedLines(t *testing.T) {
+	got := proposedLines([]store.Proposed{
+		{Op: "edit", Task: "demo:3.4", Old: "Check the <name> login\nin `a<b`.", New: "Check that there's no login.", Why: "no login there"},
+		{Op: "edit", Plan: "demo", Old: "Old line."},
+		{Op: "task_status", Task: "demo:1.1", Status: "completed"},
+	})
+	want := "- Change text in demo:3.4\n  - Before: Check the \\<name> login in `a<b`.\n  - After: Check that there's no login.\n  - Why: no login there\n" +
+		"- Remove text in demo\n  - Removed: Old line.\n- Mark demo:1.1 completed\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
 }

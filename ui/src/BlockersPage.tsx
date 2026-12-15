@@ -4,18 +4,16 @@ import { DataTable, type Column as TableColumn } from './components/DataTable'
 import { get, setBlockerPriority, setRequestBlockerPriority, useGet } from './api'
 import {
   blockerRows,
-  proposalRows,
   COLUMNS,
   filedRows,
   filterRows,
   groupRows,
   kindLabel,
   nextSort,
-  onePerBlocker,
   readView,
   requestOf,
   sortRows,
-  typeLabel,
+  shortName,
   withPriority,
   writeView,
   type Column,
@@ -24,6 +22,7 @@ import {
   type BlockersPlan,
   type BlockersWork,
   type Row,
+  type Shown,
   type View,
 } from './blockersData'
 import { useLatest } from './latest'
@@ -49,7 +48,7 @@ export function BlockersPage() {
   }
   return (
     <>
-      <TopBar at="blockers" />
+      <TopBar at="blockers" waiting={data} />
       <main className="page">
         <h1>Blockers</h1>
         <p className="soft">Questions and actions only you can clear, on plans and requests. Each one holds up what’s listed beside it.</p>
@@ -74,7 +73,6 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
   }
   const all = blockerRows(data)
   const rows = sortRows(filterRows(all, view), view.sort)
-  const proposals = sortRows(filterRows(proposalRows(plans), view), view.sort)
   const filed = filterRows(filedRows(useWork(plans)), view)
   const repos = [...new Set([...plans.map((p) => p.repo), ...requests.flatMap((r) => r.repos ?? [])].filter((r) => r !== null))].sort()
   const filtered = view.q || view.plan || view.repo || view.tags.length > 0
@@ -84,8 +82,7 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
   const [said, setSaid] = useState('')
   const [queue] = useState(inOrder) // a row's change waits for a change of many, and so stays when it was made later
   // Only what's in sight: the bar leaves alone a picked row that the filters hide, until it shows again.
-  const chosen = [...rows, ...proposals].filter((r) => picked.has(r.key))
-  const blockers = onePerBlocker(chosen)
+  const chosen = rows.filter((r) => picked.has(r.key))
   function pick(keys: string[], on: boolean) {
     const next = new Set(picked)
     for (const k of keys) (on ? next.add(k) : next.delete(k))
@@ -95,8 +92,8 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
   async function saveAll(p: Priority) {
     setBusy(true)
     setSaid('')
-    const { failed } = await queue(() => eachPlan(blockers.map((r) => r.key), (key) => savePriority(blockers.find((r) => r.key === key)!, p)))
-    if (failed.length) setSaid(`Priority not changed for ${failed.map((f) => { const r = blockers.find((b) => b.key === f.plan)!; return `${r.number} of ${r.resource.title} (${f.error})` }).join(', ')}.`)
+    const { failed } = await queue(() => eachPlan(chosen.map((r) => r.key), (key) => savePriority(chosen.find((r) => r.key === key)!, p)))
+    if (failed.length) setSaid(`Priority not changed for ${failed.map((f) => { const r = chosen.find((b) => b.key === f.plan)!; return `${r.number} of ${r.resource.title} (${f.error})` }).join(', ')}.`)
     setBusy(false)
   }
   const table = { view, sortBy: (c: Column) => change({ sort: nextSort(view.sort, c) }), savePriority: (r: Row, p: Priority) => queue(() => savePriority(r, p)), picked, pick }
@@ -154,8 +151,8 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
           <b>{chosen.length} selected</b>
           <BulkPriority
             of="the picked blockers"
-            values={blockers.map((r) => r.priority)}
-            foot={blockers.some((r) => r.resource.type === 'request') ? 'Sets all the picked blockers at once. Activity can undo it for a plan’s, not a request’s.' : 'Sets all the picked blockers at once. Undo it on Activity.'}
+            values={chosen.map((r) => r.priority)}
+            foot={chosen.some((r) => r.resource.type === 'request') ? 'Sets all the picked blockers at once. Activity can undo it for a plan’s, not a request’s.' : 'Sets all the picked blockers at once. Undo it on Activity.'}
             disabled={busy}
             pick={(p) => void saveAll(p)}
           />
@@ -169,16 +166,8 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
           {said}
         </p>
       )}
-      {proposals.length > 0 && (
-        <section aria-labelledby="blockers-proposals">
-          <h2 id="blockers-proposals">Proposals waiting for you</h2>
-          <p className="soft">Changes an agent proposed in a reply. Nothing changes until you apply them, in the blocker’s Conversation.</p>
-          <RowTable {...table} rows={proposals} of="proposals" />
-        </section>
-      )}
-      {proposals.length > 0 && rows.length > 0 && <h2>Questions and actions</h2>}
       {rows.length === 0 ? (
-        proposals.length === 0 && <p>
+        <p>
           {all.length === 0 ? (
             'Nothing is waiting on you.'
           ) : (
@@ -240,21 +229,33 @@ function Filed({ rows }: { rows: ReturnType<typeof filedRows> }) {
         rowKey={(r) => r.key}
         rows={rows}
         columns={[
-          { key: 'number', label: '#', cell: (r) => r.number, td: () => ({ className: 'num' }) },
-          // Both links are gad's own: blockersData.ts builds each as /plans/… or /requests/…, with the name encoded, so
-          // neither can be a javascript: address.
-          // nosemgrep: typescript.react.security.audit.react-href-var.react-href-var
-          { key: 'title', label: 'Question or action', primary: true, cell: (r) => <a href={r.href}>{r.title}</a> },
-          // nosemgrep: typescript.react.security.audit.react-href-var.react-href-var
-          { key: 'plan', label: 'Resource', cell: (r) => <a href={r.resource.href}>{r.resource.title}</a> },
+          { key: 'title', label: 'Question or action', primary: true, cell: (r) => <Title row={r} named /> },
           { key: 'kind', label: 'Kind', cell: kindLabel },
           { key: 'status', label: 'Status', cell: (r) => <Where work={r.work} />, td: () => ({ className: 'nowrap' }) },
           { key: 'at', label: 'Filed', cell: (r) => <time dateTime={r.at}>{when(r.at)}</time>, td: () => ({ className: 'soft' }) },
         ]}
-        under={(r) => r.summary}
-        indent={1}
       />
     </details>
+  )
+}
+
+/** A row's title on one line, and under it what it belongs to, unless a group's heading already says. Both links are gad's
+ * own: blockersData.ts builds each as /plans/… or /requests/…, with the name encoded, so neither can be a javascript:
+ * address. */
+function Title({ row, named }: { row: Row; named: boolean }) {
+  return (
+    <>
+      {/* nosemgrep: typescript.react.security.audit.react-href-var.react-href-var */}
+      <a href={row.href} title={row.title}>
+        {row.title}
+      </a>
+      {named && (
+        // nosemgrep: typescript.react.security.audit.react-href-var.react-href-var
+        <a className="resource" href={row.resource.href} title={row.resource.title}>
+          {shortName(row.resource)}
+        </a>
+      )}
+    </>
   )
 }
 
@@ -277,11 +278,8 @@ function RowTable({ rows, of, view, sortBy, savePriority, picked, pick }: {
   pick: (keys: string[], on: boolean) => void
 }) {
   const grouped = view.group === 'plan'
-  const cells: Record<Column, Omit<TableColumn<Row>, 'key' | 'label'>> = {
-    number: { cell: (r) => r.number, td: () => ({ className: 'num' }) },
-    title: { primary: true, cell: (r) => <a href={r.href}>{r.title}</a> },
-    plan: { cell: (r) => <a href={r.resource.href}>{r.resource.title}</a> },
-    type: { cell: (r) => typeLabel(r.resource) },
+  const cells: Record<Shown, Omit<TableColumn<Row>, 'key' | 'label'>> = {
+    title: { primary: true, cell: (r) => <Title row={r} named={!grouped} /> },
     kind: { cell: kindLabel },
     holds: { cell: (r) => r.holds.join(', ') },
     priority: { cell: (r) => <PriorityControl value={r.priority} of={`${r.kind} ${r.number}`} foot={r.resource.type === 'request' ? 'Saved at once.' : undefined} save={(p) => savePriority(r, p)} /> },
@@ -299,7 +297,7 @@ function RowTable({ rows, of, view, sortBy, savePriority, picked, pick }: {
     label: <input type="checkbox" aria-label={`Select all ${of}`} checked={rows.every((r) => picked.has(r.key))} onChange={(e) => pick(rows.map((r) => r.key), e.target.checked)} />,
     cell: (r) => <input type="checkbox" aria-label={`Select ${r.kind} ${r.number} of ${r.resource.title}`} checked={picked.has(r.key)} onChange={(e) => pick([r.key], e.target.checked)} />,
   }
-  const columns: TableColumn<Row, Column | 'pick'>[] = [check, ...COLUMNS.filter((c) => !(grouped && (c.column === 'plan' || c.column === 'type'))).map(({ column, label }) => ({ key: column, label, sortable: true, ...cells[column] }))]
+  const columns: TableColumn<Row, Column | 'pick'>[] = [check, ...COLUMNS.map(({ column, label }) => ({ key: column, label, sortable: true, ...cells[column] }))]
   const table = {
     className: 'blockers-table',
     columns,
@@ -307,8 +305,6 @@ function RowTable({ rows, of, view, sortBy, savePriority, picked, pick }: {
     rowProps: (r: Row) => ({ className: picked.has(r.key) ? 'on' : undefined }),
     sort: view.sort,
     onSort: (key: Column | 'pick') => sortBy(key as Column), // only the sortable columns call it
-    under: (r: Row) => r.summary,
-    indent: 2, // the check box and the number
   }
   return grouped ? (
     <DataTable

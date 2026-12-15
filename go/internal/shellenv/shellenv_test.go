@@ -7,10 +7,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // fakeShell writes a shell named name that, like a user's, prints something from its rc file and changes the
@@ -271,5 +274,44 @@ func TestReadRunsARealBashsPromptCommand(t *testing.T) {
 	}
 	if got := Get(env, "HOOKED"); got != dir {
 		t.Errorf("HOOKED = %q, want %q", got, dir)
+	}
+}
+
+// TestReadStartsTheShellInItsOwnSession: a session has no controlling terminal until it opens one. In the server's
+// session, an interactive zsh of a gad serve run in a terminal is a background job there, and is stopped when it reaches
+// for the terminal, until the timeout.
+func TestReadStartsTheShellInItsOwnSession(t *testing.T) {
+	dir := t.TempDir()
+	pidFile, release := filepath.Join(dir, "pid"), filepath.Join(dir, "release")
+	shell, _ := fakeShell(t, "zsh", "echo $$ > '"+pidFile+"'; until [ -e '"+release+"' ]; do sleep 0.01; done")
+	done := make(chan error, 1)
+	go func() {
+		_, err := Read(context.Background(), shell, dir, base(shell)(), time.Minute)
+		done <- err
+	}()
+	var pid int
+	for deadline := time.Now().Add(30 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the shell didn't start")
+		}
+		b, err := os.ReadFile(pidFile)
+		if err == nil && strings.HasSuffix(string(b), "\n") {
+			if pid, err = strconv.Atoi(strings.TrimSpace(string(b))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	sid, err := unix.Getsid(pid)
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sid != pid {
+		t.Errorf("the shell %d is in session %d, not its own", pid, sid)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

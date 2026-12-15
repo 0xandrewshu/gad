@@ -58,9 +58,9 @@ export type SetData<T> = (data: T, how?: 'saved' | 'loaded' | 'part') => void
 
 /** What GET path answered, kept up to date while the page can be seen: it asks gad for the version of its
  * data, and for path again when that differs. error is why the last try failed, and data is then the last
- * that worked. changed is called before newer data shows. set replaces the data with a newer answer, and
+ * that worked. A null path asks for nothing. changed is called before newer data shows. set replaces the data with a newer answer, and
  * hold keeps what a check finds from showing until a save is over. */
-export function useGet<T>(path: string, changed?: (was: T, now: T) => void): { data?: T; error?: string; set: SetData<T>; hold: (save: Promise<unknown>) => void } {
+export function useGet<T>(path: string | null, changed?: (was: T, now: T) => void): { data?: T; error?: string; set: SetData<T>; hold: (save: Promise<unknown>) => void } {
   const [state, setState] = useState<{ data?: T; error?: string }>({})
   // seen is the version data is from, or later; sets counts the calls of set, except for a part; saves is how
   // many are under way.
@@ -71,6 +71,8 @@ export function useGet<T>(path: string, changed?: (was: T, now: T) => void): { d
   })
 
   useEffect(() => {
+    if (path === null) return
+    const url = path // still a string in check, which runs later
     const abort = new AbortController()
     const { signal } = abort
     const l = live.current
@@ -86,11 +88,16 @@ export function useGet<T>(path: string, changed?: (was: T, now: T) => void): { d
         version = `${now.changes}:${now.pid}`
         if (version !== l.seen) {
           const sets = l.sets
-          const now = await request<T>(path, { signal })
+          const now = await request<T>(url, { signal })
           if (signal.aborted || sets !== l.sets || l.saves > 0) return // set has newer data than this may be, or will
           const was = l.data
-          l.data = now
           l.seen = version
+          // A change elsewhere in the database: what's shown stays, so the page doesn't draw it all again.
+          if (was !== undefined && JSON.stringify(was) === JSON.stringify(now)) {
+            setState((s) => (s.error ? { data: s.data } : s))
+            return
+          }
+          l.data = now
           keepPlace(() => {
             if (was !== undefined) onChange.current?.(was, now)
             setState({ data: now })

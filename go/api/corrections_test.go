@@ -138,7 +138,7 @@ func TestCorrectionCant(t *testing.T) {
 	f.reviewerRun(1).reply(look)
 	f.settled()
 	made := f.posted(plan.CommentChanged)
-	if f.task("1.5").Status != plan.StatusSkipped || len(made) != 1 || !strings.Contains(made[0].Body, "- Not made: edit demo:1.3: ") {
+	if f.task("1.5").Status != plan.StatusSkipped || len(made) != 1 || !strings.Contains(made[0].Body, "- Not made: Change text in demo:1.3: ") {
 		_, short := f.comments()
 		t.Errorf("1.5 is %s:\n%s", f.task("1.5").Status, short)
 	}

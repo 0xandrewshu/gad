@@ -112,6 +112,24 @@ func policy(host string, apiPort int) string {
 // page serves the built web page, or says how to build it when c.UI has none. A plan's own address,
 // /plans/{slug}, a file's, /plans/{slug}/{artifact}, /blockers and the Admin page's tabs are the same page: its script
 // reads the address. /inbox, /activity, /machines and /server are where pages were, and the script sends them on.
+// cached serves the built page's files and says how long a browser may keep them. Embedded files have no modification
+// time, so without this every page load downloads them again.
+func cached(ui fs.FS) http.Handler {
+	files := http.FileServerFS(ui)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if _, err := fs.Stat(ui, name); err == nil {
+			switch {
+			case strings.HasPrefix(name, "assets/"): // Vite names each after its contents
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			case strings.HasPrefix(name, "fonts/"): // names that stay: a day
+				w.Header().Set("Cache-Control", "public, max-age=86400")
+			}
+		}
+		files.ServeHTTP(w, r)
+	})
+}
+
 func (c Config) page() http.Handler {
 	if _, err := fs.Stat(c.UI, "index.html"); err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -124,7 +142,7 @@ func (c Config) page() http.Handler {
 		http.ServeFileFS(w, r, c.UI, "index.html")
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServerFS(c.UI))
+	mux.Handle("/", cached(c.UI))
 	for _, p := range []string{"/blockers", "/inbox", "/admin", "/admin/activity", "/admin/machines", "/admin/runtime", "/admin/configs", "/admin/logs", "/activity", "/machines", "/server", "/requests", "/requests/{number}", "/requests/{number}/blockers", "/plans/{slug}"} {
 		mux.HandleFunc(p, index)
 	}

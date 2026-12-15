@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -322,28 +323,118 @@ func lines(steps []string) string {
 	return b.String()
 }
 
-// proposedLines says what each proposed change would do, in a line.
+// proposedLines says what each proposed change would do, so that the user can Apply or Discard it from the entry: a
+// list item for each, with the text it takes out and puts in, and why, under it.
 func proposedLines(ps []store.Proposed) string {
 	var b strings.Builder
 	for _, p := range ps {
-		fmt.Fprintf(&b, "- %s", describeChange(p))
-		if p.Why != "" {
-			fmt.Fprintf(&b, ". Why: %s", entryLine(p.Why))
+		fmt.Fprintf(&b, "- %s\n", describeChange(p))
+		under := func(label, text string) {
+			if text = entryLine(text); text != "" {
+				fmt.Fprintf(&b, "  - %s: %s\n", label, shownAsText(text))
+			}
 		}
-		b.WriteString("\n")
+		switch {
+		case p.Op == "edit" && p.New == "":
+			under("Removed", p.Old)
+		case p.Op == "edit": // in full: a cut could hide the words that change
+			under("Before", p.Old)
+			under("After", p.New)
+			if entryLine(p.Old) == entryLine(p.New) { // the two above read the same
+				under("Note", "only the spacing or line breaks differ")
+			}
+		default:
+			text := []rune(entryLine(p.Body))
+			if len(text) > 300 {
+				text = append(text[:300], '…')
+			}
+			under("Text", string(text))
+		}
+		under("Why", p.Why)
 	}
 	return b.String()
 }
 
-// describeChange is a change in a few words.
+// describeChange says in a line what a change does, in the words of the request page (changeText in requestsData.ts).
 func describeChange(p store.Proposed) string {
-	var parts []string
-	for _, s := range []string{p.Plan, p.Task, p.Question, p.Status, p.Title} {
-		if s = entryLine(s); s != "" {
-			parts = append(parts, s)
+	title := "“" + p.Title + "”"
+	var s string
+	switch p.Op {
+	case "plan_status":
+		s = "Mark " + p.Plan + " " + p.Status
+	case "task_status":
+		s = "Mark " + p.Task + " " + p.Status
+	case "note":
+		s = "Add the section " + title + " to " + p.Plan
+	case "task":
+		s = "Add the task " + title + " to " + p.Plan
+	case "todo":
+		s = "Add the to-do " + title + " to " + p.Plan
+	case "edit":
+		verb := "Change"
+		if p.New == "" {
+			verb = "Remove"
+		}
+		s = verb + " text in " + cmp.Or(p.Task, p.Plan)
+	case "link":
+		s = "Link " + p.Plan + " to " + p.ToPlan + " (" + p.Kind + ")"
+	case "blocker":
+		s = "Make " + p.Task + " wait on " + p.WaitsOn
+	case "new_plan":
+		s = "Make the plan " + cmp.Or(p.Plan, p.Title)
+	case "move_task":
+		s = "Move " + p.Task + " to " + p.ToPlan
+	case "drop_question":
+		s = "Drop the question " + p.Question
+	case "replace_question":
+		s = "Replace the question " + p.Question + " with " + title
+	case "free_task":
+		s = "Stop " + p.Question + " holding up " + p.Task
+	default: // one gad refuses, such as delete_plan: as the agent wrote it
+		s = strings.Join([]string{p.Op, p.Plan, p.Task, p.Question, p.Status, p.Title}, " ")
+	}
+	return shownAsText(entryLine(s))
+}
+
+// shownAsText keeps a "<" outside a code span from being read as HTML, which the page leaves out. As in Markdown, a code
+// span runs from a run of backticks to the next run of the same length, and a run with no such partner is only text.
+func shownAsText(s string) string {
+	var out strings.Builder
+	run := func(at int) int {
+		n := 0
+		for at+n < len(s) && s[at+n] == '`' {
+			n++
+		}
+		return n
+	}
+	for i := 0; i < len(s); {
+		switch {
+		case s[i] == '\\' && i+1 < len(s): // escaped already, a backtick too
+			out.WriteString(s[i : i+2])
+			i += 2
+		case s[i] == '`':
+			n, end := run(i), -1
+			for j := i + n; j < len(s) && end < 0; j++ {
+				if m := run(j); m == n {
+					end = j + m
+				} else if m > 0 {
+					j += m - 1
+				}
+			}
+			if end < 0 {
+				end = i + n
+			}
+			out.WriteString(s[i:end])
+			i = end
+		case s[i] == '<':
+			out.WriteString(`\<`)
+			i++
+		default:
+			out.WriteByte(s[i])
+			i++
 		}
 	}
-	return entryLine(p.Op + " " + strings.Join(parts, " "))
+	return out.String()
 }
 
 // entryLine is s with its spaces and line breaks made single spaces: an entry has one list item per change, which is

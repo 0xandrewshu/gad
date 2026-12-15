@@ -104,6 +104,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/requests/{number}/comments", c.postRequestComment)
 	mux.HandleFunc("GET /api/requests/{number}/artifacts/{slug}", c.getRequestArtifact)
 	mux.HandleFunc("GET /api/blockers", c.getBlockers)
+	mux.HandleFunc("GET /api/blockers/count", c.getBlockersCount)
 	mux.HandleFunc(blockersWorkPattern, c.getBlockersWork)
 	mux.HandleFunc("GET /api/plans", c.listPlans)
 	mux.HandleFunc("POST /api/plans/tags", c.editTags)

@@ -1,22 +1,185 @@
+/* The type: two families, bundled in public/fonts with their licences (from Fontsource's packages), so the page fetches
+   nothing from another site. */
+@font-face {
+  font-family: 'Commissioner';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/commissioner-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Commissioner';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/commissioner-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-math-wght-normal.woff2') format('woff2');
+  unicode-range: U+0302-0303, U+0305, U+0307-0308, U+0310, U+0312, U+0315, U+031A, U+0326-0327, U+032C, U+032F-0330, U+0332-0333, U+0338, U+033A, U+0346, U+034D, U+0391-03A1, U+03A3-03A9, U+03B1-03C9, U+03D1, U+03D5-03D6, U+03F0-03F1, U+03F4-03F5, U+2016-2017, U+2034-2038, U+203C, U+2040, U+2043, U+2047, U+2050, U+2057, U+205F, U+2070-2071, U+2074-209F, U+20D0-20DC, U+20E1, U+20E5-20EF, U+2100-2112, U+2114-2115, U+2117-2121, U+2123-214F, U+2190, U+2192, U+2194-21AE, U+21B0-21E5, U+21F1-21F2, U+21F4-2211, U+2213-2214, U+2216-22FF, U+2308-230B, U+2310, U+2319, U+231C-2321, U+2336-237A, U+237C, U+2395, U+239B-23B7, U+23D0, U+23DC-23E1, U+2474-2475, U+25AF, U+25B3, U+25B7, U+25BD, U+25C1, U+25CA, U+25CC, U+25FB, U+266D-266F, U+27C0-27FF, U+2900-2AFF, U+2B0E-2B11, U+2B30-2B4C, U+2BFE, U+3030, U+FF5B, U+FF5D, U+1D400-1D7FF, U+1EE00-1EEFF;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-symbols-wght-normal.woff2') format('woff2');
+  unicode-range: U+0001-000C, U+000E-001F, U+007F-009F, U+20DD-20E0, U+20E2-20E4, U+2150-218F, U+2190, U+2192, U+2194-2199, U+21AF, U+21E6-21F0, U+21F3, U+2218-2219, U+2299, U+22C4-22C6, U+2300-243F, U+2440-244A, U+2460-24FF, U+25A0-27BF, U+2800-28FF, U+2921-2922, U+2981, U+29BF, U+29EB, U+2B00-2BFF, U+4DC0-4DFF, U+FFF9-FFFB, U+10140-1018E, U+10190-1019C, U+101A0, U+101D0-101FD, U+102E0-102FB, U+10E60-10E7E, U+1D2C0-1D2D3, U+1D2E0-1D37F, U+1F000-1F0FF, U+1F100-1F1AE, U+1F1E6-1F1FF, U+1F30D-1F30F, U+1F315, U+1F31C, U+1F31E, U+1F320-1F32C, U+1F336, U+1F378, U+1F37D, U+1F382, U+1F393-1F39F, U+1F3A7-1F3A8, U+1F3AC-1F3AF, U+1F3C2, U+1F3C4-1F3C6, U+1F3CA-1F3CE, U+1F3D4-1F3E0, U+1F3ED, U+1F3F1-1F3F3, U+1F3F5-1F3F7, U+1F408, U+1F415, U+1F41F, U+1F426, U+1F43F, U+1F441-1F442, U+1F444, U+1F446-1F449, U+1F44C-1F44E, U+1F453, U+1F46A, U+1F47D, U+1F4A3, U+1F4B0, U+1F4B3, U+1F4B9, U+1F4BB, U+1F4BF, U+1F4C8-1F4CB, U+1F4D6, U+1F4DA, U+1F4DF, U+1F4E3-1F4E6, U+1F4EA-1F4ED, U+1F4F7, U+1F4F9-1F4FB, U+1F4FD-1F4FE, U+1F503, U+1F507-1F50B, U+1F50D, U+1F512-1F513, U+1F53E-1F54A, U+1F54F-1F5FA, U+1F610, U+1F650-1F67F, U+1F687, U+1F68D, U+1F691, U+1F694, U+1F698, U+1F6AD, U+1F6B2, U+1F6B9-1F6BA, U+1F6BC, U+1F6C6-1F6CF, U+1F6D3-1F6D7, U+1F6E0-1F6EA, U+1F6F0-1F6F3, U+1F6F7-1F6FC, U+1F700-1F80B, U+1F810-1F847, U+1F850-1F859, U+1F860-1F887, U+1F890-1F8AD, U+1F8B0-1F8BB, U+1F8C0-1F8C1, U+1F8D0-1F8D8, U+1F900-1F90B, U+1F93B, U+1F946, U+1F984, U+1F996, U+1F9E9, U+1FA00-1FA6F, U+1FA70-1FA7C, U+1FA80-1FAC6, U+1FAC8, U+1FACC-1FADD, U+1FADF-1FAEB, U+1FAEF-1FAFA, U+1FB00-1FBFF;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-symbols2-wght-normal.woff2') format('woff2');
+  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: italic;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-math-wght-italic.woff2') format('woff2');
+  unicode-range: U+0302-0303, U+0305, U+0307-0308, U+0310, U+0312, U+0315, U+031A, U+0326-0327, U+032C, U+032F-0330, U+0332-0333, U+0338, U+033A, U+0346, U+034D, U+0391-03A1, U+03A3-03A9, U+03B1-03C9, U+03D1, U+03D5-03D6, U+03F0-03F1, U+03F4-03F5, U+2016-2017, U+2034-2038, U+203C, U+2040, U+2043, U+2047, U+2050, U+2057, U+205F, U+2070-2071, U+2074-209F, U+20D0-20DC, U+20E1, U+20E5-20EF, U+2100-2112, U+2114-2115, U+2117-2121, U+2123-214F, U+2190, U+2192, U+2194-21AE, U+21B0-21E5, U+21F1-21F2, U+21F4-2211, U+2213-2214, U+2216-22FF, U+2308-230B, U+2310, U+2319, U+231C-2321, U+2336-237A, U+237C, U+2395, U+239B-23B7, U+23D0, U+23DC-23E1, U+2474-2475, U+25AF, U+25B3, U+25B7, U+25BD, U+25C1, U+25CA, U+25CC, U+25FB, U+266D-266F, U+27C0-27FF, U+2900-2AFF, U+2B0E-2B11, U+2B30-2B4C, U+2BFE, U+3030, U+FF5B, U+FF5D, U+1D400-1D7FF, U+1EE00-1EEFF;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: italic;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-symbols-wght-italic.woff2') format('woff2');
+  unicode-range: U+0001-000C, U+000E-001F, U+007F-009F, U+20DD-20E0, U+20E2-20E4, U+2150-218F, U+2190, U+2192, U+2194-2199, U+21AF, U+21E6-21F0, U+21F3, U+2218-2219, U+2299, U+22C4-22C6, U+2300-243F, U+2440-244A, U+2460-24FF, U+25A0-27BF, U+2800-28FF, U+2921-2922, U+2981, U+29BF, U+29EB, U+2B00-2BFF, U+4DC0-4DFF, U+FFF9-FFFB, U+10140-1018E, U+10190-1019C, U+101A0, U+101D0-101FD, U+102E0-102FB, U+10E60-10E7E, U+1D2C0-1D2D3, U+1D2E0-1D37F, U+1F000-1F0FF, U+1F100-1F1AE, U+1F1E6-1F1FF, U+1F30D-1F30F, U+1F315, U+1F31C, U+1F31E, U+1F320-1F32C, U+1F336, U+1F378, U+1F37D, U+1F382, U+1F393-1F39F, U+1F3A7-1F3A8, U+1F3AC-1F3AF, U+1F3C2, U+1F3C4-1F3C6, U+1F3CA-1F3CE, U+1F3D4-1F3E0, U+1F3ED, U+1F3F1-1F3F3, U+1F3F5-1F3F7, U+1F408, U+1F415, U+1F41F, U+1F426, U+1F43F, U+1F441-1F442, U+1F444, U+1F446-1F449, U+1F44C-1F44E, U+1F453, U+1F46A, U+1F47D, U+1F4A3, U+1F4B0, U+1F4B3, U+1F4B9, U+1F4BB, U+1F4BF, U+1F4C8-1F4CB, U+1F4D6, U+1F4DA, U+1F4DF, U+1F4E3-1F4E6, U+1F4EA-1F4ED, U+1F4F7, U+1F4F9-1F4FB, U+1F4FD-1F4FE, U+1F503, U+1F507-1F50B, U+1F50D, U+1F512-1F513, U+1F53E-1F54A, U+1F54F-1F5FA, U+1F610, U+1F650-1F67F, U+1F687, U+1F68D, U+1F691, U+1F694, U+1F698, U+1F6AD, U+1F6B2, U+1F6B9-1F6BA, U+1F6BC, U+1F6C6-1F6CF, U+1F6D3-1F6D7, U+1F6E0-1F6EA, U+1F6F0-1F6F3, U+1F6F7-1F6FC, U+1F700-1F80B, U+1F810-1F847, U+1F850-1F859, U+1F860-1F887, U+1F890-1F8AD, U+1F8B0-1F8BB, U+1F8C0-1F8C1, U+1F8D0-1F8D8, U+1F900-1F90B, U+1F93B, U+1F946, U+1F984, U+1F996, U+1F9E9, U+1FA00-1FA6F, U+1FA70-1FA7C, U+1FA80-1FAC6, U+1FAC8, U+1FACC-1FADD, U+1FADF-1FAEB, U+1FAEF-1FAFA, U+1FB00-1FBFF;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: italic;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-symbols2-wght-italic.woff2') format('woff2');
+  unicode-range: U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: italic;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-latin-ext-wght-italic.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Google Sans Code';
+  font-style: italic;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('/fonts/google-sans-code-latin-wght-italic.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #16181b);
-  --side: light-dark(#f5f6f7, #1c1f23);
-  --ink: light-dark(#1d2126, #dfe2e6);
-  --soft: light-dark(#5b636d, #9aa3ad);
-  --line: light-dark(#dde0e4, #32373d);
-  --code: light-dark(#f0f1f3, #24282d);
-  --stripe: light-dark(#f7f8f9, #1b1e22); /* every other row of a table */
-  --hover: light-dark(rgb(11 92 173 / 0.08), rgb(125 183 242 / 0.1)); /* laid over a row under the mouse */
-  --link: light-dark(#0b5cad, #7db7f2);
-  --pick: light-dark(#e3edf8, #22364b);
-  --you: light-dark(#8a5a00, #f0bd62);
-  --you-bg: light-dark(#fdf3dd, #2f2716);
-  --done: light-dark(#1d6b3a, #7fcf9b);
-  --submit: light-dark(#ffb000, #ffbf2e); /* behind dark text, in both themes */
-  font: 15px/1.55 system-ui, sans-serif;
+  /* Every color of the page is named here, each for light and dark. The tab icon in index.html keeps copies. */
+  --bg: light-dark(#ffffff, #18191b);
+  --side: light-dark(#f3f3f3, #1f2022); /* side columns and bands */
+  --ink: light-dark(#0d0d0d, #dcdddf);
+  --soft: light-dark(#4f4f4f, #9da0a4);
+  --line: light-dark(#d6d6d6, #323437);
+  --code: light-dark(#f1f1f1, #1e1f21);
+  --stripe: var(--side); /* every other row of a table */
+  --hover: color-mix(in srgb, var(--pick) 54%, transparent); /* laid over what's under the mouse */
+  --focus: light-dark(#55664a, #6c8b41); /* the ring around what the keyboard is on */
+  --link: var(--ink); /* links are the text's color, underlined; also picked borders */
+  --pick: light-dark(#d8edbb, #2c3822); /* the picked row or section */
+  /* What needs you, and the main action: a leaf fill with its edge and the text on it. */
+  --cta: light-dark(#b8eb70, #93ce40);
+  --cta-edge: light-dark(#87b643, #6c8b41);
+  --on-cta: #101408;
+  --cta-button: light-dark(#101609, #111708); /* a button inside a leaf banner */
+  --on-cta-button: #ffffff;
+  --logo: light-dark(#b8eb70, #2c3822);
+  --on-logo: light-dark(#101408, #93ce40);
+  --tab: light-dark(#55664a, #93ce40); /* under the current tab */
+  --you: light-dark(#101408, #c6f77c); /* the mark of what needs you */
+  --done: light-dark(#666666, #9da0a4);
+  --run: light-dark(#0f55aa, #c4c6c9); /* an agent at work */
+  --bad: light-dark(#c2291e, #e8968d);
+  --warn: light-dark(#8a5a00, #f0bd62);
+  --warn-bg: light-dark(#fdf3dd, #2f2716);
+  --added: light-dark(#1d6b3a, #7fcf9b); /* a diff's and a change's new text */
+  --string: light-dark(#55664a, #c4c6c9); /* code highlighting */
+  --raised: light-dark(#a3330b, #f29a72); /* priorities */
+  --lowered: light-dark(#2f6497, #8fbbe6);
+  --fresh-tint: var(--soft); /* behind what just changed */
+  --share-tint: light-dark(#87b643, #6c8b41); /* behind a plan's progress */
+  --frame: #ffffff; /* under a file's own page */
+  --backdrop: #0007;
+  --shadow: rgb(0 0 0 / 0.18);
+  --shadow-strong: rgb(0 0 0 / 0.25);
+  --shadow-soft: rgb(0 0 0 / 0.08);
+  /* Widths that differ between the themes. */
+  --cta-width: 2px;
+  --tab-width: 2px;
+  /* The type: every family, size, weight and line height of text (docs/design.md, "Typography"). */
+  --font-text: 'Commissioner', system-ui, sans-serif;
+  --font-code: 'Google Sans Code', ui-monospace, Menlo, Consolas, monospace;
+  --text-xs: 10.5px;
+  --text-sm: 11.5px;
+  --text-md: 13px; /* body text */
+  --text-lg: 15px;
+  --text-xl: 17px;
+  --text-2xl: 22.5px;
+  --weight-regular: 400;
+  --weight-strong: 600;
+  --weight-bold: 700; /* headings, and <b> */
+  --leading: 1.5;
+  --leading-tight: 1.3; /* headings, and short items that stack */
+  --rem: 15px; /* what 1rem is, for widths and the large margins. No text is sized by it */
+  /* Spacing and corners (docs/design.md, "Spacing" and "Corners"): steps of a 3px unit, and what takes which. */
+  --space-1: 1.5px;
+  --space-2: 3px;
+  --space-3: 6px;
+  --space-4: 9px;
+  --space-5: 12px;
+  --space-6: 18px;
+  --space-7: 24px;
+  --pad-row: var(--space-4); /* above and below a row of a table or a list */
+  --pad-control: var(--space-3); /* above and below a button's or an input's text */
+  --pad-box: var(--space-4); /* inside a box */
+  --gap-block: var(--space-4); /* between blocks */
+  --page-margin: var(--space-6);
+  --radius-sm: 4px; /* tags, chips, code, what you pick in a list */
+  --radius-md: 6px; /* buttons, inputs, boxes */
+  --radius-lg: 6px; /* menus, dialogs, cards, bands */
+  font-size: var(--rem);
   color: var(--ink);
   background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cta-width: 1px;
+    --tab-width: 4px;
+  }
 }
 
 * {
@@ -24,6 +187,7 @@
 }
 body {
   margin: 0;
+  font: var(--text-md) / var(--leading) var(--font-text);
 }
 /* Base UI's popups go in <body>: this keeps the page's own z-indexes below them. */
 #root {
@@ -31,14 +195,35 @@ body {
 }
 a {
   color: var(--link);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: var(--soft);
+  text-underline-offset: 3px;
 }
 a:hover {
+  text-decoration-color: currentcolor;
+}
+/* Links that are controls, told apart by their shape. */
+:is(.top, .tabs, .contents) a,
+a:is(.btn, .card, .pick, .tag-state, .plan-tag, .away),
+.side a:is(.name, .log) {
+  text-decoration: none;
+}
+.side a:is(.name, .log):hover {
   text-decoration: underline;
 }
-:focus-visible {
-  outline: 2px solid var(--link);
+/* One ring for the keyboard. button.link and .fold-toggle are `all: unset`, so they're named to keep it. */
+:focus-visible,
+button.link:focus-visible,
+.fold-toggle:focus-visible,
+.segments label:has(:focus-visible),
+.option:has(:focus-visible) {
+  outline: 2.5px solid var(--focus);
   outline-offset: 2px;
+}
+input,
+select,
+textarea {
+  font: inherit;
 }
 button {
   font: inherit;
@@ -53,9 +238,9 @@ button {
   top: 0;
   z-index: 10;
   margin: 0;
-  padding: 0.5rem 2rem;
-  color: var(--you);
-  background: var(--you-bg);
+  padding: var(--space-3) var(--page-margin);
+  color: var(--warn);
+  background: var(--warn-bg);
 }
 .updated button {
   padding: 0;
@@ -66,31 +251,48 @@ button {
 
 .page {
   width: 100%;
-  padding: 1.5rem 2rem 6rem;
+  padding: var(--page-margin) var(--page-margin) 6rem;
   overflow-wrap: break-word;
 }
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+b,
+strong {
+  font-weight: var(--weight-bold);
+}
+h5,
+h6 {
+  font-size: var(--text-sm);
+}
+small {
+  font-size: var(--text-sm);
+}
 h1 {
-  font-size: 1.7rem;
-  line-height: 1.25;
-  margin: 0.25rem 0 0.75rem;
+  font-size: var(--text-2xl);
+  line-height: var(--leading-tight);
+  margin: var(--space-2) 0 var(--space-5);
   text-wrap: balance;
 }
 h2 {
-  font-size: 1.3rem;
-  line-height: 1.3;
-  margin: 2.5rem 0 0.75rem;
-  padding-bottom: 0.3rem;
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
+  margin: 2.5rem 0 var(--space-5);
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--line);
 }
 h3 {
-  font-size: 1.05rem;
-  line-height: 1.4;
-  margin: 1.75rem 0 0.5rem;
+  font-size: var(--text-md);
+  line-height: var(--leading-tight);
+  margin: var(--space-7) 0 var(--space-3);
 }
 h4 {
-  font-size: 1rem;
-  line-height: 1.4;
-  margin: 1.35rem 0 0.4rem;
+  font-size: var(--text-md);
+  line-height: var(--leading-tight);
+  margin: var(--space-6) 0 var(--space-3);
 }
 .page [id] {
   scroll-margin-top: calc(var(--head, 0px) + 1rem);
@@ -98,61 +300,78 @@ h4 {
 p,
 ul,
 ol {
-  margin: 0.6rem 0;
+  margin: var(--gap-block) 0;
 }
 ul,
 ol {
-  padding-left: 1.4rem;
+  padding-left: var(--space-6);
 }
 li {
-  margin: 0.2rem 0;
+  margin: var(--space-2) 0;
 }
 li:has(> input[type='checkbox']) {
   list-style: none;
-  margin-left: -1.4rem;
+  margin-left: calc(-1 * var(--space-6));
 }
 img {
   max-width: 100%;
 }
 code {
-  font: 0.87em ui-monospace, Menlo, monospace;
+  font: var(--text-sm) var(--font-code);
   background: var(--code);
-  padding: 0.1em 0.3em;
-  border-radius: 3px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+}
+kbd,
+samp {
+  font-family: var(--font-code);
 }
 pre {
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
   background: var(--code);
-  padding: 0.75rem 1rem;
-  border-radius: 4px;
+  padding: var(--pad-box);
+  border-radius: var(--radius-sm);
   overflow-x: auto;
 }
 pre code {
+  font-size: inherit;
   background: none;
   padding: 0;
+}
+/* Code in a heading or in very small text keeps step with it. */
+h1 code {
+  font-size: var(--text-xl);
+}
+h2 code {
+  font-size: var(--text-lg);
+}
+small code {
+  font-size: inherit;
 }
 /* Syntax highlighting: the classes highlight.js adds to a code block that names its language. */
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-doctag,
 .hljs-meta .hljs-keyword {
-  color: light-dark(#a6266e, #ff8fc6);
+  color: var(--ink);
+  font-weight: var(--weight-strong);
 }
 .hljs-string,
 .hljs-regexp,
-.hljs-addition,
 .hljs-meta .hljs-string {
-  color: light-dark(#1d6b3a, #8fd6a4);
+  color: var(--string);
 }
 .hljs-number,
 .hljs-literal,
 .hljs-symbol,
 .hljs-variable.constant_ {
-  color: light-dark(#0b5cad, #7db7f2);
+  color: var(--ink);
 }
 .hljs-title,
 .hljs-title.function_,
 .hljs-section {
-  color: light-dark(#6d3fc0, #c4a5f5);
+  color: var(--ink);
 }
 .hljs-type,
 .hljs-built_in,
@@ -160,7 +379,7 @@ pre code {
 .hljs-attr,
 .hljs-attribute,
 .hljs-property {
-  color: light-dark(#8a5a00, #f0bd62);
+  color: var(--ink);
 }
 .hljs-comment,
 .hljs-quote,
@@ -168,27 +387,30 @@ pre code {
   color: var(--soft);
   font-style: italic;
 }
+.hljs-addition {
+  color: var(--added);
+}
 .hljs-deletion {
-  color: light-dark(#a3271d, #f2958c);
+  color: var(--bad);
 }
 .hljs-name,
 .hljs-tag {
-  color: light-dark(#1d6b3a, #8fd6a4);
+  color: var(--string);
 }
 .hljs-emphasis {
   font-style: italic;
 }
 .hljs-strong {
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 .scroll {
   overflow-x: auto;
-  margin: 1rem 0;
+  margin: var(--gap-block) 0;
 }
 table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 0.93rem;
+  font-size: var(--text-md);
 }
 /* An icon (components/icons.tsx): as high as its text, in its colour. */
 .lucide {
@@ -215,7 +437,7 @@ summary::before {
   display: inline-block;
   width: 1.15em;
   height: 1.15em;
-  margin-right: 0.2em;
+  margin-right: var(--space-2);
   vertical-align: -0.2em;
   background: var(--soft);
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
@@ -230,7 +452,7 @@ details[open] > summary::before {
 .task-in_progress,
 .task-back,
 .task-filed {
-  color: var(--link);
+  color: var(--run);
 }
 .task-completed {
   color: var(--done);
@@ -247,23 +469,26 @@ details[open] > summary::before {
 .data th[aria-sort] {
   color: var(--ink);
 }
+.data th button:hover {
+  background: var(--hover);
+}
 .data th .lucide {
-  margin-left: 0.2em;
+  margin-left: var(--space-2);
 }
 th,
 td {
-  padding: 0.4rem 0.75rem 0.4rem 0;
+  padding: var(--pad-row) var(--space-5) var(--pad-row) 0;
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--line);
 }
 thead th {
   color: var(--soft);
-  font-weight: 500;
+  font-weight: var(--weight-regular);
 }
 /* A stripe has room at both ends. */
 tr > :first-child {
-  padding-left: 0.5rem;
+  padding-left: var(--space-3);
 }
 /* DataTable marks its own striped rows; a plan's markdown tables and the server's label lists count here.
    Both stripe the first row, then every other one, and come before a picked or linked row's colour, which wins. */
@@ -288,72 +513,90 @@ table:not(.data) tbody tr:has(> :first-child a) {
 .top {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.2rem 1.5rem;
+  gap: var(--space-2) 0;
   align-items: center;
-  padding: 0 2rem;
+  padding: 0 var(--page-margin);
   border-bottom: 1px solid var(--line);
 }
+/* The name as a keycap, so it doesn't read as one more tab. Uppercase by CSS: it's still "gad". */
+.top .logo {
+  margin-right: var(--page-margin); /* to the first tab's underline, as far as from the screen's edge */
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  font: var(--weight-bold) var(--text-sm) / 1 var(--font-code);
+  text-transform: uppercase;
+  color: var(--on-logo);
+  background: var(--logo);
+}
+/* The tabs' wide side padding gives the hover tint room around the text, so they need no gap between them. */
 .top a {
-  padding: 0.7rem 0;
-  border-bottom: 2px solid transparent;
+  padding: var(--space-4) var(--space-6);
+  border-bottom: var(--tab-width) solid transparent;
   color: var(--soft);
 }
 .top a[aria-current] {
-  border-color: var(--link);
+  border-color: var(--tab);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 .list-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem 1.5rem;
+  gap: var(--space-5) var(--space-7);
   align-items: center;
   justify-content: space-between;
 }
 .list-head h1 {
-  margin: 0.25rem 0;
+  margin: var(--space-2) 0;
+}
+/* A label beside its menu, as "Group by": a space alone leaves them touching. */
+.list-head label,
+.filters label:has(> select) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
 }
 .filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--space-3);
   align-items: center;
-  margin: 1rem 0 0;
+  margin: var(--space-5) 0 0;
 }
 .filters input,
 .list-head select,
 .filters select {
   min-width: 0;
   max-width: 16rem;
-  padding: 0.35rem 0.6rem;
+  padding: var(--pad-control) var(--space-3);
   font: inherit;
   color: inherit;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 h2 small {
-  font-size: 0.75em;
-  font-weight: 400;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
 }
 /* What's going on in a plan. */
 .tag-state {
   display: inline-block;
-  margin: 0 0.3rem 0.15rem 0;
-  padding: 0.1em 0.5em;
-  border-radius: 4px;
-  font-size: 0.88em;
+  margin: 0 var(--space-2) var(--space-1) 0;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
   white-space: nowrap;
   background: var(--code);
 }
 .tag-state.you {
-  background: var(--you-bg);
-  color: var(--you);
-  font-weight: 600;
+  background: var(--cta);
+  color: var(--on-cta);
+  font-weight: var(--weight-strong);
 }
 .tag-state.run {
-  background: var(--pick);
-  color: var(--link);
+  background: color-mix(in srgb, var(--run) 12%, transparent);
+  color: var(--run);
 }
 .tag-state.ok {
   color: var(--done);
@@ -370,7 +613,7 @@ h2 small {
 .sub {
   display: block;
   color: var(--soft);
-  font-size: 0.88em;
+  font-size: var(--text-sm);
 }
 .state-narrow {
   display: none;
@@ -383,8 +626,8 @@ ul.workspaces li > code {
 }
 code.folder {
   display: block;
-  margin-top: 0.15rem;
-  font-size: 0.82em;
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -396,7 +639,7 @@ button.link {
 }
 button.link.sub {
   display: block;
-  font-size: 0.88em;
+  font-size: var(--text-sm);
 }
 button.link:hover,
 button.link:focus-visible {
@@ -405,8 +648,8 @@ button.link:focus-visible {
 
 /* The Workspaces drawer on the Plans page: a card for each workspace. */
 .drawer-note {
-  margin: 0.8rem 0 1rem;
-  font-size: 0.9rem;
+  margin: var(--space-5) 0 var(--space-5);
+  font-size: var(--text-sm);
 }
 ul.workspaces {
   list-style: none;
@@ -414,15 +657,15 @@ ul.workspaces {
   padding: 0;
 }
 ul.workspaces li {
-  margin-bottom: 0.6rem;
-  padding: 0.7rem 0.9rem;
+  margin-bottom: var(--space-4);
+  padding: var(--pad-box);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  line-height: 1.55;
+  border-radius: var(--radius-md);
+  line-height: var(--leading);
 }
 ul.workspaces .ws-head {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-3);
   align-items: baseline;
 }
 ul.workspaces .ws-head b {
@@ -433,7 +676,7 @@ ul.workspaces li > code {
   overflow-wrap: anywhere;
 }
 ul.workspaces .soft {
-  font-size: 0.88em;
+  font-size: var(--text-sm);
 }
 
 /* The list of plans: a table for each section, with the same column widths so they line up. */
@@ -451,17 +694,22 @@ ul.workspaces .soft {
 }
 .plans tr.on td {
   background: var(--pick);
+  font-weight: var(--weight-strong);
 }
 /* How recent a plan's time is, behind its Created and Updated cells. --fresh is freshness's step (time.ts), 1 for the last 15
-   minutes up to 10 for about 5 days, on a log scale: the blue fades by the same amount at each step. An inset shadow
+   minutes up to 6 for 5 days: the tint fades by the same amount at each step, from 35%. An inset shadow
    paints over the cell's own background, so stripes, hover and a picked row still show through it. */
 .plans td.fresh {
-  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, #4aa8ff calc(50% - (var(--fresh) - 1) * 5%), transparent);
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--fresh-tint) calc((7 - var(--fresh)) * 35% / 6), transparent);
+}
+/* --soft is too close to the tint to read on it. */
+.plans td.fresh .sub {
+  color: var(--ink);
 }
 /* How much of a plan is done, behind its Progress cell: --share is the percent (percentDone in planOrder.ts), so there's no
    green at 0 and the most at 100. A shadow, as for the times. */
 .plans td.done-share {
-  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, #2fb65d calc(var(--share) * 0.32%), transparent);
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--share-tint) calc(var(--share) * 0.32%), transparent);
 }
 /* The grey nears the text's own colour as the green grows, or it's too faint to read on it. */
 .plans td.done-share .sub {
@@ -480,6 +728,10 @@ ul.workspaces .soft {
 .plans th.c-attention {
   width: 18rem;
 }
+/* Its tags would otherwise touch the shaded Updated cell beside them; inset as the shaded cells' own text is. */
+.plans .c-attention {
+  padding-left: var(--space-3);
+}
 /* Room for two, so the titles keep theirs. */
 @media (max-width: 1250px) {
   .plans th.c-attention {
@@ -497,8 +749,8 @@ ul.workspaces .soft {
 .plans .c-progress,
 .plans .c-created,
 .plans .c-updated {
-  padding-left: 0.5rem;
-  padding-right: 0.5rem;
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
 }
 .plans th.c-actions {
   width: 6rem;
@@ -518,11 +770,11 @@ ul.workspaces .soft {
   height: 1.9rem;
   padding: 0;
   color: var(--soft);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
-.icon:hover {
+.icon:where(:not(:disabled)):hover {
   color: var(--ink);
-  background: var(--code);
+  background-image: linear-gradient(var(--hover), var(--hover));
 }
 .sr-only {
   position: absolute;
@@ -541,7 +793,7 @@ ul.workspaces .soft {
   }
   .state-narrow {
     display: block;
-    margin-top: 0.2rem;
+    margin-top: var(--space-2);
   }
   .plans .c-created,
   .plans .c-attention {
@@ -556,7 +808,14 @@ ul.workspaces .soft {
 }
 @media (max-width: 560px) {
   .top {
-    padding: 0 1rem;
+    padding: 0 var(--space-5);
+  }
+  /* The tabs would run off a phone's width with their wide padding. */
+  .top .logo {
+    margin-right: var(--space-5); /* as the bar's padding here */
+  }
+  .top a {
+    padding-inline: var(--space-4);
   }
   .plans .c-created,
   .plans .c-updated,
@@ -570,9 +829,9 @@ ul.workspaces .soft {
 }
 /* Task List rows: # | Task | Status | Priority | What it needs */
 .phase {
-  padding-top: 1.1rem;
+  padding-top: var(--space-6);
   color: var(--ink);
-  font-weight: 700;
+  font-weight: var(--weight-bold);
 }
 .task-list td:is(.c-number, .c-status),
 .nowrap {
@@ -591,13 +850,14 @@ ul.workspaces .soft {
 }
 tbody tr:target > td {
   background: var(--pick);
+  font-weight: var(--weight-strong);
 }
 /* A plan's files and web pages: short links under a task's Brief comments, and the Artifacts table. */
 /* Where a task was finished, or started, under its Brief comments. */
 .worked {
   color: var(--soft);
-  font-size: 0.85em;
-  margin-top: 0.15rem;
+  font-size: var(--text-sm);
+  margin-top: var(--space-1);
 }
 .worked:first-child {
   margin-top: 0;
@@ -605,8 +865,8 @@ tbody tr:target > td {
 .arts {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.1rem 0.9rem;
-  margin-top: 0.15rem;
+  gap: var(--space-1) var(--space-5);
+  margin-top: var(--space-1);
 }
 .arts:first-child {
   margin-top: 0;
@@ -619,7 +879,7 @@ tbody tr:target > td {
   display: inline-block;
   width: 1em;
   height: 1em;
-  margin-left: 0.1em;
+  margin-left: var(--space-1);
   vertical-align: -0.15em;
   background: currentColor;
   /* Lucide's arrow-up-right: these links are also in the HTML gad writes, where there's no component. */
@@ -632,7 +892,7 @@ tbody tr:target > td {
 }
 .where {
   display: block;
-  font-size: 0.88em;
+  font-size: var(--text-sm);
   color: var(--soft);
   overflow-wrap: anywhere;
 }
@@ -640,39 +900,39 @@ tbody tr:target > td {
 /* The page of one file. */
 .file-head {
   border-bottom: 1px solid var(--line);
-  padding-bottom: 1rem;
-  margin-bottom: 1.5rem;
+  padding-bottom: var(--space-5);
+  margin-bottom: var(--space-7);
   overflow-wrap: anywhere;
 }
 .file-head p {
-  margin: 0.3rem 0;
+  margin: var(--space-2) 0;
 }
 .file-frame {
   width: 100%;
   height: 80vh;
   border: 1px solid var(--line);
-  border-radius: 4px;
-  background: #fff;
+  border-radius: var(--radius-md);
+  background: var(--frame);
 }
 .file-note {
-  padding: 0.4rem 1.1rem;
-  border-radius: 6px;
+  padding: var(--pad-box);
+  border-radius: var(--radius-md);
   background: var(--side);
   max-width: 46rem;
 }
 
 .crumb {
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
   color: var(--soft);
-  margin: 0 0 2.25rem;
+  margin: 0 0 var(--space-7);
 }
 .soft {
   color: var(--soft);
 }
 .fold > summary {
   cursor: pointer;
-  margin-top: 2rem;
-  padding: 0.5rem 0;
+  margin-top: var(--space-7);
+  padding: var(--space-3) 0;
   border-block: 1px solid var(--line);
 }
 .page .fold h2 {
@@ -680,14 +940,14 @@ tbody tr:target > td {
   margin: 0;
   padding: 0;
   border: 0;
-  font-size: 1.2rem;
+  font-size: var(--text-lg);
 }
 .plain {
   list-style: none;
   padding: 0;
 }
 .lead {
-  font-size: 1.05rem;
+  font-size: var(--text-md);
 }
 .num {
   color: var(--soft);
@@ -700,7 +960,7 @@ tbody tr:target > td {
   top: 0;
   z-index: 5;
   background: var(--bg);
-  padding: 1rem 1.5rem 0;
+  padding: var(--page-margin) var(--page-margin) 0;
   border-bottom: 1px solid var(--line);
   overflow-wrap: break-word;
 }
@@ -708,35 +968,46 @@ tbody tr:target > td {
   position: static; /* too tall to stick: stickyHead.ts */
 }
 .plan-head h1 {
-  font-size: 1.35rem;
-  margin: 0.1rem 0 0.4rem;
+  font-size: var(--text-xl);
+  margin: var(--space-1) 0 var(--space-3);
 }
 .tabs {
   display: flex;
-  gap: 1.5rem;
+  margin-left: calc(-1 * var(--space-6)); /* the first tab's text stays level with the page's */
 }
 .tabs a {
-  padding: 0.6rem 0;
+  padding: var(--space-4) var(--space-6);
   border-bottom: 2px solid transparent;
   color: var(--soft);
 }
-.tabs a[aria-current] {
-  border-color: var(--link);
-  color: var(--ink);
-  font-weight: 600;
+/* The tabs would run off a phone's width with their wide padding. */
+@media (max-width: 560px) {
+  .tabs {
+    margin-left: calc(-1 * var(--space-4));
+  }
+  .tabs a {
+    padding-inline: var(--space-4);
+  }
 }
+.tabs a[aria-current] {
+  border-color: var(--tab);
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+.top a:hover,
 .tabs a:hover {
   color: var(--ink);
+  background: var(--hover);
   text-decoration: none;
 }
 .plan h2 {
-  font-size: 1.5rem;
+  font-size: var(--text-xl);
   margin-top: 3rem;
 }
 .plan .page h3 {
-  font-size: 1.2rem;
-  line-height: 1.3;
-  margin: 2.5rem 0 0.6rem;
+  font-size: var(--text-lg);
+  line-height: var(--leading-tight);
+  margin: 2.5rem 0 var(--space-4);
 }
 .plan .page > h2:first-child,
 .plan .page > section:first-child > h2 {
@@ -748,28 +1019,28 @@ tbody tr:target > td {
 .cards {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 0.8rem;
-  margin: 1.35rem 0 0.7rem;
+  gap: var(--gap-block);
+  margin: var(--space-6) 0 var(--space-4);
 }
 .card {
   display: flex;
   flex-direction: column;
-  padding: 0.8rem 1rem;
+  padding: var(--pad-box);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--side);
   color: inherit;
 }
 .card[href]:hover {
-  background: var(--pick);
+  background-image: linear-gradient(var(--hover), var(--hover));
   text-decoration: none;
 }
 .card strong {
-  font-size: 1.45rem;
-  line-height: 1.3;
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
 }
 .card span {
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
   color: var(--soft);
 }
 
@@ -802,21 +1073,21 @@ tbody tr:target > td {
   top: var(--head, 0px);
   height: calc(100vh - var(--head, 0px));
   background: var(--side);
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
 }
 .rail {
   writing-mode: vertical-rl;
   text-align: start;
-  padding: 1rem 0.5rem;
+  padding: var(--space-5) var(--space-3);
   color: var(--soft);
 }
 .side button {
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--soft);
 }
 .rail:hover,
-.side button:hover {
-  background: var(--pick);
+.side button:where(:not(:disabled)):hover {
+  background-image: linear-gradient(var(--hover), var(--hover));
   color: var(--ink);
 }
 .rail-left,
@@ -829,7 +1100,7 @@ tbody tr:target > td {
 }
 .side {
   overflow-y: auto;
-  padding: 0 0.75rem 2rem;
+  padding: 0 var(--space-5) var(--space-7);
 }
 .side-head {
   position: sticky;
@@ -838,29 +1109,29 @@ tbody tr:target > td {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.75rem 0 0.5rem 0.5rem;
+  padding: var(--space-5) 0 var(--space-3) var(--space-3);
   background: var(--side);
 }
 .side-head button {
-  padding: 0.25rem 0.6rem;
+  padding: var(--space-2) var(--space-4);
 }
 
 .contents a {
   display: block;
-  padding: 0.25rem 0.5rem;
-  border-radius: 4px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
   color: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .contents a:hover {
-  background: var(--pick);
+  background: var(--hover);
   text-decoration: none;
 }
 .contents a[aria-current] {
   background: var(--pick);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 .contents-head {
   display: flex;
@@ -877,47 +1148,50 @@ tbody tr:target > td {
   padding: 0;
 }
 .contents-entries {
-  margin: 0 0 0.4rem 0.75rem;
+  margin: 0 0 var(--space-3) var(--space-5);
 }
 .contents-entries a {
-  padding-block: 0.12rem;
+  padding-block: var(--space-1);
   color: var(--soft);
 }
 .contents-phases {
-  margin: 0.2rem 0 0.4rem 0.75rem;
+  margin: var(--space-2) 0 var(--space-3) var(--space-5);
 }
 .contents-phases a {
-  font-weight: 600;
-  font-size: 0.85rem;
+  font-weight: var(--weight-strong);
+  font-size: var(--text-sm);
 }
 
 .outline {
-  line-height: 1.4;
+  line-height: var(--leading-tight);
 }
 .phase-head {
   display: flex;
   justify-content: space-between;
-  gap: 0.5rem;
-  margin: 0.9rem 0.5rem 0.2rem;
-  font-weight: 600;
+  gap: var(--space-3);
+  margin: var(--space-5) var(--space-3) var(--space-2);
+  font-weight: var(--weight-strong);
 }
 .outline section:first-child .phase-head {
-  margin-top: 0.25rem;
+  margin-top: var(--space-2);
 }
 .phase-head span {
-  font-weight: 400;
+  font-weight: var(--weight-regular);
   color: var(--soft);
 }
 .task {
   display: grid;
   grid-template-columns: 1.4rem minmax(0, 1fr) auto;
-  gap: 0.25rem;
-  padding: 0.18rem 0.5rem;
-  border-radius: 4px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
 }
-.task:hover,
+.task:hover {
+  background: var(--hover);
+}
 .task[aria-current] {
   background: var(--pick);
+  font-weight: var(--weight-strong);
 }
 .task .name {
   display: block;
@@ -935,7 +1209,7 @@ tbody tr:target > td {
 }
 .task .why,
 .task .log {
-  font-size: 0.92em;
+  font-size: var(--text-md);
 }
 .task code {
   background: none;
@@ -952,13 +1226,13 @@ tbody tr:target > td {
 .blockers li {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: 0.2rem 2rem;
+  gap: var(--space-2) var(--space-7);
   margin: 0;
-  padding: 0.6rem 0;
+  padding: var(--pad-row) 0;
   border-bottom: 1px solid var(--line);
 }
 .raw {
-  margin-top: 2rem;
+  margin-top: var(--space-7);
 }
 .raw > summary {
   cursor: pointer;
@@ -970,41 +1244,44 @@ tbody tr:target > td {
   outline: none;
 }
 .side h3 {
-  margin: 1.1rem 0.5rem 0.25rem;
-  font-size: 1em;
-  font-weight: 600;
+  margin: var(--space-6) var(--space-3) var(--space-2);
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
 }
 .side .side-head + * > h3:first-child,
 .about section:first-child h3 {
-  margin-top: 0.25rem;
+  margin-top: var(--space-2);
 }
 .pick {
   display: grid;
   grid-template-columns: 2.6rem minmax(0, 1fr);
-  padding: 0.45rem 0.5rem;
-  border-radius: 4px;
+  padding: var(--pad-row) var(--space-3);
+  border-radius: var(--radius-sm);
   color: inherit;
-  line-height: 1.4;
+  line-height: var(--leading-tight);
 }
-.pick:hover,
-.pick[aria-current] {
-  background: var(--pick);
+.pick:hover {
+  background: var(--hover);
   text-decoration: none;
 }
-/* Closed in the last 5 minutes (states.ts): a solid tint, with no bar on its edge (docs/frontend.md, Highlights). */
-.pick.fresh {
-  background: color-mix(in srgb, var(--done) 14%, transparent);
+.pick[aria-current] {
+  background: var(--pick);
+  font-weight: var(--weight-strong);
 }
-.pick.fresh:hover,
-.pick.fresh[aria-current] {
-  background: color-mix(in srgb, var(--done) 24%, transparent);
+/* Closed in the last 5 minutes (states.ts): a solid tint, with no bar on its edge (docs/frontend.md, Highlights). */
+.pick.fresh:not(:hover, [aria-current]) {
+  background: color-mix(in srgb, var(--fresh-tint) 21%, transparent);
+}
+/* As in a fresh time cell, --soft is too close to the tint to read on it. */
+.pick.fresh:not(:hover, [aria-current]) small {
+  color: var(--ink);
 }
 .pick small {
   grid-column: 2;
   display: grid;
   grid-template-columns: 1.5em minmax(0, 1fr);
-  margin-top: 0.1rem;
-  font-size: 0.88em;
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
   color: var(--soft);
 }
 .pick small.plain {
@@ -1017,31 +1294,33 @@ tbody tr:target > td {
 .pick .pill {
   grid-column: 2;
   justify-self: start;
-  margin-top: 0.2rem;
-  padding: 0 0.45rem;
-  border: 1px solid color-mix(in srgb, var(--you) 45%, transparent);
-  border-radius: 999px;
-  background: var(--you-bg);
-  color: var(--you);
-  font-size: 0.78em;
-  font-weight: 700;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--cta-edge);
+  border-radius: var(--radius-sm);
+  background: var(--cta);
+  color: var(--on-cta);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
 }
 /* Under a blocker's status line, while something waits (BlockersTab's Banner). */
 .banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.3rem 0.8rem;
-  margin: 0.5rem 0 0;
-  padding: 0.55rem 0.8rem;
-  border-radius: 6px;
-  font-size: 0.95em;
+  gap: var(--space-2) var(--space-5);
+  margin: var(--space-3) 0 0;
+  padding: var(--pad-box);
+  border-radius: var(--radius-md);
+  font-size: var(--text-md);
 }
 .banner.busy {
-  background: color-mix(in srgb, var(--link) 10%, var(--bg));
+  background: color-mix(in srgb, var(--run) 10%, var(--bg));
 }
 .banner.you {
-  background: var(--you-bg);
+  background: var(--cta);
+  border: var(--cta-width) solid var(--cta-edge);
+  color: var(--on-cta);
 }
 .banner .grow {
   flex: 1 1 15rem;
@@ -1051,7 +1330,7 @@ tbody tr:target > td {
   width: 0.6rem;
   height: 0.6rem;
   border-radius: 50%;
-  background: var(--link);
+  background: var(--run);
   animation: agent-pulse 1.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1063,13 +1342,13 @@ tbody tr:target > td {
 .turn {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.2rem 1.5rem;
+  gap: var(--space-2) var(--space-7);
 }
 .turn .blocker-priority {
   margin-left: auto;
 }
 :is(.pick, .turn, .requests-list) .st {
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 :is(.pick, .turn, .requests-list) .st-you,
 :is(.pick, .turn, .requests-list) .st-ready {
@@ -1078,7 +1357,7 @@ tbody tr:target > td {
 :is(.pick, .turn, .requests-list) .st-review,
 :is(.pick, .turn, .requests-list) .st-filed,
 :is(.pick, .turn, .requests-list) .st-agent {
-  color: var(--link);
+  color: var(--run);
 }
 :is(.pick, .turn, .requests-list) .st-done {
   color: var(--done);
@@ -1095,7 +1374,7 @@ tbody tr:target > td {
   scroll-padding-bottom: calc(var(--panel) + 2rem); /* for the one that has the keyboard's focus */
 }
 .blockers-tab .side-left h3 {
-  margin-top: 1.5rem;
+  margin-top: var(--space-7);
 }
 .blockers-tab .side-left .fold-toggle {
   width: auto;
@@ -1111,43 +1390,43 @@ tbody tr:target > td {
   width: calc(var(--side-width) - 1px); /* the sidebar's border */
   max-height: var(--panel);
   overflow-y: auto;
-  padding: 1rem 1.25rem;
+  padding: var(--space-5) var(--space-6);
   border-top: 1px solid var(--line);
   background: var(--side);
-  line-height: 1.4;
+  line-height: var(--leading-tight);
 }
 .blockers-tab .send h3 {
-  margin: 0 0 0.6rem;
+  margin: 0 0 var(--space-4);
 }
 .send p {
-  margin: 0 0 0.6rem;
+  margin: 0 0 var(--space-4);
 }
 .send .btn {
   width: 100%;
-  margin-bottom: 0.6rem;
+  margin-bottom: var(--space-4);
 }
 .send .failed {
-  margin: 0 0 0.7rem;
-  padding: 0.5rem 0.7rem;
+  margin: 0 0 var(--space-4);
+  padding: var(--pad-box);
   overflow-wrap: break-word;
 }
 .send small {
   display: block;
-  font-size: 0.92em;
+  font-size: var(--text-sm);
   color: var(--soft);
 }
 .send .busy {
-  margin-bottom: 0.8rem;
+  margin-bottom: var(--space-5);
 }
 /* Over .side button, which is for "Hide". */
 .side .send .text {
-  margin-top: 0.3rem;
+  margin-top: var(--space-2);
   color: var(--link);
   background: none;
 }
 .side .send .go:hover {
-  color: var(--bg);
-  background: var(--link);
+  color: var(--on-cta);
+  background-image: none;
 }
 /* Only for screen readers. */
 .spoken {
@@ -1158,34 +1437,34 @@ tbody tr:target > td {
   clip-path: inset(50%);
 }
 .about {
-  padding-left: 0.5rem;
-  padding-right: 0.5rem;
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
   overflow-wrap: break-word;
 }
 .about h3 {
   margin-inline: 0;
 }
 .about section {
-  padding-bottom: 1rem;
+  padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--line);
 }
 .about section:last-child {
   border: 0;
 }
 .about p {
-  margin: 0.4rem 0;
+  margin: var(--space-3) 0;
 }
 .about ul:not(.plain) {
-  padding-left: 1.1rem;
+  padding-left: var(--space-6);
 }
 .about li small {
   display: block;
-  font-size: 0.92em;
+  font-size: var(--text-sm);
   color: var(--soft);
 }
 .about summary {
   cursor: pointer;
-  margin: 0.4rem 0;
+  margin: var(--space-3) 0;
 }
 .about code,
 .option code {
@@ -1194,21 +1473,21 @@ tbody tr:target > td {
 
 .options {
   display: grid;
-  gap: 0.5rem;
+  gap: var(--gap-block);
   min-width: 0;
-  margin: 0.5rem 0 0;
+  margin: var(--space-3) 0 0;
   padding: 0;
   border: 0;
 }
 .option {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .option > label {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.1rem 0.7rem;
-  padding: 0.65rem 0.9rem;
+  gap: var(--space-1) var(--gap-block);
+  padding: var(--pad-box);
   cursor: pointer;
 }
 .option.only > label {
@@ -1221,50 +1500,50 @@ tbody tr:target > td {
 }
 /* The picked option's text and buttons, in line with its words. */
 .option-answer {
-  padding: 0 0.9rem 0.8rem 2.6rem;
+  padding: 0 var(--pad-box) var(--pad-box) calc(var(--pad-box) + 13px + var(--gap-block));
 }
 .option-answer > label {
   display: block;
-  margin-bottom: 0.25rem;
-  font-size: 0.95em;
-  font-weight: 600;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
 }
 .option-answer textarea {
   min-height: 3.5rem;
 }
 .option-answer .actions {
   align-items: center;
-  margin-top: 0.6rem;
+  margin-top: var(--space-4);
 }
-.option:not(.only):hover {
+.option:not(.only, :has(input:disabled)):hover {
   border-color: var(--soft);
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+.option:has(input:disabled) > label {
+  cursor: not-allowed;
 }
 .option:has(:checked) {
   border-color: var(--link);
   background: var(--pick);
 }
-.option:has(:focus-visible) {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
-}
 .option input {
-  margin: 0.3rem 0 0;
+  margin: var(--space-2) 0 0;
   accent-color: var(--link);
   outline: none;
 }
 .option em {
-  margin-left: 0.5rem;
+  margin-left: var(--space-3);
   font-style: normal;
-  font-weight: 500;
-  font-size: 0.9em;
+  font-weight: var(--weight-regular);
+  font-size: var(--text-sm);
   color: var(--link);
 }
 .option em.ok {
   color: var(--done);
 }
 .option :is(dl, .what) {
-  margin: 0.15rem 0 0;
-  font-size: 0.95em;
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-md);
 }
 .option .what {
   color: var(--soft);
@@ -1276,7 +1555,7 @@ tbody tr:target > td {
 .option dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 0.1rem 0.8rem;
+  gap: var(--space-1) var(--space-5);
 }
 .option dt {
   color: var(--soft);
@@ -1290,55 +1569,57 @@ tbody tr:target > td {
   display: inline;
 }
 .recommends {
-  margin: 0.8rem 0;
+  margin: var(--space-5) 0;
 }
 textarea {
   display: block;
   width: 100%;
   min-height: 5rem;
-  padding: 0.5rem 0.7rem;
+  padding: var(--pad-control) var(--space-4);
   font: inherit;
   color: inherit;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   resize: vertical;
 }
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 1.5rem;
+  gap: var(--space-3);
+  margin-top: var(--space-7);
 }
 .steps {
   justify-content: space-between;
 }
 .btn {
-  padding: 0.4rem 0.9rem;
+  padding: var(--pad-control) var(--space-5);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
-.btn:hover {
+/* :where keeps these no stronger than a plain :hover, so a button's own fill (.go, a banner's) stays over them. */
+.btn:where(:not(:disabled, [aria-disabled='true'])):hover {
   border-color: var(--soft);
+  background-image: linear-gradient(var(--hover), var(--hover));
 }
 .btn.go {
-  background: var(--link);
-  border-color: var(--link);
-  color: var(--bg);
-  font-weight: 600;
+  background: var(--cta);
+  border: var(--cta-width) solid var(--cta-edge);
+  color: var(--on-cta);
+  font-weight: var(--weight-strong);
 }
 .btn.submit:enabled {
-  background: var(--submit);
-  border-color: var(--submit);
-  color: #1d2126;
-  font-weight: 600;
+  background: var(--cta);
+  border: var(--cta-width) solid var(--cta-edge);
+  color: var(--on-cta);
+  font-weight: var(--weight-strong);
 }
+/* The main button brightens instead. */
+.btn.go:where(:not(:disabled, [aria-disabled='true'])):hover,
 .btn.submit:enabled:hover {
-  filter: brightness(1.08);
-}
-.btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+  border-color: var(--cta-edge);
+  background-image: none;
+  filter: brightness(1.05);
 }
 .text {
   padding: 0;
@@ -1351,36 +1632,36 @@ textarea {
   max-height: 18rem;
   overflow: auto;
   white-space: pre-wrap;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 .saved,
 .failed {
-  padding: 0.7rem 0.9rem;
-  border-radius: 6px;
+  padding: var(--pad-box);
+  border-radius: var(--radius-md);
   background: var(--pick);
 }
 .saved {
-  margin-top: 1.5rem;
+  margin-top: var(--space-7);
 }
 .saved p {
-  margin: 0.3rem 0 0;
+  margin: var(--space-2) 0 0;
 }
 /* What the user and the agents wrote on a question (Thread.tsx). */
 .thread {
-  margin-top: 1.5rem;
+  margin-top: var(--space-7);
 }
 .said {
-  margin-top: 1rem;
+  margin-top: var(--gap-block);
 }
 .agent {
-  margin-top: 0.5rem;
-  padding: 0.8rem 1rem 0.9rem;
+  margin-top: var(--gap-block);
+  padding: var(--pad-box);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--side);
 }
 .agent.warn {
-  background: var(--you-bg);
+  background: var(--warn-bg);
   border-color: transparent;
 }
 :is(.said, .agent) {
@@ -1390,68 +1671,76 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.1rem 1rem;
+  gap: var(--space-1) var(--space-5);
 }
 :is(.said, .agent) > header span {
   color: var(--soft);
-  font-size: 0.93em;
+  font-size: var(--text-md);
 }
 .agent :is(p, ul) {
-  margin: 0.45rem 0 0;
+  margin: var(--space-3) 0 0;
 }
 .reply {
-  margin-left: 1.75rem;
+  margin-left: var(--space-7);
 }
 /* What an agent changed, proposed or didn't change: an entry of the Conversation, beside the comments (Thread.tsx). */
 .entry {
-  margin-top: 1rem;
-  padding: 0.7rem 1rem 0.8rem;
+  margin-top: var(--gap-block);
+  padding: var(--pad-box);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   overflow-wrap: break-word;
 }
 .entry.ask {
-  border-color: color-mix(in srgb, var(--you) 55%, transparent);
-  background: color-mix(in srgb, var(--you-bg) 50%, var(--bg));
+  border-color: var(--cta-edge);
+  background: color-mix(in srgb, var(--cta) 10%, var(--bg));
 }
 .entry > header {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.1rem 1rem;
+  gap: var(--space-1) var(--space-5);
 }
 .entry > header span {
   color: var(--soft);
-  font-size: 0.93em;
+  font-size: var(--text-md);
 }
 .entry .kind {
-  margin-right: 0.5rem;
-  padding: 0 0.35rem;
+  margin-right: var(--space-3);
+  padding: 0 var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--soft);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.05em;
   text-transform: uppercase;
   vertical-align: 0.12em;
 }
 .entry .kind.ask {
-  border-color: color-mix(in srgb, var(--you) 50%, transparent);
-  background: var(--you-bg);
-  color: var(--you);
+  border-color: var(--cta-edge);
+  background: var(--cta);
+  color: var(--on-cta);
 }
 .entry :is(p, ul) {
-  margin: 0.45rem 0 0;
+  margin: var(--space-3) 0 0;
 }
 .entry ul {
   padding: 0;
   list-style: none;
 }
 .entry li {
-  padding: 0.3rem 0;
+  padding: var(--space-2) 0;
   border-top: 1px solid var(--line);
 }
 .entry li:first-child {
+  border-top: 0;
+}
+.entry li ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+}
+.entry li li {
+  padding: 0;
   border-top: 0;
 }
 .entry .taken-back li {
@@ -1460,40 +1749,40 @@ textarea {
 }
 .entry .tag {
   display: inline-block;
-  margin-top: 0.3rem;
-  padding: 0 0.5rem;
-  border-radius: 999px;
-  background: var(--you-bg);
-  color: var(--you);
-  font-size: 0.8rem;
-  font-weight: 600;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--cta);
+  color: var(--on-cta);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
 }
 .entry .actions {
-  margin-top: 0.7rem;
+  margin-top: var(--space-4);
 }
 /* Where an agent's work is (Stages.tsx): the steps of a run, each with its time, and the model under it. */
 .stages {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.15rem 1.1rem;
-  margin: 0.55rem 0 0;
+  gap: var(--space-1) var(--space-6);
+  margin: var(--space-4) 0 0;
   padding: 0;
   list-style: none;
-  font-size: 0.93em;
+  font-size: var(--text-md);
 }
 .agent ul.stages {
-  margin-top: 0.55rem;
+  margin-top: var(--space-4);
 }
 .stages li {
   margin: 0;
   color: var(--soft);
 }
 .stages li.now {
-  color: var(--link);
-  font-weight: 600;
+  color: var(--run);
+  font-weight: var(--weight-strong);
 }
 .stages .lucide {
-  margin-right: 0.25em;
+  margin-right: var(--space-2);
 }
 .stages li.done .lucide {
   color: var(--done);
@@ -1506,16 +1795,16 @@ textarea {
   display: inline-block;
   width: 0.6rem;
   height: 0.6rem;
-  margin-right: 0.35rem;
+  margin-right: var(--space-3);
   border-radius: 50%;
-  background: var(--link);
+  background: var(--run);
   animation: agent-pulse 1.4s ease-in-out infinite;
 }
 .stages small {
   display: block;
   color: var(--soft);
-  font-size: 0.88em;
-  font-weight: 400;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
 }
 /* .failed is an error's box elsewhere. */
 .stages li.failed {
@@ -1529,36 +1818,36 @@ textarea {
 }
 /* What a second agent's review did: a line that opens to the steps. */
 .reviewed {
-  margin: 0.6rem 0 0;
+  margin: var(--space-4) 0 0;
   color: var(--soft);
-  font-size: 0.93em;
+  font-size: var(--text-md);
 }
 .reviewed summary {
   cursor: pointer;
 }
 .reviewed p {
-  margin: 0.3rem 0 0;
+  margin: var(--space-2) 0 0;
 }
 .reviewed.warn {
-  padding: 0.45rem 0.7rem;
-  border-radius: 6px;
-  background: var(--you-bg);
+  padding: var(--pad-box);
+  border-radius: var(--radius-md);
+  background: var(--warn-bg);
 }
 .reviewed.warn summary {
-  color: var(--you);
+  color: var(--warn);
 }
 /* How far a Submit's batch is: a piece for each thing it sent. */
 .batch {
-  margin-bottom: 1rem;
+  margin-bottom: var(--gap-block);
 }
 .batch p {
   margin: 0;
 }
 .bar {
   display: flex;
-  gap: 3px;
+  gap: var(--space-2);
   height: 8px;
-  margin: 0.5rem 0 0.45rem;
+  margin: var(--space-3) 0 var(--space-3);
 }
 .bar i {
   flex: 1;
@@ -1569,10 +1858,10 @@ textarea {
   background: var(--done);
 }
 .bar :is(.checking, .rewriting) {
-  background: var(--link);
+  background: var(--run);
 }
 .bar .drafting {
-  background: color-mix(in srgb, var(--link) 45%, var(--bg));
+  background: color-mix(in srgb, var(--run) 45%, var(--bg));
 }
 .bar :is(.failed, .stopped, .changed) {
   margin: 0;
@@ -1580,19 +1869,19 @@ textarea {
   background: var(--bad);
 }
 details.fold {
-  margin-top: 1.5rem;
+  margin-top: var(--space-7);
 }
 details.fold > summary {
   cursor: pointer;
-  font-size: 1.05rem;
-  font-weight: 600;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
 }
 details.fold > summary :is(.num, small) {
   color: var(--soft);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 .agent.from {
-  margin-bottom: 1.5rem;
+  margin-bottom: var(--space-7);
 }
 a.btn {
   display: inline-block;
@@ -1602,28 +1891,36 @@ a.btn:hover {
   text-decoration: none;
 }
 .agent .actions {
-  margin-top: 0.8rem;
+  margin-top: var(--space-5);
 }
-.agent .btn {
+.agent .btn:not(.go) {
   background: var(--bg);
+}
+.banner.you .btn {
+  border-color: var(--cta-button);
+  background: var(--cta-button);
+  color: var(--on-cta-button);
+}
+.banner.you .btn:hover {
+  filter: brightness(1.6);
 }
 
 .state {
   min-height: 3rem;
-  margin-top: 1rem;
+  margin-top: var(--space-5);
 }
 .failed {
-  background: var(--you-bg);
-  color: var(--you);
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 .lost {
-  margin-top: 0.5rem;
+  margin-top: var(--space-3);
 }
 .lost p {
-  margin: 0.3rem 0 0;
+  margin: var(--space-2) 0 0;
 }
 .lost pre {
-  margin: 0.3rem 0 0;
+  margin: var(--space-2) 0 0;
   font: inherit;
   white-space: pre-wrap;
 }
@@ -1648,7 +1945,7 @@ a.btn:hover {
 @media (max-width: 819.98px) {
   .page,
   .plan-head {
-    padding-inline: 1rem;
+    padding-inline: var(--space-5);
   }
   .option dl {
     grid-template-columns: minmax(0, 1fr);
@@ -1661,7 +1958,7 @@ a.btn:hover {
     display: block;
     height: auto;
     writing-mode: horizontal-tb;
-    padding: 0.5rem 1rem;
+    padding: var(--space-3) var(--space-5);
     border: 0;
     border-bottom: 1px solid var(--line);
   }
@@ -1691,24 +1988,20 @@ a.btn:hover {
   inset: auto 1rem 1rem auto;
   max-width: min(40rem, calc(100vw - 2rem));
   margin: 0;
-  padding: 0.4rem 0.8rem;
+  padding: var(--pad-box);
   overflow-wrap: anywhere;
   white-space: pre-line;
-  border-radius: 6px;
-  background: var(--you-bg);
-  color: var(--you);
+  border-radius: var(--radius-md);
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 .stale:empty {
   display: none;
 }
 
 /* The Admin page's Activity tab */
-
-:root {
-  --bad: light-dark(#a3271d, #f2958c);
-}
 .activity .filters {
-  margin: 1rem 0 0.25rem;
+  margin: var(--space-5) 0 var(--space-2);
 }
 .activity .said:empty {
   display: none;
@@ -1717,8 +2010,8 @@ a.btn:hover {
   color: var(--done);
 }
 .activity .count {
-  margin: 0.4rem 0 0;
-  font-size: 0.9em;
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
 }
 /* A day's changes (Activity.tsx): the sentence takes what the other columns leave. */
 .activity-table {
@@ -1763,7 +2056,7 @@ a.btn:hover {
   cursor: pointer;
 }
 .activity-table .what .tag-state {
-  margin-left: 0.4rem;
+  margin-left: var(--space-3);
 }
 .activity-table tr.gone .sentence {
   color: var(--soft);
@@ -1776,12 +2069,12 @@ a.btn:hover {
 .ses-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.1rem 1rem;
+  gap: var(--space-1) var(--space-5);
   align-items: baseline;
-  font-weight: normal;
+  font-weight: var(--weight-regular);
 }
 .ses-head b {
-  font-size: 1.02rem;
+  font-size: var(--text-md);
 }
 .ses-head small {
   color: var(--soft);
@@ -1794,16 +2087,16 @@ a.btn:hover {
   color: var(--soft);
 }
 .more {
-  margin: 0 0 0.6rem;
-  padding: 0.6rem 1rem;
+  margin: 0 0 var(--space-4);
+  padding: var(--pad-box);
   background: var(--side);
-  border-radius: 6px;
-  font-size: 0.92rem;
+  border-radius: var(--radius-md);
+  font-size: var(--text-md);
 }
 .more dl {
   display: grid;
   grid-template-columns: 8rem minmax(0, 1fr);
-  gap: 0.2rem 0.8rem;
+  gap: var(--space-2) var(--space-5);
   margin: 0;
 }
 .more dt {
@@ -1814,30 +2107,30 @@ a.btn:hover {
   overflow-wrap: anywhere;
 }
 .more dd code + code {
-  margin-left: 0.4rem;
+  margin-left: var(--space-3);
 }
 .more .pre {
   white-space: pre-wrap;
 }
 .more .btn {
-  margin-top: 0.7rem;
+  margin-top: var(--space-4);
 }
 del {
   color: var(--bad);
 }
 ins {
-  color: var(--done);
+  color: var(--added);
   text-decoration: none;
 }
 .btn.older {
-  margin-top: 1.5rem;
+  margin-top: var(--space-7);
 }
 /* components/Dialog.tsx: centred over the page, which the backdrop dims. */
 .backdrop {
   position: fixed;
   inset: 0;
   z-index: 30;
-  background: #0007;
+  background: var(--backdrop);
 }
 .dialog {
   position: fixed;
@@ -1854,40 +2147,40 @@ ins {
   max-height: 88vh;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg);
   color: var(--ink);
-  padding: 1.25rem 1.5rem;
+  padding: var(--pad-box);
 }
 .dialog.undo h2 {
   margin-top: 0;
-  font-size: 1.2rem;
+  font-size: var(--text-lg);
   overflow-wrap: anywhere;
 }
 .dialog.undo h3 {
-  font-size: 1rem;
-  margin: 1.2rem 0 0.3rem;
+  font-size: var(--text-md);
+  margin: var(--space-6) 0 var(--space-2);
 }
 .dialog.undo ul,
 .dialog.ask ul {
-  margin: 0.4rem 0;
-  padding-left: 1.2rem;
+  margin: var(--space-3) 0;
+  padding-left: var(--space-6);
 }
 .dialog.undo .cmd,
 .dialog.ask .cmd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--code);
-  padding: 0.5rem 0.7rem;
-  border-radius: 6px;
+  padding: var(--pad-box);
+  border-radius: var(--radius-md);
 }
 .dialog.undo .actions,
 .dialog.ask .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: var(--space-4);
   align-items: center;
-  margin-top: 1rem;
+  margin-top: var(--space-5);
 }
 @media (max-width: 760px) {
   /* Fixed layout keeps the hidden columns' room. */
@@ -1916,83 +2209,79 @@ ins {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
-  margin: 0.75rem 0;
-  padding: 0.6rem 0.9rem;
+  gap: var(--space-3) var(--space-5);
+  margin: var(--space-5) 0;
+  padding: var(--pad-box);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--side);
-}
-.action-bar .btn[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 /* The bar's groups of buttons, each after a divider, and Clear at the end of the line. */
 .action-bar .divider {
   align-self: stretch;
   width: 1px;
   min-height: 1.9rem;
-  margin: 0 0.25rem;
+  margin: 0 var(--space-2);
   background: var(--line);
 }
 .action-bar .group {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-3);
 }
 .action-bar .group-label {
   color: var(--soft);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
 }
 .action-bar .clear {
   margin-left: auto;
 }
 .dialog.ask .in-progress {
-  color: var(--you);
+  color: var(--warn);
 }
 .action-bar .why {
-  color: var(--you);
-  font-weight: 600;
+  color: var(--warn);
+  font-weight: var(--weight-strong);
 }
 .dialog.ask .wide {
   width: 100%;
-  padding: 0.4rem 0.6rem;
+  padding: var(--pad-control) var(--space-3);
   font: inherit;
   color: inherit;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .dialog.ask .opt {
   display: block;
-  margin: 0.35rem 0;
+  margin: var(--space-3) 0;
 }
 .dialog.ask .opt small {
   display: block;
-  margin-left: 1.6rem;
+  margin-left: var(--space-7);
   color: var(--soft);
 }
 .dialog.ask .tasks {
   max-height: 16rem;
   overflow: auto;
-  padding: 0.4rem 0.6rem;
+  padding: var(--pad-box);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .dialog.ask .tasks label {
   display: block;
-  margin: 0.15rem 0;
+  margin: var(--space-1) 0;
 }
 .dialog.ask .tasks .t {
-  margin-left: 1.6rem;
+  margin-left: var(--space-7);
 }
 
 /* The counts sit in the line of their link, so no inline-block. */
 .top .tag-state {
   display: inline;
-  margin: 0 0 0 0.2rem;
-  font-size: 0.8em;
+  margin: 0 0 0 var(--space-2);
+  font-size: var(--text-xs);
 }
 :is(.pick, .turn, .requests-list) .st-later,
 :is(.pick, .turn, .requests-list) .st-dropped,
@@ -2007,7 +2296,7 @@ ins {
   display: grid;
   grid-template-columns: 1.8rem minmax(0, 1fr);
   margin: 0;
-  padding: 0.55rem 0;
+  padding: var(--pad-row) 0;
   border-bottom: 1px solid var(--line);
 }
 .checks .lucide {
@@ -2017,43 +2306,48 @@ ins {
   color: var(--done);
 }
 .checks .fix {
-  color: var(--you);
+  color: var(--warn);
 }
 .checks small {
   grid-column: 2;
   color: var(--soft);
-  font-size: 0.92em;
+  font-size: var(--text-sm);
 }
 .about ol {
-  padding-left: 1.2rem;
-  margin: 0.4rem 0;
+  padding-left: var(--space-6);
+  margin: var(--space-3) 0;
 }
 
 /* The Blockers page: a table with a line under each row for its description. */
 .intro {
-  margin: 1rem 0 0;
+  margin: var(--space-5) 0 0;
 }
 .note {
-  font-size: 0.9em;
+  font-size: var(--text-sm);
 }
 .filters .grow {
   flex: 1;
 }
 .toggle {
   display: inline-flex;
-  gap: 1rem;
+  gap: var(--space-5);
 }
 .toggle button {
-  padding: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
   font: inherit;
   color: var(--soft);
   background: none;
   border: 0;
   cursor: pointer;
 }
+.toggle button:hover {
+  background: var(--hover);
+}
 .toggle button[aria-pressed='true'] {
+  background: var(--pick);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 .blockers-table {
   table-layout: fixed;
@@ -2062,22 +2356,14 @@ ins {
 .blockers-table .c-pick {
   width: 2.2rem;
 }
-.blockers-table tr.on td,
-.blockers-table tr.on + tr.under td {
+.blockers-table tr.on td {
   background: var(--pick);
-}
-.blockers-table .c-number {
-  width: 3.5rem;
-}
-/* Wide enough for most plans' titles on one line. */
-.blockers-table .c-plan {
-  width: 24%;
+  font-weight: var(--weight-strong);
 }
 .blockers-table .c-kind,
 .blockers-table .c-priority {
   width: 7rem;
 }
-.blockers-table .c-type,
 .blockers-table .c-status { /* "Reviewing 1:57", of those an agent is reading */
   width: 8rem;
 }
@@ -2089,33 +2375,34 @@ ins {
 .blockers-table .c-at {
   width: 9.2rem;
 }
-.blockers-table tr.main td {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
 .blockers-table td.c-title {
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
+/* One line each, cut short: the tooltip has the rest. */
 .blockers-table td.c-title a {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--ink);
 }
-.blockers-table tr.under td {
-  padding-top: 0.1rem;
-  padding-bottom: 0.6rem;
+.blockers-table td.c-title a.resource {
+  margin-top: var(--space-2);
   color: var(--soft);
-  font-size: 0.9em;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+}
+/* A table of links: an underline on each would be most of what's seen. */
+.blockers-table td a {
+  text-decoration: none;
+}
+.blockers-table td a:hover {
+  text-decoration: underline;
 }
 /* The least useful columns go first, so that the title keeps its room. */
 @media (max-width: 1000px) {
   .blockers-table .c-holds {
     display: none;
-  }
-  /* The line under a row still spans the hidden columns, which would share the spare width with the title's. */
-  .blockers-table .c-title {
-    width: 100%;
-  }
-  .blockers-table .c-plan {
-    width: 65%;
   }
 }
 @media (max-width: 760px) {
@@ -2123,20 +2410,13 @@ ins {
     min-width: 0;
   }
   .blockers-table .c-at,
-  .blockers-table .c-kind,
-  .blockers-table .c-type {
+  .blockers-table .c-kind {
     display: none;
   }
 }
 @media (max-width: 560px) {
-  .blockers-table .c-plan {
-    display: none;
-  }
   .blockers-table .c-priority {
     width: 6.6rem;
-  }
-  .blockers-table .c-number {
-    width: 3.2rem;
   }
 }
 
@@ -2150,6 +2430,7 @@ ins {
 }
 .requests-list tr.on td {
   background: var(--pick);
+  font-weight: var(--weight-strong);
 }
 .requests-list th.c-number {
   width: 3.5rem;
@@ -2172,7 +2453,7 @@ ins {
 }
 .requests-list .c-created,
 .requests-list .c-updated {
-  padding-right: 1rem;
+  padding-right: var(--space-5);
 }
 .requests-list td.c-plans {
   overflow-wrap: anywhere;
@@ -2214,45 +2495,45 @@ ins {
 /* The request form (RequestForm.tsx): on the Requests page, and in a drawer on the Plans page. */
 .request-form .head {
   display: block;
-  margin: 1.4rem 0 0.4rem;
-  font-weight: 600;
+  margin: var(--space-6) 0 var(--space-3);
+  font-weight: var(--weight-strong);
 }
 .request-form .head .soft {
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 .request-form textarea {
   min-height: 12rem;
-  font-size: 1.05em;
+  font-size: var(--text-md);
 }
 .request-form .two {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: 0 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); /* so the drawer stacks them */
+  gap: 0 var(--space-5);
 }
 .request-form .wide {
   width: 100%;
-  padding: 0.5rem 0.7rem;
+  padding: var(--pad-control) var(--space-4);
   font: inherit;
   color: inherit;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .request-form .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: var(--space-3);
   align-items: center;
   min-height: 2.6rem;
 }
 .request-form .chip {
   display: inline-flex;
   align-items: center;
-  padding: 0.1rem 0.1rem 0.1rem 0.6rem;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--side);
-  font-size: 0.93em;
+  font-size: var(--text-md);
 }
 .request-form .chip button {
   min-width: 1.75rem;
@@ -2261,15 +2542,15 @@ ins {
 }
 .request-form .with-priority {
   display: flex;
-  gap: 0.6rem;
+  gap: var(--space-4);
   align-items: center;
-  margin-top: 1.4rem;
+  margin-top: var(--space-6);
 }
 .request-form .with-priority .head {
   margin: 0;
 }
 .request-form .actions {
-  margin-top: 1.4rem;
+  margin-top: var(--space-6);
 }
 .plan-picker {
   position: relative;
@@ -2282,28 +2563,28 @@ ins {
 .suggest {
   max-height: var(--available-height);
   overflow-y: auto;
-  padding: 0.25rem;
+  padding: var(--space-2);
   overflow-wrap: break-word;
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.25);
+  border-radius: var(--radius-md);
+  box-shadow: 0 6px 18px var(--shadow-strong);
 }
 .suggest [role='option'] {
-  margin: 0.2rem 0;
+  margin: var(--space-2) 0;
   display: grid;
-  padding: 0.35rem 0.5rem;
-  border-radius: 4px;
+  padding: var(--pad-row) var(--space-3);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 .suggest [role='option'] .soft {
-  font-size: 0.85em;
+  font-size: var(--text-sm);
 }
 .suggest [role='option'][data-highlighted] {
-  background: var(--side);
+  background: var(--hover);
 }
 .plan-picker .suggest-none {
-  margin: 0.25rem 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 /* The Plans page's request form, in a drawer on the right (Plans.tsx). */
@@ -2311,9 +2592,10 @@ ins {
   margin-right: auto;
 }
 .list-head .btn.new {
-  border-color: var(--link);
-  color: var(--link);
-  font-weight: 600;
+  border: var(--cta-width) solid var(--cta-edge);
+  background: var(--cta);
+  color: var(--on-cta);
+  font-weight: var(--weight-strong);
 }
 .drawer {
   overflow-wrap: break-word;
@@ -2324,16 +2606,16 @@ ins {
   z-index: 20;
   width: min(32rem, 100vw);
   overflow: auto;
-  padding: 1.1rem 1.5rem 2rem;
+  padding: var(--page-margin) var(--page-margin) var(--space-7);
   background: var(--bg);
   border-left: 1px solid var(--line);
-  box-shadow: -4px 0 16px rgb(0 0 0 / 0.08);
+  box-shadow: -4px 0 16px var(--shadow-soft);
 }
 .drawer-head {
   display: flex;
   justify-content: space-between;
-  gap: 1rem;
-  padding-bottom: 0.8rem;
+  gap: var(--space-5);
+  padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--line);
 }
 .drawer-head h2 {
@@ -2342,31 +2624,31 @@ ins {
   border: 0;
 }
 .drawer-head p {
-  margin: 0.15rem 0 0;
+  margin: var(--space-1) 0 0;
 }
 
 /* A request's page (RequestView.tsx): the Request tab's sections. */
 .request-tab .head {
   display: block;
-  margin: 1rem 0 0.4rem;
-  font-weight: 600;
+  margin: var(--space-5) 0 var(--space-3);
+  font-weight: var(--weight-strong);
 }
 .request-tab .messages {
-  margin-top: 1.2rem;
+  margin-top: var(--space-6);
 }
 .request-tab .messages > * {
-  margin-top: 0.9rem;
+  margin-top: var(--gap-block);
 }
 .request-tab .messages .said {
-  padding: 0.6rem 0.8rem;
-  border-radius: 6px;
+  padding: var(--pad-box);
+  border-radius: var(--radius-md);
   background: var(--pick);
 }
 .request-tab .messages :is(p, ul, ol, pre) {
-  margin: 0.45rem 0 0;
+  margin: var(--space-3) 0 0;
 }
 .fold-plain {
-  margin-top: 1rem;
+  margin-top: var(--space-5);
 }
 .fold-plain > summary {
   cursor: pointer;
@@ -2376,23 +2658,23 @@ table.machines,
 table.workspaces {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.93em;
+  font-size: var(--text-md);
 }
 :is(table.machines, table.workspaces) :is(th, td) {
-  padding: 0.4rem 0.7rem 0.4rem 0;
+  padding: var(--pad-row) var(--space-5) var(--pad-row) 0;
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--line);
 }
 :is(table.machines, table.workspaces) thead th {
   color: var(--soft);
-  font-weight: 500;
+  font-weight: var(--weight-regular);
 }
 :is(table.machines, table.workspaces) .nowrap {
   white-space: nowrap;
 }
 table.artifacts tr.under td {
-  padding: 0.2rem 0 1rem 1rem;
+  padding: var(--space-2) 0 var(--space-5) var(--space-5);
 }
 
 /* A ```diff block in a note or a plan's file (mdplan.FileHTML marks its lines): added green, removed red. */
@@ -2402,8 +2684,8 @@ pre.diff .del {
   min-width: 100%;
 }
 pre.diff .add {
-  color: var(--done);
-  background: color-mix(in srgb, var(--done) 12%, transparent);
+  color: var(--added);
+  background: color-mix(in srgb, var(--added) 12%, transparent);
 }
 pre.diff .del {
   color: var(--bad);
@@ -2413,10 +2695,10 @@ pre.diff .del {
 /* What a request's agents are doing (RequestView's AgentStatus), under its title. */
 .agent-status {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-3);
   align-items: baseline;
-  margin: 0.2rem 0 0.6rem;
-  font-size: 0.95em;
+  margin: var(--space-2) 0 var(--space-4);
+  font-size: var(--text-md);
 }
 .agent-status .dot {
   flex: none;
@@ -2426,7 +2708,7 @@ pre.diff .del {
   background: var(--soft);
 }
 .agent-status.busy .dot {
-  background: var(--link);
+  background: var(--run);
   animation: agent-pulse 1.4s ease-in-out infinite;
 }
 .agent-status.failed .dot,
@@ -2457,17 +2739,17 @@ pre.diff .del {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 0.2rem 1.5rem;
+  gap: var(--space-2) var(--space-7);
 }
 .head-row .plan-meta {
-  margin-bottom: 0.4rem;
+  margin-bottom: var(--space-3);
 }
 .plan-meta {
   display: grid;
   grid-template-columns: auto auto;
-  gap: 0.1rem 0.75rem;
-  font-size: 0.85rem;
-  font-weight: 400;
+  gap: var(--space-1) var(--space-5);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
   color: var(--soft);
 }
 .plan-meta > :nth-child(even) {
@@ -2475,7 +2757,7 @@ pre.diff .del {
   font-variant-numeric: tabular-nums;
 }
 .plan-meta .st {
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 .plan-meta .plan-tags {
   margin: 0;
@@ -2488,7 +2770,7 @@ a.plan-tag:hover {
   color: var(--you);
 }
 .plan-meta .st-agent {
-  color: var(--link);
+  color: var(--run);
 }
 .plan-meta .st-answered {
   color: var(--done);
@@ -2499,40 +2781,39 @@ a.plan-tag:hover {
 .plan-meta .st-paused {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: var(--space-3);
 }
 /* Pause and Resume, beside + New request (Pause.tsx). */
 .pause {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 0.25rem;
+  gap: var(--space-2);
 }
 .pause-button {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  color: var(--link);
-  border-color: var(--link);
+  gap: var(--space-3);
+  color: var(--ink);
 }
 .pause .error {
   color: var(--bad);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   max-width: 20rem;
 }
 /* A paused plan's note at the top of its summary (Summary.tsx). */
 .paused-note {
   background: var(--side);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 0.75rem 1rem;
-  margin-bottom: 1rem;
+  border-radius: var(--radius-md);
+  padding: var(--pad-box);
+  margin-bottom: var(--gap-block);
 }
 .paused-note p {
   margin: 0;
 }
 .paused-note p + p {
-  margin-top: 0.35rem;
+  margin-top: var(--space-3);
 }
 /* The Admin page's Runtime and Configs tabs: label and value rows. */
 .fields th.c-from {
@@ -2541,7 +2822,7 @@ a.plan-tag:hover {
 .fields th.c-key,
 .fields th[scope='row'] {
   width: 13rem; /* the longest key, so both tables' values line up */
-  font-weight: 500;
+  font-weight: var(--weight-regular);
 }
 .fields td code {
   overflow-wrap: anywhere;
@@ -2552,7 +2833,7 @@ a.plan-tag:hover {
 
 /* The Admin page's Logs tab: one row a line, its details wrapping under a long value. */
 .log td.c-details {
-  font: 0.82rem ui-monospace, Menlo, monospace;
+  font: var(--text-sm) var(--font-code);
   overflow-wrap: anywhere;
 }
 .log td.c-message {
@@ -2563,11 +2844,11 @@ a.plan-tag:hover {
 }
 .log tr.error td.c-level {
   color: var(--bad);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 .log tr.warn td.c-level {
-  color: var(--you);
-  font-weight: 600;
+  color: var(--warn);
+  font-weight: var(--weight-strong);
 }
 
 /* The toggle in front of a section heading that folds (the states and sub-states on the Plans page). */
@@ -2584,6 +2865,9 @@ a.plan-tag:hover {
 .fold-toggle:focus-visible {
   color: inherit;
 }
+.fold-toggle:hover {
+  background: var(--hover);
+}
 /* A state's arrow and its sub-states' arrows are one column, at the band's inner edge, the same width whatever the
    heading's size, so a sub-state's title starts where its state's does. */
 .band .fold-toggle,
@@ -2597,15 +2881,15 @@ section.substate .fold-toggle {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 1rem;
-  margin: 2rem 0 0.25rem;
-  padding: 0.6rem 1rem;
+  gap: var(--space-3) var(--space-5);
+  margin: var(--space-7) 0 var(--space-2);
+  padding: var(--pad-box);
   background: var(--side);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 section.state:first-of-type .band {
-  margin-top: 1rem;
+  margin-top: var(--space-5);
 }
 .band h2 {
   margin: 0;
@@ -2613,14 +2897,14 @@ section.state:first-of-type .band {
   border: 0;
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: var(--space-4);
 }
 .band p {
   margin: 0;
   flex: 1 1 18rem;
   text-align: right;
   color: var(--soft);
-  font-size: 0.95rem;
+  font-size: var(--text-md);
 }
 .band-paused svg {
   color: var(--soft);
@@ -2628,16 +2912,16 @@ section.state:first-of-type .band {
 section.substate,
 section.state > .scroll,
 section.state > table {
-  margin-left: calc(1rem + 1px); /* the band's padding and border */
+  margin-left: calc(var(--pad-box) + 1px); /* the band's padding and border */
 }
 section.substate h3 {
   display: flex;
   align-items: baseline;
-  gap: 0.6rem;
-  margin: 1.25rem 0 0.25rem;
+  gap: var(--space-4);
+  margin: var(--space-6) 0 var(--space-2);
 }
 section.substate h3 small {
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 /* On a narrow window the titles need the width more than the indent does. */
 @media (max-width: 819.98px) {
@@ -2647,7 +2931,7 @@ section.substate h3 small {
     margin-left: 0;
   }
   section.substate h3 {
-    margin-left: calc(1rem + 1px);
+    margin-left: calc(var(--pad-box) + 1px);
   }
 }
 
@@ -2657,7 +2941,7 @@ section.substate h3 small {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.75rem 1.5rem;
+  gap: var(--space-5) var(--space-7);
 }
 /* The button and its arrow, as one. */
 .split {
@@ -2665,11 +2949,11 @@ section.substate h3 small {
 }
 /* By name, not :first-child and :last-child: an open menu puts elements of its own beside the arrow. */
 .split .split-main {
-  border-radius: 6px 0 0 6px;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
 }
 .split .split-more {
-  padding-inline: 0.6rem;
-  border-radius: 0 6px 6px 0;
+  padding-inline: var(--space-4);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
   border-left: 1px solid var(--bg);
 }
 /* Its menu, in <body> as Base UI's popups are, over the sticky header. */
@@ -2679,24 +2963,24 @@ section.substate h3 small {
 .menu {
   min-width: 14rem;
   max-width: calc(100vw - 1rem);
-  padding: 0.25rem;
+  padding: var(--space-2);
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 6px 20px var(--shadow);
 }
 .menu [role='menuitem'] {
   display: flex;
   flex-direction: column;
-  padding: 0.45rem 0.7rem;
-  border-radius: 5px;
+  padding: var(--pad-row) var(--space-4);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 .menu [role='menuitem'][data-highlighted] {
   background: var(--hover);
 }
 .menu [role='menuitem'] .soft {
-  font-size: 0.85em;
+  font-size: var(--text-sm);
 }
 .requests-list.plan-requests th.c-updated {
   width: 6.5rem;
@@ -2708,7 +2992,7 @@ section.substate h3 small {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.6rem;
+  gap: var(--space-4);
 }
 .about-plan a {
   min-width: 0;
@@ -2725,63 +3009,66 @@ section.substate h3 small {
   }
 }
 
-/* Plan tags. The Tags button in the filters, blue once tags are picked. */
+/* Plan tags. The Tags button in the filters, tinted once tags are picked. */
 .tag-filter {
   display: inline-flex;
-  gap: 0.4rem;
+  gap: var(--space-3);
   align-items: center;
   max-width: 22rem;
-  padding: 0.35rem 0.6rem;
+  padding: var(--pad-control) var(--space-3);
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .tag-filter > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tag-filter:hover {
+  border-color: var(--soft);
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
 .tag-filter.set {
   color: var(--link);
   border-color: var(--link);
   background: var(--pick);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 /* Its menu: the mode as two segments, then a check box per tag. */
 .tag-menu {
   width: 20.5rem;
-  padding: 0.75rem;
+  padding: var(--pad-box);
 }
 .tag-menu p {
-  margin: 0.6rem 0.15rem 0.4rem;
-  font-size: 0.87em;
+  margin: var(--space-4) var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
 }
 .segments {
   display: flex;
-  gap: 2px;
-  padding: 3px;
+  gap: var(--space-1);
+  padding: var(--space-2);
   background: var(--code);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
 }
 .segments label {
   flex: 1;
-  padding: 0.3rem 0.5rem;
+  padding: var(--space-2) var(--space-3);
   text-align: center;
-  font-size: 0.87em;
+  font-size: var(--text-sm);
   color: var(--soft);
   white-space: nowrap;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+}
+.segments label:hover {
+  background: var(--hover);
 }
 .segments label.on {
   color: var(--ink);
-  background: var(--bg);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
-}
-.segments label:has(:focus-visible) {
-  outline: 2px solid var(--link);
-  outline-offset: 1px;
+  background: var(--pick);
+  font-weight: var(--weight-strong);
+  box-shadow: 0 1px 2px var(--shadow);
 }
 .segments input {
   position: absolute;
@@ -2794,10 +3081,10 @@ section.substate h3 small {
 }
 .tag-options label {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-3);
   align-items: center;
-  padding: 0.3rem 0.4rem;
-  border-radius: 5px;
+  padding: var(--pad-row) var(--space-3);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 .tag-options label:hover {
@@ -2808,44 +3095,45 @@ section.substate h3 small {
   overflow-wrap: anywhere;
 }
 .tag-options .soft {
-  font-size: 0.85em;
+  font-size: var(--text-sm);
 }
 .tag-menu-foot {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 0.5rem;
-  padding-top: 0.5rem;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
 .tag-menu-foot .btn {
-  padding: 0.25rem 0.8rem;
+  padding: var(--space-2) var(--space-5);
 }
-/* A plan's tags under its title: outlined pills, apart from the Attention column's filled tags. A picked one is blue. */
+/* A plan's tags under its title: outlined, apart from the Attention column's filled tags. A picked one is tinted. */
 .plan-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
-  margin-top: 0.2rem;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 .plan-tag {
-  padding: 0 0.45rem;
-  font-size: 0.8rem;
-  line-height: 1.4;
+  padding: 0 var(--space-3);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
   color: var(--soft);
   white-space: nowrap;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
 }
 .plan-tag:hover {
   color: var(--link);
-  border-color: var(--link);
+  border-color: var(--soft);
+  background: var(--hover);
 }
 .plan-tag.on {
   color: var(--link);
   border-color: var(--link);
   background: var(--pick);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 /* Setting plan tags: + Tag after a plan's tags, dashed until its editor opens, and
 the editor, in the Tags menu's popup. */
@@ -2857,59 +3145,58 @@ the editor, in the Tags menu's popup. */
   border-style: solid;
   border-color: var(--link);
   background: var(--pick);
+  font-weight: var(--weight-strong);
 }
 .action-bar .btn.on,
 .action-bar .btn[data-popup-open] {
   color: var(--link);
   border-color: var(--link);
+  background: var(--pick);
+  font-weight: var(--weight-strong);
 }
 .tag-editor > label {
   display: block;
-  margin: 0 0.15rem 0.25rem;
-  font-size: 0.87em;
+  margin: 0 var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
 }
 .tag-editor input[type='text'] {
   width: 100%;
   box-sizing: border-box;
-  padding: 0.35rem 0.6rem;
+  padding: var(--pad-control) var(--space-3);
   font: inherit;
   color: var(--ink);
   background: var(--bg);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .tag-editor .tag-options {
-  margin-top: 0.4rem;
+  margin-top: var(--space-3);
 }
 .tag-new {
   display: block;
   width: 100%;
-  padding: 0.3rem 0.4rem;
+  padding: var(--pad-row) var(--space-3);
   text-align: left;
   color: var(--link);
   background: var(--pick);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 }
 .tag-problem {
-  color: var(--you);
+  color: var(--warn);
 }
 .tag-change {
-  font-size: 0.8em;
-  font-weight: 600;
-  color: var(--you);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  color: var(--warn);
 }
 .tag-menu-buttons {
   display: flex;
-  gap: 0.4rem;
+  gap: var(--space-3);
   align-items: center;
 }
 
 /* A priority: a marker, and as a button the menu that changes it. Its height is a row's
    line, so a table's rows stay as high as without it. */
-:root {
-  --raised: light-dark(#a3330b, #f29a72);
-  --lowered: light-dark(#2f6497, #8fbbe6);
-}
 .p-highest,
 .p-high {
   color: var(--raised);
@@ -2923,12 +3210,12 @@ the editor, in the Tags menu's popup. */
 }
 .p-highest,
 .p-lowest {
-  font-weight: 650;
+  font-weight: var(--weight-strong);
 }
 .priority {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--space-2);
   white-space: nowrap;
 }
 /* In the text's line, so the tag stands level with the ones beside it. */
@@ -2937,36 +3224,39 @@ the editor, in the Tags menu's popup. */
 }
 .tag-state .priority .lucide {
   height: 1em;
-  margin-right: 0.2em;
+  margin-right: var(--space-2);
   vertical-align: -0.125em;
 }
 button.priority {
-  margin: -0.2rem 0 -0.2rem -0.4rem;
-  padding: 0.15rem 0.35rem;
+  margin: calc(-1 * (var(--space-1) + 1px)) 0 calc(-1 * (var(--space-1) + 1px)) calc(-1 * (var(--space-3) + 1px));
+  padding: var(--space-1) var(--space-3);
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   cursor: pointer;
 }
-button.priority:hover,
 button.priority[data-popup-open] {
   border-color: var(--line);
   background: var(--bg);
 }
+button.priority:where(:not(:disabled)):hover {
+  border-color: var(--soft);
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
 .priority-error {
   display: block;
   color: var(--bad);
-  font-size: 0.87em;
-  font-weight: 400;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
   white-space: normal;
 }
 .priority-menu [role^='menuitem'] {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.55rem;
-  border-radius: 5px;
+  gap: var(--space-3);
+  padding: var(--pad-row) var(--space-3);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 .priority-menu .grow {
@@ -2974,6 +3264,7 @@ button.priority[data-popup-open] {
 }
 .priority-menu [data-checked] {
   background: var(--pick);
+  font-weight: var(--weight-strong);
 }
 .priority-menu [data-highlighted] {
   background: var(--hover);
@@ -2984,25 +3275,25 @@ button.priority[data-popup-open] {
 .priority-menu .soft,
 .priority-menu kbd {
   color: var(--soft);
-  font-weight: 400;
+  font-weight: var(--weight-regular);
 }
 .priority-menu kbd {
-  padding: 0 0.35rem;
-  font: 0.8em system-ui, sans-serif;
+  padding: 0 var(--space-3);
+  font: var(--text-xs) var(--font-text);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .priority-menu p {
-  margin: 0.25rem 0 0;
-  padding: 0.4rem 0.55rem 0.2rem;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3) var(--space-4) var(--space-2);
   border-top: 1px solid var(--line);
-  font-size: 0.8em;
+  font-size: var(--text-xs);
 }
 /* A blocker's priority, beside what it holds up or whose turn it is. */
 .blocker-priority {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--space-3);
   white-space: nowrap;
 }
 .blocker-priority button.priority {
@@ -3012,7 +3303,7 @@ button.priority[data-popup-open] {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.2rem 1.5rem;
+  gap: var(--space-2) var(--space-7);
 }
 .pick .priority {
   vertical-align: -0.15em;
@@ -3022,4 +3313,15 @@ details.waits > summary {
 }
 table.waits td.c-priority {
   min-width: 6.3rem;
+}
+
+/* A control that's off. Last, so that no control's own cursor wins over it. */
+:is(button, input, select, textarea):disabled,
+[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* A dialog's padding is its top gap. */
+.dialog h2 {
+  margin-top: 0;
 }

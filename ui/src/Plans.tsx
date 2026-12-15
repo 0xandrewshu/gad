@@ -366,7 +366,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
   showWorkspaces: (p: Plan) => void
 }) {
   const can = plans.map((p) => p.slug)
-  const now = useNow(60_000) // the cells' blue fades as time passes, even when no plan changes
+  const now = useNow(60_000) // the cells' tint fades as time passes, even when no plan changes
   const columns: TableColumn<Plan, Column | 'pick' | 'repo' | 'actions'>[] = [
     {
       key: 'pick',
@@ -569,7 +569,7 @@ function StateTags({ p }: { p: Plan }) {
   ]
 }
 
-/** A time's cell, blue behind it by how recent the time is (freshness in time.ts). */
+/** A time's cell, tinted by how recent the time is (freshness in time.ts). */
 function freshTd(at: string | null | undefined, now: number): HTMLAttributes<HTMLTableCellElement> {
   const fresh = at ? freshness(at, now) : undefined
   return fresh ? { className: 'nowrap fresh', style: { '--fresh': fresh } as CSSProperties } : { className: 'nowrap' }
@@ -577,6 +577,6 @@ function freshTd(at: string | null | undefined, now: number): HTMLAttributes<HTM
 
 /** What the colour behind a time's cell says, under its heading. */
 const FRESH_KEY = (what: string) =>
-  `The bluer the cell, the more recently the plan ${what}: brightest within 15 minutes, a step lighter at 30 minutes, 1 hour, 2 hours and so on, doubling each time, and none after about 5 days.`
+  `The stronger the cell's tint, the more recently the plan ${what}: brightest within 15 minutes, a step lighter at 15 minutes, 1 hour, 4 hours, 1 day and 2 days, and none after 5 days.`
 
 const KIND_WORD: Record<string, string> = { close: 'Close', archive: 'Archive', combine: 'Combine', spin_off: 'Spin off', undo: 'Undo' }

@@ -3,7 +3,6 @@
 
 import { blockerHref, isFiled, stateOf } from './needs.ts'
 import { LABEL } from './states.ts'
-import { waitingProposals } from './status.ts'
 import type { Action, Task, Work } from './plan.ts'
 import { readTags, tagged, writeTags, type TagFilters } from './planOrder.ts'
 import { byPriority } from './priority.ts'
@@ -39,7 +38,7 @@ export type BlockersData = { plans: BlockersPlan[]; requests: BlockersRequest[] 
 /** What a row belongs to. Its key is a plan's slug, or request:12, which no slug can be. */
 export type Resource = { type: 'plan' | 'request'; key: string; slug: string; title: string; href: string; repos: string[]; tags?: string[] }
 
-export type Kind = 'question' | 'action' | 'proposal'
+export type Kind = 'question' | 'action'
 
 export type Row = {
   key: string // unique across plans and requests
@@ -50,7 +49,6 @@ export type Row = {
   kind: Kind
   unsent?: boolean // a blocker you replied to and haven't sent
   other?: boolean // a blocker you picked "Something else instead" on
-  proposals?: number // of a proposal row, how many wait in the blocker's Conversation
   priority: Task['priority']
   holds: string[] // the numbers of the tasks a blocker holds up, or "The request"
   at: string // when it was asked
@@ -105,20 +103,6 @@ export function filedRows(plans: BlockersPlan[]): (Row & { work: Work })[] {
   )
 }
 
-/** The blockers whose Conversation has proposals that wait on the user, whatever the blocker's own state: an agent
- * proposed them in a reply, and nothing changes until the user applies them. */
-export function proposalRows(plans: BlockersPlan[]): Row[] {
-  return plans.flatMap((p) => [
-    ...p.questions.map((q) => ({ waiting: waitingProposals(q.question?.replies ?? []), number: q.slug, title: q.title, href: planHref(p, blockerHref(q.slug)), priority: q.priority, holds: q.question?.holds ?? [] })),
-    ...p.actions.map((a) => ({ waiting: waitingProposals(a.replies), number: a.number, title: a.text, href: planHref(p, blockerHref(a.id)), priority: a.priority, holds: a.holds })),
-  ]
-    .filter((x) => x.waiting.length > 0)
-    .map((x): Row => ({
-      key: `${p.slug}:${x.number}:proposal`, number: x.number, title: x.title, href: x.href, resource: planOf(p), kind: 'proposal', priority: x.priority, holds: x.holds,
-      at: x.waiting[0].created_at, summary: '', proposals: x.waiting.length,
-    })))
-}
-
 /** The page's data once r has another priority, until it loads again. */
 export function withPriority({ plans, requests }: BlockersData, r: Row, priority: Task['priority']): BlockersData {
   const set = <T extends object>(xs: T[], mine: (x: T) => boolean) => xs.map((x) => (mine(x) ? { ...x, priority } : x))
@@ -129,27 +113,16 @@ export function withPriority({ plans, requests }: BlockersData, r: Row, priority
       ? p
       : r.kind === 'question'
         ? { ...p, questions: set(p.questions, (q) => q.slug === r.number) }
-        : r.kind === 'action'
-          ? { ...p, actions: set(p.actions, (a) => a.number === r.number) }
-          : { ...p, questions: set(p.questions, (q) => q.slug === r.number), actions: set(p.actions, (a) => a.number === r.number) }, // a proposal's blocker
+        : { ...p, actions: set(p.actions, (a) => a.number === r.number) },
   )
   return { plans: changed, requests }
 }
 
-/** One row for each blocker among these: a proposal's row is about a blocker that may have a row of its own. */
-export function onePerBlocker(rows: Row[]): Row[] {
-  const out = new Map<string, Row>()
-  for (const r of rows) {
-    const key = `${r.resource.key}:${r.number}`
-    if (!out.has(key)) out.set(key, r)
-  }
-  return [...out.values()]
-}
-
-export const typeLabel = (r: Resource) => (r.type === 'plan' ? 'Plan' : 'Request')
+/** What a row says it belongs to: the title up to its first colon, with a request's number, which the title may not name. */
+export const shortName = (r: Resource) => (r.type === 'request' ? `Request ${r.slug}: ` : '') + r.title.split(': ')[0]
 
 /** A row's kind, as the page shows it. */
-export const kindLabel = (r: Row) => (r.kind === 'proposal' ? (r.proposals === 1 ? 'Proposal' : `${r.proposals} proposals`) : `${r.kind === 'question' ? 'Question' : 'Action'}${r.unsent ? ` · ${LABEL.ready}` : ''}${r.other ? ' · Something else instead' : ''}`)
+export const kindLabel = (r: Row) => `${r.kind === 'question' ? 'Question' : 'Action'}${r.unsent ? ` · ${LABEL.ready}` : ''}${r.other ? ' · Something else instead' : ''}`
 
 // Sorting. The address names a column, with a minus for the other way round.
 
@@ -159,7 +132,6 @@ const by = {
   number: (a: Row, b: Row) => num(a.number, b.number),
   title: (a: Row, b: Row) => a.title.localeCompare(b.title),
   plan: (a: Row, b: Row) => a.resource.title.localeCompare(b.resource.title),
-  type: (a: Row, b: Row) => a.resource.type.localeCompare(b.resource.type),
   kind: (a: Row, b: Row) => a.kind.localeCompare(b.kind),
   holds: (a: Row, b: Row) => a.holds.length - b.holds.length,
   priority: (a: Row, b: Row) => byPriority(b.priority, a.priority), // the highest is the most, as on the Plans page
@@ -168,10 +140,12 @@ const by = {
 export type Column = keyof typeof by
 export type Sort = { column: Column; down: boolean }
 
-/** The columns, in the order the page shows them, with their headings. */
-export const COLUMNS: { column: Column; label: string }[] = [
-  { column: 'number', label: '#' }, { column: 'title', label: 'Question or action' }, { column: 'plan', label: 'Resource' },
-  { column: 'type', label: 'Resource type' }, { column: 'kind', label: 'Kind' }, { column: 'priority', label: 'Priority' }, { column: 'holds', label: 'Holds up' }, { column: 'at', label: 'Asked' },
+/** The columns, in the order the page shows them, with their headings. A row's number and resource have none: they only
+ * break ties, and the resource is named under the title. */
+export type Shown = Exclude<Column, 'number' | 'plan'>
+export const COLUMNS: { column: Shown; label: string }[] = [
+  { column: 'title', label: 'Question or action' }, { column: 'kind', label: 'Kind' }, { column: 'priority', label: 'Priority' },
+  { column: 'holds', label: 'Holds up' }, { column: 'at', label: 'Asked' },
 ]
 
 /** Highest priority first. */

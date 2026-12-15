@@ -10,6 +10,42 @@ import (
 	"database/sql"
 )
 
+const countBlockerRowsByPlan = `-- name: CountBlockerRowsByPlan :many
+SELECT CAST(plan_id AS TEXT) AS plan_id, COUNT(DISTINCT id) AS n FROM open_blockers
+WHERE plan_id IS NOT NULL AND kind IN ('user_question', 'user_action') AND status IN ('open', 'ready')
+GROUP BY plan_id
+`
+
+type CountBlockerRowsByPlanRow struct {
+	PlanID string
+	N      int64
+}
+
+// How many rows the Blockers page has for each plan: its questions and actions that are open, or have a reply that isn't
+// sent. Unlike ListYours, one with such a reply counts also when it has come to wait on something, as the page lists it.
+func (q *Queries) CountBlockerRowsByPlan(ctx context.Context) ([]CountBlockerRowsByPlanRow, error) {
+	rows, err := q.db.QueryContext(ctx, countBlockerRowsByPlan)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountBlockerRowsByPlanRow{}
+	for rows.Next() {
+		var i CountBlockerRowsByPlanRow
+		if err := rows.Scan(&i.PlanID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countTasksByPlan = `-- name: CountTasksByPlan :many
 SELECT plan_id, status, COUNT(*) AS n FROM tasks WHERE kind <> 'todo' GROUP BY plan_id, status
 `

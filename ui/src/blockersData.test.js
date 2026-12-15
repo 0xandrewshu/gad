@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { blockerRows, DEFAULT_SORT, filedRows, filterRows, groupRows, kindLabel, nextSort, onePerBlocker, proposalRows, readView, sortRows, withPriority, writeView } from './blockersData.ts'
+import { blockerRows, DEFAULT_SORT, filedRows, filterRows, groupRows, kindLabel, nextSort, readView, shortName, sortRows, withPriority, writeView } from './blockersData.ts'
 import { priorityLabel } from './priority.ts'
 
 // A question and an action, written short: q('B1', { holds: ['1.2'] }).
@@ -63,13 +63,6 @@ test('a priority changed on a row', () => {
   assert.deepEqual(blockerRows({ plans, requests: [] }).map((r) => r.priority), ['medium', 'medium', 'medium'], 'the old plans stay as they were')
 })
 
-test('several rows about one blocker count once', () => {
-  const rows = blockerRows({ plans, requests: [{ slug: '12', title: 'Tidy up', blockers: [{ slug: 'B1', title: 'Pick', kind: 'user_question', status: 'open', priority: 'medium', summary: '', created_at: '' }] }] })
-  const proposal = { ...rows[0], key: 'alpha:B1:proposal', kind: 'proposal' }
-  assert.deepEqual(onePerBlocker([...rows, proposal]).map((r) => r.key), ['alpha:B1', 'alpha:B5', 'beta:B1', 'request:12:B1'], "B1 of each plan and request is its own")
-  assert.deepEqual(onePerBlocker([proposal]).map((r) => r.key), ['alpha:B1:proposal'])
-})
-
 test('finding and filtering', () => {
   const rows = blockerRows({ plans, requests: [] })
   const keys = (f) => filterRows(rows, { q: '', plan: '', repo: '', group: '', tags: [], tagMode: 'only', ...f }).map((r) => r.key)
@@ -121,7 +114,6 @@ test("requests' blockers beside the plans'", () => {
   assert.deepEqual(find({ q: 'tidy' }), ['request:12:B1', 'request:12:B2'])
   assert.deepEqual(find({ repo: 'github.com/me/gad' }), ['alpha:B1', 'alpha:B5', 'request:12:B1', 'request:12:B2'], "its plans' repos")
   assert.deepEqual(find({ tags: ['cli'] }), ['request:12:B1', 'request:12:B2'], "its plans' tags")
-  assert.deepEqual(keys(sortRows(rows, { column: 'type', down: true })).slice(0, 3), ['request:13:B1', 'request:12:B1', 'request:12:B2'], 'by type, then by title')
   assert.deepEqual(groupRows(rows).map((g) => g.resource.key), ['alpha', 'beta', 'request:12', 'request:13'])
   const after = withPriority(data, one, 'lowest')
   assert.deepEqual(after.requests.map((r) => r.blockers.map((x) => x.priority)), [['lowest', 'medium'], ['medium']])
@@ -136,20 +128,6 @@ test('Something else instead, saved and not sent, is ready to send, and says so'
   assert.deepEqual(rows.map(kindLabel), ['Question · Needs review · Something else instead', 'Action · Needs review · Something else instead'])
 })
 
-test('proposalRows: a blocker whose Conversation has a draft proposal, whatever its own state', () => {
-  const entry = (status, step) => ({ what: 'proposal', id: 'r', count: 1, undone_at: '', undone_by: '', request: { slug: '7', status, step, updated_at: '' } })
-  const said = (kind, e, ...replies) => ({ kind, actor: kind === 'send_back' ? 'user' : 'agent', sent_back: '', created_at: '2026-12-11T15:03:00Z', entry: e, replies })
-  const q = (slug, ...replies) => ({ slug, title: `Q ${slug}`, status: 'skipped', question: { status: 'dropped', holds: ['3.2'], replies } })
-  const plan = {
-    slug: 'p', title: 'P', repo: null, summaries: {},
-    questions: [q('1.1', said('send_back', null, said('proposed', entry('open', 'draft')))), q('1.2', said('proposed', entry('dropped', null))), q('1.3')],
-    actions: [],
-  }
-  const rows = proposalRows([plan])
-  assert.deepEqual(rows.map((r) => [r.number, r.kind, r.holds.join(), r.at]), [['1.1', 'proposal', '3.2', '2026-12-11T15:03:00Z']])
-  assert.equal(kindLabel(rows[0]), 'Proposal')
-})
-
 test('what an agent is reading isn’t the user’s yet, and has rows of its own', () => {
   const work = (task) => ({ task, kind: 'filed', live: true, ahead: 0, stages: [] })
   const filed = { status: 'not_ready', step: 'checking' }
@@ -159,4 +137,10 @@ test('what an agent is reading isn’t the user’s yet, and has rows of its own
   assert.deepEqual(blockerRows({ plans: [p], requests: [] }).map((r) => r.number), ['B3'])
   assert.deepEqual(filedRows([p]).map((r) => `${r.number} ${r.kind} ${r.work.task}`), ['B1 question B1', 'B2 action B2']) // B3 is the user's by now
   assert.deepEqual(filterRows(filedRows([p]), { q: 'yourself', plan: '', repo: '', tags: [], tagMode: 'any' }).map((r) => r.number), ['B2'])
+})
+
+test('a row names its plan by the title up to the colon, and a request by its number too', () => {
+  assert.equal(shortName({ type: 'plan', slug: 'a', title: 'Log parser fixes: count every call' }), 'Log parser fixes')
+  assert.equal(shortName({ type: 'plan', slug: 'a', title: 'Move to https://example.com' }), 'Move to https://example.com')
+  assert.equal(shortName({ type: 'request', slug: '12', title: 'Faster CI' }), 'Request 12: Faster CI')
 })
