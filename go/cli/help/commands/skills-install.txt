@@ -1,0 +1,14 @@
+usage: gad skills install [--project] [--replace] [--dry-run] [--json]
+
+Write the skills this gad was built with to Claude Code's skills folder, ~/.claude/skills, one
+folder a skill. A skill that's there already and the same is left as it is. One that differs, by
+your own changes or another gad's version, is skipped and named, unless --replace is given.
+  --project   write the git repo's .claude/skills instead
+  --replace   replace the skill folders that differ
+  --dry-run   only say what it would write
+  --json      print {"dir", "skills": [{"name", "outcome"}], "dry_run"} instead of a line per skill
+Outcomes: installed, unchanged, replaced, skipped. After gad update, run it again for the new
+skills; gad uninstall leaves them in place.
+
+example:
+  gad skills install --dry-run

@@ -192,7 +192,7 @@ type ListPlanWorkedInRecordsRow struct {
 	MachineTitle string
 }
 
-// The plan's tasks that have a recorded worked-in (migration 00020), with its workspace and machine.
+// The plan's tasks that have a recorded worked-in, with its workspace and machine.
 func (q *Queries) ListPlanWorkedInRecords(ctx context.Context, planID string) ([]ListPlanWorkedInRecordsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPlanWorkedInRecords, planID)
 	if err != nil {

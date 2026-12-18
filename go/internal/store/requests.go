@@ -13,8 +13,8 @@ import (
 	"gad/internal/store/db"
 )
 
-// Requests (migration 00012): the user, or an agent, asks to close, archive, combine or spin off
-// plans, or anything else in their own words (kind general, migration 00014). An agent that can only read checks it, and gad makes the changes it proposes. Requests outlive their plans, and
+// Requests: the user, or an agent, asks to close, archive, combine or spin off
+// plans, or anything else in their own words (kind general). An agent that can only read checks it, and gad makes the changes it proposes. Requests outlive their plans, and
 // have no history of their own.
 
 // Request kinds. Undo is made by an undo, not by CreateRequest.

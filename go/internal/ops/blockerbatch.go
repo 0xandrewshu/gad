@@ -410,8 +410,7 @@ func (b *BlockerBatch) apply(obj Object, doc *plan.Document, bl *plan.Blocker) (
 			*f.dst = v
 		}
 	}
-	// A question's or action's new outcome is the user's reply: it stays open until a review closes it (migration
-	// 00018), unless the resolved_at that's sent with it is new. "Dropped:" closes it, since nobody needs it anymore.
+	// A question's or action's new outcome is the user's reply: it stays open until a review closes it, unless the resolved_at that's sent with it is new. "Dropped:" closes it, since nobody needs it anymore.
 	// Anything else is resolved by its outcome. resolved_at: null with no new outcome opens it again.
 	_, hasResolved := obj["resolved_at"]
 	_, hasOutcome := obj["outcome"]

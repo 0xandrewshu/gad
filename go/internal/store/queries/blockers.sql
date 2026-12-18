@@ -123,7 +123,7 @@ SELECT c.* FROM comments c JOIN blockers b ON b.id = c.blocker_id WHERE b.reques
 SELECT * FROM blockers_stale_status;
 
 -- name: SetBlockerStatus :exec
--- Not a change of the blocker's contents: updated_at stays, and the history records nothing (migration 00018).
+-- Not a change of the blocker's contents: updated_at stays, and the history records nothing.
 UPDATE blockers SET status = ?, step = ?, resolved_at = ?, outcome = ? WHERE id = ?;
 
 -- name: SetDerivedBlockerStatus :exec
@@ -132,7 +132,7 @@ UPDATE blockers SET status = ?, step = ? WHERE id = ?;
 
 -- name: SetBlockerCheckingUntil :exec
 -- Has a blocker checked before the user is asked, until a time (RFC 3339, UTC), or ends that (NULL). Not a change of
--- its contents: updated_at stays, and the history records nothing (migration 00023).
+-- its contents: updated_at stays, and the history records nothing.
 UPDATE blockers SET checking_until = ? WHERE id = ?;
 
 -- name: ListFiled :many

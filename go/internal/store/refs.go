@@ -249,8 +249,8 @@ func (sv *saver) saveBlockerPriority(ctx context.Context, planID, id, blocking s
 	return sv.q.SetBlockerPriority(ctx, db.SetBlockerPriorityParams{Priority: string(p), ID: id})
 }
 
-// freeBlockerID makes way for a row of another kind under id, the ID of st, a task's wait that's gone now. When the blockers row it waited on has that ID too (an external blocker's, or a task blocker that migration
-// 00014 named after its first wait), that row goes; whatever else waits on it moves to a copy under a new ID.
+// freeBlockerID makes way for a row of another kind under id, the ID of st, a task's wait that's gone now. When the blockers row it waited on has that ID too (an external blocker's, or a task blocker that an earlier gad
+// named after its first wait), that row goes; whatever else waits on it moves to a copy under a new ID.
 func (sv *saver) freeBlockerID(ctx context.Context, id string, st docBlocker, r refRows) error {
 	if st.waitID == "" || st.blockerID != id {
 		return nil

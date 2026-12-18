@@ -585,7 +585,7 @@ func (p *parser) addWaits(t *plan.Task, d *plan.Document) {
 			b.Kind, b.BlockingTaskRef = plan.BlockerTask, &it
 		} else if xplanWaitRe.MatchString(it) {
 			w.BlockingRef = &it
-		} else if dayRe.MatchString(it) { // a day is something outside gad now (migration 00014)
+		} else if dayRe.MatchString(it) { // a day is something outside gad now
 			b.Kind, b.Title = plan.BlockerExternal, "Not before "+it
 		} else if title, err := strconv.Unquote(it); err == nil && title != "" {
 			b.Kind, b.Title = plan.BlockerExternal, title

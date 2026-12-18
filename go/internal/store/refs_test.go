@@ -229,7 +229,7 @@ func TestExternalBecomesQuestion(t *testing.T) {
 }
 
 // TestSharedTaskBlockerBecomesQuestion: a task's wait whose ID its task blocker shares, as migration
-// 00014 names one, changed to a question: the other task's wait keeps waiting, on that blocker under a new ID.
+// an earlier gad named one, changed to a question: the other task's wait keeps waiting, on that blocker under a new ID.
 func TestSharedTaskBlockerBecomesQuestion(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openTemp(t)

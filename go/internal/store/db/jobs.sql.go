@@ -189,7 +189,7 @@ type InsertJobParams struct {
 	UpdatedAt     string
 }
 
-// Agent runs sent to a client machine (migration 00019).
+// Agent runs sent to a client machine.
 func (q *Queries) InsertJob(ctx context.Context, arg InsertJobParams) error {
 	_, err := q.db.ExecContext(ctx, insertJob,
 		arg.ID,

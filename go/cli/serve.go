@@ -125,6 +125,43 @@ func runServe(env Env, args []string) int {
 	return fail(env, "serve: can't restart: %v", become(restart, os.Args, page, apiLn.Addr().(*net.TCPAddr).Port))
 }
 
+// whyDatabaseIsChecked starts the error of checkDatabaseSource, so that whoever is stopped knows what from.
+const whyDatabaseIsChecked = "gad serve runs agents on your computer for the work queued in its database, so it " +
+	"only opens a database that nobody else could have put there through a git repo"
+
+// checkDatabaseSource stops gad serve from opening a database that someone else may have written.
+//
+// The danger: the database holds queued work, and gad serve starts an agent with a shell for it, without asking.
+// Someone can put a database with their own instructions in a git repo. If you clone that repo and run gad serve
+// there, their instructions would run on your computer.
+//
+//   - Your shared database (db.path in your global config) is always allowed.
+//   - Any other database inside a git repo must be ignored by git and never committed (CheckNeverCommitted).
+//   - One that a repo's config chose must also be in that repo (CheckChosenBy): a downloaded copy of a repo inside a
+//     folder that another repo ignores would pass the check above.
+//   - A database outside every git repo is allowed, unless a repo's config file is what chose it: that's how a
+//     downloaded copy of a repo, without its .git, would look.
+func (env Env) checkDatabaseSource(db string) error {
+	chosenByRepo := false
+	if c := env.Config; c != nil {
+		if filepath.Clean(db) == filepath.Clean(c.SharedDB) || sameFile(db, c.SharedDB) {
+			return nil
+		}
+		chosenByRepo = db == c.DBPath && c.Sources[config.KeyDBPath] == config.SourceRepo
+	}
+	err := gitrepo.CheckNeverCommitted(context.Background(), db)
+	if errors.Is(err, gitrepo.ErrNotInRepo) && !chosenByRepo {
+		return nil
+	}
+	if err == nil && chosenByRepo {
+		err = gitrepo.CheckChosenBy(context.Background(), db, filepath.Join(env.Config.RepoRoot, config.RepoDir, config.FileName))
+	}
+	if err != nil {
+		return fmt.Errorf("%s. Not using the database %s: %w", whyDatabaseIsChecked, db, err)
+	}
+	return nil
+}
+
 // daemonHas reports whether the gad daemon runs on port. Its page sends people to a gad serve in a plan's repo, so
 // that one has to work beside it.
 func (env Env) daemonHas(port int) bool {
@@ -168,6 +205,10 @@ func listenAfter(port int) net.Listener {
 // ln is nil behind ui/dev.js, where Vite shows the page. When gad was updated
 // meanwhile, it returns the gad to restart as.
 func (env Env) serve(ln, apiLn net.Listener, files api.Files, dbPath string, days int) (code int, restart string) {
+	// Check before opening it: gad serve starts agents for the work queued in the database, without asking.
+	if err := env.checkDatabaseSource(dbPath); err != nil {
+		return fail(env, "serve: %v", err), ""
+	}
 	st, err := openStore(env, dbPath)
 	if err != nil {
 		return fail(env, "serve: %v", err), ""

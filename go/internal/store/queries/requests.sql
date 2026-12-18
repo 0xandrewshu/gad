@@ -19,7 +19,7 @@ SELECT * FROM request_plans ORDER BY request_id, role DESC, id;
 
 -- name: OpenRequestOfPlan :many
 -- The open requests about a plan, which Go checks: several in words, or one other. A failed one, or one with drafts,
--- waits on the user and doesn't count, as before 00018. Uses request_plans_plan_id.
+-- waits on the user and doesn't count, as in older history. Uses request_plans_plan_id.
 SELECT r.slug, r.kind FROM request_plans p JOIN requests r ON r.id = p.request_id WHERE p.plan_id = ? AND p.role <> 'removed' AND r.finished_at IS NULL AND NOT (r.status = 'open' AND coalesce(r.step, '') IN ('draft', 'failed', 'reopened'));
 
 -- name: SetRequestStatus :execrows

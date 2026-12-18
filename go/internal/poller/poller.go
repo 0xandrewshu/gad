@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"gad/api"
 	"gad/internal/agent"
 	"gad/internal/config"
@@ -184,15 +186,16 @@ func (p *poller) ask(ctx context.Context, w api.Work) (api.JobReply, bool) {
 	}
 	read, folders, more := api.Opened(p.ReadDirs)
 	// The session the server logged the run's start with, so that what the agent writes with gad is the run's.
-	out, err := p.Runner.Run(ctx, agent.Request{Dir: dir, ReadDirs: read, Folders: folders, Prompt: w.Prompt + more, Schema: w.Schema, Session: "serve-" + w.ID, Model: model, ReadOnly: reads})
+	session := uuid.NewString() // sent back also for a run that gives no reply
+	out, err := p.Runner.Run(ctx, agent.Request{ClaudeSession: session, Dir: dir, ReadDirs: read, Folders: folders, Prompt: w.Prompt + more, Schema: w.Schema, Session: "serve-" + w.ID, Model: model, ReadOnly: reads})
 	var failed *agent.Error
 	switch {
 	case errors.As(err, &failed) && failed.Problem == agent.NotInstalled:
 		return api.JobReply{Declined: true, Detail: "Claude Code isn't installed there, or not on the daemon's PATH"}, true
 	case errors.As(err, &failed):
-		return api.JobReply{Problem: failed.Problem, Detail: failed.Detail}, failed.Problem != agent.Stopped
+		return api.JobReply{Session: session, Problem: failed.Problem, Detail: failed.Detail}, failed.Problem != agent.Stopped
 	case err != nil:
-		return api.JobReply{Problem: agent.Failed, Detail: err.Error()}, true
+		return api.JobReply{Session: session, Problem: agent.Failed, Detail: err.Error()}, true
 	}
 	return api.JobReply{Output: out.Output, Session: out.Session}, true
 }

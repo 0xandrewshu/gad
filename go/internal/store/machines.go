@@ -27,7 +27,7 @@ import (
 // Machine is the computer a command runs on. Its first change in a database makes its machines row there.
 type Machine struct {
 	// ID is the ID in machine.toml; empty before the file exists. The first change then takes the row that the
-	// backfill of migration 00017 made for Host, or makes a new one, calls Save with its ID and title, and sets ID.
+	// upgrade to machines made for Host, or makes a new one, calls Save with its ID and title, and sets ID.
 	ID   string
 	Host string // the hostname now, as os.Hostname gives it; never empty
 	// Save writes machine.toml, once. An error from it fails the change, so no row is made that no file names.
@@ -170,7 +170,7 @@ func (t *Tx) insertMachineNamed(ctx context.Context, id, host, title string) err
 }
 
 // MachineTitle is a machine's first name for people: its hostname without ".local" (Sams-MacBook-Pro), as the
-// backfill of migration 00017 makes it.
+// upgrade to machines made it.
 func MachineTitle(host string) string {
 	if strings.HasSuffix(strings.ToLower(host), ".local") {
 		return host[:len(host)-len(".local")]
@@ -181,7 +181,7 @@ func MachineTitle(host string) string {
 var notMachineSlug = regexp.MustCompile(`[^a-z0-9-]`)
 
 // MachineSlug is a machine's first name in commands: the title in lowercase, with each character other than a-z, 0-9
-// and "-" as "-" (sams-macbook-pro). For the letters, digits, "." and "-" of a hostname it's what 00017 makes.
+// and "-" as "-" (sams-macbook-pro). For the letters, digits, "." and "-" of a hostname it's what that upgrade made.
 // A clash gets "-2", "-3"... where the row is made.
 func MachineSlug(title string) string {
 	return notMachineSlug.ReplaceAllString(strings.ToLower(title), "-")
@@ -312,9 +312,21 @@ func HashSecret(s string) string {
 }
 
 // AddInvite stores an invite whose code has hash codeHash, good until expires.
-func (t *Tx) AddInvite(ctx context.Context, codeHash string, expires time.Time) error {
+func (t *Tx) AddInvite(ctx context.Context, codeHash string, expires time.Time, forMachine string) error {
+	var target sql.NullString
+	if forMachine != "" {
+		found, err := t.q.MachineExists(ctx, forMachine)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("machine %s: not found", forMachine)
+		}
+		target = sql.NullString{String: forMachine, Valid: true}
+	}
 	return t.q.InsertInvite(ctx, db.InsertInviteParams{
-		ID: t.newID(), CodeHash: codeHash, ExpiresAt: expires.UTC().Format(timeFormat), CreatedAt: t.now, UpdatedAt: t.now,
+		ID: t.newID(), ForMachineID: target, CodeHash: codeHash, ExpiresAt: expires.UTC().Format(timeFormat),
+		CreatedAt: t.now, UpdatedAt: t.now,
 	})
 }
 
@@ -327,9 +339,10 @@ type Join struct {
 	TokenHash string
 }
 
-// JoinMachine uses an invite to give a machine a token. A machine the server doesn't know is added; one it knows (a
-// join again after a lost token, or after a revoke) keeps its name and history, gets the new token, and its old one
-// stops working. The invite can't be used again.
+// JoinMachine uses an invite to give a machine a token. A plain invite only adds a machine the server doesn't know. One
+// made for a machine it knows (gad machines invite --machine: a join again after a lost token, or after a revoke) lets
+// only that machine back in: it keeps its name and history, gets the new token, its old one stops working, and a revoke
+// is undone. Either way the invite can't be used again.
 func (t *Tx) JoinMachine(ctx context.Context, j Join) (MachineRow, error) {
 	if !plan.ValidID(j.MachineID) {
 		return MachineRow{}, fmt.Errorf("machine_id %q isn't a gad ID", j.MachineID)
@@ -353,6 +366,14 @@ func (t *Tx) JoinMachine(ctx context.Context, j Join) (MachineRow, error) {
 	found, err := t.q.MachineExists(ctx, j.MachineID)
 	if err != nil {
 		return MachineRow{}, err
+	}
+	switch {
+	case inv.ForMachineID.Valid && inv.ForMachineID.String != j.MachineID:
+		return MachineRow{}, fmt.Errorf("%w: this code is for machine %s, not %s; make a code for this one with gad machines invite on the server",
+			ErrInvite, inv.ForMachineID.String, j.MachineID)
+	case !inv.ForMachineID.Valid && found:
+		return MachineRow{}, fmt.Errorf("%w: this server knows machine %s already, and this code is only for a new one. "+
+			"To let it back in, make a code for it on the server: gad machines invite --machine %s", ErrInvite, j.MachineID, j.MachineID)
 	}
 	if !found {
 		title := strings.TrimSpace(j.Title)
@@ -496,6 +517,9 @@ func (t *Tx) MergeMachines(ctx context.Context, from, into string) error {
 		},
 		func() error {
 			return t.q.MergeMachineInvites(ctx, db.MergeMachineInvitesParams{MachineID: to, MachineID_2: was})
+		},
+		func() error {
+			return t.q.MergeMachineInviteTargets(ctx, db.MergeMachineInviteTargetsParams{ForMachineID: to, ForMachineID_2: was})
 		},
 		func() error { return t.q.DeleteMachine(ctx, from) },
 	}

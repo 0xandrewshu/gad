@@ -76,9 +76,10 @@ answered: check the plan, or `gad changes list`, before trying it again. gad doe
 server. Both sides log each call with the same `request_id`.
 
 **Revoking.** `gad machines revoke <machine>` on the server stops a machine's token at once (a lost laptop): its
-calls are refused, naming it. The machine and its history stay, and it can come back by joining again with a new
-code. A machine that lost its token joins again the same way, keeping its ID, name and history; the old token stops
-working.
+calls are refused, naming it. The machine and its history stay. A plain code only adds a new machine: to let a
+known one back in, revoked or one that lost its token, make a code for it, `gad machines invite --machine <machine>`.
+It joins again with that code, keeping its ID, name and history, and its old token stops working. No code lets in
+another machine than the one it names, and a join can't claim the server's own machine.
 
 **The page.** The server's page lists every machine under Admin, Machines (`/admin/machines`), and names the machine first
 wherever work is shown: on the plans list, with a filter, on a plan's summary and task list, and on Activity, with a

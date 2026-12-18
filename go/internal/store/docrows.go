@@ -13,7 +13,7 @@ import (
 	"gad/internal/store/db"
 )
 
-// Only blockers block (migration 00014). A blockers row is a condition: a task to
+// Only blockers block. A blockers row is a condition: a task to
 // finish (kind task, one per plan and task, which everything in the plan that waits on that task shares), a question or
 // an action for the user, or something outside gad. blocker_waits says what waits on it: a task, or a question or an
 // action that isn't the user's turn yet.

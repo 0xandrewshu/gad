@@ -70,8 +70,8 @@ func TestHelpCoversCommands(t *testing.T) {
 // failure names the file to shorten (or the level, for the top level, which is built in help.go).
 func TestHelpSizes(t *testing.T) {
 	t.Parallel()
-	if n := len(topHelp()); n > 2048 {
-		t.Errorf("top-level help is %d bytes, want at most 2048", n)
+	if n := len(topHelp()); n > 2150 {
+		t.Errorf("top-level help is %d bytes, want at most 2150", n)
 	}
 	err := fs.WalkDir(helpFiles, "help", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

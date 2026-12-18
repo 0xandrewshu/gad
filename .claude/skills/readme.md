@@ -1,7 +1,8 @@
 # Skills
 
-Each skill lives in `.claude/skills/<name>/SKILL.md`. To use them elsewhere, copy the folders into that agent's skills
-directory (for Claude Code, `.claude/skills/` or `~/.claude/skills/`).
+Each skill lives in `.claude/skills/<name>/SKILL.md`. To use them elsewhere, `gad skills install` writes them to
+`~/.claude/skills/` (or a repo's, with `--project`); for another agent, copy the folders into its skills directory.
+gad embeds a copy, `go/internal/skills/files`: run `make generate` after changing a skill.
 
 The plan skills call one another (for example, `plans-clean` runs `plan-complete`), so install the
 whole Plans group together. If you only want some of them, the table in `docs/plan-skills.md`
@@ -40,7 +41,7 @@ user answers on the plan's Blockers page.
 
 | Skill | What it does |
 |---|---|
-| [`move-on`](move-on/SKILL.md) | File the questions the agent is waiting on, then start the next unblocked task. |
+| [`move-on`](move-on/SKILL.md) | File the questions the agent is waiting on, open up more unblocked work, schedule checks for waits, then start the next task. |
 
 ## Improving how agents work with the user
 

@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // fake puts a `claude` that runs script on the PATH, and returns a checkout for it to run in.
@@ -124,7 +126,7 @@ echo '`+good+"'\n")
 		return string(b)
 	}
 	args := strings.Split(strings.TrimSpace(read("args")), "\n")
-	if len(args) != 23 {
+	if len(args) != 24 {
 		t.Fatalf("%d arguments: %q", len(args), args)
 	}
 	settingsFile, instructionsFile := args[11], args[13]
@@ -132,7 +134,10 @@ echo '`+good+"'\n")
 		"-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools", "Read,Grep,Glob,Bash",
 		"--permission-mode", "dontAsk", "--permission-prompts", "none", "--settings", settingsFile, "--append-system-prompt-file", instructionsFile,
 		"--model", "claude-opus-5-5", "--effort", "high",
-		"--output-format", "json", "--json-schema", `{"type":"object"}`, "--no-session-persistence",
+		"--output-format", "json", "--json-schema", `{"type":"object"}`, "--session-id", args[23],
+	}
+	if _, err := uuid.Parse(args[23]); err != nil {
+		t.Errorf("session ID %q: %v", args[23], err)
 	}
 	if !slices.Equal(args, want) {
 		t.Errorf("args\n%q\nwant\n%q", args, want)

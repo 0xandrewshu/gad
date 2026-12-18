@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"gad/internal/agent"
 	"gad/internal/store"
 )
@@ -66,4 +68,17 @@ func stageOutcome(err error) (outcome, note string) {
 		return store.StageStopped, ""
 	}
 	return store.StageFailed, err.Error()
+}
+
+// runAgent runs an agent for the run r.Session, and first records on its live stages which Claude Code session that
+// is, so that a run that fails or is stopped names its transcript too. The agent runs also when that can't be saved.
+func (a *Agents) runAgent(ctx context.Context, st Store, r agent.Request) (agent.Reply, error) {
+	r.ClaudeSession = uuid.NewString()
+	if err := a.update(ctx, st.Update, func(tx *store.Tx) error {
+		tx.As(a.change(r.Session))
+		return tx.SetStageClaudeSession(ctx, r.Session, r.ClaudeSession)
+	}); err != nil {
+		a.Log.Warn("Agent's session not saved", "run", r.Session, "claude_session", r.ClaudeSession, "error", err.Error())
+	}
+	return a.Runner.Run(ctx, r)
 }

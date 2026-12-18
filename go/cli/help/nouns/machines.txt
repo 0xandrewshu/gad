@@ -2,10 +2,10 @@ machines (the computers gad ran on, each known by the ID in its ~/.config/gad/ma
   list                       every one, by slug
   get <machine>…             by ID or slug, with its workspaces and the tasks in progress there
   update <machine> [json]    rename it: {"title": "Mini"}; the slug follows unless given
-  invite [--expires 1h]      on a server: a one-time code for one machine to join it
+  invite [--machine m]       on a server: a one-time code for one machine to join it
   join <server> <code>       on a machine: join a server with that code, and keep its token
   merge <from> <into>        move one's history onto another, delete it: one computer, many rows
-  revoke <machine>           on a server: stop a machine's token at once; a new join undoes it
+  revoke <machine>           on a server: stop a machine's token at once; invite --machine undoes it
 gad adds one at its first write; only merge deletes one.
 to see what was changed on one: gad changes list --machine <machine>
 details: gad machines <verb> --help

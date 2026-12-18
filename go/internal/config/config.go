@@ -180,8 +180,8 @@ type modelTable struct {
 type Resolved struct {
 	GlobalDir string // the global layer's directory, whether or not it exists
 	RepoRoot  string // the directory holding .config/gad/config.toml; empty when there's no repo layer
-	// RepoTrusted is true when RepoRoot is under a delegation.trusted_dirs entry. An untrusted
-	// repo layer is cut down to a db.path inside the repo (untrustedLayer).
+	// RepoTrusted is true when RepoRoot is trusted (Trusted): a delegation.trusted_dirs entry, or
+	// under one and not inside another git repo there. An untrusted repo layer is cut down to a db.path inside the repo (untrustedLayer).
 	RepoTrusted bool
 	// Warnings are problems that don't stop gad, such as an untrusted repo layer, for the caller
 	// to print as "gad: warning: <text>".
@@ -444,7 +444,8 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 			return nil, fmt.Errorf("%s: [servers] is read from the global config only: a repo can pick a server with [server] name, "+
 				"but not say where one is", path)
 		}
-		r.RepoTrusted = r.Trusted(root)
+		var nestedIn string
+		r.RepoTrusted, nestedIn = r.trust(root)
 		if !r.RepoTrusted {
 			kept, ignored, err := untrustedLayer(f, root, home)
 			if err != nil {
@@ -455,8 +456,13 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 			if len(ignored) > 0 {
 				what = strings.Join(ignored, ", ")
 			}
-			r.Warnings = append(r.Warnings, fmt.Sprintf("%s is untrusted: %s isn't under delegation.trusted_dirs in %s. "+
-				"gad uses only a db.path inside the repo from it, and ignores %s", path, root, filepath.Join(global, FileName), what))
+			why := fmt.Sprintf("%s isn't under delegation.trusted_dirs in %s", root, filepath.Join(global, FileName))
+			if nestedIn != "" {
+				why = fmt.Sprintf("%s is inside another git repo, %s, so delegation.trusted_dirs in %s has to list it by itself",
+					root, nestedIn, filepath.Join(global, FileName))
+			}
+			r.Warnings = append(r.Warnings, fmt.Sprintf("%s is untrusted: %s. "+
+				"gad uses only a db.path inside the repo from it, and ignores %s", path, why, what))
 		}
 		if err := r.apply(f, root, SourceRepo, home); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -957,18 +963,87 @@ func expand(p, home string) (string, error) {
 	return filepath.Join(home, strings.TrimPrefix(p, "~")), nil
 }
 
-// Trusted reports whether dir is one of r.TrustedDirs or anywhere under one. Both sides have
-// their symlinks resolved, and paths compare whole components: ~/code/app doesn't trust
-// ~/code/apps.
+// Trusted reports whether dir is one of r.TrustedDirs, or under one and not inside another git
+// repo below it. Both sides have their symlinks resolved, and paths compare whole components:
+// ~/code/app doesn't trust ~/code/apps.
 func (r *Resolved) Trusted(dir string) bool {
+	ok, _ := r.trust(dir)
+	return ok
+}
+
+// trust is Trusted, and when dir is under a trusted dir but inside another git repo there, that
+// repo's root, for the warning.
+func (r *Resolved) trust(dir string) (ok bool, nestedIn string) {
 	dir = realPath(dir)
 	for _, t := range r.TrustedDirs {
-		rel, err := filepath.Rel(realPath(t), dir)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			return true
+		t = realPath(t)
+		rel, err := filepath.Rel(t, dir)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			continue
+		}
+		outer := enclosingRepo(dir, t)
+		if outer == "" {
+			return true, ""
+		}
+		nestedIn = outer
+	}
+	return false, nestedIn
+}
+
+// enclosingRepo is the nearest directory from dir's parent up to top, top included, that holds a
+// .git, other than a repo dir is a linked worktree of: a repo cloned or copied into a trusted
+// checkout (into an ignored tmp/, a submodule, a vendored folder) isn't trusted with it. Empty
+// when there's none, or when dir is top.
+func enclosingRepo(dir, top string) string {
+	for d := dir; d != top; {
+		parent := filepath.Dir(d)
+		if parent == d {
+			return ""
+		}
+		d = parent
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err != nil {
+			continue
+		}
+		if !worktreeOf(dir, d) {
+			return d
 		}
 	}
-	return false
+	return ""
+}
+
+// worktreeOf reports whether dir is a linked worktree of the repo at main, as git records one:
+// dir/.git is a file naming main's .git/worktrees/<name>, whose gitdir file names dir/.git back.
+// Only git writes inside main's .git, so a copied folder can't fake the second half. dir/.git must be a file of its own,
+// not a symlink to a real worktree's.
+func worktreeOf(dir, main string) bool {
+	if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, ".git")) //nolint:gosec // only read and compared, never run
+	if err != nil {
+		return false
+	}
+	link, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if !ok {
+		return false
+	}
+	if !filepath.IsAbs(link) {
+		link = filepath.Join(dir, link)
+	}
+	link = realPath(link)
+	if fi, err := os.Stat(filepath.Join(main, ".git")); err != nil || !fi.IsDir() ||
+		filepath.Dir(link) != realPath(filepath.Join(main, ".git", "worktrees")) {
+		return false
+	}
+	back, err := os.ReadFile(filepath.Join(link, "gitdir")) //nolint:gosec // a fixed file in git's own directory
+	if err != nil {
+		return false
+	}
+	backlink := strings.TrimSpace(string(back))
+	if !filepath.IsAbs(backlink) { // git worktree add --relative-paths writes it relative to the record
+		backlink = filepath.Join(link, backlink)
+	}
+	return realPath(backlink) == realPath(filepath.Join(dir, ".git"))
 }
 
 // realPath resolves symlinks in p, or returns it cleaned when it can't be resolved.

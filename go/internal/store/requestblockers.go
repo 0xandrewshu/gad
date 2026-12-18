@@ -13,7 +13,7 @@ import (
 	"gad/internal/store/db"
 )
 
-// A request's blockers (migration 00014) are its questions and actions, numbered
+// A request's blockers are its questions and actions, numbered
 // B1, B2 within the request, in the format and states of a plan's. They wait on nothing, and nothing in a plan waits on
 // them: the request does, since gad changes nothing while one is open. They have no history, as requests don't.
 

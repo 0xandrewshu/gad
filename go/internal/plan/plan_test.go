@@ -286,7 +286,7 @@ func TestTitleLogEntriesOtherTaskLead(t *testing.T) {
 	}
 }
 
-// TestOldDates: a document written before migration 00014 still decodes: not_before is dropped, and a
+// TestOldDates: a document written before gad dropped not_before still decodes: not_before is dropped, and a
 // date blocker becomes an external one.
 func TestOldDates(t *testing.T) {
 	in := []byte(`{"blockers": [{"kind": "external", "not_before": null}, {"kind": "date", "title": "", "not_before": "2099-12-04"}]}`)

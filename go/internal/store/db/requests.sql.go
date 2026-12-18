@@ -414,7 +414,7 @@ type OpenRequestOfPlanRow struct {
 }
 
 // The open requests about a plan, which Go checks: several in words, or one other. A failed one, or one with drafts,
-// waits on the user and doesn't count, as before 00018. Uses request_plans_plan_id.
+// waits on the user and doesn't count, as in older history. Uses request_plans_plan_id.
 func (q *Queries) OpenRequestOfPlan(ctx context.Context, planID string) ([]OpenRequestOfPlanRow, error) {
 	rows, err := q.db.QueryContext(ctx, openRequestOfPlan, planID)
 	if err != nil {

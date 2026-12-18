@@ -53,7 +53,7 @@ DELETE FROM plans WHERE id = ?;
 -- name: ListPlanWorkspaces :many
 -- The workspaces that worked on each plan: where an agent started on its tasks or questions, or started or finished a task
 -- with gad tasks start or finish, with when it last did; and where someone recorded a task was worked when gad didn't see
--- it (migration 00020), at the time recorded, else when the task last changed. Not where a plan was only stored or edited.
+-- it, at the time recorded, else when the task last changed. Not where a plan was only stored or edited.
 SELECT plan_id, workspace_id, CAST(MAX(at) AS TEXT) AS last_at FROM (
   SELECT r.plan_id AS plan_id, r.workspace_id AS workspace_id, r.created_at AS at FROM runs r
   WHERE r.plan_id IS NOT NULL AND r.workspace_id IS NOT NULL

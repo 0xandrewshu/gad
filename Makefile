@@ -13,7 +13,7 @@ GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/i
 # `make ui gad` must finish the page before gad embeds it, even with -j in MAKEFLAGS.
 .NOTPARALLEL:
 
-.PHONY: gad dev dev-shared ui ui-check notices tools hooks lint generate check-generated sql-check test test-outside test-docker check ci ci-static db db-status db-down db-redo
+.PHONY: gad dev dev-shared ui ui-check notices tools hooks lint generate skills check-generated sql-check test test-outside test-docker check ci ci-static db db-status db-down db-redo
 
 # The Go module is in go/; `go -C go` runs the go command there.
 
@@ -45,7 +45,7 @@ ui-check: ui/node_modules
 
 # The licenses of what gad contains, for the release archives. Run it after adding or removing a dependency.
 notices: ui/node_modules
-	@utils/release/internal/third-party-notices.sh > THIRD_PARTY_NOTICES.txt.new && mv THIRD_PARTY_NOTICES.txt.new THIRD_PARTY_NOTICES.txt || { rm -f THIRD_PARTY_NOTICES.txt.new; exit 1; }
+	@utils/release/internal/third-party-notices.sh > docs/THIRD_PARTY_NOTICES.txt.new && mv docs/THIRD_PARTY_NOTICES.txt.new docs/THIRD_PARTY_NOTICES.txt || { rm -f docs/THIRD_PARTY_NOTICES.txt.new; exit 1; }
 
 ui/node_modules: ui/package.json ui/package-lock.json
 	cd ui && npm ci
@@ -65,8 +65,14 @@ hooks:
 lint:
 	cd go && golangci-lint run ./...
 
-generate:
+generate: skills
 	sqlc -f .config/sqlc/sqlc.yaml generate
+
+# Copies .claude/skills/ to go/internal/skills/files, which `gad skills install` writes: go:embed can only reach
+# inside go/. It deletes nothing: when a skill's file goes, TestCopyMatchesRepo names its copy to delete.
+skills:
+	@mkdir -p go/internal/skills/files
+	@for d in .claude/skills/*/; do cp -R "$${d%/}" go/internal/skills/files/; done
 
 # Fails if go/internal/store/db is out of date with the SQL.
 check-generated:

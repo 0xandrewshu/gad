@@ -91,8 +91,8 @@ func checkVersion(ctx context.Context, p *goose.Provider, path string) error {
 	}
 	if have > known {
 		return fmt.Errorf("%s is at version %d, but this gad only knows versions up to %d: a newer gad upgraded it, "+
-			"so update this one. (Versions 2 to 7 can also mean a database from before 2026-12-01, when the numbers "+
-			"started over: move that one away and push its plans again.)", path, have, known)
+			"so update this one. (Version 23 or 24 can also mean a database from before the first public release: "+
+			"see Migrations in docs/guidelines/schema.md)", path, have, known)
 	}
 	return nil
 }

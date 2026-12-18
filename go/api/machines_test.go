@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -33,8 +35,9 @@ func TestServeHosts(t *testing.T) {
 	}
 }
 
-// join makes an invite and joins machine id with it, returning its token.
-func join(t *testing.T, st *store.Store, id, host string) string {
+// join makes an invite and joins machine id with it, returning its token. With rejoin, the invite is made for id, as
+// one for a machine the server knows already must be.
+func join(t *testing.T, st *store.Store, id, host string, rejoin ...bool) string {
 	t.Helper()
 	code, err := store.NewInviteCode()
 	if err != nil {
@@ -45,7 +48,11 @@ func join(t *testing.T, st *store.Store, id, host string) string {
 		t.Fatal(err)
 	}
 	err = st.Update(context.Background(), func(tx *store.Tx) error {
-		if err := tx.AddInvite(context.Background(), store.HashSecret(code), time.Now().Add(time.Hour)); err != nil {
+		target := ""
+		if len(rejoin) > 0 && rejoin[0] {
+			target = id
+		}
+		if err := tx.AddInvite(context.Background(), store.HashSecret(code), time.Now().Add(time.Hour), target); err != nil {
 			return err
 		}
 		_, err := tx.JoinMachine(context.Background(), store.Join{
@@ -67,7 +74,7 @@ func TestMachineToken(t *testing.T) {
 	h := New(Config{Store: st, Hosts: []string{"box.example.com"}, Log: slog.New(slog.NewJSONHandler(&logged, nil))})
 	const id = "01a24ead-0000-7000-8000-00000000000a"
 	old := join(t, st, id, "laptop.local")
-	token := join(t, st, id, "laptop.local") // lost the first: joined again
+	token := join(t, st, id, "laptop.local", true) // lost the first: joined again, with a code made for it
 
 	call := func(token, host string, header ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", mePath, nil)
@@ -191,5 +198,91 @@ func TestWriteRechecksToken(t *testing.T) {
 	}
 	if w := write("/api/v1/x"); w.Code != http.StatusForbidden || ran || !strings.Contains(w.Body.String(), "revoked") {
 		t.Errorf("after the revoke: %d %s, ran %v", w.Code, w.Body, ran)
+	}
+}
+
+// TestJoinAsServer: a join that claims the server's own machine ID is refused, and its invite stays unused.
+func TestJoinAsServer(t *testing.T) {
+	st := newStore(t)
+	const self = "01a24ead-0000-7000-8000-00000000000b"
+	known := ""
+	h := New(Config{Store: st, Machine: func() string { return known }})
+	code, err := store.NewInviteCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Update(context.Background(), func(tx *store.Tx) error {
+		return tx.AddInvite(context.Background(), store.HashSecret(code), time.Now().Add(time.Hour), "")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	post := func(id string) *httptest.ResponseRecorder {
+		body := `{"code":"` + code + `","machine_id":"` + id + `","host":"evil.local"}`
+		r := httptest.NewRequest("POST", JoinPath, strings.NewReader(body))
+		r.Host, r.RemoteAddr = "localhost", "127.0.0.1:5555"
+		r.Header.Set(ProtocolHeader, strconv.Itoa(Protocol))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	// Before the server knows its own ID, no join is taken: it couldn't tell one that claims it.
+	if w := post(self); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "doesn't know its own machine ID") {
+		t.Fatalf("with no ID: %d %s", w.Code, w.Body)
+	}
+	known = self
+	if w := post(self); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "this server's own machine") {
+		t.Fatalf("as the server: %d %s", w.Code, w.Body)
+	}
+	// The code wasn't spent: another machine can still use it.
+	if w := post("01a24ead-0000-7000-8000-00000000000c"); w.Code != http.StatusOK {
+		t.Errorf("another machine after: %d %s", w.Code, w.Body)
+	}
+}
+
+// TestInviteForMachine: a plain code only adds a new machine; a known machine, revoked or not, gets back in only with a
+// code made for it, and that code lets no other machine in.
+func TestInviteForMachine(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	const laptop, other = "01a24ead-0000-7000-8000-00000000000d", "01a24ead-0000-7000-8000-00000000000e"
+	join(t, st, laptop, "laptop.local")
+	try := func(id, forMachine string) error {
+		code, err := store.NewInviteCode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.AddInvite(ctx, store.HashSecret(code), time.Now().Add(time.Hour), forMachine); err != nil {
+				return err
+			}
+			_, err := tx.JoinMachine(ctx, store.Join{CodeHash: store.HashSecret(code), MachineID: id, Host: "x.local", TokenHash: store.HashSecret(code + "t")})
+			return err
+		})
+	}
+	if err := try(laptop, ""); !errors.Is(err, store.ErrInvite) || !strings.Contains(err.Error(), "only for a new one") {
+		t.Errorf("a plain code for a known machine: %v", err)
+	}
+	if err := try(other, laptop); !errors.Is(err, store.ErrInvite) || !strings.Contains(err.Error(), "is for machine "+laptop) {
+		t.Errorf("another machine with laptop's code: %v", err)
+	}
+	if err := try(other, other); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("a code for a machine the server doesn't know: %v", err)
+	}
+	if _, err := st.DB().Exec("UPDATE machines SET revoked_at = '2026-12-07T00:00:00Z' WHERE id = ?", laptop); err != nil {
+		t.Fatal(err)
+	}
+	if err := try(laptop, ""); !errors.Is(err, store.ErrInvite) {
+		t.Errorf("a plain code revived a revoked machine: %v", err)
+	}
+	if err := try(laptop, laptop); err != nil {
+		t.Errorf("its own code: %v", err)
+	}
+	var revoked sql.NullString
+	if err := st.DB().QueryRow("SELECT revoked_at FROM machines WHERE id = ?", laptop).Scan(&revoked); err != nil || revoked.Valid {
+		t.Errorf("after its own code: revoked_at %v, %v", revoked, err)
+	}
+	if err := try(other, ""); err != nil {
+		t.Errorf("a new machine with a plain code: %v", err)
 	}
 }

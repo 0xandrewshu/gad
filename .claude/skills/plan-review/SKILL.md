@@ -1,26 +1,28 @@
 ---
 name: plan-review
-description: Brief the user on a plan in the project's plans directory (often plans/) as both a design document and an implementation plan, in one structured message they can review fast. Opens with highlighted Plan, Summary (the objective), Status, Related plans and Needs from you paragraphs, then a phase table with X of Y tasks done, a preflight of what the plan touches (backend API or background jobs, frontend pages, CLI, database and other storage, config and new dependencies, cloud infrastructure and CI/CD), a watch list of migrations, persistence and third-party interfaces, a design-first audit (every UI change needs a mockup, as a standalone HTML page in plans/mocks/, and every database migration a sketch in plans/tasks/ with the actual migration code, made as High-priority tasks), the security and rollout risks, a privacy audit, and the open design questions explained for a reader without context. Ends with a What Next table of the recommended task order and a Your Choices list (Elaborate, Research, Implementation, Update Tasks), answers drill-downs in the same layered format, records each research request as a task in the plan, and on Update Tasks adds recommended steps the plan doesn't cover as new tasks via /update-tasks, including a High-priority task for each UI change with no mockup and each migration with no sketch. Use when the user types /plan-review, or asks to review, summarize, brief them on, or explain a plan, or asks "what does this plan touch?" or "what are the risks in this plan?".
-allowed-tools: Bash, Read, Edit, Glob, Grep, AskUserQuestion, Skill
+description: Brief the user on a plan stored in gad as both a design document and an implementation plan, in one structured message they can review fast. Opens with highlighted Plan, Summary (the objective), Status, Related plans and Needs from you paragraphs, then a phase table with X of Y tasks done, a preflight of what the plan touches (backend API or background jobs, frontend pages, CLI, database and other storage, config and new dependencies, cloud infrastructure and CI/CD), a watch list of migrations, persistence and third-party interfaces, a design-first audit (every UI change needs a mockup, as a standalone HTML page or design artifact, and every database migration a sketch with the actual migration code, both attached to the plan in gad and made as High-priority tasks), the security and rollout risks, a privacy audit, and the open design questions explained for a reader without context. Ends with a What Next table of the recommended task order and a Your Choices list (Elaborate, Research, Implementation, Update Tasks), answers drill-downs in the same layered format, records each research request as a task in the plan, and on Update Tasks adds recommended steps the plan doesn't cover as new tasks via /update-tasks, including a High-priority task for each UI change with no mockup and each migration with no sketch. Use when the user types /plan-review, or asks to review, summarize, brief them on, or explain a plan, or asks "what does this plan touch?" or "what are the risks in this plan?".
+allowed-tools: Bash, Read, Glob, Grep, AskUserQuestion, Skill
 ---
 
 # Plan Review
 
-Plans in the project's plans directory (often `plans/`) are written for whoever implements them:
-task lists, file paths, work logs. The reviewer needs something else: what the plan is for, where
-it stands, which parts of the system it changes, and what could go wrong. This skill reads a plan
-and writes that briefing, then answers follow-ups in the same structure instead of freeform prose.
+Plans, stored in gad, are written for whoever implements them: task lists, file paths, work logs. The reviewer needs
+something else: what the plan is for, where it stands, which parts of the system it changes, and what could go wrong.
+This skill reads a plan from gad and writes that briefing, then answers follow-ups in the same structure instead of
+freeform prose.
+
+**Plans come only from gad.** Don't look for, read, edit or commit markdown plan files. If gad has no plan for the work
+say so, point to `/plan-create`, and stop. If gad isn't available, say the review needs it, and stop.
 
 The goal is to speed up the reviewer's understanding, not to restate the plan. Leave detail
 out until they ask for it. A wall of text defeats the purpose.
 
-The review itself is read-only: don't run builds or carry on with implementation. It edits the
-plan only when the user asks for research (Step 5) or picks Update Tasks (Step 6).
+The review itself is read-only: don't run builds or carry on with implementation. It changes the
+plan in gad only when the user asks for research (Step 5) or picks Update Tasks (Step 6).
 
 If the project has plan conventions (check AGENTS.md, CLAUDE.md, or `plans/AGENTS.md`), follow
 them where they differ from this skill. If it has review checklists or a style guide for agent
-messages, use them too. Otherwise the rules below are enough. The paths below use `plans/`; use
-the project's plans directory if it's elsewhere.
+messages, use them too. Otherwise the rules below are enough.
 
 ## Task priority and placement
 
@@ -46,34 +48,32 @@ conventions win if they have their own):
 
 ## Step 1: Pick the plan
 
-- If the user passed a path or a name, use it (match a partial name against `plans/*.md`).
+A plan is named by its slug. `gad plans list --status active` lists this repo's.
+
+- If the user passed a slug or a name, use it (match a partial name against the slugs and titles). If no active plan
+  matches, look in `gad plans list`, which has closed and paused ones too.
 - Otherwise, use the plan this conversation has been working on.
-- Otherwise, list `plans/*.md` (skipping non-plan files such as an AGENTS.md or README) by last
-  modified time. If exactly one plan changed recently, use it; if several did, ask with
-  AskUserQuestion. If none did, ask with AskUserQuestion, offering the most recently modified
-  plans.
+- Otherwise, go by `updated_at` in the list. If exactly one plan changed recently, use it; if several did, or none, ask
+  with AskUserQuestion, offering the most recently changed.
+- If there's no gad plan, say so, point to `/plan-create`, and stop.
 
 ## Step 2: Research before writing
 
 Read enough to state facts, not guesses. Every claim in the briefing should trace to the plan,
 the code, or git.
 
-1. **The whole plan**: header (Created, Origin, Related Plans), Task List, Task Breakdown
+1. **The whole plan** (`gad plans render <plan>`): header (Created, Origin, Related Plans), Task List, Task Breakdown
    (especially **Relevant files** and **Unknowns / risks**), Work Log, Future to-dos.
-2. **Linked artifacts** in `plans/{research,tasks,logs,notes,todos,mocks}/` whose names start
-   with the plan's filename stem. Skim them for decisions and scope; don't summarize them.
-3. **Related work**: the Origin and Related Plans, in `plans/` or in the archive of completed
-   plans (`plans/archive/`),
-   plus recent git history: `git log --oneline -20`, and `git log --oneline -- <plan path>` and
+2. **Artifacts** (`gad artifacts list <plan>`; `gad artifacts get <plan>:<label> --text` reads one gad holds). Skim them
+   for decisions and scope; don't summarize them.
+3. **Related work**: the Origin and Related Plans (`gad links list <plan>`, then render each), the plan's history
+   (`gad changes list <plan>`), and recent git history: `git log --oneline -20` and
    `git log --oneline -10 -- <a few of the plan's relevant files>` to find the PRs and plans this
    builds on. Name the most relevant one or two, not all of them.
-4. **Status**: count the Task List per phase. ✅ counts as done; report ⏩ Skipped, 🚫 Blocked
-   and ⏸️ Paused separately. If commits exist for the work, note whether they're only on this
-   branch or already on the project's default branch on the remote (merged counts as done). In a
-   project that uses gad, take the statuses from `gad tasks list <plan>` (each item's `slug` starts
-   with its phase's number, `2B.1` in phase 2B) and the plan's totals from its `counts` in `gad
-   plans list`, instead of counting rows. Such a plan has no file: read it with `gad plans render
-   <plan>`, and its history with `gad changes list <plan>`. Read and count the file when gad doesn't have the plan.
+4. **Status**: count the Task List per phase from `gad tasks list <plan>` (each item's `slug` starts with its phase's
+   number, `2B.1` in phase 2B). ✅ counts as done; report ⏩ Skipped, 🚫 Blocked and ⏸️ Paused separately. If commits
+   exist for the work, note whether they're only on this branch or already on the project's default branch on the remote
+   (merged counts as done).
 5. **What it touches**: use the plan's file paths and the code they point at to fill the
    preflight (Layer 3). Map each path to an area from the Scope of change list, and count what
    the plan implies but doesn't say: a new endpoint the frontend needs, a config key or feature
@@ -86,11 +86,11 @@ the code, or git.
    page, tab, panel, dialog, chart or empty state) and every database migration (a new or changed
    table, column or index), including the ones the plan implies but doesn't say. For each UI
    change, look for a mockup that covers it: a task whose name or Design says it mocks that surface, a
-   link in the plan to a design tool, or a file
-   `plans/mocks/<plan stem>-mock-*.html`.
-   For each migration, look for a sketch: a task that sketches it, or a file
-   `plans/tasks/<plan stem>-task-*-migration-*.md` that covers it. Migration code written into the
-   plan's Design counts too. Note where a new draft would go, by the placement rule above.
+   link in the plan to a design tool, or a `mock` artifact (`gad artifacts list <plan> --kind mock`).
+   For each migration, look for a sketch: a task that sketches it, or a `task_doc` artifact that covers it. Migration
+   code written into the plan's Design counts too. Note where a new draft would go, by the placement rule above.
+8. **Open asks**: `gad blockers list <plan> --open --kind user` gives the questions and actions waiting on the user,
+   with their B numbers.
 
 ## Step 3: Write the briefing
 
@@ -111,7 +111,7 @@ Under the `Plan review` heading come five labeled paragraphs, each its own parag
 line between. Each label is the first words of the paragraph, in inline code:
 
 ```markdown
-`Plan:` plans/YYYY-MM-DD-plan-name.md
+`Plan:` YYYY-MM-DD-plan-name
 
 `Summary:` <one sentence: the objective>
 
@@ -122,7 +122,7 @@ line between. Each label is the first words of the paragraph, in inline code:
 `Needs from you:` <what the user has to decide or do>
 ```
 
-- `Plan:` is followed by the plan's path.
+- `Plan:` is followed by the plan's slug.
 - `Summary:` is the objective in one sentence: what the plan delivers and for whom, in plain
   words.
 - `Status:` says where it stands, e.g. "In progress: 12 of 20 tasks done, Phase 3 (frontend) is
@@ -130,8 +130,8 @@ line between. Each label is the first words of the paragraph, in inline code:
   and how the finished tasks were verified when it falls short of what the change needs, e.g.
   "two of them checked only by unit tests, not in the browser". A ✅ is a claim; the Work Log
   and the task's Verification say what backs it.
-- `Related plans:` says what the plan builds on or follows from: a parent or sibling plan by full
-  path, and a recent PR by number and what it did. If there are none, write "Standalone; no
+- `Related plans:` says what the plan builds on or follows from: a parent or sibling plan by
+  slug, and a recent PR by number and what it did. If there are none, write "Standalone; no
   recent related plan or PR."
 
 `Needs from you:` is one line saying what the user needs to do, in priority order, pointing to
@@ -141,7 +141,8 @@ where each item is explained below:
 > Task 1.4 (add the storage bucket). Also, Task 2.3 (admin check) is marked ✅ but the code
 > doesn't do it.
 
-- Count the open questions from Layer 6 and the actions from Layer 4 that only the user can take.
+- Count the open questions from Layer 6 and the actions, from the plan's open blockers and Layer 4, that only the user
+  can take. Name a filed one by its B number.
 - Put a contradiction between the plan and the code here too, since the reader may already be
   relying on the plan. Explain it in the layer where it belongs.
 - If nothing is needed, say so: "`Needs from you:` nothing yet; your choices are at the end."
@@ -154,7 +155,9 @@ where each item is explained below:
 - One row per phase, in plan order. **What it does** is one short clause.
 - **Done** is `X/Y`, with skipped or blocked tasks noted, e.g. `4/6 (1 skipped)` or `2/5, 🚫 2.3`.
 - Below the table, one line naming the next task by the next-task rule (Task priority and
-  placement, above), by ID and name, e.g. "Next: Task 3.2 (suggestion dropdown)."
+  placement, above), by ID and name, e.g. "Next: Task 3.2 (suggestion dropdown)." Take it from
+  `gad tasks next <plan> --dry-run` (without `--dry-run` it saves status updates). If that task builds a UI change or a migration that has no mockup or
+  sketch yet (Step 2.7), name the draft as the next step instead.
 
 ### Layer 3: Preflight
 
@@ -201,22 +204,18 @@ user can change the design while it's still cheap. Mockup and migration tasks ar
 an inserted phase right before the first phase with an open task that needs them (Task priority
 and placement, above):
 
-- **UI mockup**: a standalone HTML page, one per surface, with static sample data, in
-  `plans/mocks/<plan stem>-mock-<surface>.html`, openable in a browser, saved to the plan with
-  `gad artifacts create` (without gad, linked from the plan task). If the project has mockup
-  conventions (check AGENTS.md, CLAUDE.md, or the mocks folder), follow them.
-- **Migration sketch**: a task design file in
-  `plans/tasks/<plan stem>-task-<number>-migration-<topic>.md`, numbered after the task that
-  writes the migration. It holds the actual code in the project's migration framework: the
-  migration (create or alter table, indexes, and the down step where it can't reverse itself),
-  the model or schema changes, and, if a backfill is needed, its outline. It's a sketch for
-  review, not a file in the project's migrations directory; the migration task's Design links it.
+- **UI mockup**: a standalone HTML page or a design artifact, one per surface, with static sample data, attached to the
+  plan in gad (`gad artifacts create`, kind `mock`). If the project has mockup conventions (check AGENTS.md or
+  CLAUDE.md), follow them.
+- **Migration sketch**: the actual code in the project's migration framework: the migration (create or alter table,
+  indexes, and the down step where it can't reverse itself), the model or schema changes, and, if a backfill is needed,
+  its outline. Attach it to the plan as text (`gad artifacts create`, kind `task_doc`, with `text`), tied to the task
+  that writes the migration, whose Design names its label. It's for review, not a file in the repo.
 
 Using Step 2.7, give one bullet per UI surface and per migration:
 
-- **Drafted**: the mockup or sketch task by ID and name, the artifact by URL, or the file by path. In a
-  project that uses gad, say so if it's only in the plan's text and has no row in `## Artifacts`, and
-  give the `gad artifacts create` command that links it.
+- **Drafted**: the mockup or sketch task by ID and name, or the artifact by its label or URL. Say so if it's only in
+  the plan's text and isn't an artifact, and give the `gad artifacts create` command that attaches it.
 - **No mockup** or **No sketch**: one is needed. It gets a What next row and an Update Tasks
   option (Layers 7 and 8).
 - **Built already**: the task that builds it is ✅ or ⌛, so a draft now would only document
@@ -283,7 +282,8 @@ Check every question, each as a row or in the footnote:
 
 The decisions this plan still needs from the user: ones the plan lists as open, plus ones you
 found that it doesn't mention (an "Unclear:" scope row, a risk marked `No`, a privacy gap).
-Number them. At most about four; mention any others in one line.
+Filed ones come from `gad blockers list <plan> --open --kind user`; give each its B number.
+Number the list. At most about four; mention any others in one line.
 
 Lead each one with the question itself as a highlighted label: a short question in inline code,
 so a reader skimming the colored labels gets every decision without reading the rest. Then the
@@ -392,35 +392,33 @@ say so plainly: that is a finding the reviewer needs.
 ## Step 5: Research requests
 
 When the user asks you to research a topic, record it in the plan before you start, so the open
-question is tracked:
+question is tracked. Run each write with `--dry-run` first.
 
-1. **Task List**: add a row placed and numbered by the rule (Task priority and placement, above),
-   with status ⌛ In Progress and the brief comment `Research (reviewer): <question>`. It's High
-   when the answer affects another task in this plan, and Low (an exploration) when it doesn't.
-2. **Task Breakdown**: add an entry whose **Design** states the question and why it matters,
-   and whose **Verification** is "the answer is recorded in this plan and the user has seen it".
-3. **Work Log**: add an entry for the task saying the user opened the question during a plan
-   review, with today's date.
+1. **Task**: add it with `gad tasks create` (`gad phases create` first if it needs a new phase), placed by the rule
+   (Task priority and placement, above), with the brief comment `Research (reviewer): <question>`. It's High when the
+   answer affects another task in this plan, and Low (an exploration) when it doesn't. Its **Design** states the
+   question and why it matters; its **Verification** is "the answer is recorded in this plan and the user has seen it".
+2. **Start it**: `gad tasks start <plan>:<task>`, and follow what it prints.
+3. **Work Log**: with `gad notes create <plan>`, add an entry for the task saying the user opened
+   the question during a plan review, with today's date.
 
-A question only the user can answer is a blocker instead, not a task. Write it as "Questions and actions" in
-`/plan-create`'s `plan-conventions.md` says, so that they can also answer it in `gad serve`.
+A question only the user can answer is a blocker instead, not a task. File it with `gad blockers create` as "Questions
+and actions" in `/plan-create`'s `plan-conventions.md` says, so that they can also answer it in `gad serve`.
 
-Then do the research and report it in the Step 4 layers. Record the answer in the Work Log entry
-(and in Project Background or a `plans/tasks/` decision record if it's long), then mark the task
-✅ Completed. If the answer changes the design or other tasks, say so and ask before editing
-them. Commit the plan update without asking (unless the project's AGENTS.md or CLAUDE.md says not
-to commit plan changes), in the project's commit style (the message names the plan and the task researched), and
-give the short SHA.
+Then do the research and report it in the Step 4 layers, and close the task:
+`gad tasks finish <plan>:<task> --no-code --log "<answer>"`. A long answer also goes in the plan as an artifact
+(`gad artifacts create`, with `text`). If the answer changes the design or other tasks, say so and ask before changing
+them.
 
 ## Step 6: Update Tasks
 
 When the user picks **Update Tasks**, hand the recommended steps the plan doesn't cover (the `—`
 rows in What next) to the `/update-tasks` skill. It owns their priority and where they go (Task
 priority and placement, above), the Task Breakdown and Work Log entries, and the check that they
-can run where they land. Pass the plan's path and one item per `—` row, each with its source:
+can run where they land. Pass the plan's slug and one item per `—` row, each with its source:
 
 ```text
-Skill(skill="update-tasks", args="plan=<plan path> source=\"plan review\" items:
+Skill(skill="update-tasks", args="plan=<plan slug> source=\"plan review\" items:
 1. <step name>: <what it involves> (from risk 1, suggestions can expose personal data)
 2. ...")
 ```
@@ -429,25 +427,25 @@ Name mockup and sketch items as mockups and migrations, so `/update-tasks` makes
 priority and places them by the same rule:
 
 ```text
-Skill(skill="update-tasks", args="plan=<plan path> source=\"plan review\" items:
-1. Mock up the suggestion dropdown: an HTML page linked from the task, before Task 3.1 (suggestion dropdown) (from the design-first audit)
-2. Sketch the search_queries migration: migration and model code in plans/tasks/<plan stem>-task-1.1-migration-search-queries.md, before Task 1.1 (search queries table) (from the design-first audit)
+Skill(skill="update-tasks", args="plan=<plan slug> source=\"plan review\" items:
+1. Mock up the suggestion dropdown: an HTML page attached to the plan as a mock artifact, before Task 3.1 (suggestion dropdown) (from the design-first audit)
+2. Sketch the search_queries migration: migration and model code attached to the plan as a task_doc artifact, before Task 1.1 (search queries table) (from the design-first audit)
 3. ...")
 ```
 
 When it's done, show the What next table again with the new IDs in place of `—`, and the
 sequencing decisions `/update-tasks` raised, if any.
 
-If the user picks **Implementation**, the review is over: work the plan through its own Task
-Update Workflow, in the What next order.
+If the user picks **Implementation**, the review is over: work the plan in the What next order, with
+`gad tasks start` before each task, following what it prints.
 
 ## Writing rules
 
 - **Name tasks with ID and short name**, every time: "Task 2.5 (rank by popularity)". Copy both
   from the Task List; don't number from memory or invent IDs.
 - **Tasks in another plan also get the plan**, because IDs repeat across plans: "Task 2.1 (add
-  the products index) in `plans/2026-10-12-catalog-cleanup.md`".
-- **Plans get their full path**, the main plan and every related one.
+  the products index) in `2026-10-12-catalog-cleanup`".
+- **Plans get their slug**, the main plan and every related one.
 - **Every other identifier says what it is**: files by repo-relative path, "PR #214 (added the
   product name index)", "deploy run `4821` (the staging rollout)".
 - **If you can't find a plan, task or PR, say so.** A guessed reference is worse than none.
@@ -467,7 +465,7 @@ Invented, to show the shape and length.
 ```markdown
 ## Plan review
 
-`Plan:` plans/2026-11-03-search-autocomplete.md
+`Plan:` 2026-11-03-search-autocomplete
 
 `Summary:` This plan adds autocomplete suggestions to the product search box of a web store, behind a feature flag, so shoppers find products with fewer keystrokes.
 

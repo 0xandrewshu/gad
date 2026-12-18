@@ -226,7 +226,7 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) (err e
 	write := func(ctx context.Context, after string) (d draft, err error) {
 		r := author
 		r.Prompt = prompt + after + more
-		d.Reply, err = a.Runner.Run(ctx, r)
+		d.Reply, err = a.runAgent(ctx, st, r)
 		return d, err
 	}
 	d, err := write(ctx, "")
@@ -247,7 +247,7 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) (err e
 	}
 	rewrote := false
 	d, err = a.reviewed(ctx, d, pipeline{
-		attrs: []any{"request", r.Slug, "session", session}, author: author, next: next, ended: live.ended, rewrote: &rewrote, rewrite: write,
+		attrs: []any{"request", r.Slug, "session", session}, st: st, author: author, next: next, ended: live.ended, rewrote: &rewrote, rewrite: write,
 		written: func(d draft) (written, error) { return writtenInCheck(d, docs) },
 		material: func(ctx context.Context) (s string, err error) {
 			err = st.View(ctx, func(tx *store.Tx) error { s, err = requestMaterial(ctx, tx, id); return err })

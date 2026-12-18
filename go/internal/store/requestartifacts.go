@@ -12,7 +12,7 @@ import (
 	"gad/internal/store/db"
 )
 
-// A request's artifacts (migration 00014) are what its agent wrote or linked to:
+// A request's artifacts are what its agent wrote or linked to:
 // a note, with its text in gad, or a link to a web page. They're numbered within the request (Note 1, Link 1), and tied
 // to no task. The plans it read or made are in its plans, not here.
 

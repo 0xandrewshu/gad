@@ -469,7 +469,7 @@ func whatAsked(b plan.Blocker) string {
 // are reported by their line from there, and warnings only when base doesn't have them too.
 func MergeSpliced(ctx context.Context, tx *store.Tx, d Deps, src []byte, line int, base, stored plan.Document) (Merged, error) {
 	doc, warnings, err := mdplan.Parse(src, base.Plan.Slug, d.ids())
-	_, known, _ := mdplan.Parse(mdplan.Render(base), base.Plan.Slug, d.ids())
+	reread, known, _ := mdplan.Parse(mdplan.Render(base), base.Plan.Slug, d.ids())
 	for _, w := range warnings {
 		if !slices.ContainsFunc(known, func(k mdplan.Warning) bool { return k.Message == w.Message }) {
 			tx.Warn("%s", w.Message)
@@ -490,6 +490,7 @@ func MergeSpliced(ctx context.Context, tx *store.Tx, d Deps, src []byte, line in
 	if err != nil {
 		return Merged{}, fmt.Errorf("<stdin>: %w", err)
 	}
+	keepUnedited(&doc, base, reread)
 	m, err := MergeMarkdown(ctx, tx, d, "<stdin>", &doc, base, stored, nil, cache.Options{}, MergeAll{})
 	if err == nil {
 		if err := CheckNewQuestions(ctx, tx, &stored, m.Saved); err != nil {
@@ -497,6 +498,53 @@ func MergeSpliced(ctx context.Context, tx *store.Tx, d Deps, src []byte, line in
 		}
 	}
 	return m, err
+}
+
+// keepUnedited undoes, in doc (base's markdown, edited and read back), what reading base's markdown back does to notes
+// the edit left alone. A stored note can read back otherwise: a body that ends in a newline loses it, and an untitled
+// note of two paragraphs reads back as two notes. reread is base's markdown read back unedited. A stored note that reads
+// back in doc as in reread, followed by the same new notes (what reading it back split off), is the stored note again,
+// without those.
+func keepUnedited(doc *plan.Document, base, reread plan.Document) {
+	stored := map[string]plan.Note{}
+	for _, n := range base.Notes {
+		stored[n.ID] = n
+	}
+	same := func(a, b plan.Note) bool { return a.Kind == b.Kind && a.Title == b.Title && a.Body == b.Body }
+	// runs are d's stored notes as read back, each with the new notes that follow it, and the new notes before the first.
+	type run struct {
+		note  plan.Note
+		after []plan.Note
+	}
+	runs := func(d plan.Document) (lead []plan.Note, out map[string]*run, order []*run) {
+		out = map[string]*run{}
+		var last *run
+		for _, n := range d.Notes {
+			switch _, ok := stored[n.ID]; {
+			case ok:
+				last = &run{note: n}
+				out[n.ID] = last
+				order = append(order, last)
+			case last == nil:
+				lead = append(lead, n)
+			default:
+				last.after = append(last.after, n)
+			}
+		}
+		return lead, out, order
+	}
+	_, back, _ := runs(reread)
+	lead, _, order := runs(*doc)
+	notes := lead
+	for _, r := range order {
+		b, ok := back[r.note.ID]
+		if ok && same(b.note, r.note) && len(b.after) <= len(r.after) &&
+			slices.EqualFunc(b.after, r.after[:len(b.after)], same) {
+			r.note, r.after = stored[r.note.ID], r.after[len(b.after):]
+		}
+		notes = append(append(notes, r.note), r.after...)
+	}
+	doc.Notes = notes
 }
 
 // ChangedNotes are the notes of after that before doesn't have, or has otherwise.

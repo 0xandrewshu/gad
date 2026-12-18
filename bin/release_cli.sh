@@ -82,7 +82,7 @@ usage() {
 }
 
 main() {
-  local sha tags latest suggested base stage stages last since commits commit version='' branch=main ci reply run='' wait=false yes=false
+  local public here sha tags latest suggested base stage stages last since commits commit version='' branch=main ci reply run='' wait=false yes=false
   while (($#)); do
     case $1 in
       --wait) wait=true ;;
@@ -132,6 +132,16 @@ main() {
     version=${version:-$suggested}
     version=v${version#v}
     [[ $version =~ $VERSION_PATTERN ]] || die "$version isn't $VERSION_HELP"
+  fi
+  # Every installed gad updates to a plain vX.Y.Z of the repo that release.go names, so that's the only repo
+  # one is cut in. In another, such as the private repo releases are copied from, only prereleases are.
+  if [[ $version =~ $RELEASE_PATTERN ]]; then
+    public=$(sed -nE 's/^[[:space:]]*repo[[:space:]]*= "([^"]+)"$/\1/p' go/internal/release/release.go)
+    here=$(sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)$#\2#p' <<<"${GH_REPO%.git}")
+    # tr, not ${x,,}: macOS's /bin/bash is 3.2.
+    [[ -n $public && $(tr '[:upper:]' '[:lower:]' <<<"$here") == "$(tr '[:upper:]' '[:lower:]' <<<"$public")" ]] ||
+      die "$version is a public release, and origin is ${here:-$GH_REPO}, not $public. Copy it there first
+(bin/publish_release.sh, docs/releasing.md) and cut it in a clone of $public. Here, cut a prerelease, such as $version-rc.1"
   fi
   [[ $branch == main || $version == *-dev.* ]] ||
     die "$version has to come from main. Only a dev build, such as ${version%%-*}-dev.1, can come from $branch"

@@ -232,6 +232,63 @@ func TestFinishTask(t *testing.T) {
 	}
 }
 
+// TestFinishTaskBesideNotesMarkdownChanges: tasks finish adds its entry through the plan's markdown, so it mustn't trip
+// on, or change, stored notes that don't read back from markdown as they are: a body ending in a newline, and an
+// untitled Work Log note of two paragraphs, which markdown reads as two notes.
+func TestFinishTaskBesideNotesMarkdownChanges(t *testing.T) {
+	st := basic(t)
+	ctx := context.Background()
+	const (
+		para     = "00000000-0000-7000-8000-000000000101"
+		trailing = "00000000-0000-7000-8000-000000000102"
+	)
+	odd := []plan.Note{
+		{ID: para, PlanID: basicPlan, Kind: plan.NoteLog, Body: "2026-12-01 — An answer came back.\n\nTask 1.2 before spend:\n- Estimate: $5."},
+		{ID: trailing, PlanID: basicPlan, Kind: plan.NoteAdditional, Title: "Backup: the old text", Body: "1. First.\n2. Second.\n"},
+	}
+	if err := st.Update(ctx, func(tx *store.Tx) error {
+		doc, err := ops.LoadPlan(ctx, tx, basicPlan)
+		if err != nil {
+			return err
+		}
+		doc.Notes = append(doc.Notes, odd...)
+		doc.SortNotes()
+		_, err = tx.SaveByID(ctx, doc)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st.SetChange(store.Change{Actor: "test", Command: "tasks finish", Session: "s1"})
+	d := ops.Deps{Now: func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) }}
+	out, err := update(t, st, d, ops.FinishTask, ops.TaskFinishInput{ID: basicTask, Log: "- Reviewed the schema."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := out.Finished; f.Log.Body != "- Reviewed the schema." || string(f.Log.TaskID) != basicTask {
+		t.Errorf("got log %q for task %s; want the entry, for 1.2", f.Log.Body, f.Log.TaskID)
+	}
+	doc, err := view(t, st, d, func(ctx context.Context, tx *store.Tx, _ ops.Deps, id string) (plan.Document, error) {
+		return ops.LoadPlan(ctx, tx, id)
+	}, basicPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := 0
+	for _, n := range doc.Notes {
+		if n.Kind == plan.NoteLog {
+			logs++
+		}
+		for _, o := range odd {
+			if n.ID == o.ID && (n.Body != o.Body || n.Title != o.Title || n.Kind != o.Kind) {
+				t.Errorf("note %s became %q; want it left as %q", n.ID, n.Body, o.Body)
+			}
+		}
+	}
+	if logs != 3 { // the intro, the two-paragraph note and the new entry
+		t.Errorf("%d Work Log notes; want 3", logs)
+	}
+}
+
 // TestPausedPlan: on a paused plan, tasks next, tasks start and runs start on a
 // task are refused with how it's resumed (a question's run still starts: Task 2.9), and a task in progress may still be finished, which then says to stop rather than
 // naming a next task.

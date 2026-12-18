@@ -224,7 +224,7 @@ type SetTaskWorkedInParams struct {
 	ID                  string
 }
 
-// Where a task was worked, as someone recorded it (migration 00020), or NULLs to clear it. A content change: updated_at moves.
+// Where a task was worked, as someone recorded it, or NULLs to clear it. A content change: updated_at moves.
 func (q *Queries) SetTaskWorkedIn(ctx context.Context, arg SetTaskWorkedInParams) error {
 	_, err := q.db.ExecContext(ctx, setTaskWorkedIn,
 		arg.WorkedInWorkspaceID,

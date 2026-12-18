@@ -11,7 +11,7 @@ import (
 	"gad/internal/store/db"
 )
 
-// The stages of the runs that gad itself starts, on its server or a client machine (migration 00023). The live stage is also the claim on what the run is about: several servers can share a
+// The stages of the runs that gad itself starts, on its server or a client machine. The live stage is also the claim on what the run is about: several servers can share a
 // database, and only the one whose run has the live stage works on it.
 
 // RunRequest is a run about a request, as RunTask and RunQuestion are about theirs.
@@ -43,6 +43,7 @@ type RunStage struct {
 	Session, Batch string
 	Kind, Stage    string
 	Model, Effort  string
+	ClaudeSession  string // Claude Code's ID of the stage's last agent, which names its transcript; "" for none
 	MachineID      string // the machine that runs it; "" is the transaction's own
 	StartedAt      time.Time
 	EndedAt        string
@@ -112,6 +113,11 @@ func (t *Tx) EndRunStage(ctx context.Context, s RunStage, outcome, note string) 
 		return ErrStageLost
 	}
 	return err
+}
+
+// SetStageClaudeSession records which Claude Code session does the work of a run's live stages. session is the run's.
+func (t *Tx) SetStageClaudeSession(ctx context.Context, session, claudeSession string) error {
+	return t.q.SetStageClaudeSession(ctx, db.SetStageClaudeSessionParams{ClaudeSession: nullID(claudeSession), UpdatedAt: t.now, Session: session})
 }
 
 // LoseRunStages ends the live stages of every run about one thing, as lost: gad took it back from a server that's gone.
@@ -198,6 +204,6 @@ func runStage(r db.RunStage) (RunStage, error) {
 	return RunStage{
 		PlanID: r.PlanID.String, Entity: r.Entity, RowID: r.RowID, Session: r.Session, Batch: r.Batch.String, Kind: r.Kind, Stage: r.Stage,
 		Model: r.Model.String, Effort: r.Effort.String, StartedAt: at, EndedAt: r.EndedAt.String, Outcome: r.Outcome.String, Note: r.Note.String,
-		MachineID: r.MachineID.String,
+		MachineID: r.MachineID.String, ClaudeSession: r.ClaudeSession.String,
 	}, nil
 }

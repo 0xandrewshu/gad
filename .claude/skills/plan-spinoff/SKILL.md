@@ -89,6 +89,15 @@ to carry on in. The new plan **replaces** the old one, by copying:
   3. Tell the user which edits the restore will discard and where the copy is, and ask before
      running it: `git restore --staged --worktree -- <old plan>`.
 
+**With gad, the old plan stays active**, so `gad tasks next` can still hand out its tasks. First carry over to the new
+plan what the copied tasks need: links (`gad links list <old plan>`, `gad links create`), files and web pages (`gad
+artifacts list <old plan>`, `gad artifacts create`), and waits on other tasks (`gad blockers create`, kind `task`). Then
+warn the user in the report, and recommend archiving the old plan (`gad plans update <old plan> '{"status":
+"archived"}'`), the one change to it, made only if they say so. Before archiving, check that nothing is open or new on it
+(`gad blockers list <old plan> --kind user --open`, `gad runs list <old plan> --unfinished`), bring any copied task
+whose original changed since the copy up to date (`gad tasks list <old plan>`; tell the user what changed), and repoint other plans' waits on its tasks (`gad blockers list
+--kind task --open`) to the copies.
+
 This is extraction by copying, not regrouping, which is why plan size routes here and not to
 `/plan-consolidate`.
 

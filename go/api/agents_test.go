@@ -264,6 +264,11 @@ func TestClarify(t *testing.T) {
 	r.reply(map[string]any{"reply": "It's **the thing**."})
 	f.wait("")
 
+	// The stage names the agent's transcript.
+	var kept string
+	if err := f.st.DB().QueryRow(`SELECT claude_session FROM run_stages WHERE stage = 'drafting'`).Scan(&kept); err != nil || kept == "" || kept != r.req.ClaudeSession {
+		t.Errorf("the stage's Claude session is %q, the agent's %q, %v", kept, r.req.ClaudeSession, err)
+	}
 	got := f.task("1.1")
 	if got.Status != plan.StatusTodo || got.CommentsHTML != "" || got.Question.SentBack != "" || got.Question.Submit != "" || got.Question.BackgroundHTML != "<p>Why.</p>" {
 		t.Errorf("%s %+v", got.Status, got.Question)

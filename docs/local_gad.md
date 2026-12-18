@@ -88,7 +88,9 @@ trusted_dirs = ["~/code"]
   command, and applies only `.config/gad/config.toml`'s `db.path`, since that path is inside the repo.
   It ignores `binary.path` and `log.level`.
 - **A listed directory trusts every repo and worktree under it.** Paths are compared whole
-  folder by folder, with symlinks resolved, so `~/code` doesn't trust `~/code-old`.
+  folder by folder, with symlinks resolved, so `~/code` doesn't trust `~/code-old`. A repo inside
+  another git repo there isn't trusted, so a clone in this checkout's `tmp/` can't run its own
+  build, but this checkout's worktrees are, even in `.claude/worktrees/`.
 - **Why the trust check exists:** `binary.path` lives in a committed file, so without it, any
   repo you clone could make your gad run a program it ships.
 - `$GAD_HOME` moves the whole global directory. `$XDG_CONFIG_HOME/gad` is used when it's set.

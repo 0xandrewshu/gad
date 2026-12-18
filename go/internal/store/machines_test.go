@@ -135,7 +135,7 @@ func TestCommentMachine(t *testing.T) {
 	}
 }
 
-// Undoing the delete of a comment recorded before 00017, whose snapshots have no machine_id, gives it the machine of
+// Undoing the delete of a comment recorded before machines, whose snapshots have no machine_id, gives it the machine of
 // its host, as the backfill gave the comments that were live then, not NULL.
 func TestUndoLegacyCommentMachine(t *testing.T) {
 	ctx := context.Background()

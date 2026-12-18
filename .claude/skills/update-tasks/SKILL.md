@@ -84,7 +84,10 @@ skip Steps 4 to 6 and report the table.
 
 Active plans are the top-level `plans/*.md` files, not a conventions file such as
 `plans/AGENTS.md` and not the subfolders. With gad, they're what `gad plans list --status active` prints, and
-rule 3 is the plans that `gad changes list --session <yours>` and `gad tasks list --status in_progress` name. Stop at the first rule that gives an answer:
+rule 3 is the plans that `gad changes list --session <yours>` and `gad tasks list --status in_progress` name, and those
+whose `branch` in `gad plans list --status active` is the current one (not the default branch). A branch name can be
+reused, so when only the branch points to a plan, confirm it with the user (AskUserQuestion) before adding to it. Stop at the first rule that
+gives an answer:
 
 1. **The user named one** in the arguments: use it (match a partial name against `plans/*.md`).
 2. **This conversation worked on plans**, by reading, editing or citing them: if it was exactly
@@ -202,7 +205,9 @@ still has open tasks, add the task to it instead of making another.
 **In a project that uses gad**, make the phase (`gad phases create`), then send all its tasks in one `gad tasks create
 <plan>:<phase>`, as `### <title>` with **Priority**, **Waits on**, **Blocks** (the open tasks that need it), **Brief comments** and the
 Task Breakdown fields below. gad numbers them, and writes the rows, the `Waits on` of the others and `## Blockers`. Then add the Work Log
-entries with `gad notes create`, and the spec changes' comments with `gad tasks update`. What each part says is the same:
+entries with `gad notes create`, and the spec changes' comments with `gad tasks update`. Run each with `--dry-run` first
+(the tasks' once their phase exists), and fix what it refuses or warns of. A Future to-do is a gad to-do: `gad tasks create
+'{"kind": "todo", "plan_id": "<plan>", "title": "…"}'`. What each part says is the same:
 
 1. **Task List.** Add a phase header where the rule puts it: after the last row with the next
    phase number (`**Phase 4: …**`, tasks `4.1`, `4.2`), or as an inserted phase labelled by the

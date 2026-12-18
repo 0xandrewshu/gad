@@ -36,5 +36,5 @@ ORDER BY t.id
 LIMIT 1;
 
 -- name: SetTaskWorkedIn :exec
--- Where a task was worked, as someone recorded it (migration 00020), or NULLs to clear it. A content change: updated_at moves.
+-- Where a task was worked, as someone recorded it, or NULLs to clear it. A content change: updated_at moves.
 UPDATE tasks SET worked_in_workspace_id = ?, worked_in_at = ?, updated_at = ? WHERE id = ?;

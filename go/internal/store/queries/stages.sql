@@ -1,4 +1,4 @@
--- The stages of the runs that gad itself starts (migration 00023). The live one is the claim on what the run is about.
+-- The stages of the runs that gad itself starts. The live one is the claim on what the run is about.
 
 -- name: InsertRunStage :exec
 INSERT INTO run_stages (id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, created_at, updated_at)
@@ -34,3 +34,8 @@ SELECT * FROM run_stages WHERE entity = ? AND row_id = ? ORDER BY id;
 -- The live stages of every run there is, oldest first, few as in ListLiveRunStages. Without the index's name SQLite reads
 -- every stage there ever was, to save itself a sort, and an open page asks this every 2 seconds.
 SELECT * FROM run_stages INDEXED BY run_stages_live WHERE ended_at IS NULL ORDER BY id;
+
+-- name: SetStageClaudeSession :exec
+-- Which Claude Code session does the work of a run's live stages: a review of several questions has one for each.
+UPDATE run_stages SET claude_session = sqlc.arg(claude_session), updated_at = sqlc.arg(updated_at)
+WHERE session = sqlc.arg(session) AND ended_at IS NULL;

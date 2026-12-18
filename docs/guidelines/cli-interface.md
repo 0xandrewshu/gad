@@ -20,11 +20,12 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   `changes` and `workspaces` are written by gad itself, so they have only `list`, and `get` for a workspace.
   `machines` too, but a machine can be renamed, with `update`.
   `runs` is a log that's only added to, so it has `list` and `start`.
-  Three nouns aren't things gad stores. `daemon` (`start`, `stop`, `status`) keeps `gad serve` running, is about the
+  Four nouns aren't things gad stores. `daemon` (`start`, `stop`, `status`) keeps `gad serve` running, is about the
   installed gad and the shared database whatever repo it's run in, and prints one status document. `config` (`show`, `init`, `logs`) reads and sets up gad's own
   config files. The third is `sync`, whose `push` and `pull` move a plan between its
   markdown file and SQLite. It keeps that workflow apart from the `plans` CRUD verbs, and has no
-  CRUD verbs of its own. A retired command stays registered as a
+  CRUD verbs of its own. The fourth is `skills`, whose `install` writes the agent skills gad was built with.
+  A retired command stays registered as a
   usage error naming its replacement (`plans apply` → `gad sync push`).
 - **Six commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update`, `gad uninstall` and `gad serve`.** The
   first three describe gad itself. `gad update` replaces the installed gad, `gad uninstall` removes it, and neither opens a database. `gad serve` runs the web page and its API until interrupted, so it
@@ -117,6 +118,8 @@ A `[json]` argument is one of:
     from `config init`, `gad update` and `gad uninstall`, they're the only commands that write files, and the only path they take must end in `.md`, so an ID
     can't be mistaken for one. With `--all`, the argument is a directory instead (default `plans`), and
     the command covers every plan, all or none. Each write goes through a temporary file and a rename. It replaces `plans pull` and `plans apply`.
+  - `skills install` takes no path either: it writes `~/.claude/skills/`, or with `--project` the git root's
+    `.claude/skills/`, one folder a skill, replacing one that differs only with `--replace`.
   - `config init` takes no path. It writes `config.example.toml` (always) and `config.toml` (only
     when missing) in the global config dir; with `--repo` it writes `<git root>/.config/gad/config.toml`,
     refusing to replace one.
@@ -169,7 +172,7 @@ Every JSON input is a single object. Which kind of object it is depends on its k
 ## Output
 
 - **Commands about gad itself print text; `--json` prints JSON.** These are `gad version`, `gad update`, `gad uninstall`,
-  `gad config show`/`init`/`logs` and `gad daemon start`/`stop`/`status`: people run them, not agents.
+  `gad config show`/`init`/`logs`, `gad daemon start`/`stop`/`status` and `gad skills install`: people run them, not agents.
   Each builds a plain struct, and prints it only at the end with `presented` (`go/cli/present.go`): as
   text, or with `--json` as that struct's JSON (`config logs --json`: the log's own JSON Lines). A script
   that reads one passes `--json`. The commands about plans and their work print JSON only.
@@ -338,7 +341,7 @@ first level or none, and each level names the next.
   without a session. Only a whole `-h`/`--help` argument before `--` counts; one inside a JSON
   argument is data.
 - **Keep each level small.** `help_test.go` fails when a noun, verb or topic has no help file,
-  when a file belongs to nothing, and when a level grows past its budget: the top level 2 KB, a
+  when a file belongs to nothing, and when a level grows past its budget: the top level 2,150 bytes, a
   noun file 1.2 KB, a command or topic file 2 KB, and lines past 100 characters.
 - **A new noun** needs an entry in `helpGroups` and `nounDescriptions`. **A new shared rule**
   goes in a topic, which the command files point to with `see also:`, not into every command.

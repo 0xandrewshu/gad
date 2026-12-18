@@ -173,13 +173,14 @@ type Machine struct {
 }
 
 type MachineInvite struct {
-	ID        string
-	MachineID sql.NullString
-	CodeHash  string
-	ExpiresAt string
-	UsedAt    sql.NullString
-	CreatedAt string
-	UpdatedAt string
+	ID           string
+	MachineID    sql.NullString
+	CodeHash     string
+	ExpiresAt    string
+	UsedAt       sql.NullString
+	CreatedAt    string
+	UpdatedAt    string
+	ForMachineID sql.NullString
 }
 
 type Note struct {
@@ -301,22 +302,23 @@ type Run struct {
 }
 
 type RunStage struct {
-	ID        string
-	PlanID    sql.NullString
-	MachineID sql.NullString
-	Entity    string
-	RowID     string
-	Session   string
-	Batch     sql.NullString
-	Kind      string
-	Stage     string
-	Model     sql.NullString
-	Effort    sql.NullString
-	EndedAt   sql.NullString
-	Outcome   sql.NullString
-	Note      sql.NullString
-	CreatedAt string
-	UpdatedAt string
+	ID            string
+	PlanID        sql.NullString
+	MachineID     sql.NullString
+	Entity        string
+	RowID         string
+	Session       string
+	Batch         sql.NullString
+	Kind          string
+	Stage         string
+	Model         sql.NullString
+	Effort        sql.NullString
+	EndedAt       sql.NullString
+	Outcome       sql.NullString
+	Note          sql.NullString
+	CreatedAt     string
+	UpdatedAt     string
+	ClaudeSession sql.NullString
 }
 
 type Task struct {

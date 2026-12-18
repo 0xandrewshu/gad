@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -356,5 +357,47 @@ func TestOnThisMachineReloads(t *testing.T) {
 	env.self = &store.Machine{Host: "box", Load: func() (string, error) { return "", errors.New("permission denied") }}
 	if here := env.onThisMachine(); here(onID(theirs)) || here(store.Workspace{Host: "box"}) {
 		t.Error("machine.toml unreadable: a workspace was matched by hostname")
+	}
+}
+
+// TestServeCommittedDatabase: a repo's config chooses a database, and there's no git repo to show it wasn't downloaded
+// with the files, so serve doesn't open it.
+func TestServeCommittedDatabase(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	writeCfg(t, filepath.Join(repo, ".config", "gad", "config.toml"), "[db]\npath = \".config/gad/gad.db\"\n")
+	db := filepath.Join(repo, ".config", "gad", "gad.db")
+	writeCfg(t, db, "not gad's")
+	env, _, errb := configEnv(t, filepath.Join(base, "g"), repo, nil)
+	want := "gad: serve: " + whyDatabaseIsChecked + ". Not using the database " + db + ": " + gitrepo.ErrNotInRepo.Error() + "\n"
+	if code := Run(env, []string{"serve", "--port", "0", "--api-port", "0"}); code != ExitError || !strings.HasSuffix(errb.String(), want) {
+		t.Errorf("exit %d, stderr %q; want 1 and %q", code, errb, want)
+	}
+}
+
+// TestServeCopiedRepo: a downloaded copy of a repo, without its .git, in a folder that another repo ignores, can't have
+// gad serve open the database its config chose, though that repo ignores the database too.
+func TestServeCopiedRepo(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	cmd := exec.Command("git", "init", "-q", base)
+	for _, kv := range os.Environ() { // not the variables a git hook sets, which would point git at another repo
+		if k, _, _ := strings.Cut(kv, "="); !strings.HasPrefix(k, "GIT_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	writeCfg(t, filepath.Join(base, ".gitignore"), "downloads/\n")
+	copied := filepath.Join(base, "downloads", "shop")
+	writeCfg(t, filepath.Join(copied, ".config", "gad", "config.toml"), "[db]\npath = \".config/gad/gad.db\"\n")
+	db := filepath.Join(copied, ".config", "gad", "gad.db")
+	writeCfg(t, db, "not gad's")
+	env, _, errb := configEnv(t, filepath.Join(t.TempDir(), "g"), copied, nil)
+	if code := Run(env, []string{"serve", "--port", "0", "--api-port", "0"}); code != ExitError ||
+		!strings.Contains(errb.String(), "Not using the database "+db) || !strings.Contains(errb.String(), "copy of a repo") {
+		t.Errorf("exit %d, stderr %q; want 1 and a refusal of the copy's database", code, errb)
 	}
 }

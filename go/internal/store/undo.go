@@ -284,7 +284,7 @@ func (t *Tx) SessionUndoable(ctx context.Context, session, planID string) ([]str
 	return ids, err
 }
 
-// hostMachine is the machine 00017's backfill gave a hostname, as an undo row's value: nil for none.
+// hostMachine is the machine that the upgrade to machines gave a hostname, as an undo row's value: nil for none.
 func (u *undo) hostMachine(ctx context.Context, host any) (any, error) {
 	h, _ := host.(string)
 	if h == "" {
@@ -355,11 +355,11 @@ func (u *undo) load(ctx context.Context, ids []string) error {
 			if i.Entity == "tasks" && it.row["kind"] == nil {
 				it.row["kind"] = string(plan.KindTask)
 			}
-			if (i.Entity == "plans" || i.Entity == "blockers") && it.row["priority"] == nil { // before 00022
+			if (i.Entity == "plans" || i.Entity == "blockers") && it.row["priority"] == nil { // recorded before priorities
 				it.row["priority"] = string(plan.PriorityMedium)
 			}
 			if _, ok := it.row["machine_id"]; i.Entity == "comments" && !ok {
-				// Recorded before 00017, which gave each live comment the machine of its host: a comment an undo brings
+				// Recorded before machines, whose upgrade gave each live comment the machine of its host: a comment an undo brings
 				// back whole, such as one deleted then, gets the same. A newer snapshot keeps the machine_id it has.
 				id, err := u.hostMachine(ctx, it.row["host"])
 				if err != nil {

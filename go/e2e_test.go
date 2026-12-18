@@ -507,7 +507,7 @@ Moving tasks.
 			t.Errorf("a.md lacks %q:\n%s", want, a)
 		}
 	}
-	// The moved task's wait on 1.1 went with it: resolving a wait on a task ends it (migration 00014).
+	// The moved task's wait on 1.1 went with it: resolving a wait on a task ends it.
 	if strings.Contains(a, "| 1.2 | 1.1 | task |") {
 		t.Errorf("a.md still has 1.2's wait on 1.1:\n%s", a)
 	}

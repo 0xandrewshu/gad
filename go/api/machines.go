@@ -47,6 +47,16 @@ func (c Config) joinMachine(w http.ResponseWriter, r *http.Request) {
 	case strings.TrimSpace(in.Host) == "" || strings.TrimSpace(in.Code) == "":
 		writeValue(w, http.StatusBadRequest, V1Error{Error: "a join needs code, machine_id and host", Exit: 1})
 		return
+	case c.Machine != nil && c.Machine() == "":
+		// Until it knows its own ID it can't refuse a join that claims it.
+		writeValue(w, http.StatusServiceUnavailable, V1Error{Error: "this server doesn't know its own machine ID yet: " +
+			"run any gad command on its machine, then join again", Exit: 1})
+		return
+	case c.Machine != nil && in.MachineID == c.Machine():
+		// The server's own machine needs no token, and a token for its ID would let another computer act as it.
+		writeValue(w, http.StatusForbidden, V1Error{Error: fmt.Sprintf("machine_id %s is this server's own machine, "+
+			"which doesn't join it", in.MachineID), Exit: 1})
+		return
 	}
 	token, err := store.NewMachineToken()
 	if err != nil {

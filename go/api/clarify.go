@@ -136,7 +136,7 @@ func (c Config) answerAsked(ctx context.Context, q asked, started string) (err e
 			return d, err
 		}
 		r.Prompt += after + more
-		d.Reply, err = c.Agents.Runner.Run(ctx, r)
+		d.Reply, err = c.Agents.runAgent(ctx, c.Store, r)
 		return d, err
 	}
 	save := func(reply agent.Reply, read seen) error {
@@ -171,7 +171,7 @@ func (c Config) answerAsked(ctx context.Context, q asked, started string) (err e
 			return err
 		}
 		d, err = c.Agents.reviewed(ctx, d, pipeline{
-			attrs: q.attrs(), author: r, next: next, ended: live.ended, rewrote: &rewrote,
+			st: c.Store, attrs: q.attrs(), author: r, next: next, ended: live.ended, rewrote: &rewrote,
 			written: func(d draft) (written, error) { return writtenOn(q.what, q.id, d) },
 			material: func(ctx context.Context) (s string, err error) {
 				err = view(ctx, func(_ string, doc plan.Document, b *plan.Blocker, thread []plan.Comment) {

@@ -204,6 +204,9 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"status":  runDaemonStatus,
 		"stop":    runDaemonStop,
 	},
+	"skills": {
+		"install": runSkillsInstall,
+	},
 	"sync": {
 		"pull": runSyncPull,
 		"push": runSyncPush,

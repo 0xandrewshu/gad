@@ -61,3 +61,24 @@ func TestNotice(t *testing.T) {
 		t.Errorf("took %q, then %q", a, b)
 	}
 }
+
+// TestWantsPrerelease: a private prerelease moves to the public release of its own version or a later one, which
+// Latest returns, and never back to an earlier one. Latest never returns a prerelease, so a private build can't
+// update onto another private build.
+func TestWantsPrerelease(t *testing.T) {
+	for _, tc := range []struct {
+		current, latest string
+		want            bool
+	}{
+		{"v0.22.0-dev.1", "v0.22.0", true},  // the release it was tried for
+		{"v0.22.0-rc.2", "v0.23.0", true},   // a later one
+		{"v0.23.0-dev.1", "v0.22.0", false}, // ahead of the public repo: stays
+		{"v0.22.0-rc.1", "v0.21.0", false},
+	} {
+		current, _ := ParseVersion(tc.current)
+		latest, _ := ParseVersion(tc.latest)
+		if got := (State{}).Wants(latest, current); got != tc.want {
+			t.Errorf("%s with %s the latest: Wants = %v, want %v", tc.current, tc.latest, got, tc.want)
+		}
+	}
+}

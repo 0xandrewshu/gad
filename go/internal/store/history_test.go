@@ -273,61 +273,6 @@ func TestHistoryPlanStatus(t *testing.T) {
 	}
 }
 
-// TestArchivedMigration checks 00006_archived.sql: a shelved plan is archived, in its history and in
-// a write from outside gad that isn't recorded yet too, and nothing else changes.
-func TestArchivedMigration(t *testing.T) {
-	ctx := context.Background()
-	s, _ := openTemp(t)
-	d := save(t, s, basic(t)).Doc
-	exec := func(q string) {
-		t.Helper()
-		if _, err := s.DB().Exec(q, d.Plan.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec("UPDATE plans SET status = 'archived' WHERE id = ?")
-	s.SetChange(Change{Actor: "me", Command: "plans update"})
-	edit := d
-	edit.Plan.Title = "Renamed"
-	save(t, s, edit)
-	exec("UPDATE plans SET title = 'From outside' WHERE id = ?") // left pending
-
-	// Each place that has a plan's status, and what must stay as it is.
-	read := func() (statuses, rest string) {
-		t.Helper()
-		err := s.DB().QueryRow(`SELECT
-			(SELECT group_concat(status) FROM plans) || ' | ' ||
-			(SELECT group_concat(json_extract(row, '$.status')) FROM (SELECT row FROM change_items WHERE entity = 'plans' ORDER BY id)) || ' | ' ||
-			(SELECT group_concat(json_extract(row, '$.status')) FROM change_pending),
-			(SELECT group_concat(title || updated_at) FROM plans) || (SELECT group_concat(id || json_remove(row, '$.status')) FROM change_items) ||
-			(SELECT group_concat(json_remove(row, '$.status')) FROM change_pending)`).Scan(&statuses, &rest)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return statuses, rest
-	}
-	before, rest := read()
-	if want := "archived | active,archived,archived | archived"; before != want {
-		t.Fatalf("statuses %q, want %q", before, want)
-	}
-	p, err := NewProvider(s.DB())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.DownTo(ctx, 5); err != nil {
-		t.Fatal(err)
-	}
-	if got, same := read(); got != "shelved | active,shelved,shelved | shelved" || same != rest {
-		t.Errorf("down: statuses %q, the rest the same: %v", got, same == rest)
-	}
-	if _, err := p.UpTo(ctx, 6); err != nil {
-		t.Fatal(err)
-	}
-	if got, same := read(); got != before || same != rest {
-		t.Errorf("up: statuses %q, want %q, the rest the same: %v", got, before, same == rest)
-	}
-}
-
 // TestPlanAtVersionOtherPlanTask: a blocker on another plan's task, at an old version, has that task's
 // name, its own slug and the task's status as they were then, not a mix of then and now.
 func TestPlanAtVersionOtherPlanTask(t *testing.T) {

@@ -892,7 +892,7 @@ type SetBlockerCheckingUntilParams struct {
 }
 
 // Has a blocker checked before the user is asked, until a time (RFC 3339, UTC), or ends that (NULL). Not a change of
-// its contents: updated_at stays, and the history records nothing (migration 00023).
+// its contents: updated_at stays, and the history records nothing.
 func (q *Queries) SetBlockerCheckingUntil(ctx context.Context, arg SetBlockerCheckingUntilParams) error {
 	_, err := q.db.ExecContext(ctx, setBlockerCheckingUntil, arg.CheckingUntil, arg.ID)
 	return err
@@ -942,7 +942,7 @@ type SetBlockerStatusParams struct {
 	ID         string
 }
 
-// Not a change of the blocker's contents: updated_at stays, and the history records nothing (migration 00018).
+// Not a change of the blocker's contents: updated_at stays, and the history records nothing.
 func (q *Queries) SetBlockerStatus(ctx context.Context, arg SetBlockerStatusParams) error {
 	_, err := q.db.ExecContext(ctx, setBlockerStatus,
 		arg.Status,

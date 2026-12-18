@@ -1,4 +1,4 @@
--- Agent runs sent to a client machine (migration 00019).
+-- Agent runs sent to a client machine.
 
 -- name: InsertJob :exec
 INSERT INTO agent_jobs (id, plan_id, entity, row_id, machine_id, kind, comment_id, sent_updated_at, take_over, ended_at, error, created_at, updated_at)

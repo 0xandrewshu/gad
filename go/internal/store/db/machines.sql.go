@@ -32,20 +32,26 @@ func (q *Queries) DeleteMachine(ctx context.Context, id string) error {
 }
 
 const findInvite = `-- name: FindInvite :one
-SELECT id, expires_at, used_at FROM machine_invites WHERE code_hash = ?
+SELECT id, for_machine_id, expires_at, used_at FROM machine_invites WHERE code_hash = ?
 `
 
 type FindInviteRow struct {
-	ID        string
-	ExpiresAt string
-	UsedAt    sql.NullString
+	ID           string
+	ForMachineID sql.NullString
+	ExpiresAt    string
+	UsedAt       sql.NullString
 }
 
 // An invite by its code's hash, through the UNIQUE index on code_hash.
 func (q *Queries) FindInvite(ctx context.Context, codeHash string) (FindInviteRow, error) {
 	row := q.db.QueryRowContext(ctx, findInvite, codeHash)
 	var i FindInviteRow
-	err := row.Scan(&i.ID, &i.ExpiresAt, &i.UsedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.ForMachineID,
+		&i.ExpiresAt,
+		&i.UsedAt,
+	)
 	return i, err
 }
 
@@ -58,7 +64,7 @@ type FindMachineByHostRow struct {
 	Title string
 }
 
-// The machine first seen with a hostname, for a machine without a machine.toml: the backfill of 00017 made one per
+// The machine first seen with a hostname, for a machine without a machine.toml: an upgrade from before machines made one per
 // hostname. The oldest, if two share it.
 func (q *Queries) FindMachineByHost(ctx context.Context, host string) (FindMachineByHostRow, error) {
 	row := q.db.QueryRowContext(ctx, findMachineByHost, host)
@@ -91,20 +97,22 @@ func (q *Queries) GetMachineSlug(ctx context.Context, id string) (string, error)
 }
 
 const insertInvite = `-- name: InsertInvite :exec
-INSERT INTO machine_invites (id, code_hash, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+INSERT INTO machine_invites (id, for_machine_id, code_hash, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
 `
 
 type InsertInviteParams struct {
-	ID        string
-	CodeHash  string
-	ExpiresAt string
-	CreatedAt string
-	UpdatedAt string
+	ID           string
+	ForMachineID sql.NullString
+	CodeHash     string
+	ExpiresAt    string
+	CreatedAt    string
+	UpdatedAt    string
 }
 
 func (q *Queries) InsertInvite(ctx context.Context, arg InsertInviteParams) error {
 	_, err := q.db.ExecContext(ctx, insertInvite,
 		arg.ID,
+		arg.ForMachineID,
 		arg.CodeHash,
 		arg.ExpiresAt,
 		arg.CreatedAt,
@@ -290,6 +298,20 @@ func (q *Queries) MergeMachineComments(ctx context.Context, arg MergeMachineComm
 	return err
 }
 
+const mergeMachineInviteTargets = `-- name: MergeMachineInviteTargets :exec
+UPDATE machine_invites SET for_machine_id = ? WHERE for_machine_id = ?
+`
+
+type MergeMachineInviteTargetsParams struct {
+	ForMachineID   sql.NullString
+	ForMachineID_2 sql.NullString
+}
+
+func (q *Queries) MergeMachineInviteTargets(ctx context.Context, arg MergeMachineInviteTargetsParams) error {
+	_, err := q.db.ExecContext(ctx, mergeMachineInviteTargets, arg.ForMachineID, arg.ForMachineID_2)
+	return err
+}
+
 const mergeMachineInvites = `-- name: MergeMachineInvites :exec
 UPDATE machine_invites SET machine_id = ? WHERE machine_id = ?
 `
@@ -438,7 +460,7 @@ type SetMachineTokenParams struct {
 	ID        string
 }
 
-// A join: the new token's hash, when, and a revoke undone (the invite is the user saying yes again).
+// A join: the new token's hash, when, and a revoke undone (the invite named this machine: the user saying yes again).
 func (q *Queries) SetMachineToken(ctx context.Context, arg SetMachineTokenParams) error {
 	_, err := q.db.ExecContext(ctx, setMachineToken,
 		arg.TokenHash,

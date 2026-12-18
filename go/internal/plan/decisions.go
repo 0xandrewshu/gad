@@ -11,7 +11,7 @@ import (
 
 // Questions for the user used to be rows of the Task List: tasks of kind decision, "**Decision:** <question>" in the
 // markdown. They are blockers now. Migration
-// 00010 converted the stored ones, and this does the same to a file that was written before.
+// gad converted the stored ones, and this does the same to a file that was written before.
 
 // KindDecision is a question in a document from before questions were blockers. No stored task has it.
 const KindDecision TaskKind = "decision"

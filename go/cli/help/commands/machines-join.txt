@@ -7,7 +7,8 @@ url (https://<host>, or http://localhost:<port> through an SSH tunnel), or its n
 with in ~/.config/gad/servers.toml (mode 0600). The server keeps only the token's hash.
 
 Prints {"server", "machine"}: the machine as the server knows it. A machine that joins again,
-after losing its token, keeps its ID, name and history there; its old token stops working.
+after losing its token, needs a code made for it (gad machines invite --machine); it keeps its
+ID, name and history there, and its old token stops working.
 
 example:
   gad machines join https://box.example.com k3mz-q7xa-2bpd-v9ne

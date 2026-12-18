@@ -55,7 +55,9 @@
 [delegation]
 # A repo layer can set [binary] path to have the gad on your PATH run the repo's own build. Its
 # config.toml is committed, so a repo you clone could point at any program it ships. gad runs a
-# repo's binary only when the repo root is a listed directory or sits anywhere under one. An
+# repo's binary only when the repo root is a listed directory or sits under one, but not inside
+# another git repo there (a clone in a checkout's tmp/, a submodule): that one has to be listed
+# by itself. A checkout's own worktrees count, wherever they are. An
 # untrusted repo's config applies only a db.path inside the repo, and gad warns on every command
 # there, naming the keys it ignored. Listing a parent directory trusts every repo and
 # worktree under it: "~/code" also covers sibling worktrees such as

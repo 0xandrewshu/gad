@@ -203,6 +203,7 @@ func (p *progress) save() step {
 
 // pipeline is what the review of a draft needs to know about its run, on this server.
 type pipeline struct {
+	st     Store         // where its stages are kept
 	attrs  []any         // for the log
 	author agent.Request // the author's, for its folders and session
 	// written reads a draft. An error is one that the save refuses, so nobody reads it.
@@ -308,7 +309,7 @@ func (a *Agents) look(ctx context.Context, d draft, w written, p pipeline) ([]fi
 	r := p.author
 	r.Prompt, r.Schema, r.Model, r.ReadOnly = reviewerPrompt(w, material), reviewerSchema, a.Reviewer, true
 	start := time.Now()
-	reply, err := a.Runner.Run(ctx, r)
+	reply, err := a.runAgent(ctx, p.st, r)
 	var found []finding
 	var scores []string
 	if err == nil {

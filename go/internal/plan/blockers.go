@@ -146,7 +146,7 @@ func WaitID(waiting, on string) string {
 	return waiting[:13] + "-7" + h[:3] + "-8" + h[3:6] + "-" + h[6:18]
 }
 
-// OldWaitID is the ID of the wait that a blocker of the old kind user became (migration 00009): the blocker's, with
+// OldWaitID is the ID of the wait that a blocker of the old kind user became: the blocker's, with
 // its last digit one higher.
 func OldWaitID(blockerID string) string {
 	const digits = "0123456789abcdef"

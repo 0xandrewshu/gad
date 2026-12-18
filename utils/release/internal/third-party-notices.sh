@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the licenses of the code that a released gad contains: Go's standard library, the Go modules it links on
 # any platform it's released for, and the npm packages its web page is made from. Each archive holds the
-# result, THIRD_PARTY_NOTICES.txt, because those licenses ask for a copy in what's distributed.
+# result, docs/THIRD_PARTY_NOTICES.txt, because those licenses ask for a copy in what's distributed.
 #
 # `make notices` writes the file, and CI runs this with --check. No versions are in it, so it changes only with a
 # license or a dependency, not with each update.
@@ -14,8 +14,8 @@ export LC_ALL=C
 cd "$(dirname "$0")/../../.."
 
 if [[ ${1:-} == --check ]]; then
-  if ! diff -u THIRD_PARTY_NOTICES.txt <("$0"); then
-    echo "THIRD_PARTY_NOTICES.txt is out of date. Fix: make notices" >&2
+  if ! diff -u docs/THIRD_PARTY_NOTICES.txt <("$0"); then
+    echo "docs/THIRD_PARTY_NOTICES.txt is out of date. Fix: make notices" >&2
     exit 1
   fi
   echo "third-party-notices: ok"

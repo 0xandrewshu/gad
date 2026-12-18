@@ -566,7 +566,7 @@ func RenameOldFields(data []byte) []byte {
 
 var oldNotBefore = regexp.MustCompile(`"not_before"\s*:`)
 
-// oldDates reads a document written before migration 00014, whose blockers each had not_before (null but for kind
+// oldDates reads a document written by an earlier gad, whose blockers each had not_before (null but for kind
 // date): it drops the field, and turns a date blocker into an external one titled "Not before <date>", as the migration
 // does. Data it can't read is returned as it is, for the caller to report.
 func oldDates(data []byte) []byte {

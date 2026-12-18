@@ -57,7 +57,7 @@ type Work struct {
 // JobReply is what a job came to: an output that fits its schema, or why there's none.
 type JobReply struct {
 	Output  json.RawMessage `json:"output,omitempty"`
-	Session string          `json:"session,omitempty"` // Claude Code's
+	Session string          `json:"session,omitempty"` // Claude Code's, also with a Problem
 	Problem agent.Problem   `json:"problem,omitempty"`
 	Detail  string          `json:"detail,omitempty"`
 	// Declined: the machine can't run it at all (no checkout, no Claude Code), and never started. The job moves on to
@@ -251,6 +251,7 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 	used := false
 	var next *Work    // what the job goes on with
 	var here []*asked // for this server to run, once saved
+	replied := ""     // the stage the reply is to
 	err := c.Store.Update(ctx, func(tx *store.Tx) error {
 		used, here, next = false, nil, nil
 		if err := stillMachine(ctx, tx); err != nil {
@@ -268,6 +269,11 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 		}
 		state, err := stateOf(in, j)
 		if err != nil {
+			return err
+		}
+		// Before anything ends the stage.
+		replied = state.Stage
+		if err := c.nameStage(ctx, tx, j, replied, in.Session); err != nil {
 			return err
 		}
 		first := state.Stage == store.StageDrafting
@@ -341,6 +347,10 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 			if err != nil || !j.Live {
 				return err
 			}
+			// The rollback took the session's name with it.
+			if err := c.nameStage(ctx, tx, j, replied, in.Session); err != nil {
+				return err
+			}
 			return c.giveBack(ctx, tx, j, c.jobChange(ctx, j.ID), failureText(m.Title, JobReply{Problem: bad.Problem, Detail: bad.Detail}))
 		})
 	}
@@ -351,6 +361,20 @@ func (c Config) jobDone(w http.ResponseWriter, r *http.Request) {
 	c.syncRemote(ctx)
 	c.startHere(here)
 	writeValue(w, http.StatusOK, JobDone{Used: used, Next: next})
+}
+
+// nameStage records the Claude Code session that a daemon's reply came from on the job's stage, if the job is still in
+// the stage that was replied to: a reply that's sent twice finds it in another, and names none.
+func (c Config) nameStage(ctx context.Context, tx *store.Tx, j store.SentJob, replied, session string) error {
+	if session == "" {
+		return nil
+	}
+	stage, err := jobStage(ctx, tx, j)
+	if err != nil || stage.Stage != replied {
+		return err
+	}
+	tx.As(c.jobChange(ctx, j.ID))
+	return tx.SetStageClaudeSession(ctx, stage.Session, session)
 }
 
 // maxJobReply is the most of a job's reply: an answer, and the draft before it that its state has.

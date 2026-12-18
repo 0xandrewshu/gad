@@ -4,7 +4,7 @@ Rules for every table in the SQLite database and every object in the JSON docume
 and the web app share. The two use the same field names, so a value reads the same in JSON, in the
 `sqlite3` shell and in logs.
 
-Example: `go/internal/store/migrations/00001_schema.sql` and `go/schema/plan.v1.json`.
+Example: `go/internal/store/migrations/00001_initial_public_release.sql` and `go/schema/plan.v1.json`.
 
 ## Standard columns
 
@@ -230,6 +230,11 @@ recreating every trigger and foreign key that names it.
 
 - One goose migration per change, numbered, in `go/internal/store/migrations/`. Never edit a
   migration that has been merged or applied anywhere shared; add a new one.
-- The first seven were merged into `00001_schema.sql` (2026-12-01), and databases made before
-  then were reset.
+- One exception, at the maintainer's request: before the first public release, the 24 migrations were replaced by
+  `00001_initial_public_release.sql`. A database made before that (version 23 or 24) is renumbered by hand: stop every
+  gad that uses it, back it up and check the copy (`PRAGMA integrity_check`), and then in one transaction add
+  `run_stages.claude_session` (TEXT) if it's at 23, and delete the `goose_db_version` rows with `version_id > 1`.
+  On 2026-12-17, also before that release, `00002_invite_for_machine.sql` was folded into it the same way: a database
+  without `machine_invites.for_machine_id` gets it, as `ALTER TABLE machine_invites ADD COLUMN for_machine_id TEXT
+  REFERENCES machines(id)`, in that transaction.
 - Every `-- +goose Up` has a matching `-- +goose Down`.

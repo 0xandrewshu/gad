@@ -3,6 +3,19 @@
 Gad lets one person direct many agents. Their judgement is the scarce resource, so prefer designs
 that let them answer or review without opening an agent's terminal.
 
+## This repo is public
+
+Anyone can read this repository and its whole history, so nothing in it may be personal to one person. Don't
+commit:
+
+- personal information: names, emails, accounts, machines, hostnames, home paths, tokens or keys;
+- plans, research or notes: plans live in gad, outside git (`plans/` is gitignored), and a comment, doc or commit
+  message never cites a plan, a task or a question number;
+- one person's tooling or habits: preferred tools, services, agent setups, skills, or numbers measured on one
+  person's use. Examples and test fixtures use invented names (`acme/shop`, `~/code/shop`).
+
+Check a diff for these before every commit. A commit that is already pushed can't be taken back.
+
 ## Code layout and conventions
 
 - All Go code is in `go/` (the module root: `go -C go test ./...`, or the `make` targets), and the
@@ -20,7 +33,8 @@ that let them answer or review without opening an agent's terminal.
 - After changing SQL in `go/internal/store` (migrations or queries), run `make generate`. Keep
   `queries/*.sql` ASCII: other characters, even in a comment, break sqlc's output.
 - The README stays short: the problem, the pieces and the workflows. Command details go in
-  `docs/cli.md` and the command's `--help`, and developer commands in `docs/local_gad.md`.
+  `docs/cli.md` (history, runs, requests and undo in `docs/history.md`, which it links) and the command's `--help`,
+  and developer commands in `docs/local_gad.md`.
 
 ## Checks, hooks and CI
 

@@ -36,7 +36,7 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
   CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath \
     -ldflags "-s -w -X gad/cli.version=$version" -o "$work/gad" .
   archive=gad_${target/\//_}.tar.gz
-  tar -czf "$out/$archive" -C "$work" gad -C "$root" LICENSE THIRD_PARTY_NOTICES.txt
+  tar -czf "$out/$archive" -C "$work" gad -C "$root" LICENSE -C "$root/docs" THIRD_PARTY_NOTICES.txt
   archives+=("$archive")
 done
 

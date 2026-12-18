@@ -1,9 +1,10 @@
 usage: gad machines revoke <machine> [--dry-run]
 
 Run on the server's machine. Stop a machine's token at once: every call with it is refused,
-naming the machine. The machine and its history stay. It can come back by joining again with
-a new code from gad machines invite. Prints the machine, as gad machines get does. A machine
-can't revoke the one it runs on, and one revoked already is left as it was, with a warning.
+naming the machine. The machine and its history stay. It can come back only by joining again
+with a code made for it: gad machines invite --machine <machine>. Prints the machine, as gad
+machines get does. A machine can't revoke the one it runs on, and one revoked already is left
+as it was, with a warning.
 
 example:
   gad machines revoke old-laptop

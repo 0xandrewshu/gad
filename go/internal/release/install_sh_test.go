@@ -35,7 +35,7 @@ func runInstall(t *testing.T, srv *releasetest.GitHub, dir string, env ...string
 	cmd := exec.Command("sh")
 	cmd.Stdin = script
 	cmd.Env = append([]string{
-		"PATH=/usr/bin:/bin", "HOME=" + dir, "GITHUB_API_URL=" + srv.URL,
+		"PATH=/usr/bin:/bin", "HOME=" + dir, "GAD_GITHUB_API_URL=" + srv.URL,
 	}, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -142,5 +142,47 @@ func TestInstallFails(t *testing.T) {
 				t.Errorf("the old gad was replaced by %q", got)
 			}
 		})
+	}
+}
+
+// TestInstallAPIURL: install.sh asks GitHub, or the address in $GAD_GITHUB_API_URL when it's safe to send a token to,
+// never $GITHUB_API_URL, which other tools set. A fake curl records what it was asked, so nothing reaches the network.
+func TestInstallAPIURL(t *testing.T) {
+	bin := t.TempDir()
+	asked := filepath.Join(bin, "asked")
+	curl := "#!/bin/sh\nfor a; do last=$a; done\necho \"$last\" >>" + asked + "\nexit 22\n"
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(curl), 0o700); err != nil { //nolint:gosec // a test script
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		env        []string
+		want, asks string // want in the output; asks is the start of the URL curl gets, "" for none
+	}{
+		{env: []string{"GITHUB_API_URL=https://github.example.com/api/v3"}, want: "can't read release", asks: "https://api.github.com/repos/"},
+		{env: []string{"GAD_GITHUB_API_URL=https://github.example.com/api/v3/"}, want: "can't read release", asks: "https://github.example.com/api/v3/repos/"},
+		{env: []string{"GAD_GITHUB_API_URL=http://127.0.0.1:8080"}, want: "can't read release", asks: "http://127.0.0.1:8080/repos/"},
+		{env: []string{"GAD_GITHUB_API_URL=http://github.example.com"}, want: "must be an https address"},
+		{env: []string{"GAD_GITHUB_API_URL=http://localhost.example.com"}, want: "must be an https address"},
+		{env: []string{"GAD_GITHUB_API_URL=http://127.0.0.1:1@example.com"}, want: "can't have an @"},
+	} {
+		if err := os.Remove(asked); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		script, err := os.Open("../../../utils/release/external/install.sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh")
+		cmd.Stdin = script
+		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir()}, tc.env...)
+		out, err := cmd.CombinedOutput()
+		script.Close() //nolint:errcheck,gosec // only read
+		if err == nil || !strings.Contains(string(out), tc.want) {
+			t.Errorf("%v: err %v, want %q in:\n%s", tc.env, err, tc.want, out)
+		}
+		got, _ := os.ReadFile(asked) //nolint:errcheck // missing means curl wasn't run
+		if tc.asks == "" && len(got) > 0 || tc.asks != "" && !strings.HasPrefix(string(got), tc.asks) {
+			t.Errorf("%v: curl was asked %q, want %q", tc.env, got, tc.asks)
+		}
 	}
 }

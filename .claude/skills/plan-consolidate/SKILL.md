@@ -208,7 +208,8 @@ Read the template in the `/plan-create` skill and fill it the way that skill say
 7. **Work Log**: the first entry, `### Plan created`, says why the plan was started. It also maps
    every old task ID to its new one (`4.8 → 1.1, 4.3 → 1.2, …`, or `<plan> 2.6 → 3.1` in Merge
    mode).
-8. **Future to-dos**: carry the sources' open items that still apply.
+8. **Future to-dos**: carry the sources' open items that still apply. With gad, add each to the new plan once it's stored:
+   `gad tasks create '{"kind": "todo", "plan_id": "<new plan>", "title": "…"}'`.
 9. **Self-reference**: if the plan has a final "archive this plan" task, its done-check must
    exclude that task itself.
 
@@ -237,6 +238,18 @@ Skip this phase when the project doesn't use gad.
 ## PHASE 7: ARCHIVE THE SOURCES MARKED ARCHIVE
 
 Do this in the same pass, not as a task for later.
+
+**With gad, first re-file what still waits on the user** in each source marked Archive. `gad tasks move` leaves an open
+action, and a question that holds a task, in the source, and the moved copy waits on it there. Once the source is closed,
+its page takes no more answers.
+
+- List them: `gad blockers list <source> --kind user --open`. One that already has an answer: review it and close it first.
+- File each one that still matters in the new plan (`gad blockers create`, `--dry-run` first). Its `holds` takes the
+  copies and every task in another plan that the old one holds, so none is unblocked when the old one closes.
+- Only then close the old one: `gad blockers update <source>:B<n> '{"outcome": "Dropped: moved to <new plan>:B<n>"}'`.
+  If the user wrote on it, ask them first and send their words as `user_asked`.
+
+Also check that `gad tasks list <source>` shows no task still `todo`, `in_progress`, `paused` or `blocked`.
 
 1. **Remove live dependencies first.** `git grep` each source filename across code, config, docs,
    `AGENTS.md`, `CLAUDE.md` and `.claude/`. Repoint each call site to the new plan, or put the

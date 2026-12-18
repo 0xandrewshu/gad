@@ -11,9 +11,10 @@ Closes out an implementation plan by:
 1. Reviewing it for learnings (design decisions, gotchas, future to-dos)
 2. Auditing its changes for testing opportunities
 3. Adding a summary to the parent plan, or writing a follow-up doc when there's no parent
-4. Marking the plan's status
+4. Preparing its header and links for the archive
 5. Moving the plan into the archive folder, `plans/archive/`
 6. Updating every reference to it
+7. In a project that uses gad, closing the plan there, last
 
 Plans live in the project's plans directory: the one its AGENTS.md or CLAUDE.md names, else
 `plans/`. **In a project that uses gad**, they're in gad's database, and are changed there, not in a file: see "Plans in gad" in
@@ -98,6 +99,9 @@ Then its status is archived.
 ---
 
 ## PHASE 1: REVIEW AND EXTRACT
+
+**With gad, check first that nobody else is on the plan:** `gad runs list <plan> --unfinished`. If another session is on
+it, stop and ask, before changing anything.
 
 1. **Read the plan in full** (with gad, `gad plans render <plan>`), looking for:
    - **Design decisions**: architectural choices and their rationale
@@ -256,9 +260,11 @@ to-dos (`gad tasks create`, kind `todo`). Otherwise, if it has to-dos, write a f
 
 ---
 
-## PHASE 4: UPDATE THE PLAN'S STATUS
+## PHASE 4: PREPARE THE PLAN FOR THE ARCHIVE
 
-1. Add to the plan's header:
+In a project that uses gad, don't set the plan's status here: PHASE 7 does, after everything else that changes the plan.
+
+1. Without gad, add to the plan's header:
    ```markdown
    - **Status**: Completed YYYY-MM-DD
    ```
@@ -271,26 +277,14 @@ to-dos (`gad tasks create`, kind `todo`). Otherwise, if it has to-dos, write a f
    In a project that uses gad, skip the rewrite (the plan doesn't move), but link the plan's files that aren't yet, so the
    closed plan has them: `gad plans files <plan-name>` lists them with `"linked": false`, and "Linking files and web
    pages in gad" in `/plan-create`'s `plan-conventions.md` has the command.
-3. **Ask, then close the plan in gad, when the project uses it.** When the caller passes `archiving agreed via
-   /plan-consolidate`, the user already settled it, so don't ask. Otherwise show:
-   - the plan's tasks grouped as closed, in progress and open (an unfinished plan's open tasks stay as they are), and its open questions, which
-     can't be answered once it's closed
-   - its new status (`completed`, or `archived` with the reason)
-   - **Choices**: `Close it` or `Not yet`
-
-   On `Close it`, set the status: `completed` for a finished plan, `archived` for one that stopped unfinished:
-   ```bash
-   gad plans update <plan-name> '{"status": "completed"}'   # or "archived"
-   ```
-   The plan stays in gad's database, with its files: `gad plans list --status active` leaves it out. Skip
-   this when the project doesn't use gad.
 
 ---
 
 ## PHASE 5: MOVE THE PLAN TO THE ARCHIVE
 
-**In a project that uses gad**, there's nothing to move: the plan stays in gad's database with its files, and PHASE 4 marked
-it. Skip steps 1 and 2 and do this instead:
+**In a project that uses gad**, there's nothing to move: the plan stays in gad's database with its files, and PHASE 7 marks
+it. Skip steps 1 and 2 and do this instead, once the user has chosen `Close it` (ask now, as PHASE 7 says, before
+anything in the checkout changes; on `Not yet`, stop here):
 
 - **Its files still only in the checkout** (`gad artifacts get <plan>:<label> --text` prints `"file"` for one gad has no
   text of): give gad their text, `gad artifacts import <plans dir>`. The import leaves out some files and lists them under
@@ -323,6 +317,8 @@ PHASE 6 still edits links in the files that just moved, so commit after it.
 Once it moves, the plan is archived and may be pruned later. So **any context the repo's code or
 docs depend on must be embedded where it's used before the move.** Plan-to-plan references just get the new path.
 
+**A plan in gad doesn't move**, so leave references to it as they are: skip step 3 for it.
+
 1. **Sort the references** from PHASE 1:
    - In the plans directory: plan-to-plan references. Update the path.
    - Everywhere else (code, docs, AGENTS.md, CLAUDE.md, migrations, tests): embed the context.
@@ -347,7 +343,35 @@ docs depend on must be embedded where it's used before the move.** Plan-to-plan 
 
 ---
 
-## PHASE 7: SUMMARY
+## PHASE 7: CLOSE THE PLAN IN GAD
+
+Skip this phase when the project doesn't use gad. Do it last: a closed plan is off the active lists, and its page takes no
+more answers. Finish every other change to the plan first (the `Child Plan` section, to-dos, file links, references).
+
+**Ask, then close it.** Ask before PHASE 5, and set the status here. When the caller passes `archiving agreed via /plan-consolidate`, the user already settled it, so
+don't ask. Otherwise show:
+
+- the plan's tasks grouped as closed, in progress and open (an unfinished plan's open tasks stay as they are), and its open
+  questions, which can't be answered once it's closed
+- its new status (`completed`, or `archived` with the reason)
+- **Choices**: `Close it` or `Not yet`
+
+A closed plan's questions can't be answered, so on `Close it`, first give every open question and action
+(`gad blockers list <plan> --kind user --open`) an outcome: review and close an answered one, move one that still
+matters to another plan, or drop it with the user's agreement. If one is left open, don't close the plan.
+
+Then check again that no other session is on it (`gad runs list <plan> --unfinished`), and stop if one is. Set the
+status: `completed` for a finished plan, `archived` for one that stopped unfinished:
+
+```bash
+gad plans update <plan-name> '{"status": "completed"}'   # or "archived"
+```
+
+The plan stays in gad's database, with its files: `gad plans list --status active` leaves it out.
+
+---
+
+## PHASE 8: SUMMARY
 
 Print a summary:
 

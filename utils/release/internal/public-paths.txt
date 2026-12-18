@@ -1,0 +1,24 @@
+# The paths bin/publish_release.sh copies to the public repo, one a line: a file, or a folder ending in /.
+# Anything else in this repo stays private, so a new top-level file or folder stays out until it's listed here.
+# A listed path that doesn't exist stops the copy.
+# A line `!<path>` leaves that file or folder out, even inside a listed folder; it too has to exist.
+.claude/skills/
+.config/gad/
+.config/sqlc/
+.github/
+# Dependabot opens pull requests only on the private repo: one on the public repo would be undone by the next copy.
+!.github/dependabot.yml
+.gitignore
+.gitleaks.toml
+.golangci.yml
+AGENTS.md
+CONTRIBUTING.md
+LICENSE
+Makefile
+README.md
+SECURITY.md
+bin/
+docs/
+go/
+ui/
+utils/

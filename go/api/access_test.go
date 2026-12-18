@@ -142,7 +142,7 @@ func TestLogRequestsPoll(t *testing.T) {
 			c.PollLog = slog.New(slog.NewJSONHandler(&polls, nil))
 		}
 		h := New(c)
-		token := join(t, f.st, "01a24ead-0000-7000-8000-00000000000a"+map[bool]string{true: "", false: ""}[withPoll], "laptop")
+		token := join(t, f.st, "01a24ead-0000-7000-8000-00000000000a", "laptop", !withPoll) // the second round joins again
 		r := httptest.NewRequest(http.MethodPost, "http://localhost"+PollPath, strings.NewReader(`{"running": [], "free": 2}`))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set(ProtocolHeader, "1")

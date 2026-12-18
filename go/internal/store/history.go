@@ -193,7 +193,7 @@ type ChangeRow struct {
 	Cwd       *string `json:"cwd,omitempty"`
 	Session   *string `json:"session,omitempty"`
 	CreatedAt string  `json:"created_at"`
-	// The checkout it was made in, also left out when NULL: outside a git repo, or before migration 00005.
+	// The checkout it was made in, also left out when NULL: outside a git repo, or in history from before workspaces.
 	WorkspaceID  *string `json:"workspace_id,omitempty"`
 	WorkspaceRef *string `json:"workspace_ref,omitempty"` // the workspace's slug
 	CommitHash   *string `json:"commit_hash,omitempty"`

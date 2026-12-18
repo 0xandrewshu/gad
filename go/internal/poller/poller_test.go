@@ -99,7 +99,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("runs as %+v", r.Model)
 		}
 	}
-	if len(run.got) != 2 || run.got[0].Dir != "/co" || !strings.HasPrefix(run.got[0].Session, "serve-") {
+	if len(run.got) != 2 || run.got[0].Dir != "/co" || !strings.HasPrefix(run.got[0].Session, "serve-") || run.got[0].ClaudeSession == "" {
 		t.Errorf("runs: %+v", run.got)
 	}
 }

@@ -308,6 +308,7 @@ func runInviteMachine(env Env, args []string) int {
 	dbPath := dbFlag(env, fs)
 	dryRun := dryRunFlag(fs)
 	expires := fs.Duration("expires", time.Hour, "how long the code works, from 1m to 168h")
+	forMachine := fs.String("machine", "", "a machine this server knows, by ID or slug: the code lets only it back in")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -333,7 +334,22 @@ func runInviteMachine(env Env, args []string) int {
 	}
 	var out *bytes.Buffer
 	err = transact(context.Background(), st, *dryRun, func(tx *store.Tx) error {
-		if err := tx.AddInvite(context.Background(), store.HashSecret(invite), at); err != nil {
+		target := ""
+		if *forMachine != "" {
+			all, err := env.machinesIn(context.Background(), tx)
+			if err != nil {
+				return err
+			}
+			m, err := findMachine(all, *forMachine)
+			if err != nil {
+				return err
+			}
+			if m.ThisMachine {
+				return fmt.Errorf("machine %s is the one this runs on, which doesn't join its own server", m.Slug)
+			}
+			target = m.ID
+		}
+		if err := tx.AddInvite(context.Background(), store.HashSecret(invite), at, target); err != nil {
 			return err
 		}
 		out, err = encoded(func(w io.Writer) error {

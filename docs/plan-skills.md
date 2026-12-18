@@ -25,7 +25,7 @@ folders, size) live with the skill that writes plans: `.claude/skills/plan-creat
 | Stage | Skill | What it does |
 |---|---|---|
 | Create | `/plan-create` | Researches the task, then writes the plan from the standard template, and stores it in gad with the question "Is this plan ready to start?". Without gad, writes and commits `YYYY-MM-DD-<name>.md` in the plans directory (often `plans/`). Stops there. |
-| Review | `/plan-review` | Briefs the user on a plan as a design doc and an implementation plan: status, what it touches, risks, a privacy audit, missing mockups or migration sketches, open questions and the recommended task order. |
+| Review | `/plan-review` | Briefs the user on a plan as a design doc and an implementation plan: status, what it touches, risks, a privacy audit, missing mockups or migration sketches, open questions and the recommended task order. Needs gad. |
 | Work | (gad, or the plan itself) | `gad tasks start` and `finish` print the rules. Without gad, each plan's embedded Task Update Workflow says how to update statuses, when a task counts as done (its verification passes), what goes in the Work Log, and how to pick the next task without asking. |
 | Track drift | `/update-tasks` | Adds work the conversation proposed or agreed that the plan doesn't track yet, placed and prioritized by the conventions. |
 | Split | `/plan-spinoff` | Starts a separate plan for work that should go on independently, linked back to its source. Moves tasks across only when asked. |
@@ -130,8 +130,9 @@ which `gad sync pull` writes. Without gad, these steps are skipped and the skill
 
 ## Answering questions later
 
-`/move-on` files the open questions as blockers under `## Blockers` and goes on to the next unblocked task. The user
-answers in the plan's Blockers tab in `gad serve`. Its message format is in
+`/move-on` files the open questions as blockers under `## Blockers`, brings task statuses up to date, opens up more
+unblocked work, schedules checks for what's being waited on (where the agent has a scheduler), and goes on to the next
+unblocked task. The user answers in the plan's Blockers tab in `gad serve`. Its message format is in
 `docs/guidelines/agent-communication-style.md`.
 
 ## Setting them up in a project

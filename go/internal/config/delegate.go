@@ -72,7 +72,7 @@ func Handover(getenv func(string) string, cwd string) *Resolved {
 
 // Delegation decides whether self, the running binary, hands the command to the repo's binary.
 // It runs in-process, silently, when GAD_DELEGATED is set, when no repo layer sets binary.path,
-// when the repo isn't under trusted_dirs (Load warns about an untrusted repo layer), or when
+// when the repo isn't trusted (Trusted; Load warns about an untrusted repo layer), or when
 // that path is self. It warns and runs in-process when the binary isn't built.
 func (r *Resolved) Delegation(self string, getenv func(string) string) Decision {
 	if r == nil || getenv(EnvDelegated) != "" || r.RepoRoot == "" || r.BinaryPath == "" || !r.Trusted(r.RepoRoot) {

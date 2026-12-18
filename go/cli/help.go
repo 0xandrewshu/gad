@@ -29,12 +29,13 @@ type helpGroup struct {
 var helpGroups = []helpGroup{
 	{"whole plans", []string{"plans", "requests", "sync", "changes", "workspaces", "machines", "runs"}},
 	{"parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "artifacts", "comments"}},
-	{"gad itself", []string{"config", "db", "daemon"}},
+	{"gad itself", []string{"config", "db", "daemon", "skills"}},
 }
 
 // nounDescriptions is each noun's line in the top-level help.
 var nounDescriptions = map[string]string{
 	"plans":      "A plan as one document.",
+	"skills":     "Agent skills.",
 	"sync":       "Plan files to and from the DB.",
 	"phases":     "Groups of tasks.",
 	"tasks":      "Work items, to-dos.",

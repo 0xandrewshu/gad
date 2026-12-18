@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails if a commit range adds or modifies a file over 100 KB (go/go.sum and THIRD_PARTY_NOTICES.txt exempt: both are generated). CI runs it over a
+# Fails if a commit range adds or modifies a file over 100 KB (go/go.sum and docs/THIRD_PARTY_NOTICES.txt exempt: both are generated). CI runs it over a
 # PR's commits, as the backstop for the pre-commit hook's `size` check, which checks staged files.
 #
 # Each file added, copied, modified or renamed between <base> and <head> is measured as it is at
@@ -29,7 +29,7 @@ git diff --name-only -z --no-renames --diff-filter=ACMR "$base" "$head" >"$list"
 
 big=() big_plan=false
 while IFS= read -r -d '' f; do
-  [[ $f == go/go.sum || $f == THIRD_PARTY_NOTICES.txt ]] && continue
+  [[ $f == go/go.sum || $f == docs/THIRD_PARTY_NOTICES.txt ]] && continue
   size=$(git cat-file -s "$head:$f")
   if ((size > MAX_SIZE)); then
     big+=("$f ($((size / 1024)) KB)")

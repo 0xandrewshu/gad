@@ -316,7 +316,7 @@ func TestRetargetedWaitPriority(t *testing.T) {
 	}
 }
 
-// A wait's ID names the wait, also when the blocker of a task deleted since has the same one, as migration 00014 gave
+// A wait's ID names the wait, also when the blocker of a task deleted since has the same one, as an earlier gad gave
 // them.
 func TestWaitPriorityAfterDelete(t *testing.T) {
 	ctx := context.Background()

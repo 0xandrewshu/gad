@@ -303,7 +303,7 @@ func (r *filedRun) do(ctx context.Context) (err error) {
 	first := draft{Reply: agent.Reply{Output: r.asFiled()}}
 	rewrote := false
 	d, err := a.reviewed(ctx, first, pipeline{
-		attrs: r.q.attrs(), author: author, next: r.next, rewrote: &rewrote,
+		st: r.c.Store, attrs: r.q.attrs(), author: author, next: r.next, rewrote: &rewrote,
 		written:  func(d draft) (written, error) { return r.written(doc, d) },
 		material: func(context.Context) (string, error) { return material + more, nil },
 		ended: func(found []finding, err error) { // each by what was found on it
@@ -313,7 +313,7 @@ func (r *filedRun) do(ctx context.Context) (err error) {
 		},
 		rewrite: func(ctx context.Context, after string) (d draft, err error) {
 			author.Prompt = after + material + more
-			d.Reply, err = a.Runner.Run(ctx, author)
+			d.Reply, err = a.runAgent(ctx, r.c.Store, author)
 			return d, err
 		},
 		prompt: r.rewritePrompt,

@@ -9,10 +9,13 @@ raw.githubusercontent.com.
 | File                            | Does                                                                       |
 |---------------------------------|----------------------------------------------------------------------------|
 | `bin/release_cli.sh`            | Cuts a release: tags `main` and pushes the tag, which starts the workflow  |
+| `bin/publish_release.sh`        | Copies a release from a private repo to the public one, as one commit ("Publish a release") |
+| `utils/release/internal/public-paths.txt` | The paths that copy takes; anything else stays private           |
+| `utils/release/internal/strip-private.sh` | Takes the private blocks out of `AGENTS.md` in the copy          |
 | `utils/release/external/install.sh` | Downloads a release, checks its SHA-256 and installs it                    |
 | `utils/release/external/action.yml` | The same for a GitHub Actions job, built from source                       |
 | `utils/release/internal/release-build.sh` | Builds the archives: linux and darwin, amd64 and arm64                     |
-| `utils/release/internal/third-party-notices.sh` | Writes `THIRD_PARTY_NOTICES.txt`, the licenses of the code in gad, which each archive holds (`make notices`, after a dependency is added or removed) |
+| `utils/release/internal/third-party-notices.sh` | Writes `docs/THIRD_PARTY_NOTICES.txt`, the licenses of the code in gad, which each archive holds (`make notices`, after a dependency is added or removed) |
 | `.github/workflows/release.yml` | Runs on a `vX.Y.Z` or `vX.Y.Z-alpha.N` tag: builds the web page in its own job, then tests, builds gad and publishes                           |
 
 ## Install with curl
@@ -32,6 +35,9 @@ after the pipe:
 … | GAD_VERSION=v0.1.0 sh                     # a given release, not the latest
 … | GAD_INSTALL_DIR="$HOME/bin" sh            # somewhere else
 ```
+
+`GAD_GITHUB_API_URL` points it, and gad's own updates, at another address for GitHub's API. It must be https, or
+http on this machine, since a token may be sent there. The script ignores `GITHUB_API_URL`, which other tools set.
 
 `gad version` prints which gad you have, and asks GitHub whether the installed gad has a newer release (`Checking upgrade: …`). Inside this repo, the repo's own `bin/gad` answers
 (`docs/local_gad.md`); `GAD_DELEGATED=1 gad version` asks the installed one.
@@ -127,3 +133,63 @@ bin/release_cli.sh --publish-version v0.18.0-dev.1 --branch feat/x --yes
 It takes the branch as it is on `origin`, so push first. Check must have passed on that commit: in the branch's PR, or
 started with `gh workflow run check.yml --ref feat/x`. The branch must have the last release in it, so rebase an old
 one first. Its release is built by the branch's own `release.yml`, like any tag's.
+
+## Publish a release
+
+gad can be worked on in a private repo, and published from it to the public one, one commit a release. The public
+repo never gets the private history: each release is a new commit of the private files on top of the public `main`.
+A plain `vX.Y.Z` is cut only in the public repo, the one `go/internal/release/release.go` names, and
+`bin/release_cli.sh` refuses one anywhere else. In the private repo, every release is tried as a prerelease first.
+
+**Once, before the first copy,** the public repo needs a `main` to build on. Its last commit must be titled
+`gad vX.Y.Z: <summary>`, for the last release it holds, and be by a GitHub noreply address, as author and committer:
+`prepare` reuses that author and stops otherwise. It can be one commit of the last release's files, or one commit
+for each past release, built apart from the private history (new commits, with no private commit as a parent) and
+read in full before the push. That seeding push is the only one that doesn't go through `publish`; after it, every
+public commit does.
+
+1. **Try it privately:** `bin/release_cli.sh --publish-version vX.Y.Z-rc.1` in the private repo.
+2. **Prepare the copy**, in a checkout of the private repo. Write the commit message first: a line
+   `gad vX.Y.Z: <summary>`, then the release notes, from the titles of the changes since the last public release.
+   Don't name pull requests by number (`#12`): on the public repo, that number is another one.
+
+   ```sh
+   bin/publish_release.sh prepare --version vX.Y.Z --private origin --public <public repo URL> \
+     --names ~/private-names.txt --notes /tmp/notes.md          # checks, and shows what it would push
+   bin/publish_release.sh prepare … --yes                       # pushes it for review
+   ```
+
+   It takes the commit that has the `vX.Y.Z-*` tag (the tip of the private `main` by default), keeps only the
+   paths in `public-paths.txt`, takes out `AGENTS.md`'s private blocks, and stops on a private name from the
+   `--names` file (kept outside the repo), a private marker left anywhere, a secret (gitleaks, default rules), or a
+   failing `make check` on the copy alone. It then makes one commit on top of the public `main`, by the address of
+   the public repo's last commit, which must be a GitHub noreply address. With `--yes`, it pushes the public `main`
+   to the private repo's `public-main`, the new commit to its `release/vX.Y.Z`, and opens a pull request between
+   them.
+3. **Review the pull request** in the private repo: its diff is what the public repo gets. Don't merge it.
+4. **Publish it:** `bin/publish_release.sh publish --version vX.Y.Z --private origin --public <URL> --names … --commit
+   <the reviewed commit>`, then again with `--yes`. It pushes that commit to the public `main`, moves `public-main` up
+   to it, and deletes `release/vX.Y.Z`.
+5. **Cut the release** in a clone of the public repo: `gh workflow run check.yml --ref main`, and once it passes,
+   `bin/release_cli.sh --publish-version vX.Y.Z`.
+
+Nothing else is pushed from the private repo to the public one: no branch, tag or private history, and never `--all`,
+`--mirror` or `--tags`. A new top-level file or folder stays private until it's added to `public-paths.txt`.
+
+A change offered in the public repo, such as a contribution, is made in the private repo, or the next copy undoes it.
+For the same reason Dependabot opens pull requests only on the private repo: `public-paths.txt` leaves
+`.github/dependabot.yml` out of the copy with a `!` line. The public repo keeps Dependabot alerts, with automatic
+security updates off, and the fix for an alert is made in the private repo.
+
+### After a bad push
+
+Something private that reaches a public repo has to be treated as copied: anyone may have cloned or forked it in
+the meantime, and that can't be taken back.
+
+1. **Rotate any secret** in it first: a key, a token, a password. Deleting it doesn't make it safe again.
+2. **Take it out of the repo:** delete the release and its tag (`gh release delete vX.Y.Z --cleanup-tag`), then
+   force-push `main` back to the commit before (`git push --force origin <good commit>:main`), in a clone of the
+   public repo. In the private repo, move `public-main` back with it (`git push --force origin <good
+   commit>:public-main`), or the next `prepare` can't push it, and delete `release/vX.Y.Z` if it's still there.
+3. **Ask GitHub Support** to remove the cached views of the commit (its URL keeps working until they do), and the
+   pull request refs, which a force-push doesn't touch.

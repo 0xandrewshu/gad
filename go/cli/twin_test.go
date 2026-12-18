@@ -56,7 +56,7 @@ func newTwin(t *testing.T, seed func(*testing.T) string) *twin {
 	token, _ := store.NewMachineToken()
 	machine := plan.NewID()
 	err = st.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.AddInvite(ctx, store.HashSecret(code), time.Now().Add(time.Hour)); err != nil {
+		if err := tx.AddInvite(ctx, store.HashSecret(code), time.Now().Add(time.Hour), ""); err != nil {
 			return err
 		}
 		_, err := tx.JoinMachine(ctx, store.Join{

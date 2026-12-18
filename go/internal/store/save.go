@@ -375,7 +375,7 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 			if err == nil && st.Rank != rk {
 				err = q.SetTaskRank(ctx, db.SetTaskRankParams{Rank: rk, ID: id})
 			}
-			// A recorded worked-in is where the status it has was worked (migration 00020). A new status is worked
+			// A recorded worked-in is where the status it has was worked. A new status is worked
 			// where gad sees it, so the record goes.
 			if err == nil && st.Status != string(t.Status) && (st.WorkedInWorkspaceID.Valid || st.WorkedInAt.Valid) {
 				err = q.SetTaskWorkedIn(ctx, db.SetTaskWorkedInParams{ID: id, UpdatedAt: sv.now})

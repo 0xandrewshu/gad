@@ -8,17 +8,29 @@
 #   GAD_INSTALL_DIR   where to put gad (default: ~/.local/bin)
 #   GH_TOKEN          used only when GitHub's hourly limit for downloads without a login is reached,
 #                     else $GITHUB_TOKEN, else `gh auth token`
+#   GAD_GITHUB_API_URL  another address for GitHub's API: https, or http on this machine, since a token
+#                     may be sent there. Not $GITHUB_API_URL, which other tools set for their own GitHub
 #
 # See docs/releasing.md.
 set -eu
 
 REPO=0xandrewshu/gad
-API="${GITHUB_API_URL:-https://api.github.com}/repos/$REPO/releases"
 
 die() {
   echo "install gad: $*" >&2
   exit 1
 }
+
+# As gad's own updater checks it (safeForToken in go/internal/release/release.go). An @ could hide the real host
+# behind a user name, as in http://localhost:1@example.com.
+API_URL=${GAD_GITHUB_API_URL:-https://api.github.com}
+API_URL=${API_URL%/}
+case "$API_URL" in
+  *@*) die "GAD_GITHUB_API_URL can't have an @ in it: a token may be sent there" ;;
+  https://?* | http://localhost | http://localhost[:/]* | http://127.0.0.1 | http://127.0.0.1[:/]* | 'http://[::1]' | 'http://[::1]'[:/]*) ;;
+  *) die "GAD_GITHUB_API_URL must be an https address, or http on this machine: a token may be sent there" ;;
+esac
+API="$API_URL/repos/$REPO/releases"
 
 # get <token> <accept> <url> <file>: prints the HTTP status, and fails when it's an error. The token goes to
 # curl on stdin, so it's never in `ps`. curl drops the header when GitHub redirects a download to its storage host.

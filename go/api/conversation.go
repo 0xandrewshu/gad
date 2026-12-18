@@ -17,7 +17,7 @@ import (
 )
 
 // A request's conversation: the user writes on a request, and an agent answers.
-// The checking agent's session isn't kept (--no-session-persistence), so a fresh run gets the request, what was found,
+// The checking agent's session isn't resumed: a fresh run gets the request, what was found,
 // and the conversation so far. A message that comes during a check waits for the check to end, rather than stop it.
 
 // replyRuns is the runKey plan of a reply on a request, whose id is the request's.
@@ -178,7 +178,7 @@ func (a *Agents) reply(ctx context.Context, st Store, q asked) (err error) {
 		author.Dir, author.AddDirs, author.ReadDirs, author.Folders = dirs[0], dirs[1:], append(others, dirsRead...), whole
 		r := author
 		r.Prompt = prompt + after + more
-		d.Reply, err = a.Runner.Run(ctx, r)
+		d.Reply, err = a.runAgent(ctx, st, r)
 		return d, err
 	}
 	save := func(out agent.Reply, read seen) error { return a.saveReply(ctx, st, id, to, session, out, read) }
@@ -196,7 +196,7 @@ func (a *Agents) reply(ctx context.Context, st Store, q asked) (err error) {
 			return err
 		}
 		d, err = a.reviewed(ctx, d, pipeline{
-			attrs: q.attrs(), author: author, next: next, ended: live.ended, rewrote: &rewrote,
+			st: st, attrs: q.attrs(), author: author, next: next, ended: live.ended, rewrote: &rewrote,
 			written: func(d draft) (written, error) { return writtenOn(replyKind, "", d) },
 			material: func(ctx context.Context) (s string, err error) {
 				err = st.View(ctx, func(tx *store.Tx) error { s, err = requestMaterial(ctx, tx, id); return err })

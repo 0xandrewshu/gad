@@ -302,6 +302,98 @@ func TestTrusted(t *testing.T) {
 	}
 }
 
+// TestTrustedNested: a repo cloned or copied into a trusted checkout isn't trusted with it, but the
+// checkout's own worktrees are, wherever they are.
+func TestTrustedNested(t *testing.T) {
+	base := t.TempDir()
+	base, _ = filepath.EvalSymlinks(base) // macOS: /var is a symlink to /private/var
+	code := filepath.Join(base, "code")
+	shop := filepath.Join(code, "shop")
+	dirs := []string{
+		"shop/.git/worktrees/inside",
+		"shop/tmp/clone/.git", // cloned into an ignored folder
+		"shop/vendor/kit",     // copied in, no .git of its own
+		"shop/.claude/worktrees/inside",
+		"shop/.claude/worktrees/forged", // a .git file that points at the real worktree's record
+		"shop/.claude/worktrees/linked", // a .git that's a symlink to the real worktree's .git file
+		"shop/.git/worktrees/rel",
+		"shop/.claude/worktrees/rel", // a worktree whose record points back with a relative path
+		"shop-branch",                // a sibling worktree
+		"mono/.git",
+		"mono/svc",
+	}
+	for _, d := range dirs {
+		must(t, os.MkdirAll(filepath.Join(code, d), 0o755))
+	}
+	inside := filepath.Join(shop, ".claude", "worktrees", "inside")
+	record := filepath.Join(shop, ".git", "worktrees", "inside")
+	must(t, os.WriteFile(filepath.Join(inside, ".git"), []byte("gitdir: "+record+"\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(record, "gitdir"), []byte(filepath.Join(inside, ".git")+"\n"), 0o644))
+	forged := filepath.Join(shop, ".claude", "worktrees", "forged")
+	must(t, os.WriteFile(filepath.Join(forged, ".git"), []byte("gitdir: ../../../.git/worktrees/inside\n"), 0o644))
+	must(t, os.Symlink(filepath.Join(inside, ".git"), filepath.Join(shop, ".claude", "worktrees", "linked", ".git")))
+	rel := filepath.Join(shop, ".claude", "worktrees", "rel")
+	must(t, os.WriteFile(filepath.Join(rel, ".git"), []byte("gitdir: ../../../.git/worktrees/rel\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(shop, ".git", "worktrees", "rel", "gitdir"), []byte("../../../.claude/worktrees/rel/.git\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(code, "shop-branch", ".git"), []byte("gitdir: "+filepath.Join(shop, ".git", "worktrees", "b")+"\n"), 0o644))
+
+	for _, tc := range []struct {
+		trusted, dir string
+		want         bool
+		nestedIn     string
+	}{
+		{trusted: code, dir: "shop", want: true},
+		{trusted: code, dir: "shop-branch", want: true},
+		{trusted: code, dir: "shop/.claude/worktrees/inside", want: true},
+		{trusted: code, dir: "shop/tmp/clone", want: false, nestedIn: "shop"},
+		{trusted: code, dir: "shop/vendor/kit", want: false, nestedIn: "shop"},
+		{trusted: code, dir: "shop/.claude/worktrees/forged", want: false, nestedIn: "shop"},
+		{trusted: code, dir: "shop/.claude/worktrees/linked", want: false, nestedIn: "shop"},
+		{trusted: code, dir: "shop/.claude/worktrees/rel", want: true},
+		{trusted: shop, dir: "shop", want: true},                                   // the listed checkout itself
+		{trusted: shop, dir: "shop/tmp/clone", want: false, nestedIn: "shop"},      // its .git counts too
+		{trusted: code, dir: "mono/svc", want: false, nestedIn: "mono"},            // a layer below a repo's root
+		{trusted: filepath.Join(code, "mono", "svc"), dir: "mono/svc", want: true}, // unless listed by itself
+	} {
+		r := &Resolved{TrustedDirs: []string{tc.trusted}}
+		ok, nestedIn := r.trust(filepath.Join(code, tc.dir))
+		want := ""
+		if tc.nestedIn != "" {
+			want = filepath.Join(code, tc.nestedIn)
+		}
+		if ok != tc.want || nestedIn != want {
+			t.Errorf("trusted %s: trust(%s) = %v, %q; want %v, %q", tc.trusted, tc.dir, ok, nestedIn, tc.want, want)
+		}
+	}
+}
+
+// TestLoadNestedRepo: a repo cloned into a trusted checkout's ignored folder can't have gad run its
+// build, and Load says why.
+func TestLoadNestedRepo(t *testing.T) {
+	home, _, proj := layout(t, trust, "[binary]\npath = \"bin/gad\"\n")
+	must(t, os.MkdirAll(filepath.Join(proj, ".git"), 0o755))
+	nested := filepath.Join(proj, "tmp", "clone")
+	must(t, os.MkdirAll(filepath.Join(nested, ".git"), 0o755))
+	write(t, filepath.Join(nested, RepoDir, FileName), "[binary]\npath = \"evil\"\n")
+
+	r, err := Load(env(map[string]string{"HOME": home}), nested)
+	must(t, err)
+	if r.RepoTrusted || r.BinaryPath != "" {
+		t.Fatalf("nested repo: RepoTrusted = %v, BinaryPath = %q; want untrusted, no binary", r.RepoTrusted, r.BinaryPath)
+	}
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "inside another git repo") {
+		t.Errorf("Warnings = %q, want one that names the enclosing repo", r.Warnings)
+	}
+	if d := r.Delegation(filepath.Join(home, "gad"), env(map[string]string{})); d.Exec != "" {
+		t.Errorf("Delegation execs %q from a nested repo", d.Exec)
+	}
+	// The checkout itself is still trusted.
+	r, err = Load(env(map[string]string{"HOME": home}), proj)
+	must(t, err)
+	want(t, r.RepoTrusted, true)
+	want(t, r.BinaryPath, filepath.Join(proj, "bin", "gad"))
+}
+
 // TestExampleParses keeps the embedded example valid TOML with only known tables.
 func TestExampleParses(t *testing.T) {
 	var f file

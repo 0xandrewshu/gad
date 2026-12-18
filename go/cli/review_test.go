@@ -7,7 +7,7 @@ import (
 	"gad/internal/plan"
 )
 
-// A reply leaves a question open until a review closes it (migration 00018): tasks next offers it, one call can
+// A reply leaves a question open until a review closes it: tasks next offers it, one call can
 // record and close it, and a concern asks again once.
 func TestReplyAndReview(t *testing.T) {
 	t.Parallel()

@@ -248,7 +248,7 @@ limits. It's your own copy of Claude Code: gad doesn't change it, ship it or tou
 
 - **You choose the model, the effort, and how many run at a time** (2 by default), under `[agents]` in the global
   config (`docs/config.example.toml`). The page names a model that Claude Code doesn't know; change it and restart `gad serve`.
-- **It has a full shell,** as you, and not your MCP servers or hooks (README, "Security"). gad saves what it replies,
+- **It has a full shell,** as you, and not your MCP servers or hooks (SECURITY.md). gad saves what it replies,
   after checking it.
 - **Its environment is your shell's in its checkout,** not the server's: before a run, gad starts your login shell
   (`$SHELL -i -l`) in the checkout and takes the variables it ends up with. So `claude`, and what the agent runs, find

@@ -485,7 +485,7 @@ func TestClearedIsResolved(t *testing.T) {
 }
 
 // TestNewPlanWaitsOnADay: a new plan with no appendices whose task waits on a day drafts an external
-// blocker, Not before the day, since there's no date kind (migration 00014).
+// blocker, Not before the day, since there's no date kind.
 func TestNewPlanWaitsOnADay(t *testing.T) {
 	for _, cell := range []string{"Waits on 2099-12-04", "Not before 2099-12-04"} {
 		md := "# P\n\n## Task List\n\n| # | Task | Status | Priority | Brief comments |\n|---|---|---|---|---|\n|| **Phase 1: One** ||||\n" +

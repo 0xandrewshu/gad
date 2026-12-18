@@ -1,6 +1,6 @@
 // Package agent runs one coding agent in the background and returns its reply.
 // The agent has a full shell, so it can do whatever the user
-// running gad can (README, "Security"). The flags only keep it from the hooks, MCP servers, plugins
+// running gad can (SECURITY.md). The flags only keep it from the hooks, MCP servers, plugins
 // and skills of the user or the project.
 package agent
 
@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
+
 	"gad/internal/shellenv"
 )
 
@@ -37,7 +39,9 @@ type Request struct {
 	Prompt  string
 	Schema  string // the JSON schema of the reply
 	Session string // recorded on what the agent changes with gad
-	Model   Model
+	// ClaudeSession is the ID (a UUID) that Claude Code keeps the run's transcript under. Empty, Run picks one.
+	ClaudeSession string
+	Model         Model
 	// ReadOnly gives it no shell, only the tools that read files, so it can't change anything: for an agent that reviews
 	// another's work.
 	ReadOnly bool
@@ -52,7 +56,7 @@ type Model struct {
 // Reply is what it answered.
 type Reply struct {
 	Output  json.RawMessage // a value that fits the schema
-	Session string          // the agent's own session ID; the session itself isn't kept
+	Session string          // the agent's own session ID, which names its transcript
 }
 
 // Problem is why there's no reply.
@@ -110,13 +114,13 @@ const (
 	stopGrace = 3 * time.Second // between asking the agent to stop and killing it
 )
 
-// command is the program. No setting names it, so a cloned repo's config can't choose what runs.
-const command = "claude"
+// claudeCommand is the program. No setting names it, so a cloned repo's config can't choose what runs.
+const claudeCommand = "claude"
 
 // Installed reports whether there's an agent to run: a claude on the PATH of the home folder's environment.
 func (c Claude) Installed() bool {
 	home, _ := os.UserHomeDir() //nolint:errcheck // without one, the folder it's started in is the working one
-	_, err := shellenv.LookPath(command, c.environ(context.Background(), home))
+	_, err := shellenv.LookPath(claudeCommand, c.environ(context.Background(), home))
 	return err == nil
 }
 
@@ -132,7 +136,7 @@ func (c Claude) environ(ctx context.Context, dir string) []string {
 // the agent and whatever it started are stopped.
 func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 	base := c.environ(ctx, r.Dir)
-	bin, err := shellenv.LookPath(command, base) // absolute: it runs in another directory
+	claudePath, err := shellenv.LookPath(claudeCommand, base) // absolute: it runs in another directory
 	if err != nil {
 		return Reply{}, &Error{NotInstalled, err.Error()}
 	}
@@ -262,12 +266,20 @@ func (c Claude) Run(ctx context.Context, r Request) (Reply, error) {
 		}
 	}
 
-	// Nobody else picks what runs: bin is always claude, from an absolute folder on the user's PATH, and it starts without
-	// a shell. What varies (the model, the effort, the folders) is one argument each, and the prompt is on stdin.
+	// Claude Code keeps the transcript under this ID. It's chosen before the run, so that the log names it for one that
+	// gives no reply too.
+	id := r.ClaudeSession
+	if id == "" {
+		id = uuid.NewString()
+	}
+	// claudePath is where claudeCommand ("claude") was found, in an absolute folder on the PATH that the user's shell sets
+	// up in r.Dir. No gad setting or request names the program, and it starts without a shell. What
+	// varies (the model, the effort, the folders) is one argument each, and the prompt is on stdin.
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
-	cmd := exec.CommandContext(ctx, bin, args(settingsFile, instructionsFile, r, dirs[1:])...) //nolint:gosec // as above
+	cmd := exec.CommandContext(ctx, claudePath, append(args(settingsFile, instructionsFile, r, dirs[1:]), "--session-id", id)...) //nolint:gosec // as above
 	if c.Log != nil {
-		c.Log.Debug("Starting an agent", "claude", bin, "model", r.Model.Name, "effort", r.Model.Effort, "folder", dir, "path", shellenv.Get(base, "PATH"))
+		c.Log.Info("Agent session", "claude_session", id, "run", r.Session, "folder", dir)
+		c.Log.Debug("Starting an agent", "claude", claudePath, "model", r.Model.Name, "effort", r.Model.Effort, "folder", dir, "path", shellenv.Get(base, "PATH"))
 	}
 	cmd.Dir, cmd.Env = dir, append(environ(base, dir), env...)
 	cmd.Stdin = strings.NewReader(r.Prompt)
@@ -333,7 +345,7 @@ func args(settingsFile, instructionsFile string, r Request, addDirs []string) []
 	for _, d := range addDirs {
 		a = append(a, "--add-dir", d)
 	}
-	return append(a, "--output-format", "json", "--json-schema", r.Schema, "--no-session-persistence")
+	return append(a, "--output-format", "json", "--json-schema", r.Schema)
 }
 
 // keep are the variables that Claude Code needs to log in, or to find where it's set up.

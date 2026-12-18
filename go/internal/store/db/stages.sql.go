@@ -64,7 +64,7 @@ type InsertRunStageParams struct {
 	UpdatedAt string
 }
 
-// The stages of the runs that gad itself starts (migration 00023). The live one is the claim on what the run is about.
+// The stages of the runs that gad itself starts. The live one is the claim on what the run is about.
 func (q *Queries) InsertRunStage(ctx context.Context, arg InsertRunStageParams) error {
 	_, err := q.db.ExecContext(ctx, insertRunStage,
 		arg.ID,
@@ -85,7 +85,7 @@ func (q *Queries) InsertRunStage(ctx context.Context, arg InsertRunStageParams) 
 }
 
 const lastRunStage = `-- name: LastRunStage :one
-SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at FROM run_stages WHERE entity = ? AND row_id = ? AND kind = ? ORDER BY id DESC LIMIT 1
+SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at, claude_session FROM run_stages WHERE entity = ? AND row_id = ? AND kind = ? ORDER BY id DESC LIMIT 1
 `
 
 type LastRunStageParams struct {
@@ -115,12 +115,13 @@ func (q *Queries) LastRunStage(ctx context.Context, arg LastRunStageParams) (Run
 		&i.Note,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ClaudeSession,
 	)
 	return i, err
 }
 
 const listAllLiveRunStages = `-- name: ListAllLiveRunStages :many
-SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at FROM run_stages INDEXED BY run_stages_live WHERE ended_at IS NULL ORDER BY id
+SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at, claude_session FROM run_stages INDEXED BY run_stages_live WHERE ended_at IS NULL ORDER BY id
 `
 
 // The live stages of every run there is, oldest first, few as in ListLiveRunStages. Without the index's name SQLite reads
@@ -151,6 +152,7 @@ func (q *Queries) ListAllLiveRunStages(ctx context.Context) ([]RunStage, error) 
 			&i.Note,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ClaudeSession,
 		); err != nil {
 			return nil, err
 		}
@@ -166,7 +168,7 @@ func (q *Queries) ListAllLiveRunStages(ctx context.Context) ([]RunStage, error) 
 }
 
 const listLiveRunStages = `-- name: ListLiveRunStages :many
-SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at FROM run_stages WHERE entity = ? AND kind = ? AND ended_at IS NULL ORDER BY id
+SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at, claude_session FROM run_stages WHERE entity = ? AND kind = ? AND ended_at IS NULL ORDER BY id
 `
 
 type ListLiveRunStagesParams struct {
@@ -201,6 +203,7 @@ func (q *Queries) ListLiveRunStages(ctx context.Context, arg ListLiveRunStagesPa
 			&i.Note,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ClaudeSession,
 		); err != nil {
 			return nil, err
 		}
@@ -216,7 +219,7 @@ func (q *Queries) ListLiveRunStages(ctx context.Context, arg ListLiveRunStagesPa
 }
 
 const listPlanRunStages = `-- name: ListPlanRunStages :many
-SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at FROM run_stages WHERE plan_id = ? ORDER BY id
+SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at, claude_session FROM run_stages WHERE plan_id = ? ORDER BY id
 `
 
 // Every stage of the runs about a plan's questions and actions, oldest first, through run_stages_plan_id.
@@ -246,6 +249,7 @@ func (q *Queries) ListPlanRunStages(ctx context.Context, planID sql.NullString) 
 			&i.Note,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ClaudeSession,
 		); err != nil {
 			return nil, err
 		}
@@ -261,7 +265,7 @@ func (q *Queries) ListPlanRunStages(ctx context.Context, planID sql.NullString) 
 }
 
 const listRowRunStages = `-- name: ListRowRunStages :many
-SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at FROM run_stages WHERE entity = ? AND row_id = ? ORDER BY id
+SELECT id, plan_id, machine_id, entity, row_id, session, batch, kind, stage, model, effort, ended_at, outcome, note, created_at, updated_at, claude_session FROM run_stages WHERE entity = ? AND row_id = ? ORDER BY id
 `
 
 type ListRowRunStagesParams struct {
@@ -296,6 +300,7 @@ func (q *Queries) ListRowRunStages(ctx context.Context, arg ListRowRunStagesPara
 			&i.Note,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ClaudeSession,
 		); err != nil {
 			return nil, err
 		}
@@ -324,5 +329,22 @@ type LoseRunStagesParams struct {
 // The live stages of one thing, of any run: their server went away, or another run has what they're about.
 func (q *Queries) LoseRunStages(ctx context.Context, arg LoseRunStagesParams) error {
 	_, err := q.db.ExecContext(ctx, loseRunStages, arg.EndedAt, arg.Entity, arg.RowID)
+	return err
+}
+
+const setStageClaudeSession = `-- name: SetStageClaudeSession :exec
+UPDATE run_stages SET claude_session = ?1, updated_at = ?2
+WHERE session = ?3 AND ended_at IS NULL
+`
+
+type SetStageClaudeSessionParams struct {
+	ClaudeSession sql.NullString
+	UpdatedAt     string
+	Session       string
+}
+
+// Which Claude Code session does the work of a run's live stages: a review of several questions has one for each.
+func (q *Queries) SetStageClaudeSession(ctx context.Context, arg SetStageClaudeSessionParams) error {
+	_, err := q.db.ExecContext(ctx, setStageClaudeSession, arg.ClaudeSession, arg.UpdatedAt, arg.Session)
 	return err
 }

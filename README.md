@@ -1,194 +1,188 @@
-# Gad - agent issue tracker
+# ⛏️ Gad - Agent decisions tracker
 
-Gad keeps the plans your coding agents work from in a database, so that you can see what every agent
-is doing, and answer their questions when it suits you instead of when they get stuck.
+Gad replaces Markdown plans with a web app, to help you make better decisions and keep agents
+doing productive work.
+
+It's built for engineers who want a balance of control and productivity: to be intentional
+about their work while increasing agent productivity. Planning can help you do this, but
+decisions become blockers that halt agent work.
+
+You can think about it like a better Markdown plan system or a local agent issue tracker. But
+its main goal is to surface blockers, minimize their impact and give people time to understand
+the decisions they need to make.
 
 ## The problem
 
-Agents build faster than one person can review. Your judgement becomes the bottleneck:
+Agents build faster than one person can review. Your judgment becomes the bottleneck:
 
-- **Questions pile up.** An agent stops at a design decision, and waits in its terminal until you've
-  loaded enough context to answer. That limits how many agents you can run.
-- **Review comes late.** You want to see the plan and its key pieces before the code is written, not
-  after.
-- **Markdown plans don't scale.** They grow long, each is laid out differently, and nothing can
-  answer "what's waiting on me?" across all of them.
+- **Decisions pile up.** An agent stops at a design decision or needs you to evaluate
+  something, and waits in its terminal until you've loaded enough context to answer. That
+  limits how many agents you can run.
+- **Markdown plans/specs don't scale.** They grow long, each is laid out differently, and you
+  want structured data so you can query plans in bulk and manage their lifecycle consistently.
+- **Agents need a pipeline of work when they're blocked.** You need a lightweight way to create
+  and manage work so you can be ready when you realize that you have no agents working.
+- **Issue trackers are too formal.** Issue trackers like Linear or JIRA are important to
+  collaborate across teams. But you want lightweight plans that you can audit, and ones geared
+  towards engineering work.
 
-## How gad helps
+### How gad helps
 
-- **Plans are structured.** A plan has phases, tasks, notes, blockers and links, stored in SQLite. You
-  and your agents still write it as markdown, and gad syncs the two.
-- **A question blocks one task, not the whole agent.** It's stored on the task that needs the answer,
-  and the agent can pick up the next task that's ready.
-- **One list of what waits on you,** across every plan in the database.
-- **Every change is recorded,** with the agent and session that made it, and can be undone.
-- **Plans stay out of your code.** A plan and its files (notes, research, mockups) are in the database, not in git.
+- **Structured plans for viewing and automating.** Markdown plans are lightweight to create,
+  but you need structure if you want to query them, update them in bulk and do things like
+  track logs.
+- **A focus on blockers and decisions.** Plans aren't there for micromanaging. But just as
+  engineers benefit from design documents and reviews, you want a way for agents to report
+  blockers and move on.
+- **Changes to the plan are tracked.** Every change to a plan is recorded and can be undone.
+  Agents are also instructed to log their work, so you can review their thinking.
+- **Plans stay out of your code.** Markdown plans are a lightweight workflow. But as you work
+  on teams, on larger projects, or with more agents, this gets unwieldy. Gad keeps them in a
+  database instead, not in git.
+- **Work with agents through the web interface.** Gad's web app isn't meant to replace your
+  main terminal session. It's meant to help you look across plans, both active and archived, to
+  think through the design while agents work.
 
-## The pieces
-
-| Piece  | Who uses it     | What it's for                                                                  |
-|--------|-----------------|--------------------------------------------------------------------------------|
-| Skills | You, in an agent | Slash commands for a plan's life: create, review, track, split, close. [List](.claude/skills/readme.md) |
-| CLI    | Agents, scripts | `gad` reads and writes plans, as markdown files or JSON. [Reference](docs/cli.md) |
-| Web UI | You             | `gad serve`: every plan and what blocks it, what agents did (with undo), and requests to close or reorganize plans |
-| API    | The web UI      | JSON for the page, from the same server. Scripts should use the CLI               |
-
-They all work on one SQLite database, `~/.config/gad/gad.db` unless a repo sets its own. It holds every
-plan with its files, comments and history, so back up `~/.config/gad/` with your home folder
-([Backups](docs/cli.md#backups)).
-To share it between computers, one runs `gad serve` and the others join it ([One server for several
-machines](docs/servers.md)), and can run the agents you ask for on its page.
-
-gad is opinionated about how agents work: its skills commit plan changes and carry on to the next task without
-asking, and stop only for what can't be undone (a push, a merge, a deploy, production access, real spend). A project's
-`AGENTS.md` or `CLAUDE.md` changes that.
+You talk to your agent, which uses gad's **skills** and **CLI**. You read and answer in the
+**web page**, `gad serve`.
 
 ## Install
 
-For Linux and macOS, on x86-64 or ARM. There's no Windows build: on Windows, use WSL, with systemd turned on there if you want
-`gad daemon` ([docs/web-page.md](docs/web-page.md)). Installing and updating need github.com and
-raw.githubusercontent.com. The agents that the web page starts run on
-[Claude Code](https://claude.com/claude-code), so install that too if you want them; the rest works without it. They read the environment your login shell sets up (zsh, bash or fish), and start
-the Claude Code on your computer (`claude -p`) with your own login and plan: gad doesn't change it, ship it or touch the
-login, and Anthropic's [terms for Claude Code](https://code.claude.com/docs/en/legal-and-compliance) apply to you. This installs the latest release to `~/.local/bin/gad`:
+```sh
+# 1. gad, to ~/.local/bin
+curl -fsSL \
+  https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
+
+# 2. its skills, so Claude Code knows to use gad to create and execute plans
+#    (it skips any you've changed)
+gad skills install
+```
+
+That's it: gad works with no [configuration](#configuration).
+
+It runs on Linux and macOS (on Windows, use WSL). Only
+[Claude Code](https://claude.com/claude-code) is supported as the agent.
+
+## Using Gad
+
+```bash
+# Start the server in the background
+gad daemon start
+
+# Start it in the foreground
+gad serve
+```
+
+Go to `http://localhost:8989` to view your plans and the gad app
+
+### A typical day
+
+1. **Queue up work.** "Create a plan that ..." in your terminal, in any repository. Answer any
+   blockers it might have.
+2. **Start building.** "Build plan <plan_url>, and give me links to the most urgent blockers"
+3. **Fix blockers and view plans.** Ask your agent about the current blockers, or see them at
+   http://localhost:8989
+4. **Ask an agent to re-prioritize your blockers.** If you have a lot of blockers, ask your
+   agent to triage them so you get the best value for your time. This lets you look across your
+   agents, repositories, and questions to identify the bottlenecks that are slowing your agents
+   down.
+
+gad's skills commit plan changes and carry on to the next task without asking. They stop only
+for what can't be undone (a push, a merge, a deploy, production access, real spend). Your
+project's `AGENTS.md` or `CLAUDE.md` can change that.
+
+That's it. The rest of it is to keep the pipeline full and clearing out blockers just in time.
+
+The page can also close, combine and split plans, and undo what an agent did
+([Web page](docs/web-page.md)).
+
+### Workflows and agent skills
+
+Say these to your agent in your own words.
+
+| When you want to... | Say something like | Skill |
+| --- | --- | --- |
+| Plan before building | "Create a plan to add search autocomplete" | `/plan-create` |
+| Understand a plan and its risks | "Review the plan" | `/plan-review` |
+| Start the work | "The plan's approved, start on it" | none needed |
+| Think about a question later | "Move on" | `/move-on` |
+| Track something you agreed on in chat | "Add that to the plan" | `/update-tasks` |
+| Give a side quest its own plan | "Spin that off into a new plan" | `/plan-spinoff` |
+| Finish up | "Close the plan" | `/plan-complete` |
+
+### Core concepts
+
+- **Plans.** Plans are lightweight groups of tasks. They're a little like projects, but
+  smaller. They're also a little like implementation plans that let you shape the design.
+  - **Tasks and phases.** Tasks are numbered items for the agent to do, and phases are named
+    groups of tasks, so you can look at the work in sequence and thematically.
+  - **Work Log.** A written log of what the agent did. Supplements agent traces and commit
+    history by storing learnings and decisions.
+  - **Artifacts.** Additional context, research notes, and Markdown design files. These include
+    design docs, mockups, research notes, and links to JIRA issues or third-party sources.
+  - **Future TODOs.** Notes to the future. Good for action items the agent raises but you don't
+    want to do. Just say "add as a todo", and check that it's updated in the plan.
+- **Blockers.** Blockers are a key function in gad. Blockers are questions or manual actions
+  that the agent has for you. You can think of them as tasks, but we keep them as their own
+  data type, out of the agent's task list and instead in a Blockers tab within each plan, and
+  across plans.
+- **Requests.** These are open-ended changes you want your agent to make. You can make a
+  request about one plan, or across plans. Think about it as a message you send to an agent.
+  Right now, gad sends the request to `claude -p`. They're meant for things like "close XYZ
+  plans after reviewing", "create this plan", "rewrite this task", or "tell me how the code
+  does XYZ". They let you have conversations with agents outside your main sessions.
+- **Workstations.** This is a combination of repository, worktree (branch/path) and machine.
+  This is a loose proxy for which agent is working on it.
+
+### Tips
+
+- The web interface is helpful but optional. You can simply use gad as a structured way to
+  store plans, and continue to work primarily in your agent interface.
+- The web interface currently has some rough edges: the Request interface is still a bit clunky
+  in how it works with agents, and it's usually easier to work directly with your agent to make
+  changes to gad.
+- Plans are malleable concepts: they can be big or small. They could focus on research, design
+  or implementation. They can stand in isolation, or you can have a hierarchy of plans that
+  multiple agents share.
+- Plan tagging helps organize plans thematically, but you can also link plans and tasks
+  together.
+- Plans can be useful at different zoom levels. They can be a low level plan that requires a
+  lot of work around a specific module. Or they can be a high level plan that manages many
+  agents, over many days, with a queue of projects.
+
+### Configuration
+
+gad needs none. Global settings are in `~/.config/gad/config.toml`, and a repo's
+`<repo>/.config/gad/config.toml` overrides them, key by key, inside that repo.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
+gad config init          # optional: create the global config, with an example of
+                         # every setting beside it
+gad config init --repo   # create a repo's config, to override the global one there
+gad config show          # what's in effect, and where each value came from
 ```
 
-From then on gad updates itself: about once a day it looks for a new release in the background and
-installs it. `gad update` does it right away, and `auto = false` under `[update]` in
-`~/.config/gad/config.toml` turns it off ([Updates](docs/cli.md#updates)). `gad uninstall` removes gad and leaves your plans
-([Uninstall](docs/cli.md#uninstall)).
+Every repo shares one database. A repo that sets its own drops out of the shared list of what's
+waiting on you. All settings: [config.example.toml](docs/config.example.toml).
 
-For the skills, copy the folders in `.claude/skills/` to `~/.claude/skills/`, or to a project's own
-`.claude/skills/`. [docs/plan-skills.md](docs/plan-skills.md) says which ones need each other.
+### Update and remove
 
-To run gad's writing commands yourself, put `export GAD_SESSION=human` in your shell profile. gad
-records who made each change, and finds a Claude Code session on its own.
-
-## Global and per-repo setup
-
-gad works with no config. Settings come in two layers, and a repo's override the global ones:
-
-| Layer  | Where                 | Use it for                                                          |
-|--------|-----------------------|---------------------------------------------------------------------|
-| Global | `~/.config/gad/`      | Your defaults, and the database every repo shares                   |
-| Repo   | `<repo>/.config/gad/` | Optional: a repo that needs its own database, settings or gad build |
-
-Stay on the shared database unless you have a reason not to: `gad blockers list` and `gad serve` only
-see one database at a time, so a repo with its own drops out of your list of what's waiting on you.
-
-`gad config show` prints what's in effect and where each setting came from, and
-`gad config init --repo` starts a repo's config. This repo uses the shared database with its own
-build, which can't upgrade that database, so work on gad can't break your other plans:
-[docs/local_gad.md](docs/local_gad.md).
-
-## Workflows
-
-Lines starting with `/` are typed to your agent; the rest are shell commands.
-
-### Plan first, then build
-
-```text
-/plan-create add autocomplete to search     research it, and store the plan in gad
-/plan-review                                what it touches, the risks, the open questions
-```
-
-A new plan waits for you: "Is this plan ready to start?" holds up its first tasks. Read the plan in `gad serve`, and
-approve it there, or tell the agent. Do this for several plans, and you have reviewed work queued up for whichever agent is free.
-
-### Answer questions on your own time
-
-```text
-/move-on     file the agent's question in the plan, and carry on with other work
-gad serve    open the page: see what's waiting on you, and answer it
-```
-
-Each question holds up only the tasks that need the answer. Once you answer,
-they can go ahead.
-
-You can also answer in the browser, in a plan's Blockers tab in `gad serve`. A button there sends what you saved to
-Claude Code, which checks your answers and replies to what you found unclear. The tasks that wait on an answer
-start once it's been checked.
-
-### See where everything stands
+gad updates itself about once a day.
 
 ```sh
-gad serve                             # every plan, at http://127.0.0.1:8989
-gad daemon start                      # the same page, always on in the background
-gad tasks list --status in_progress   # what's being worked on in this repo
-gad plans list --stale                # this repo's plans nobody has touched in two weeks
+gad update      # update gad now
+gad uninstall   # remove gad, and keep your plans and config
 ```
 
-Add `--all-repos` to cover every repo's plans.
-
-### Keep plans current
-
-```text
-/update-tasks      add work you agreed on in chat that the plan doesn't have
-/plan-spinoff      move a side quest into a plan of its own
-/plan-complete     record what was learned, then close the plan
-```
-
-A plan has one live version, which every agent and branch works on, so a redesign shows everywhere at
-once. A completed or archived plan takes no more answers. To try something without touching the live
-plan, ask an agent for a copy (`gad plans copy`): an ordinary plan, linked to the original. When
-you've picked one, archive the other.
-
-To edit a plan by hand, write it to a file with `gad sync pull <plan> --dir <dir>`, edit it, and run
-`gad sync push <file>`. It merges your edits with any made in the database, and stops if the two conflict.
-
-### Close, combine and undo
-
-In `gad serve`:
-
-- **Plans page:** + New plan, or tick plans, then Update, Archive, Close, Combine (plans of one repo) or
-  Spin off tasks. An agent checks each request first (unmerged work, an agent still on it, to-dos to
-  keep), asks you about anything only you can settle, and gad then makes the changes, or keeps them as a
-  draft for you to apply.
-- **Requests page:** + New request asks for anything in words, such as explaining something. Each
-  request has its own page: the conversation with its agent, its questions to answer, and its notes.
-- **A plan's page:** + New request says what should change in that plan, or has it reviewed, and
-  its Requests tab lists the plan's requests. The agent also links other plans your text is about;
-  Remove takes a link off.
-- **Admin page, Activity tab:** what every agent did, by session. Undo takes back one change or a whole session,
-  and keeps later work; when later work is in the way, an agent can do the undo. `gad changes undo`
-  does the same from a shell.
+The skills don't update themselves: run `gad skills install --replace`, which also replaces
+your own edits to them. `gad uninstall` also leaves them, so delete their folders from
+`~/.claude/skills/` (or a repo's `.claude/skills/`, for `--project`). To delete your plans and
+backups too, for good: `gad uninstall --all --yes`.
 
 ## Security
 
-To report a problem: [SECURITY.md](SECURITY.md). gad is for one person, and it trusts the computer it runs on.
-
-The agents `gad serve` starts have a full shell with your permissions and your login shell's environment, so they
-can do what an agent in your terminal can: read the code and anything around it, run commands, and use `gad`. They don't stop to ask before
-a command. They're told to change nothing you didn't ask for, but that's an instruction rather than a limit,
-and gad can only undo what changed in its database.
-
-An agent that replies to you on the page (a reply, a clarified question, a review, or "Something else instead") changes
-plans only by listing the changes in its reply, and gad makes them when it saves it. It makes one at once only when your
-own words in that thread ask for it and name what it changes (such as "skip 2.3", or "drop this" on the question
-itself; a new task or to-do needs no name), and proposes the rest for you to Apply or Discard. There's one exception: when an
-unfinished task says something that an answer you gave makes wrong (you chose 14 days, and the task still says 180), the agent
-may correct its text to match. gad checks that it quotes your answer, and a second agent has to confirm that the edit follows
-from it and changes nothing else; without that, it's proposed too. A few changes are never made,
-such as deleting a plan or a question, or answering one for you. These limits are kept by the agent's instructions
-and by what gad does with its reply, but the agent still has a shell: it could run `gad` itself. Each change it makes
-is in the question's Conversation and in Activity, where you can undo it.
-
-By default a second agent reviews what an agent writes before you see it: new questions, also those filed by agents in your
-own terminals, and changes to plans. It's there for quality, and doesn't limit what
-agents can do. It takes extra runs from your Claude plan: `agents.reviewer.model = ""` in the global config turns it off.
-
-The page has no login. gad listens only on 127.0.0.1, with the page on one port (8989) and its API on another (8990),
-and refuses what other web sites send, but any account or program on your computer can use the API, including to have
-an agent run commands as you. So don't run it on a shared computer. To share it with your other machines, put the API
-port behind a TLS reverse proxy on a private network, or an SSH tunnel ([One server for several machines](docs/servers.md)):
-anyone who can reach it there can also run commands as you, so share it only with machines and people you'd give a
-shell. Never expose it to the internet. Commands from other machines need a machine's token. `gad daemon start` keeps the page running while
-you're logged in, agents included: they read the checkouts this machine has used ([docs/web-page.md](docs/web-page.md)).
-
-gad itself commits and pushes nothing.
+Read [SECURITY.md](SECURITY.md). The agents that the web page starts have a full shell, as you,
+with your own Claude Code login and plan.
 
 ## Development
 
@@ -196,24 +190,32 @@ Needs Go 1.21 or later, and Node 22.12 or later for the web UI.
 
 ```sh
 make tools hooks   # install the pinned tools and the git hooks
-make ui dev               # build the web UI and bin/gad, and give the checkout a database of its own
+make ui dev        # build the web UI and bin/gad, and give the checkout a database of its own
 bin/gad serve --db repo   # show the plans in a web page, reloading as you edit the code
-make ci                   # the checks CI runs (CI runs the tests as parallel jobs)
+make ci            # the checks CI runs
 ```
 
 Issues are welcome; pull requests aren't open yet: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Docs
 
-`gad --help` lists the commands, and `gad <noun> <verb> --help` explains one.
+`gad --help` lists the commands. Your plans are in `~/.config/gad/`, so
+[back that up](docs/cli.md#backups), and any database that a repo sets for itself.
 
-- [CLI reference](docs/cli.md): every command, sync and merging, blockers, history, config and logs
+- [CLI reference](docs/cli.md): commands, [config](docs/cli.md#config-database-and-logs),
+  [updates](docs/cli.md#updates) and [uninstall](docs/cli.md#uninstall) in full
 - [Web page](docs/web-page.md): `gad serve`, the daemon, and the agents the page runs
-- [Plan skills](docs/plan-skills.md): how the skills fit together, and setting them up in a project
-- [Local development](docs/local_gad.md): this repo's own binary, database, ports and worktrees
-- [Installing and releasing](docs/releasing.md): versions, GitHub Actions, cutting a release
+- [Plan skills](docs/plan-skills.md): what each does, and installing only some
+- [One server for several machines](docs/servers.md)
+- [Local development](docs/local_gad.md) and [releasing](docs/releasing.md)
 - [Schema](docs/guidelines/schema.md) and [CLI](docs/guidelines/cli-interface.md) conventions
+- [Supported features](docs/work-in-progress.md): what's new or unfinished
+
+## About the author
+
+Gad is built by [@0xandrewshu](https://github.com/0xandrewshu).
 
 ## License
 
-[MIT](LICENSE). gad contains code under other licenses: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+[MIT](LICENSE). gad contains code under other licenses:
+[THIRD_PARTY_NOTICES.txt](docs/THIRD_PARTY_NOTICES.txt).

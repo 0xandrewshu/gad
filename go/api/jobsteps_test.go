@@ -184,6 +184,9 @@ func TestJobSteps(t *testing.T) {
 	if err := f.st.DB().QueryRow(`SELECT count(*), count(DISTINCT model), count(DISTINCT batch) FROM run_stages s JOIN machines m ON m.id = s.machine_id WHERE m.title = 'laptop'`).Scan(&n, &models, &batches); err != nil || n != 5 || models != 2 || batches != 1 {
 		t.Errorf("%d stages on the laptop, as %d models in %d batches, %v", n, models, batches, err)
 	}
+	if err := f.st.DB().QueryRow(`SELECT count(*) FROM run_stages WHERE claude_session = 'claude-1'`).Scan(&n); err != nil || n != 4 {
+		t.Errorf("%d stages name a Claude session, want all 4 that ran an agent, %v", n, err)
+	}
 	if f.ran() != 0 {
 		t.Errorf("the server ran %d agents", f.ran())
 	}
@@ -191,7 +194,7 @@ func TestJobSteps(t *testing.T) {
 
 // TestJobStepFails: when the reviewer or the rewrite fails, the first draft is saved, and says so.
 func TestJobStepFails(t *testing.T) {
-	limit := JobReply{Problem: agent.UsageLimit}
+	limit := JobReply{Problem: agent.UsageLimit, Session: "claude-failed"}
 	for _, c := range []struct {
 		name  string
 		look  JobReply // "" output: the reviewer fails
@@ -221,7 +224,26 @@ func TestJobStepFails(t *testing.T) {
 			if got := f.stages(); !strings.HasPrefix(got[len(got)-1], c.stage) {
 				t.Errorf("stages %q", got)
 			}
+			if last.Session != "" {
+				var n int
+				if err := f.st.DB().QueryRow(`SELECT count(*) FROM run_stages WHERE outcome = 'failed' AND claude_session = ?`, last.Session).Scan(&n); err != nil || n != 1 {
+					t.Errorf("%d failed stages name their Claude session, %v", n, err)
+				}
+			}
 		})
+	}
+}
+
+// TestJobRejectedReplyKeepsSession: a reply that doesn't fit saves nothing, but its stage still names the transcript.
+func TestJobRejectedReplyKeepsSession(t *testing.T) {
+	f := newJobFixture(t)
+	w := f.review()
+	if done := f.replies(w, JobReply{Session: "claude-rejected", Output: []byte(`{}`)}); done.Used {
+		t.Fatalf("%+v", done)
+	}
+	var n int
+	if err := f.st.DB().QueryRow(`SELECT count(*) FROM run_stages WHERE claude_session = 'claude-rejected'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d stages name the rejected reply's Claude session, %v", n, err)
 	}
 }
 

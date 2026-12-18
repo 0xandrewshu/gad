@@ -43,9 +43,9 @@ func TestMachinesJoin(t *testing.T) {
 		return code, out.String(), errb.String()
 	}
 	server := filepath.Join(dir, "server")
-	invite := func() string {
+	invite := func(args ...string) string {
 		t.Helper()
-		code, out, errb := gad(server, "box.local", "machines", "invite", "--db", serverDB, "--expires", "10m")
+		code, out, errb := gad(server, "box.local", append([]string{"machines", "invite", "--db", serverDB, "--expires", "10m"}, args...)...)
 		if code != ExitOK || !strings.Contains(errb, "gad machines join") {
 			t.Fatalf("invite: exit %d: %s", code, errb)
 		}
@@ -92,7 +92,7 @@ func TestMachinesJoin(t *testing.T) {
 	}
 	expired, _ := store.NewInviteCode()
 	if err := st.Update(context.Background(), func(tx *store.Tx) error {
-		return tx.AddInvite(context.Background(), store.HashSecret(expired), time.Now().Add(-time.Minute))
+		return tx.AddInvite(context.Background(), store.HashSecret(expired), time.Now().Add(-time.Minute), "")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,14 @@ func TestMachinesJoin(t *testing.T) {
 		t.Fatalf("rename: %s", errb)
 	}
 	old := tokenHash(m.ID)
-	code, out, errb = gad(laptop, "Laptop.home", "machines", "join", "box", invite())
+	// A plain code is only for a new machine, and one made for this machine lets no other in.
+	if code, _, errb := gad(laptop, "Laptop.home", "machines", "join", "box", invite()); code != ExitError || !strings.Contains(errb, "--machine "+m.ID) {
+		t.Errorf("join again with a plain code: exit %d: %s", code, errb)
+	}
+	if code, _, errb := gad(server, "box.local", "machines", "invite", "--db", serverDB, "--machine", "nope"); code == ExitOK {
+		t.Errorf("a code for an unknown machine: exit %d: %s", code, errb)
+	}
+	code, out, errb = gad(laptop, "Laptop.home", "machines", "join", "box", invite("--machine", m.ID))
 	if code != ExitOK {
 		t.Fatalf("join again: exit %d: %s", code, errb)
 	}

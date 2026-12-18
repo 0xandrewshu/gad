@@ -9,7 +9,7 @@ import (
 	"gad/internal/store/db"
 )
 
-// One state model for requests and blockers (migration 00018). Both have a status named by
+// One state model for requests and blockers. Both have a status named by
 // whose turn it is, and a step that says why or how far.
 //
 // A request's moves, and its blockers', are made here and checked by mayMove. A plan blocker's status follows from the

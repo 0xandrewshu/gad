@@ -2,7 +2,7 @@
 SELECT EXISTS (SELECT 1 FROM machines WHERE id = ?) AS found;
 
 -- name: FindMachineByHost :one
--- The machine first seen with a hostname, for a machine without a machine.toml: the backfill of 00017 made one per
+-- The machine first seen with a hostname, for a machine without a machine.toml: an upgrade from before machines made one per
 -- hostname. The oldest, if two share it.
 SELECT id, title FROM machines WHERE host = ? ORDER BY id LIMIT 1;
 
@@ -28,17 +28,17 @@ SELECT id, slug, title, host, joined_at, last_seen_at, revoked_at, created_at, u
 UPDATE machines SET slug = ?, title = ?, updated_at = ? WHERE id = ?;
 
 -- name: InsertInvite :exec
-INSERT INTO machine_invites (id, code_hash, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?);
+INSERT INTO machine_invites (id, for_machine_id, code_hash, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: FindInvite :one
 -- An invite by its code's hash, through the UNIQUE index on code_hash.
-SELECT id, expires_at, used_at FROM machine_invites WHERE code_hash = ?;
+SELECT id, for_machine_id, expires_at, used_at FROM machine_invites WHERE code_hash = ?;
 
 -- name: UseInvite :exec
 UPDATE machine_invites SET machine_id = ?, used_at = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetMachineToken :exec
--- A join: the new token's hash, when, and a revoke undone (the invite is the user saying yes again).
+-- A join: the new token's hash, when, and a revoke undone (the invite named this machine: the user saying yes again).
 UPDATE machines SET token_hash = ?, joined_at = ?, revoked_at = NULL, updated_at = ? WHERE id = ?;
 
 -- name: FindMachineByToken :one
@@ -79,6 +79,9 @@ UPDATE agent_jobs SET machine_id = ? WHERE machine_id = ?;
 
 -- name: MergeMachineInvites :exec
 UPDATE machine_invites SET machine_id = ? WHERE machine_id = ?;
+
+-- name: MergeMachineInviteTargets :exec
+UPDATE machine_invites SET for_machine_id = ? WHERE for_machine_id = ?;
 
 -- name: DeleteMachine :exec
 DELETE FROM machines WHERE id = ?;
