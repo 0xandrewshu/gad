@@ -78,12 +78,15 @@ func TestNotesSingle(t *testing.T) {
 		t.Errorf("render:\n%s", md)
 	}
 
-	// get output goes back into update; unlink the task; move it to Additional Notes, which
-	// renames it.
+	// get output goes back into update; unlink the task; move it to Project Background, which
+	// renames it. Additional Notes are gone: a note is an artifact.
 	got := mustRun(t, "notes", "get", n.ID, "--db", db)
 	mustRunIn(t, got, "notes", "update", n.ID, "--db", db)
-	n = noteOf(t, mustRun(t, "notes", "update", n.ID, `{"task_id": null, "kind": "additional"}`, "--db", db))
-	if n.TaskID != "" || n.Kind != plan.NoteAdditional || n.Slug != "additional_1" {
+	if code, _, stderr := runWith("", "notes", "update", n.ID, `{"kind": "additional"}`, "--db", db); code != ExitError || !strings.Contains(stderr, "gad artifacts create") {
+		t.Errorf("update to kind additional: exit %d, %s", code, stderr)
+	}
+	n = noteOf(t, mustRun(t, "notes", "update", n.ID, `{"task_id": null, "kind": "background"}`, "--db", db))
+	if n.TaskID != "" || n.Kind != plan.NoteBackground || !strings.HasPrefix(n.Slug, "background_") {
 		t.Errorf("updated: %+v", n)
 	}
 
@@ -131,7 +134,7 @@ func TestNotesBulk(t *testing.T) {
 	out := mustRunIn(t, body, "notes", "create", "--db", db)
 	checkSchema(t, "notes.v1.json", out)
 	made := notesOf(t, out)
-	if len(made) != 2 || made[0].Slug != "background_1" || made[1].Slug != "background_2" /* background-7 is ignored */ {
+	if len(made) != 2 || made[0].Slug != "background_2" || made[1].Slug != "background_3" /* background-7 is ignored */ {
 		t.Fatalf("created %+v", made)
 	}
 
@@ -152,7 +155,7 @@ func TestNotesBulk(t *testing.T) {
 
 	// list output, piped into delete, deletes them all; their history is recorded.
 	list := mustRun(t, "notes", "list", basicID, "--kind", "background", "--db", db)
-	if n := len(notesOf(t, mustRunIn(t, list, "notes", "delete", "--db", db))); n != 2 {
+	if n := len(notesOf(t, mustRunIn(t, list, "notes", "delete", "--db", db))); n != 3 { // and the one that basic has
 		t.Fatalf("deleted %d", n)
 	}
 	var h ChangeList

@@ -24,10 +24,10 @@ const humanSession = "human"
 var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // writes reports whether noun verb, run with args, may write to the database: create, update and
-// delete on every noun, `sync push`, `tasks next`, `tasks move`, `changes undo`, `requests cancel`, `plans replace`, `plans copy`, `plans tag`, `artifacts import`, `machines invite`, `machines merge`, `machines revoke`, and `start` and `finish`, unless --dry-run is given.
+// delete on every noun, `sync push`, `tasks next`, `tasks move`, `changes undo`, `requests cancel`, `requests apply`, `requests discard`, `requests propose`, `requests reopen`, `requests retry`, `requests unlink`, `plans replace`, `plans copy`, `plans tag`, `artifacts import`, `machines invite`, `machines merge`, `machines revoke`, and `start` and `finish`, unless --dry-run is given.
 func writes(noun, verb string, args []string) bool {
 	crud := slices.Contains([]string{"create", "update", "delete"}, verb)
-	if !crud && !slices.Contains([]string{"sync push", "tasks next", "tasks move", "changes undo", "runs start", "tasks start", "tasks finish", "requests cancel", "plans replace", "plans copy", "plans tag", "artifacts import", "machines invite", "machines merge", "machines revoke"}, noun+" "+verb) {
+	if !crud && !slices.Contains([]string{"sync push", "tasks next", "tasks move", "changes undo", "runs start", "tasks start", "tasks finish", "requests cancel", "requests apply", "requests discard", "requests propose", "requests reopen", "requests retry", "requests unlink", "plans replace", "plans copy", "plans tag", "artifacts import", "machines invite", "machines merge", "machines revoke"}, noun+" "+verb) {
 		return false
 	}
 	v, dry := flagValue(args, "dry-run")
@@ -110,6 +110,11 @@ func (env Env) session(args []string, write bool) (id string, refuse string) {
 	case id == "":
 		return id, "this command writes, and every write records its session: " + how
 	case id == humanSession:
+		if name := env.agentEnv(); name != "" {
+			return id, "session human marks a change as a person's, and " + name + " is set, so an agent is running this command: " +
+				"use the session ID your agent has (CLAUDE_CODE_SESSION_ID in Claude Code). A person working in this " +
+				"terminal unsets " + name + " first, or uses a shell without it"
+		}
 		return id, ""
 	case !sessionIDRe.MatchString(id):
 		return id, fmt.Sprintf("session %q: want letters, digits, '.', '_' and '-' only", id)
@@ -132,6 +137,18 @@ func (env Env) session(args []string, write bool) (id string, refuse string) {
 		}
 	}
 	return id, ""
+}
+
+// agentEnv names the environment variable that shows an agent is running the command, or "" when none
+// does: CLAUDE_CODE_SESSION_ID, CLAUDECODE or AI_AGENT. It is a guard against a mistake, not a lock: an agent
+// that clears the variables passes.
+func (env Env) agentEnv() string {
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "AI_AGENT"} {
+		if env.Getenv(k) != "" {
+			return k
+		}
+	}
+	return ""
 }
 
 // exists reports whether path names a file, through env.Stat when it's set.

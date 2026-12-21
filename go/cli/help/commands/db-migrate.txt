@@ -1,0 +1,16 @@
+usage: gad db migrate [--check] [--db <path>] [--json]
+
+Apply this gad's database migrations, after a backup. For the shared database, a release does that
+by itself, at its first command; a prerelease (dev, alpha, beta or rc) only here, since its
+migrations can still change before the release, and every gad older than it refuses the database
+once they're applied. Another database any gad migrates by itself. Prints what it did, the backup,
+and two ways back: to an older gad (which can't restore it itself), copy the backup over the
+database with every gad stopped; or put its plans back with gad db backup-restore, at this gad's
+version. --json prints {"db", "from", "to", "migrated", "pending", "backup", "restore", "go_back"}.
+--check only says whether there's something to do (pending), and changes nothing. A database
+that's up to date is left as it is; one that isn't there is created, at this gad's version. A gad
+built in a checkout never creates or migrates the shared database.
+
+example:
+  gad db migrate
+see also: gad db backup-ls --help · gad db backup-restore --help · gad update --help

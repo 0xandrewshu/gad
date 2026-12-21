@@ -99,7 +99,7 @@ func runCreateRequest(env Env, args []string) int {
 	}
 	data, _, err := readInput(env, argAt(pos, 0))
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	in, plans, tasks, err := decodeRequest(data)
 	if err != nil {
@@ -230,7 +230,7 @@ func runUpdateRequest(env Env, args []string) int {
 	}
 	data, _, err := readInput(env, argAt(pos, 1))
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantFields)
 	}
 	in, err := decodeRequestUpdate(data)
 	if err != nil {

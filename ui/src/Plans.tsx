@@ -1,11 +1,12 @@
 import { Pause } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type RefObject } from 'react'
-import { Fold } from './components/icons'
+import { Band, FoldToggle } from './components/Band'
 import { LABEL, TURN } from './states'
 import { Button } from './components/Button'
 import { CopyIcon } from './components/CopyIcon'
 import { LocalDay } from './components/LocalDay'
 import { DataTable, type Column as TableColumn } from './components/DataTable'
+import { PickPage, PickRest, usePicked, type Pick } from './components/PickPage'
 import { Drawer } from './components/Drawer'
 import { RequestDrawer } from './components/RequestDrawer'
 import { Tag } from './components/Tag'
@@ -93,7 +94,7 @@ export function Plans() {
 function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; error?: string; saveTags: SaveTags; savePriority: SavePriority }) {
   const [sort, setSort] = useState(() => readSort(location.search))
   const [filters, setFilters] = useState(() => readFilters(location.search))
-  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  const { picked, setPicked, pick, rest, forget } = usePicked()
   const [asking, setAsking] = useState<Action>()
   const [pausing, setPausing] = useState(false) // asking before pausing plans with a task in progress
   const [refused, setRefused] = useState<string[]>([]) // the plans gad didn't pause or resume, and why
@@ -164,6 +165,7 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
   function change(to: Partial<Filters>) {
     const next = { ...filters, ...to }
     setFilters(next)
+    forget()
     show(sort, next)
   }
   function sortBy(column: Column) {
@@ -175,14 +177,6 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
   function list(plans: Plan[]) {
     const repos = [...new Set(plans.map((p) => p.repo).filter((r) => r !== null))].sort()
     const chosen = plans.filter((p) => picked.has(p.slug))
-    function pick(slugs: string[], on: boolean) {
-      const next = new Set(picked)
-      for (const s of slugs) {
-        if (on) next.add(s)
-        else next.delete(s)
-      }
-      setPicked(next)
-    }
     /** Pauses or resumes the picked plans; the list shows it once gad has, and the picks are cleared. */
     async function setStatus(to: 'paused' | 'active') {
       const failed = await changeStatus(chosen, to)
@@ -263,6 +257,7 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
         </div>
         <ActionBar
           picked={chosen}
+          rest={<PickRest rest={rest} pick={pick} />}
           tags={<BulkTagEditor plans={chosen} all={tags} save={saveTags} />}
           clear={() => setPicked(new Set())}
           open={setAsking}
@@ -311,38 +306,22 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
           }
           // Grouped by status: each state is a band, with its sub-states under it, and every one folds.
           // While searching every group is open, so the arrows give way to blanks that keep the titles in line.
-          const fold = (key: string, title: string) =>
-            filters.q.trim() !== '' ? (
-              <span className="fold-toggle" aria-hidden="true" />
-            ) : (
-              <button type="button" className="fold-toggle" aria-expanded={isOpen(key, filters)} aria-label={`${isOpen(key, filters) ? 'Collapse' : 'Expand'} ${title} plans`} onClick={() => change(toggleFold(key, filters))}>
-                <Fold open={isOpen(key, filters)} />
-              </button>
-            )
+          const fold = (key: string) => ({ open: isOpen(key, filters), onToggle: filters.q.trim() !== '' ? undefined : () => change(toggleFold(key, filters)) })
           return (
-            <section key={s.key} className="state" aria-label={`${s.title} plans`}>
-              <div className={`band band-${s.key}`}>
-                <h2>
-                  {fold(s.key, s.title)}
-                  <StateMark state={s.key} />
-                  {s.title} <span className="num">{s.plans.length}</span>
-                </h2>
-                <p>{bandNote(s)}</p>
-              </div>
-              {isOpen(s.key, filters) &&
-                (s.subs
-                  ? s.subs.map((sub) => (
-                      <section key={sub.key} className="substate" aria-label={`${s.title}: ${sub.title}`}>
-                        <h3>
-                          {fold(sub.key, sub.title)}
-                          {sub.title} <span className="num">{sub.plans.length}</span>
-                          {SUB_NOTES[sub.key] && <small className="soft">{SUB_NOTES[sub.key]}</small>}
-                        </h3>
-                        {isOpen(sub.key, filters) && table(sub)}
-                      </section>
-                    ))
-                  : table(s))}
-            </section>
+            <Band key={s.key} name={s.key} title={s.title} of="plans" count={s.plans.length} note={bandNote(s)} icon={<StateMark state={s.key} />} {...fold(s.key)}>
+              {s.subs
+                ? s.subs.map((sub) => (
+                    <section key={sub.key} className="substate" aria-label={`${s.title}: ${sub.title}`}>
+                      <h3>
+                        <FoldToggle of={`${sub.title} plans`} {...fold(sub.key)} />
+                        {sub.title} <span className="num">{sub.plans.length}</span>
+                        {SUB_NOTES[sub.key] && <small className="soft">{SUB_NOTES[sub.key]}</small>}
+                      </h3>
+                      {isOpen(sub.key, filters) && table(sub)}
+                    </section>
+                  ))
+                : table(s)}
+            </Band>
           )
         })}
       </>
@@ -356,7 +335,7 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
   sort: Sort
   sortBy: (c: Column) => void
   picked: Set<string>
-  pick: (slugs: string[], on: boolean) => void
+  pick: Pick
   group: string
   filters: Filters
   toggleTag: (tag: string) => void
@@ -365,14 +344,11 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
   savePriority: SavePriority
   showWorkspaces: (p: Plan) => void
 }) {
-  const can = plans.map((p) => p.slug)
   const now = useNow(60_000) // the cells' tint fades as time passes, even when no plan changes
   const columns: TableColumn<Plan, Column | 'pick' | 'repo' | 'actions'>[] = [
     {
       key: 'pick',
-      label: can.length > 0 && (
-        <input type="checkbox" aria-label={`Select all in ${group}`} checked={can.every((s) => picked.has(s))} onChange={(e) => pick(can, e.target.checked)} />
-      ),
+      label: (shown) => <PickPage of={group} shown={shown.map((p) => p.slug)} keys={plans.map((p) => p.slug)} picked={picked} pick={pick} />,
       cell: (p) => (
         <input
           type="checkbox"
@@ -466,6 +442,8 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
   return (
     <DataTable
       className="plans"
+      of={['plan', 'plans']}
+      view={Object.keys(NO_FILTERS).map((k) => filters[k as keyof typeof NO_FILTERS])} // not the folds, which are among them
       columns={columns}
       rows={plans}
       rowKey={(p) => p.id}

@@ -64,6 +64,19 @@ func TestLoad(t *testing.T) {
 			want(t, r.PollBackups, 2)
 			want(t, r.Sources[KeyPollHours], SourceGlobal)
 		}},
+		{name: "backup defaults", cwd: "-", check: func(t *testing.T, r *Resolved, _, _, _ string) {
+			want(t, r.Backups, Backups{MaxManual: 10, MaxAuto: 20})
+			want(t, r.Sources[KeyMaxManual], SourceDefault)
+			want(t, r.Sources[KeyBackupFolder], SourceUnset)
+		}},
+		{name: "backups set", global: "[db]\nmax_manual_backups = 3\nmax_auto_backups = 1\nbackup_folder = \"~/baks\"\n", cwd: "-", check: func(t *testing.T, r *Resolved, home, _, _ string) {
+			want(t, r.Backups, Backups{MaxManual: 3, MaxAuto: 1, Folder: filepath.Join(home, "baks")})
+			want(t, r.Sources[KeyMaxAuto], SourceGlobal)
+			want(t, r.Values[KeyBackupFolder], any(filepath.Join(home, "baks")))
+		}},
+		{name: "a relative backup folder", global: "[db]\nbackup_folder = \"baks\"\n", cwd: "-", check: func(t *testing.T, r *Resolved, _, g, _ string) {
+			want(t, r.Backups.Folder, filepath.Join(g, "baks"))
+		}},
 		{name: "no files", cwd: "-", check: func(t *testing.T, r *Resolved, home, g, _ string) {
 			want(t, r.DBPath, filepath.Join(g, DBName))
 			want(t, r.LogLevel, "info")
@@ -153,8 +166,8 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// TestServePort: for each of the two ports, the env var beats .config/gad/env, which beats the config files; an
-// untrusted repo's .config/gad/env is ignored.
+// TestServePort: for each of the two ports, the env var beats the repo's config.toml, which beats the global one. A
+// checkout's old .config/gad/env is no longer read, and a trusted repo's gets a warning.
 func TestServePort(t *testing.T) {
 	for _, p := range []struct {
 		key, field, env, other string
@@ -172,12 +185,11 @@ func TestServePort(t *testing.T) {
 			{name: "default", global: trust, want: p.def, source: SourceDefault},
 			{name: "global", global: global, want: 5001, source: SourceGlobal},
 			{name: "repo", global: global, repo: repoPort, want: 5002, source: SourceRepo},
-			{name: "env file", global: global, repo: repoPort, envFile: "# mine\n" + p.other + "=8010\n" + p.env + "=8011\n", want: 8011, source: SourceEnvFile},
-			{name: "env file without the port", global: global, repo: repoPort, envFile: p.other + "=8010\n", want: 5002, source: SourceRepo},
+			{name: "old env file", global: global, repo: repoPort, envFile: "# mine\n" + p.other + "=8010\n" + p.env + "=8011\n", want: 5002, source: SourceRepo},
 			{name: "env var", global: global, repo: repoPort, envFile: p.env + "=8011\n", env: "5003", want: 5003, source: "env:" + p.env},
 			{name: "untrusted", repo: repoPort, envFile: p.env + "=8011\n", want: p.def, source: SourceDefault},
 			{name: "bad config", global: "[serve]\n" + p.field + " = 0\n", err: p.key + ": must be 1 to 65535, not 0"},
-			{name: "bad env file", global: trust, envFile: p.env + "=x\n", err: "env: " + p.env + `: "x" is not a port`},
+			{name: "bad old env file", global: trust, envFile: p.env + "=x\n", want: p.def, source: SourceDefault},
 			{name: "bad env var", env: "70000", err: p.env + ": must be 1 to 65535, not 70000"},
 		} {
 			t.Run(p.field+" "+tc.name, func(t *testing.T) {
@@ -200,6 +212,8 @@ func TestServePort(t *testing.T) {
 				want(t, got, tc.want)
 				want(t, r.Sources[p.key], tc.source)
 				want(t, r.Values[p.key], any(tc.want))
+				warned := strings.Contains(strings.Join(r.Warnings, "\n"), "doesn't read that file any more")
+				want(t, warned, tc.envFile != "" && strings.Contains(tc.global, "trusted_dirs"))
 			})
 		}
 	}
@@ -220,6 +234,11 @@ func TestLoadErrors(t *testing.T) {
 		{name: "negative backups", global: trust, repo: "[log]\nmax_backups = -1\n", want: "must be 0 to 100"},
 		{name: "negative rotate hours", global: "[log]\nrotate_hours = -1\n", want: "log.rotate_hours: must be 0 (rotate by size only) to 8760, not -1"},
 		{name: "too many poll backups", global: "[log]\npoll_max_backups = 101\n", want: "log.poll_max_backups: must be 0 to 100"},
+		{name: "no manual backups", global: "[db]\nmax_manual_backups = 0\n", want: "db.max_manual_backups: must be 1 to 1000, not 0"},
+		{name: "too many automatic backups", global: "[db]\nmax_auto_backups = 1001\n", want: "db.max_auto_backups: must be 1 to 1000"},
+		{name: "empty backup folder", global: "[db]\nbackup_folder = \"\"\n", want: "db.backup_folder: empty path"},
+		{name: "a repo limits backups", global: trust, repo: "[db]\nmax_auto_backups = 1\n", want: "read from the global config only"},
+		{name: "an untrusted repo moves backups", repo: "[db]\nbackup_folder = \"x\"\n", want: "read from the global config only"},
 		{name: "negative stale days", global: "[plans]\nstale_after_days = -1\n", want: "plans.stale_after_days: must be 0 or more"},
 		{name: "update.auto isn't a boolean", global: "[update]\nauto = \"install\"\n", want: "update.auto"},
 		{name: "update.check_hours is 0", global: "[update]\ncheck_hours = 0\n", want: "update.check_hours: must be 1 to 8760, not 0"},
@@ -406,7 +425,7 @@ func TestExampleParses(t *testing.T) {
 	}
 	// Every key appears in it, commented out.
 	for _, k := range Keys {
-		if k == KeyBinaryPath {
+		if k == KeyBinaryPath || k == KeyDBUse {
 			continue // repo-only
 		}
 		name := k[strings.LastIndex(k, ".")+1:]
@@ -430,7 +449,8 @@ func TestRepoExampleParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range Keys {
-		if k == KeyTrustedDirs || k == KeyUpdateAuto || k == KeyUpdateHours || k == KeyServeHosts || k == KeyServeAgents ||
+		if k == KeyTrustedDirs || k == KeyUpdateAuto || k == KeyUpdateHours || k == KeyUpdateChannel || k == KeyUpdateRCRepo || k == KeyUpdateDevRepo || k == KeyServeHosts || k == KeyServeAgents ||
+			k == KeyMaxManual || k == KeyMaxAuto || k == KeyBackupFolder ||
 			strings.HasPrefix(k, "agents.") && k != KeyReadDirs {
 			continue // global only
 		}
@@ -613,6 +633,32 @@ func TestUntrustedDanglingSymlink(t *testing.T) {
 	}
 }
 
+// TestUntrustedUseRepoSymlink: db.use = "repo" follows the same rule as a db.path: a link at the repo's database that
+// leads outside it isn't followed for an untrusted repo, and one that stays inside is.
+func TestUntrustedUseRepoSymlink(t *testing.T) {
+	for _, tc := range []struct {
+		name, to string
+		kept     bool
+	}{{"outside", "../../../outside.db", false}, {"inside", "other.db", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _, repo := layout(t, "", "[db]\nuse = \"repo\"\n")
+			db := filepath.Join(repo, RepoDir, DBName)
+			must(t, os.WriteFile(filepath.Join(filepath.Dir(db), tc.to), nil, 0o600))
+			must(t, os.Symlink(tc.to, db))
+			r, err := Load(env(map[string]string{"HOME": home}), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := r.DBUse == UseRepo; got != tc.kept {
+				t.Errorf("DBUse = %q", r.DBUse)
+			}
+			if got := !strings.Contains(strings.Join(r.Warnings, " "), "db.use (outside the repo)"); got != tc.kept {
+				t.Errorf("warnings = %q", r.Warnings)
+			}
+		})
+	}
+}
+
 // TestHandoverBadTrustedDirs: a type error in trusted_dirs (after a valid entry) trusts nothing.
 func TestHandoverBadTrustedDirs(t *testing.T) {
 	home, _, repo := layout(t, "[delegation]\ntrusted_dirs = [\"~/code\", 1]\n", "[binary]\npath = \"gad\"\n")
@@ -792,5 +838,98 @@ func TestServeHosts(t *testing.T) {
 	write(filepath.Join(repo, RepoDir, FileName), "[serve]\nhosts = [\"box.example.com\"]\n")
 	if _, err := Load(env, repo); err == nil || !strings.Contains(err.Error(), "global config only") {
 		t.Errorf("a repo's: %v", err)
+	}
+}
+
+// TestAgentsOn: the server on the shared database and the one on a checkout's own are turned on and off apart: the
+// global config's serve.agents is the shared one's, and the checkout's config.toml's its own, off when left out.
+func TestAgentsOn(t *testing.T) {
+	for name, c := range map[string]struct {
+		global, repo string
+		untrusted    bool
+		shared, own  bool
+		source       string // of what config show says in the checkout
+	}{
+		"neither":                   {source: SourceDefault},
+		"shared only":               {global: "true", shared: true, source: SourceDefault},
+		"own only":                  {global: "false", repo: "true", own: true, source: SourceRepo},
+		"both":                      {global: "true", repo: "true", shared: true, own: true, source: SourceRepo},
+		"own turned off":            {global: "true", repo: "false", shared: true, source: SourceRepo},
+		"a repo that isn't trusted": {repo: "true", untrusted: true, source: SourceDefault},
+	} {
+		t.Run(name, func(t *testing.T) {
+			global, repo := "", "[db]\nuse = \"repo\"\n"
+			if c.global != "" {
+				global = "[serve]\nagents = " + c.global + "\n"
+			}
+			if !c.untrusted {
+				global += trust
+			}
+			if c.repo != "" {
+				repo += "[serve]\nagents = " + c.repo + "\n"
+			}
+			home, _, dir := layout(t, global, repo)
+			r, err := Load(env(map[string]string{"HOME": home}), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if on, by := r.AgentsOn(false); on != c.shared || by != agentsSharedSetting {
+				t.Errorf("shared: %v by %s, want %v", on, by, c.shared)
+			}
+			if on, by := r.AgentsOn(true); on != c.own || by != agentsOwnSetting {
+				t.Errorf("own: %v by %s, want %v", on, by, c.own)
+			}
+			if r.Values[KeyServeAgents] != c.own || r.Sources[KeyServeAgents] != c.source {
+				t.Errorf("shown in the checkout: %v from %s, want %v from %s", r.Values[KeyServeAgents], r.Sources[KeyServeAgents], c.own, c.source)
+			}
+			if c.untrusted && !strings.Contains(strings.Join(r.Warnings, "\n"), KeyServeAgents) {
+				t.Errorf("an untrusted repo's serve.agents isn't named as ignored: %q", r.Warnings)
+			}
+		})
+	}
+
+	// A checkout on the shared database shows the shared one's setting: it's what a server there goes by.
+	home, _, dir := layout(t, trust+"[serve]\nagents = true\n", "[serve]\nagents = false\n")
+	r, err := Load(env(map[string]string{"HOME": home}), dir)
+	must(t, err)
+	want(t, r.Values[KeyServeAgents], any(true))
+	want(t, r.Sources[KeyServeAgents], SourceGlobal)
+
+	// A checkout's build run in another directory still goes by its checkout's setting.
+	home, _, dir = layout(t, trust, "[serve]\nagents = true\n")
+	r, err = LoadBuild(env(map[string]string{"HOME": home}), home, dir)
+	must(t, err)
+	if on, _ := r.AgentsOn(true); !on {
+		t.Error("a build run elsewhere: its checkout's agents are off")
+	}
+	want(t, r.Sources[KeyServeAgents], SourceBuildFile)
+}
+
+// TestDeprecatedEnv: each env var that overrides a setting still works, with a warning naming what to use instead, except
+// in an agent gad serve started, whose server set them.
+func TestDeprecatedEnv(t *testing.T) {
+	home, _, repo := layout(t, trust, "")
+	vars := map[string]string{
+		"HOME": home, "GAD_DB": filepath.Join(home, "x.db"), "GAD_ACTOR": "bot", "GAD_LOG_LEVEL": "warn",
+		"GAD_UI_PORT": "8100", "GAD_API_PORT": "8101",
+	}
+	r, err := Load(env(vars), repo)
+	must(t, err)
+	want(t, r.Actor, "bot")
+	got := strings.Join(r.Warnings, "\n")
+	for _, name := range []string{"GAD_DB", "GAD_ACTOR", "GAD_LOG_LEVEL", "GAD_UI_PORT", "GAD_API_PORT"} {
+		if !strings.Contains(got, name+" is deprecated") {
+			t.Errorf("no warning for %s: %q", name, got)
+		}
+	}
+	if !strings.Contains(got, "use --db, or db.path") {
+		t.Errorf("the warning doesn't say what to use: %q", got)
+	}
+
+	vars["AI_AGENT"] = ServeAgentMark
+	r, err = Load(env(vars), repo)
+	must(t, err)
+	if strings.Contains(strings.Join(r.Warnings, "\n"), "deprecated") {
+		t.Errorf("a server's agent is warned: %q", r.Warnings)
 	}
 }

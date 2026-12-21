@@ -10,13 +10,21 @@ the page keeps what's folded in its address. Within each, the most recently chan
 heading sorts them all by it (again for the other way round). **Progress** is greener the more of a plan's tasks are done. **Attention** says how many questions and actions
 wait on you now, then how many of those are at highest and high priority, and sorts by those first. Picking plans shows a bar to change their state (Pause or
 Resume, Close, Reopen) or priority, or manage their tasks (Update, Combine, Spin off). With
-a plan that has an unfinished request among them, it only pauses, resumes, tags and sets priorities. Click a plan to read it at `/plans/<slug>`: the plan's markdown as a page, with where it stands
-at the top, its contents on the left and its tasks on the right. The page groups the Work Log by phase,
-which the markdown doesn't. The pages show the database, so an edited file shows after `gad sync push`.
+a plan that has an unfinished request among them, it only pauses, resumes, tags and sets priorities. Click a plan to read it at `/plans/<slug>`, with its slug and ID under its title, each copied by a click, and tabs under those:
+
+- **Summary** (`#summary`): how much is done, the plan's status and priority, which you can change there, and how many tasks are ready (not on a paused or closed plan, whose tasks agents don't start); then its objective, related
+  plans, Task List and its other sections.
+- **Details** (`#details`): the Task Breakdown and the Work Log, which the page groups by phase and the markdown doesn't. A
+  plan with neither has no such tab.
+- **Requests** (`#requests`) and **Blockers** (`#blockers`, below).
+
+The first two have their contents on the left and the plan's files and web pages on the right, each with links to its
+tasks. A link to a task, a Work Log entry or a section opens the tab it's in. The pages show the database, so an edited file shows after `gad sync push`.
 
 An open page follows the database: within about 2 seconds of a change by any agent or command, it shows
 the new plans, tasks and blockers, and keeps your place and what you've written. It checks only while its
-tab can be seen, and when you come back to it. If gad stops answering, the page says it's not up to date. The files
+tab can be seen, and when you come back to it. A page opened in a background tab still loads once, so its tab has
+the plan's or request's title. If gad stops answering, the page says it's not up to date. The files
 of a plan aren't in the database, so an edited one shows after a reload.
 
 A task's files and web pages show as short links under its Brief comments. A web page opens in a new
@@ -37,7 +45,7 @@ whoever reaches the API's can act as you.
 prints (each plan's `tags` included, which the Plans page shows and filters by: `?tags=a,b`, with `&tag_mode=except`
 to hide those plans instead; the Blockers page and the Admin page's Activity tab take the same, for the plans their rows belong to; on the Blockers page, a request has the tags of the plans it's about), with what the Plans page shows besides: each plan's `workspaces` (where agents started or finished its tasks), `yours`
 (its questions and actions that wait on the user now).
-`GET /api/plans/<slug>` is made for the page and can change with it, so a script should use `gad plans get`.
+`GET /api/plans/<slug>` is made for the page and can change with it, so a script should use `gad plans get --json`.
 
 The Plans page also sets tags: **+ Tag** under a plan's title edits that plan's, and **Tags** in the bar over the
 picked plans edits theirs. Both send `POST /api/plans/tags` with `{"plans": [slugs], "add": [tags], "remove": [tags]}`,
@@ -48,7 +56,7 @@ one change on the Activity tab of the Admin page, which can undo it. A script sh
 "Completed 2.1 Add the endpoint", each with its `subjects`: what it changed and how, such as Task and Update, or Plan
 and Unlink for a row that ties two things together, most telling first. One session's changes to a plan, each within a minute of the next, are one entry,
 and so are the answers you save to one question within an hour. It takes `plan` and `repo` (one each), `tag` and
-`not_tag` (these two can be repeated, as on `GET /api/v1/plans`), `who` (`user` or `agent`) and `kind` (`plan`, `answer`, `task` or `file`), and sends 100 entries at a time: `after` is the `next` of the page before.
+`not_tag` (these two can be repeated, as on `GET /api/v1/plans`), `who` (`user` or `agent`) and `kind` (`plan`, `answer`, `task` or `file`), and sends a page of entries, `page` (from 1) of `size` (25, at most 100), with the `total` on every page.
 A script should use `gad changes list`.
 
 The **Admin** page has five tabs, each with its own address: **Activity** (`/admin/activity`), **Machines**
@@ -59,7 +67,7 @@ open them.
 The **Activity** tab shows that list as a table a day, with each entry's time, first subject and change,
 sentence, plan and who made it. **Group by** shows it as one timeline (the default), by session, or with each entry's gad
 commands, and the filters are kept in the address. An entry opens to show what changed, where, and a command that resumes the agent's session. **Undo**, on an entry,
-or **Undo all** on a session, first says what would go back and which tasks were started since, whose code stays. It's
+or **Undo all** on a session, for its changes that show under it on that page, first says what would go back and which tasks were started since, whose code stays. It's
 `POST /api/undo` with the entries' `changes` (or a `session`, in a `plan`) and `dry_run`. An undo is saved as a request of
 kind `undo`, done at once, with its own number, as `gad changes undo` is too. When later work is in the way, nothing
 changes, and the page gives the `gad changes undo` command for an agent.
@@ -67,19 +75,19 @@ changes, and the page gives the `gad changes undo` command for an agent.
 The **Runtime** tab says which gad is serving (its version, binary, and whether it was built in a checkout), and
 the database it serves and whether that's the shared one. The **Configs** tab has the config files and the values in
 effect, as `gad config show` prints them. Both read `GET /api/server`, which has them as the server loaded them when it started.
-The **Logs** tab shows the last lines of the server's `gad.log`, newest first, which gad commands run in the same
+The **Logs** tab shows the server's `gad.log`, newest first and a page at a time, which gad commands run in the same
 checkout share, with a level, a search, a filter to the server's own process, and each line's source (the `source` it's
 logged with): `ui` for a `gad serve` in dev mode, which runs the page's dev server and starts a `gad serve` behind it,
-`api` for any other `gad serve`, and `cli` for every other command. It reads `GET /api/server/logs?n=200`
-(at most 2000), every few seconds while the page is in view; `gad config logs` prints the same in a terminal.
+`api` for any other `gad serve`, and `cli` for every other command. It reads `GET /api/server/logs`,
+which searches the whole file (`q`, `level`, `source`, `pid`, and `page` and `size` as for the activity), every few seconds while the page is in view; `gad config logs` prints the same in a terminal.
 
-**Copy prompt**, in an active plan's Summary, copies a prompt that starts an agent on the plan's next task, to
+**Copy prompt**, in the menu beside **+ New request** at the top of an active plan, copies a prompt that starts an agent on the plan's next task, to
 paste into a new session. It saves nothing.
 
 A plan that waits on you, or on something outside it, also has a Blockers tab, with one question at a
 time: why it's asked, the files and web pages that are linked to it, the options, and what your answer frees. The number on the tab is how many
 wait on you now, without those for later, with an agent or outside the plan. `#blockers-1.3` at the end of the
-address opens one. Besides Pause and the priorities (below), it's the only part of the page that changes the plan:
+address opens one. Besides the plan's status and the priorities (below), it's the only part of the page that changes the plan:
 
 - **Clicking an option saves your answer,** not yet sent, as the question's outcome (`A: Contents and path. <your
   details>`, or `New option: <your details>`). The picked option has a box for the details, saved with **Save
@@ -154,9 +162,14 @@ address opens one. Besides Pause and the priorities (below), it's the only part 
 - **Copy prompt** is for a blocker that isn't a question, so the button doesn't send it. It copies a request to explain
   it, to paste into any agent, and saves nothing.
 
-**Pause** at the top of a plan's page sets it aside without closing it: it leaves the Blockers page, and agents don't start
-its tasks. One already working isn't stopped. Its questions work as on an active plan: answers and comments go to
-agents as usual. **Resume** puts it back. Pausing from the Plans page asks first when a plan has a task in progress.
+**A plan's status**, at the top of its Summary tab, opens a menu that changes it:
+
+- **Pause plan** sets it aside without closing it: it leaves the Blockers page, and agents don't start
+  its tasks. One already working isn't stopped. Its questions work as on an active plan: answers and comments go to
+  agents as usual. **Resume plan** puts it back. Pausing from the Plans page asks first when a plan has a task in progress.
+- **Archive plan** sends a request to close it, at once: an agent checks the plan first, then closes it. A line under the status
+  links to the request until it's done, and **Cancel archiving** takes it back.
+- **Reopen plan**, on a closed plan, sends a request in the same way, and **Cancel reopening** takes it back.
 
 **Priorities** show as a marker: arrows up for Highest and High, down for Low and Lowest, and two lines for Medium, which is faint.
 Clicking one opens a menu of the five, where the keys 1 to 5 pick one too. It's saved at once, and Activity can undo it,
@@ -165,7 +178,7 @@ except on a request, which has no history. [What a priority does](cli.md#priorit
 | Where | Whose | In what order |
 |-------|-------|---------------|
 | Plans page | Each plan's, and those of the plans you picked, from the bar. A filter shows one level | As you sort |
-| A plan's page | The plan's, beside its status; a task's, in the Task List; each blocker's, under Blockers. The waits between tasks are in a table folded there | Blockers: highest first |
+| A plan's page | The plan's, beside its status; a task's, in the Task List | As the plan lists its tasks |
 | Blockers tab | The blocker's, beside whose turn it is | The list: highest first |
 | Blockers page | Each question's and action's, of plans and requests, and those of the ones you picked, from the bar | Highest first, then the newest asked |
 | Requests page, and a plan's Requests tab | Each request's, and on the Requests page those of the ones you picked, from the bar | Requests page: open ones highest first, finished ones newest first, until you sort |
@@ -235,12 +248,37 @@ bin/gad serve          # serve it in dev mode, which keeps up with the checkout'
 **Dev mode.** A gad built in a checkout of this repo always serves in dev mode, and says so when it
 starts; an installed gad never does. Without Node, it shows the page as last built instead.
 `GAD_SERVE_PLAIN=1` turns dev mode off for one run. The address is different in each worktree: `bin/wt` gives each one 10 ports of 8000-8999, the first 10 to the main checkout, and
-keeps them in its `.config/gad/env`. The page is on the first and gad's API on the second
+keeps them under `[serve]` in its `.config/gad/config.toml`. The page is on the first and gad's API on the second
 (`docs/local_gad.md`, "The ports"). `--port` moves the page for one run, and `--db` and `--dir` work as
 in an installed gad, but `--port 0` doesn't. A change in `ui/` reloads the page; one in `go/` rebuilds `bin/gad` and restarts it
 first, and a build error shows in the page while the last gad that built keeps answering.
 
+## Replies for your own agent session
+
+By default `gad serve` starts no agent. What you send on the page (a reply to a question or an action, a message on a
+request) is queued for the agent session you already run, in that repo. The skill `/gad-respond` (`gad skills install`) starts
+`gad inbox wait` in that session's background, which wakes it when something is queued, and, unless you turn it off, a
+cron job that checks every 30 minutes (`/gad-respond cron="*/30 7-21 * * *"` for a schedule, `/gad-respond no-cron` for none) in case the
+wait died. The session reads your words and answers with the command line (`gad comments create`, `gad requests propose`, and
+so on: [History](history.md#waiting-for-the-users-reply)); it can't apply a proposal, which stays yours. Neither the wait nor
+the cron job outlives a closed terminal: run `/gad-respond` again after a resume. An agent without the skill, or a Codex
+session (it has no scheduler), finds your reply with `gad tasks next`.
+
+The top bar says whether a session is listening: the wait tells gad every 15 seconds, and a session seen in the last 45 seconds counts
+as listening ("1 agent listening"). One seen longer ago, up to a day, is "Listener quiet", and after a day it is forgotten ("No agent
+listening"). Hover the text for the folders and times. It never says an agent will answer, only that your reply is saved.
+With `serve.agents = true` (below), the server's own agents take what you send within seconds, so a session that listens seldom gets any.
+The session runs unattended, so allow what it needs in its Claude Code permissions: `Bash(gad:*)`, `Bash(pgrep:*)` to see whether its wait runs, and the read-only tools it uses to check a
+reply against your code (`Bash(git log:*)`, `Bash(find:*)`, `Bash(grep:*)`, `Bash(rg:*)`, `Read`). `find` and `rg` can run commands (`-exec`, `--pre`), so
+if you'd rather not allow that, allow only `Read`, `Grep` and `Glob`. A prompt stops it until you come back.
+
 ## Agents in `gad serve`
+
+This part is off unless `serve.agents = true` in the global config (`docs/config.example.toml`). A `gad serve` on a checkout's
+own database (`--db repo`, or `bin/gad serve` in a checkout of gad) doesn't read that key: its agents are off unless
+`agents = true` is under `[serve]` in the checkout's `.config/gad/config.toml`. So each can be on while the other is off. Restart
+the server after a change. Before this
+change it was on: an existing install that relied on it sets the key.
 
 The button under the list of blockers runs Claude Code (`claude -p`) on this machine, with your login, so it uses your Claude plan's
 limits. It's your own copy of Claude Code: gad doesn't change it, ship it or touch the login, and Anthropic's

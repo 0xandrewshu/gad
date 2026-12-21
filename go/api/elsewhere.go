@@ -24,14 +24,30 @@ type elsewhere struct {
 	runs []PageRun
 	work []PageWork // every run there was, this server's too
 	ids  []string   // the plan's questions and actions, in order
+	// copied is the numbers of those that the shared database's agents have, which this one was copied from.
+	copied []string
 }
 
 // elsewhere reads it. It's read in the transaction, and put on the page after: the server's own runs may start in
 // between.
 func (c Config) elsewhere(ctx context.Context, tx *store.Tx, doc plan.Document, origin plan.StoredPlan) (e elsewhere, err error) {
 	planID := doc.Plan.ID
+	copied, err := tx.Copied(ctx)
+	if err != nil {
+		return e, err
+	}
+	var stamps map[string]store.Stamps
+	if len(copied) > 0 {
+		if stamps, err = tx.BlockerStamps(ctx, planID); err != nil {
+			return e, err
+		}
+	}
+	e.copied = []string{}
 	for _, b := range doc.Blockers {
 		e.ids = append(e.ids, b.ID)
+		if copied.Has(b.ID, stamps[b.ID].UpdatedAt) {
+			e.copied = append(e.copied, b.Slug)
+		}
 	}
 	if e.work, err = c.planWork(ctx, tx, doc); err != nil {
 		return e, err
@@ -88,7 +104,7 @@ func (c Config) elsewhere(ctx context.Context, tx *store.Tx, doc plan.Document, 
 // on is p, the server's own view, with what's elsewhere. A server that can't run an agent still takes sends while a
 // client machine can, so nothing is off then.
 func (e elsewhere) on(a *Agents, p PageAgent) PageAgent {
-	p.Work, p.Batch = a.inLine(live(e.work)), batchOf(e.work, e.ids)
+	p.Work, p.Batch, p.Copied = a.inLine(live(e.work)), batchOf(e.work, e.ids), e.copied
 	if e.can {
 		p.Off, p.Where = "", ""
 	}

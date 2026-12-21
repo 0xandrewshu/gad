@@ -486,7 +486,8 @@ func (q *Queries) ListBlockersByWatchedTask(ctx context.Context, watchedTaskID s
 
 const listFiled = `-- name: ListFiled :many
 SELECT id, CAST(plan_id AS TEXT) AS plan_id, slug, created_at, CAST(checking_until AS TEXT) AS checking_until FROM blockers
-WHERE checking_until > strftime('%Y-%m-%dT%H:%M:%f000Z', 'now') AND plan_id IS NOT NULL AND outcome IS NULL AND resolved_at IS NULL ORDER BY id
+WHERE checking_until > strftime('%Y-%m-%dT%H:%M:%f000Z', 'now') AND plan_id IS NOT NULL AND outcome IS NULL AND resolved_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM copied_work w WHERE w.row_id = blockers.id AND w.row_updated_at = blockers.updated_at) ORDER BY id
 `
 
 type ListFiledRow struct {
@@ -498,7 +499,8 @@ type ListFiledRow struct {
 }
 
 // The questions and actions that are being checked before the user is asked, oldest first. Uses
-// blockers_checking. One that was replied to or closed meanwhile isn't: the user has it.
+// blockers_checking. One that was replied to or closed meanwhile isn't: the user has it. Nor is one that a copy left to the
+// shared database's server (copied_work).
 func (q *Queries) ListFiled(ctx context.Context) ([]ListFiledRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFiled)
 	if err != nil {

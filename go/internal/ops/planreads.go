@@ -112,20 +112,30 @@ func TagCounts(plans []plan.StoredPlan) []TagCount {
 type RenderInput struct {
 	ID      string
 	Section string
+	AsOf    string // a change's ID: the plan as it was right after it; "" for now
 }
 
-// RenderPlan returns a stored plan as markdown, the file a pull writes.
-func RenderPlan(ctx context.Context, tx *store.Tx, _ Deps, in RenderInput) ([]byte, error) {
-	doc, err := LoadPlan(ctx, tx, in.ID)
-	if err != nil {
-		return nil, err
-	}
-	if doc, err = tx.LoadByID(ctx, doc.Plan.ID); err != nil {
-		return nil, err
-	}
-	version, err := tx.PlanVersion(ctx, doc.Plan.ID)
-	if err != nil {
-		return nil, err
+// RenderPlan returns a stored plan as markdown, the file a pull writes. As of a change, it's the plan then, with no
+// version: it's for reading, and a push of it isn't checked against the plan as it is now.
+func RenderPlan(ctx context.Context, tx *store.Tx, deps Deps, in RenderInput) ([]byte, error) {
+	var doc plan.Document
+	version := ""
+	if in.AsOf != "" {
+		var err error
+		if doc, err = GetPlan(ctx, tx, deps, PlanGetInput{ID: in.ID, AsOf: in.AsOf}); err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		if doc, err = LoadPlan(ctx, tx, in.ID); err != nil {
+			return nil, err
+		}
+		if doc, err = tx.LoadByID(ctx, doc.Plan.ID); err != nil {
+			return nil, err
+		}
+		if version, err = tx.PlanVersion(ctx, doc.Plan.ID); err != nil {
+			return nil, err
+		}
 	}
 	if in.Section != "" {
 		text, titles := mdplan.RenderSection(doc, in.Section, version)

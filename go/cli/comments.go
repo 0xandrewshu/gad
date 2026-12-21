@@ -19,9 +19,25 @@ import (
 func runListComments(env Env, args []string) int {
 	fs := newFlagSet(env, "gad comments list")
 	dbPath := dbFlag(env, fs)
+	request := fs.String("request", "", "list a request's conversation, by its number")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
+	}
+	if *request != "" {
+		if len(pos) != 0 {
+			return usageError(env, "comments list: --request takes no <plan-id>")
+		}
+		if env.remoteFor(*dbPath) {
+			return fail(env, "comments list --request reads the local database: run it on the machine that has it")
+		}
+		out, code, ok := viewOp(env, *dbPath, "request", *request, func(ctx context.Context, tx *store.Tx, d ops.Deps, ref string) ([]plan.Comment, error) {
+			return ops.ListRequestComments(ctx, tx, d, ref)
+		}, *request)
+		if !ok {
+			return code
+		}
+		return output(env, func(w io.Writer) error { return plan.EncodeComments(w, out, true) })
 	}
 	if len(pos) != 1 {
 		return usageError(env, "comments list: want exactly one <plan-id>")
@@ -78,11 +94,14 @@ func runCreateComment(env Env, args []string) int {
 	}
 	in, err := readItems(env, argAt(pos, 0), "comments", "comment")
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	// What a missing database doesn't have: the first thing the first comment names.
 	what, id := "task", ""
 	if len(in.Items) > 0 {
+		if v, _, _ := in.Items[0].Str("request_id"); v != "" {
+			what, id = "request", v
+		}
 		for _, k := range []string{"task", "blocker"} {
 			if v, _, _ := in.Items[0].Str(k + "_id"); id == "" && v != "" {
 				what, id = k, v

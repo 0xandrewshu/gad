@@ -77,7 +77,7 @@ func TestDBRepoCommands(t *testing.T) {
 	runDB(t, global, repo, ExitUsage, "set-config", "elsewhere")
 }
 
-// TestDBRepoSetConfig: repo adds db.path and global takes it out, leaving the rest of the file.
+// TestDBRepoSetConfig: repo and global each write their key and default takes it out, leaving the rest of the file.
 func TestDBRepoSetConfig(t *testing.T) {
 	t.Parallel()
 	const start = "# gad repo config\n\n[binary]\npath = \"bin/gad\"\n\n# No [db] path: see\n#   [db]\n#   path = \".config/gad/gad.db\"\n\n[log]\nlevel = \"debug\"\n"
@@ -103,32 +103,46 @@ func TestDBRepoSetConfig(t *testing.T) {
 	}
 
 	got = runDB(t, global, repo, ExitOK, "set-config", "global")
-	if got["db_path"] != filepath.Join(global, "gad.db") || got["changed"] != true {
+	if got["db_path"] != filepath.Join(global, "gad.db") || got["source"] != "repo" || got["changed"] != true {
 		t.Errorf("set-config global = %v", got)
 	}
+	if s := read(); !strings.HasSuffix(s, "\n[db]\nuse = \"global\"\n") {
+		t.Errorf("after global:\n%s", s)
+	}
+
+	got = runDB(t, global, repo, ExitOK, "set-config", "default")
+	if got["db_path"] != filepath.Join(global, "gad.db") || got["source"] != "default" || got["changed"] != true {
+		t.Errorf("set-config default = %v", got)
+	}
 	if s := read(); s != start+"\n" && s != start {
-		t.Errorf("after global:\n%q\nwant\n%q", s, start)
+		t.Errorf("after default:\n%q\nwant\n%q", s, start)
 	}
 }
 
-func TestSetDBPath(t *testing.T) {
+func TestSetDBPick(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, in string
-		repo     bool
+		pick     string
 		want     string
 	}{
-		{"replaces another path", "[db]\npath = \"x.db\"\n[log]\nlevel = \"debug\"\n", true, "[db]\npath = \".config/gad/gad.db\"\n[log]\nlevel = \"debug\"\n"},
-		{"adds to a [db] without one", "[db] # mine\n\n[log]\n", true, "[db] # mine\npath = \".config/gad/gad.db\"\n\n[log]\n"},
-		{"appends without a final newline", "[log]\nlevel = \"debug\"", true, "[log]\nlevel = \"debug\"\n\n[db]\npath = \".config/gad/gad.db\"\n"},
-		{"keeps a [db] with other lines", "[db]\n# why\npath = \"x.db\"\n\n[log]\n", false, "[db]\n# why\n\n[log]\n"},
-		{"drops an empty [db]", "[log]\n\n[db]\npath = \"x.db\"\n\n[binary]\n", false, "[log]\n\n[binary]\n"},
-		{"ends a last [db] line before adding", "[log]\n[db] # mine", true, "[log]\n[db] # mine\npath = \".config/gad/gad.db\"\n"},
-		{"replaces a quoted path", "[db]\n\"path\" = \"x.db\"\n", true, "[db]\npath = \".config/gad/gad.db\"\n"},
-		{"drops a quoted path", "[db]\n'path' = \"x.db\"\n", false, ""},
-		{"ignores a path in another table", "[binary]\npath = \"bin/gad\"\n", false, "[binary]\npath = \"bin/gad\"\n"},
+		{"replaces another path", "[db]\npath = \"x.db\"\n[log]\nlevel = \"debug\"\n", "repo", "[db]\npath = \".config/gad/gad.db\"\n[log]\nlevel = \"debug\"\n"},
+		{"adds to a [db] without one", "[db] # mine\n\n[log]\n", "repo", "[db] # mine\npath = \".config/gad/gad.db\"\n\n[log]\n"},
+		{"appends without a final newline", "[log]\nlevel = \"debug\"", "repo", "[log]\nlevel = \"debug\"\n\n[db]\npath = \".config/gad/gad.db\"\n"},
+		{"keeps a [db] with other lines", "[db]\n# why\npath = \"x.db\"\n\n[log]\n", "default", "[db]\n# why\n\n[log]\n"},
+		{"drops an empty [db]", "[log]\n\n[db]\npath = \"x.db\"\n\n[binary]\n", "default", "[log]\n\n[binary]\n"},
+		{"ends a last [db] line before adding", "[log]\n[db] # mine", "repo", "[log]\n[db] # mine\npath = \".config/gad/gad.db\"\n"},
+		{"replaces a quoted path", "[db]\n\"path\" = \"x.db\"\n", "repo", "[db]\npath = \".config/gad/gad.db\"\n"},
+		{"drops a quoted path", "[db]\n'path' = \"x.db\"\n", "default", ""},
+		{"finds a quoted [db]", "[\"db\"]\nuse = \"global\"\n\n[log]\n", "default", "[log]\n"},
+		{"finds a single-quoted [db]", "[ 'db' ]\nuse = \"global\"\n", "repo", "[ 'db' ]\npath = \".config/gad/gad.db\"\n"},
+		{"ignores a path in another table", "[binary]\npath = \"bin/gad\"\n", "default", "[binary]\npath = \"bin/gad\"\n"},
+		{"global replaces a path where it was", "[db]\n# why\npath = \"x.db\"\n\n[log]\n", "global", "[db]\n# why\nuse = \"global\"\n\n[log]\n"},
+		{"repo replaces use", "[db]\nuse = \"global\"\n", "repo", "[db]\npath = \".config/gad/gad.db\"\n"},
+		{"leaves one key of two", "[db]\npath = \"x.db\"\nuse = \"global\"\n", "global", "[db]\nuse = \"global\"\n"},
+		{"default keeps a [db] it found empty", "[db]\n\n[log]\n", "default", "[db]\n\n[log]\n"},
 	} {
-		if got := setDBPath(c.in, c.repo); got != c.want {
+		if got := setDBPick(c.in, dbPicks[c.pick]); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}

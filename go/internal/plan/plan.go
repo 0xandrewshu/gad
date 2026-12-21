@@ -200,21 +200,22 @@ type Note struct {
 type NoteKind string
 
 const (
-	NoteSection    NoteKind = "section"         // an H2 heading; for a section gad doesn't know, its whole body too
-	NoteHeader     NoteKind = "header"          // text between the objective and the first H2 (the **Created** list)
-	NoteWorkflow   NoteKind = "workflow"        // ## Task Update Workflow
-	NoteTaskIntro  NoteKind = "task_list_intro" // text in ## Task List before the table
-	NoteTaskList   NoteKind = "task_list"       // text in ## Task List after the table
-	NoteBackground NoteKind = "background"      // ## Project Background
-	NoteBreakdown  NoteKind = "breakdown"       // ## Task Breakdown
-	NoteLog        NoteKind = "log"             // ## Work Log
-	NoteAdditional NoteKind = "additional"      // ## Additional Notes
-	NoteTodos      NoteKind = "todos"           // ## Future to-dos text that isn't a checklist item
+	NoteSection      NoteKind = "section"         // an H2 heading; for a section gad doesn't know, its whole body too
+	NoteHeader       NoteKind = "header"          // text between the objective and the first H2 (the **Created** list)
+	NoteWorkflow     NoteKind = "workflow"        // ## Task Update Workflow, from before gad wrote its own in every plan; no longer shown
+	NoteInstructions NoteKind = "instructions"    // ## Agent Instructions: the plan's own rules for agents, shown first
+	NoteTaskIntro    NoteKind = "task_list_intro" // text in ## Task List before the table
+	NoteTaskList     NoteKind = "task_list"       // text in ## Task List after the table
+	NoteBackground   NoteKind = "background"      // ## Project Background
+	NoteBreakdown    NoteKind = "breakdown"       // ## Task Breakdown
+	NoteLog          NoteKind = "log"             // ## Work Log
+	NoteAdditional   NoteKind = "additional"      // ## Additional Notes, from before a plan's notes were artifacts; no longer written
+	NoteTodos        NoteKind = "todos"           // ## Future to-dos text that isn't a checklist item
 )
 
 // NoteKinds lists the note kinds in the order their sections render by default.
 var NoteKinds = []NoteKind{
-	NoteSection, NoteHeader, NoteWorkflow, NoteTaskIntro, NoteTaskList, NoteBackground, NoteBreakdown,
+	NoteSection, NoteHeader, NoteWorkflow, NoteInstructions, NoteTaskIntro, NoteTaskList, NoteBackground, NoteBreakdown,
 	NoteLog, NoteAdditional, NoteTodos,
 }
 

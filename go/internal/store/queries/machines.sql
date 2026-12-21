@@ -49,6 +49,15 @@ SELECT id FROM machines WHERE token_hash = ?;
 -- Its token stops working; token_hash stays, so a call with it is refused with the machine's name.
 UPDATE machines SET revoked_at = ?, updated_at = ? WHERE id = ? AND revoked_at IS NULL;
 
+-- name: ForgetTokens :exec
+-- For a copy of a server's database (CopyFile): no machine has joined the copy, polled it or reviews for it. updated_at stays, so that this isn't taken
+-- for a write of the copy's own (refresh.go).
+UPDATE machines SET token_hash = NULL, joined_at = NULL, polled_at = NULL, reviewer_at = NULL;
+
+-- name: ForgetInvites :exec
+-- As ForgetTokens: a code that the server made lets nobody in at its copy. A used one is kept, as a record.
+DELETE FROM machine_invites WHERE used_at IS NULL;
+
 -- name: MachineHasToken :one
 -- Whether a machine's token still works: joined, and not revoked.
 SELECT EXISTS (SELECT 1 FROM machines WHERE id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL) AS live;

@@ -169,3 +169,77 @@ func TestAgentLines(t *testing.T) {
 		}
 	}
 }
+
+// TestStartShowsAgentInstructions: tasks start prints the plan's Agent Instructions, and makes following them the
+// first step; a plan without them prints "" and no such step.
+func TestStartShowsAgentInstructions(t *testing.T) {
+	t.Parallel()
+	u := newUndoDB(t)
+	if s := u.started("a", "p:1.1"); s.PlanInstructions != "" || strings.Contains(strings.Join(s.Steps, "\n"), "Agent Instructions") {
+		t.Errorf("no instructions: %q, steps %q", s.PlanInstructions, s.Steps)
+	}
+	u.run("setup", "notes", "create", `{"plan_id": "p", "kind": "instructions", "body": "Run make check before each commit."}`, "--user-asked", "run make check first")
+	s := u.started("a", "p:1.1")
+	if s.PlanInstructions != "Run make check before each commit." || !strings.HasPrefix(s.Steps[0], "Follow this plan's Agent Instructions") {
+		t.Errorf("with instructions: %q, steps %q", s.PlanInstructions, s.Steps)
+	}
+	if md := u.run("a", "plans", "render", "p"); !strings.Contains(md, "## Agent Instructions") || strings.Index(md, "## Agent Instructions") > strings.Index(md, "## Task List") {
+		t.Errorf("render: want the section before the Task List:\n%s", md)
+	}
+}
+
+// TestAgentInstructionsNeedUserWords: an agent's change to a plan's Agent Instructions (adding, changing or deleting
+// one) is refused unless --user-asked gives the user's words, at least two of them. The user's own session needs none,
+// and an agent's change to the rest of the plan leaves them alone.
+func TestAgentInstructionsNeedUserWords(t *testing.T) {
+	t.Parallel()
+	u := newUndoDB(t)
+	create := `{"plan_id": "p", "kind": "instructions", "body": "Never push."}`
+	refused := func(what string, args ...string) {
+		t.Helper()
+		code, _, errOut := u.try("a", args...)
+		if code == ExitOK || !strings.Contains(errOut, "Agent Instructions are the user's") || !strings.Contains(errOut, "--user-asked") {
+			t.Errorf("%s: want refused, naming --user-asked; exit %d: %s", what, code, errOut)
+		}
+	}
+	refused("create without words", "notes", "create", create)
+	refused("create with one word", "notes", "create", create, "--user-asked", "yes")
+	var n struct{ Note struct{ ID string } }
+	if err := json.Unmarshal([]byte(u.run("a", "notes", "create", create, "--user-asked", "add a rule: never push")), &n); err != nil || n.Note.ID == "" {
+		t.Fatalf("create with words: %v", err)
+	}
+	u.run("a", "notes", "create", `{"plan_id": "p", "kind": "background", "body": "Some context."}`)
+	refused("update without words", "notes", "update", n.Note.ID, `{"body": "Push when you like."}`)
+	refused("delete without words", "notes", "delete", n.Note.ID)
+	u.run("human", "notes", "update", n.Note.ID, `{"body": "Never push to main."}`)
+	if md := u.run("a", "plans", "render", "p"); !strings.Contains(md, "Never push to main.") || !strings.Contains(md, "Some context.") {
+		t.Errorf("render: want both notes:\n%s", md)
+	}
+	u.run("a", "notes", "delete", n.Note.ID, "--user-asked", "drop that rule")
+
+	// Text right under the heading renders as the instructions, so it's held alike, and tasks start shows it.
+	var sections struct{ Notes []struct{ ID, Title string } }
+	if err := json.Unmarshal([]byte(u.run("a", "notes", "list", "p", "--kind", "section")), &sections); err != nil {
+		t.Fatal(err)
+	}
+	head := ""
+	for _, n := range sections.Notes {
+		if n.Title == "Agent Instructions" {
+			head = n.ID
+		}
+	}
+	if head == "" {
+		t.Fatalf("no Agent Instructions heading: %+v", sections.Notes)
+	}
+	refused("text under the heading", "notes", "update", head, `{"body": "Ask before deleting."}`)
+	refused("another heading with text", "notes", "create", `{"plan_id": "p", "kind": "section", "title": "Agent Instructions", "body": "Push."}`)
+	u.run("a", "notes", "update", head, `{"body": "Ask before deleting."}`, "--user-asked", "ask before deleting anything")
+	if s := u.started("a", "p:1.3"); s.PlanInstructions != "Ask before deleting." {
+		t.Errorf("tasks start: %q; want the text under the heading", s.PlanInstructions)
+	}
+
+	// An undo writes rows itself: undoing a change to the instructions needs the words too.
+	c := u.do("a", "notes", "create", create, "--user-asked", "add it back please")
+	refused("undo without words", "changes", "undo", c)
+	u.run("a", "changes", "undo", c, "--user-asked", "undo that rule")
+}

@@ -23,6 +23,10 @@ type State struct {
 	Error     string    `json:"error,omitempty"` // why the last automatic update failed
 	// Held is the newest release that the user went back from. Automatic updates pass over it and older ones.
 	Held string `json:"held,omitempty"`
+	// Announced is the newest prerelease that gad said is out on the channel and repo in AnnouncedOn. The background
+	// check never installs one: it says so once, for each newer one. On another channel or repo, it starts again.
+	Announced   string `json:"announced,omitempty"`
+	AnnouncedOn string `json:"announced_on,omitempty"` // "<channel> <repo>"
 }
 
 // LoadState reads dir's update.json. One that's missing or can't be read is an empty State, as if gad had never

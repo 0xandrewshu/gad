@@ -4,12 +4,10 @@ daemon (keeps gad serve running in the background, on this machine only):
   stop                  stop it, and don't start it at login any more
   status                whether it runs, its address, version and log
   poll                  the client machine's poller, in the foreground
-It shows the page on one port and has its API on the other (gad help serve).
-It shows the database that repos share (~/.config/gad/gad.db), whatever repo you run this in. It
-has no checkout of its own, so its page shows no plan's files. It starts an agent only once a
-client machine has polled this server, and then in a checkout that gad has seen on it (and not
-with serve.agents = false); otherwise run gad serve in the plan's repo. It follows gad's updates.
-Needs an installed gad, and launchd (Mac) or systemd (Linux, WSL); elsewhere run gad serve yourself.
-Where the config picks a server (server.name), start runs a poller instead: it runs the agents that
-the server's page sends to this machine.
+
+It shows the shared database (~/.config/gad/gad.db), wherever you run this, and follows gad's
+updates. It needs an installed gad, and launchd (Mac) or systemd (Linux, WSL).
+Where the config picks a server (server.name), start runs a poller for it instead.
+
 details: gad daemon <verb> --help
+More: docs/web-page.md, "Running it in the background", and docs/servers.md

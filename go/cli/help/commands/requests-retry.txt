@@ -1,0 +1,11 @@
+usage: gad requests retry <number> [--dry-run]
+
+Check a request again, as the page's Check again does: for one that failed, or whose plans moved
+since its last check.
+  --dry-run   run every check and print the result; save nothing
+Prints {"request": {…}}.
+
+example:
+  gad requests retry 12
+
+see also: gad requests reopen --help

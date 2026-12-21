@@ -2,6 +2,7 @@
 import { closedWords, LABEL, lastClosedFirst, TURN, words, type Mark, type StateTurn } from './states.ts'
 import type { Comment, ConvEntry, Run, Work } from './plan'
 import { byPriority, type Priority } from './priority.ts'
+import { writeFolds, type Folds } from './planOrder.ts'
 import { stageNow, stageText } from './runs.ts'
 import { newestFirst, withUndos } from './status.ts'
 
@@ -54,7 +55,8 @@ export type RequestBlocker = {
 /** What a request's agents are doing (GET /api/requests/{number}/agent): its check, and its reply to the user's last
  * message, while they wait, run, or failed. */
 export type RequestAgent = {
-  off: '' | 'turned_off' | 'not_installed' | 'no_checkout'
+  off: '' | 'turned_off' | 'not_installed' | 'no_checkout' | 'copied'
+  where: string // turned_off: the setting that did it
   max: number
   running: number
   reviewer: boolean
@@ -83,8 +85,9 @@ export function agentLine(status: Request['status'], a: RequestAgent): { kind: '
   if (elsewhere) return { kind: 'wait', text: waits(elsewhere.ahead) }
   const failed = a.runs.find((r) => r.state === 'failed' || r.state === 'stopped')
   if (failed) return { kind: 'failed', text: failed.task === 'check' ? 'The agent didn’t finish checking it' : 'The agent didn’t reply to your message', run: failed }
+  if (a.off === 'copied') return { kind: 'off', text: 'Waits in the shared gad, which this one was copied from: its agents have it' }
   if (status === 'review') {
-    if (a.off === 'turned_off') return { kind: 'off', text: 'No agent can start: this server’s agents are turned off (serve.agents)' }
+    if (a.off === 'turned_off') return { kind: 'off', text: `No agent can start: this server’s agents are turned off (${a.where})` }
     if (a.off === 'not_installed') return { kind: 'off', text: 'No agent can start: Claude Code isn’t on this machine’s PATH' }
     if (a.off === 'no_checkout') return { kind: 'off', text: 'No agent can start: gad serve runs outside a git checkout' }
     return { kind: 'wait', text: 'Queued: an agent starts on it in a few seconds' }
@@ -145,7 +148,7 @@ export type RequestPage = {
   artifacts: PageArtifact[]
 }
 
-/** The Summary's 4 cards. */
+/** What the Request tab's cards count, and what the page doesn't show. */
 export type Counts = { draft_plans: number; blockers: number; messages: number; artifacts: number }
 
 export type Message = {
@@ -183,15 +186,22 @@ export type BlockerGroup = {
 
 export type PageArtifact = { label: string; title: string; about: string; kind: 'note' | 'link' | 'plan'; target: string }
 
-/** The Summary's cards, in order: the number, what it counts, and the section it links to. */
-export function cards(c: Counts): { n: number; text: string; href: string }[] {
+/** The cards after the request's status and priority, in order: the number, what it counts, and the section it links to. Plans
+ * with a draft have one only while there are any. */
+export function cards(c: Counts): { n: number; text: string; href: string; title: string }[] {
   const s = (n: number, one: string, many: string) => (n === 1 ? one : many)
   return [
-    { n: c.draft_plans, text: s(c.draft_plans, 'plan with a draft', 'plans with a draft'), href: '#artifacts' },
-    { n: c.blockers, text: s(c.blockers, 'blocker', 'blockers'), href: '#blockers' },
-    { n: c.messages, text: s(c.messages, 'message', 'messages'), href: '#conversation' },
-    { n: c.artifacts, text: s(c.artifacts, 'artifact', 'artifacts'), href: '#artifacts' },
+    { n: c.blockers, text: s(c.blockers, 'blocker', 'blockers'), href: '#blockers', title: 'Waiting on you' },
+    ...(c.draft_plans ? [{ n: c.draft_plans, text: s(c.draft_plans, 'plan with a draft', 'plans with a draft'), href: '#artifacts', title: 'Changed once you apply the drafts' }] : []),
   ]
+}
+
+/** The line on what happens next, with what comes before its colon apart, to be strong. Undefined when it says no more than the
+ * status does. */
+export function leadParts(lead: string): { head: string; rest: string } | undefined {
+  if (!lead || lead === 'Done.') return undefined
+  const i = lead.indexOf(': ')
+  return i < 0 ? { head: '', rest: lead } : { head: lead.slice(0, i + 1), rest: lead.slice(i + 2) }
 }
 
 /** A draft whose changes wait for the user to apply or discard them. */
@@ -230,11 +240,17 @@ export type Turn = StateTurn
 /** Whose turn it is, from the stored status. */
 export const turnOf = (r: Pick<Request, 'status'>): Turn => TURN[r.status]
 
-/** The status line under a request: a mark and words, as the Blockers tab writes them. */
-export function statusOf(r: Listed, undoneBy = r.undone_by ?? ''): [Mark, string] {
-  if (undoneBy) return ['undone', `Undone by ${undoneBy}`]
+/** Where a request stands: a mark, the state, and how far it is in it or why it's the user's, if there's more to say. */
+export function standingOf(r: Listed, undoneBy = r.undone_by ?? ''): { mark: Mark; state: string; more: string } {
+  if (undoneBy) return { mark: 'undone', state: `Undone by ${undoneBy}`, more: '' }
   const turn = turnOf(r)
-  return [turn, words(turn, more(r))]
+  return { mark: turn, state: LABEL[turn], more: more(r) }
+}
+
+/** The status line under a request: a mark and words, as the Blockers tab writes them. */
+export function statusOf(r: Listed, undoneBy?: string): [Mark, string] {
+  const { mark, state, more } = standingOf(r, undoneBy)
+  return [mark, state + (more && ` · ${more}`)]
 }
 
 /** How far it is, or why it's the user's. */
@@ -247,16 +263,20 @@ function more(r: Listed): string {
   return r.status === 'done' && r.step === 'unchanged' && r.check_only ? 'checked only' : ''
 }
 
-/** The list's headings, in order, each with its requests: oldest first, but the done ones newest first. */
-export function groups(rs: Listed[]): [string, Listed[]][] {
+/** A section of the Requests page. key names it in the address's folds: `closed`, the finished ones, starts folded (isOpen in
+ * planOrder.ts). note says what its requests wait for. */
+export type RequestGroup = { key: string; title: string; note: string; requests: Listed[] }
+
+/** The page's sections, in order, without the empty ones: oldest first, but the finished ones newest first. */
+export function groups(rs: Listed[]): RequestGroup[] {
   const of = (...turns: Turn[]) => rs.filter((r) => turns.includes(turnOf(r))).sort(byNumber)
-  const out: [string, Listed[]][] = [
-    [LABEL.you, of('you')],
-    [LABEL.ready, of('ready')],
-    [LABEL.review, of('review')],
-    ['Done and dropped', of('done', 'dropped').reverse()],
+  const out: RequestGroup[] = [
+    { key: 'you', title: LABEL.you, note: 'Apply a draft, answer blockers, or try again.', requests: of('you') },
+    { key: 'ready', title: LABEL.ready, note: 'You answered the blockers. Submit them to the agent to go on.', requests: of('ready') },
+    { key: 'review', title: LABEL.review, note: 'Nothing to do until the agent is done.', requests: of('review') },
+    { key: 'closed', title: 'Done and dropped', note: 'Nobody works on these.', requests: of('done', 'dropped').reverse() },
   ]
-  return out.filter(([, items]) => items.length > 0)
+  return out.filter((g) => g.requests.length > 0)
 }
 
 export type SortColumn = 'number' | 'blockers' | 'priority' | 'created' | 'updated'
@@ -275,7 +295,14 @@ export function readSort(search: string): Sort | undefined {
   const [, minus, column] = new URLSearchParams(search).get('sort')?.match(/^(-?)(.*)$/) ?? []
   return column && Object.hasOwn(compare, column) ? { column: column as SortColumn, down: minus === '-' } : undefined
 }
-export const writeSort = ({ column, down }: Sort) => `?sort=${down ? '-' : ''}${column}`
+
+/** The address of a sort, if one was picked, and the folds. */
+export function writeQuery(sort: Sort | undefined, folds: Folds): string {
+  const q = new URLSearchParams()
+  if (sort) q.set('sort', (sort.down ? '-' : '') + sort.column)
+  writeFolds(q, folds)
+  return q.size > 0 ? '?' + q.toString().replaceAll('%2C', ',') : ''
+}
 
 /** How a section is sorted: as the user picked for them all, else the highest priority first, and the finished ones, whose
  * priority no longer matters, newest first. */
@@ -356,6 +383,10 @@ export function parseAnswer(body: string, options: Parsed['options']): { key: st
 /** The requests that are about a plan, or made it, newest first. */
 export const requestsOfPlan = <R extends Pick<Request, 'slug' | 'plans'>>(rs: R[], planID: string) =>
   rs.filter((r) => r.plans.some((p) => p.plan_id === planID)).sort((a, b) => Number(b.slug) - Number(a.slug))
+
+/** The plan's unfinished request to close or to reopen it, unless it's a draft, which only says what it would do. */
+export const turning = <R extends Pick<Request, 'slug' | 'plans' | 'kind' | 'status' | 'check_only'>>(rs: R[], planID: string, to: 'close' | 'reopen') =>
+  requestsOfPlan(rs, planID).find((r) => inFlight(r) && !r.check_only && (r.kind === to || (to === 'close' && r.kind === 'archive')))
 
 /** A check's notes: those of the latest check, which saves them all at once. */
 export function lastChecks(cs: ReqComment[]): ReqComment[] {

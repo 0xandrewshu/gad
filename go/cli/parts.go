@@ -21,7 +21,7 @@ func markdownInput(env *Env, arg string) ([]byte, error) {
 	if arg != "" && arg != "-" {
 		return nil, nil
 	}
-	data, err := io.ReadAll(env.Stdin)
+	data, err := readStdin(*env, arg)
 	if err != nil {
 		return nil, err
 	}

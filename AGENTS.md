@@ -50,15 +50,16 @@ Check a diff for these before every commit. A commit that is already pushed can'
 
 ## Local setup and worktrees
 
-- gad's config is layered: global `~/.config/gad/config.toml` and this repo's committed
-  `.config/gad/config.toml`, which points gad at `bin/gad` (`make gad`). `gad config show` prints
+- gad's config is layered: global `~/.config/gad/config.toml` and this checkout's own
+  `.config/gad/config.toml` (gitignored; `bin/wt` writes it from the committed `config.example.toml`), which points
+  gad at `bin/gad` (`make gad`). It's the one place for this checkout's settings. `gad config show` prints
   what's in effect; `docs/local_gad.md` explains how the pieces connect.
-- **The database** is the shared `~/.config/gad/gad.db`, used by every checkout and worktree. Only an
-  installed gad may create or upgrade it: when `bin/gad` refuses, do what it says. A branch with a
-  migration that isn't released gives its checkout its own database (`docs/local_gad.md`, "The
-  database") and takes that out before it merges.
-- Each worktree has its own 10 ports, in `.config/gad/env`: `bin/gad serve` shows the page on
-  the first, with gad's API on the second. `bin/wt ports` prints them.
+- **The database** of a gad built here is the checkout's own `.config/gad/gad.db`, which starts as a copy of the
+  shared `~/.config/gad/gad.db`. So this repo's plans are local to each checkout, and go with the worktree.
+  Only an installed gad may create or upgrade the shared one: when `bin/gad` refuses, do what it says
+  (`docs/local_gad.md`, "The databases").
+- Each worktree has its own 10 ports, as `port` and `api_port` under `[serve]` in its `.config/gad/config.toml`:
+  `bin/gad serve` shows the page on the first, with gad's API on the second. `bin/wt ports` prints them.
 
 ## Plans and skills
 

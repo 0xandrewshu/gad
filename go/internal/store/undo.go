@@ -187,6 +187,9 @@ func (t *Tx) Undo(ctx context.Context, ids []string, resolve UndoResolve) (UndoR
 	if len(res.Rows) == 0 {
 		return res, errors.New("nothing to undo: later work already replaced all of it")
 	}
+	if err := u.keepInstructions(res.Rows); err != nil {
+		return res, err
+	}
 	if err := u.write(ctx); err != nil {
 		return res, err
 	}

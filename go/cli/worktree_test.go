@@ -111,7 +111,7 @@ func TestBigPlanWarns(t *testing.T) {
 	c.run(c.shop, "phases", "create", `{"plan_id":"demo","title":"One","slug":"1"}`)
 	c.quiet(c.shop, "tasks", "create", `{"phase_id":"demo:1","title":"Small","design":"Short."}`)
 	long := strings.Repeat("A line of design that goes on. ", 3500)
-	c.warns("plan demo is 112 KB, over the 100 KB", c.shop, "tasks", "create", `{"phase_id":"demo:1","title":"Big","design":"`+long+`"}`)
+	c.warns("plan demo is 110 KB, over the 100 KB", c.shop, "tasks", "create", `{"phase_id":"demo:1","title":"Big","design":"`+long+`"}`)
 	if errOut := c.run(c.shop, "tasks", "list", "demo"); strings.Contains(errOut, "KB") {
 		t.Errorf("a read: %s", errOut)
 	}
@@ -247,7 +247,7 @@ func TestPlansCopy(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &cp); err != nil {
 		t.Fatal(err)
 	}
-	_, origOut, _ := c.in(c.shop, c.db, "plans", "get", "demo")
+	_, origOut, _ := c.in(c.shop, c.db, "plans", "get", "--json", "demo")
 	var orig plan.Document
 	if err := json.Unmarshal([]byte(origOut), &orig); err != nil {
 		t.Fatal(err)
@@ -305,7 +305,7 @@ func TestDBRepo(t *testing.T) {
 	if _, err := os.Stat(own); err != nil {
 		t.Fatalf("no database at %s: %v", own, err)
 	}
-	if code, out, _ := c.in(c.shop, c.db, "plans", "get", "demo"); code == ExitOK {
+	if code, out, _ := c.in(c.shop, c.db, "plans", "get", "--json", "demo"); code == ExitOK {
 		t.Errorf("the plan went to the shared database too: %s", out)
 	}
 

@@ -1,10 +1,16 @@
 db (gad's database: its backups, and a checkout's own database for working on gad itself):
-  backup-ls                     the backups beside the database, newest first
+  migrate                       apply this gad's migrations, after a backup (a prerelease needs it)
+  backup [<suffix>]             back it up now
+  backup-ls                     its backups, newest first
   backup-restore <name>         put one back in place of everything in the database
   copy-global [--force]         copy the shared database to the checkout's own, .config/gad/gad.db
-  set-config repo|global        make the checkout's config use its own database, or the shared one
+  set-config repo|global|default
+                                make the checkout's config use its own database, the shared one, or
+                                leave it to the gad that runs
   clear-repo                    delete the checkout's own database
-gad makes a backup before each day's first write and keeps 14, and one before each upgrade or
-restore and keeps 5. They're on the same disk, so they don't help when the disk breaks.
-to take back single changes instead: gad changes undo
+
+gad also backs it up before each day's first write, and before each upgrade or restore.
+To take back single changes instead: gad changes undo
+
 details: gad db <verb> --help
+More, with how many backups it keeps: docs/cli.md, "Backups"

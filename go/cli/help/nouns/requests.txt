@@ -4,7 +4,14 @@ requests (ask an agent about plans, in words or to close, archive, combine or sp
   create <json>                     ask; queued for an agent to check
   update <number> <json>            its priority, or its blockers'
   cancel <number>                   take back one that isn't finished
-gad serve has an agent check each one for issues and propose the changes, and gad makes them.
+  propose <json>                    changes for the user to apply or discard
+  apply   <number> <json>           make a draft's changes (the user's)
+  discard <number> <json>           drop a draft's changes
+  reopen  <number>                  give a finished one back to the user
+  retry   <number>                  check it again, after its plans moved
+  unlink  <number> <plan>           take a plan off it
+An agent proposes changes and the user applies them. With serve.agents = true (global config)
+gad serve runs it; without, your own session answers messages (gad inbox wait).
 A plan has at most one open request, but update and general requests may be open side by side.
 Requests outlive their plans, and have no history of their own.
 details: gad requests <verb> --help

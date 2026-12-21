@@ -334,3 +334,14 @@ func TestTaskWorkedIn(t *testing.T) {
 		t.Errorf("a task in progress: %v; want it refused", err)
 	}
 }
+
+// TestSeePlanOf: a hint names the plan by its slug, or by its ID when it has none or its slug starts with "{", which
+// gad plans render would read as a plan document.
+func TestSeePlanOf(t *testing.T) {
+	const id = "01980000-0000-7000-8000-000000000001"
+	for slug, want := range map[string]string{"shop": "shop", "": id, "{shop": id} {
+		if got := ops.SeePlanOf(slug, id); got != "to see the result: gad plans render "+want {
+			t.Errorf("slug %q: %q; want it to name %s", slug, got, want)
+		}
+	}
+}

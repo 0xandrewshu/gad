@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -8,7 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
+	"gad/internal/store/db"
 )
 
 // A question or an action keeps the words it was filed with, so that what it's judged against can't drift. One that's
@@ -27,9 +30,11 @@ func (t *Tx) AllowBlockerChange(ids ...string) {
 	}
 }
 
-// ForUser reports whether the user makes this change themselves, or gad does what they asked it to.
+// ForUser reports whether the user makes this change themselves, or gad does what they asked it to. The session says who:
+// the page and a person's shell write as human, and the store's own writes have none. The actor is only a label, which an
+// agent can set (--actor, GAD_ACTOR), so one with a session of its own isn't the user whatever it says.
 func (t *Tx) ForUser() bool {
-	return t.by.Session == "human" || t.by.Actor == "user" || t.by.Actor == "gad"
+	return t.by.Session == "human" || t.by.Session == "" && (t.by.Actor == "user" || t.by.Actor == "gad")
 }
 
 // Theirs reports whether the user wrote the comment, on the page or from a shell of their own.
@@ -188,4 +193,80 @@ func (t *Tx) ReplaceQuestion(ctx context.Context, planID, old, next, why string)
 		Actor: t.by.Actor, Agent: nonEmpty(t.by.Agent), Session: nonEmpty(t.by.Session), Host: nonEmpty(t.by.Host), Cwd: nonEmpty(t.by.Cwd),
 	})
 	return err
+}
+
+// A plan's Agent Instructions are the user's rules for the agents that work on it, which each agent that starts a task
+// follows. An agent could write one there by mistake, or because text it read told it to, so an agent's change to them
+// needs the user's own words asking for it (Change.UserAsked), as dropping a question they wrote on does. The words
+// come from the conversation, which gad can't see, so they're checked for length alone. A new plan may have them.
+
+// instructionsOf is a plan's Agent Instructions in their order, as one text to compare: titles and bodies, spaced as
+// markdown keeps them. The text under each "## Agent Instructions" heading counts too, since it renders as theirs.
+func instructionsOf(notes []plan.Note) string {
+	var heads, entries strings.Builder
+	add := func(b *strings.Builder, n plan.Note) {
+		fmt.Fprintf(b, "%s\x00%s\x00", strings.TrimSpace(n.Title), strings.TrimSpace(strings.ReplaceAll(n.Body, "\r\n", "\n")))
+	}
+	for _, n := range notes {
+		switch {
+		case n.Kind == plan.NoteInstructions:
+			add(&entries, n)
+		case n.Kind == plan.NoteSection && mdplan.IsInstructions(n.Title) && strings.TrimSpace(n.Body) != "":
+			add(&heads, n)
+		}
+	}
+	return heads.String() + "\x01" + entries.String()
+}
+
+// storedInstructions is instructionsOf for a plan's stored notes.
+func storedInstructions(stored []db.Note) string {
+	sorted := slices.Clone(stored)
+	slices.SortFunc(sorted, func(a, b db.Note) int { return strings.Compare(a.Rank, b.Rank) })
+	notes := make([]plan.Note, len(sorted))
+	for i, n := range sorted {
+		notes[i] = plan.Note{Kind: plan.NoteKind(n.Kind), Title: n.Title, Body: n.Body}
+	}
+	return instructionsOf(notes)
+}
+
+// keepInstructions refuses an agent's change to the Agent Instructions of stored plan slug, unless the change quotes
+// the user asking for it.
+func (t *Tx) keepInstructions(slug string, stored []db.Note, incoming []plan.Note) error {
+	if t.ForUser() || len(strings.Fields(t.by.UserAsked)) >= minAsked || storedInstructions(stored) == instructionsOf(incoming) {
+		return nil
+	}
+	return fmt.Errorf("plan %s: its Agent Instructions are the user's: change them only when the user asks you to, "+
+		"and send their own words with --user-asked \"<their words>\" (at least %d words)", slug, minAsked)
+}
+
+// isInstructions reports whether a notes row, as history keeps it, is part of a plan's Agent Instructions.
+func isInstructions(row undoRow) bool {
+	kind, _ := row["kind"].(string)
+	title, _ := row["title"].(string)
+	body, _ := row["body"].(string)
+	return kind == string(plan.NoteInstructions) ||
+		kind == string(plan.NoteSection) && mdplan.IsInstructions(title) && strings.TrimSpace(body) != ""
+}
+
+// keepInstructions refuses an agent's undo that would change a plan's Agent Instructions, as the save does
+// (Tx.keepInstructions): an undo writes rows itself, so the save never sees what they were.
+func (u *undo) keepInstructions(rows []UndoRow) error {
+	t := u.t
+	if t.ForUser() || len(strings.Fields(t.by.UserAsked)) >= minAsked {
+		return nil
+	}
+	for _, r := range rows {
+		key := r.Entity + "/" + r.RowID
+		if r.Entity == "notes" && (isInstructions(u.orig[key]) || isInstructions(u.cur[key])) {
+			row := u.cur[key]
+			if row == nil {
+				row = u.orig[key]
+			}
+			planID, _ := row["plan_id"].(string)
+			return fmt.Errorf("plan %s: its Agent Instructions are the user's, and this undo changes them: undo it only when "+
+				"the user asks you to, and send their own words with --user-asked \"<their words>\" (at least %d words)",
+				cmp.Or(u.slugs[planID], planID), minAsked)
+		}
+	}
+	return nil
 }

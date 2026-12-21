@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"gad/internal/config"
+	"gad/internal/release"
 )
 
 // configEnv loads the config for cwd with GAD_HOME at global and the given env vars.
@@ -63,18 +64,20 @@ func TestConfigShow(t *testing.T) {
 		t.Errorf("show = %+v", c)
 	}
 	for k, want := range map[string]configValue{
-		config.KeyDBPath:       {filepath.Join(repo, ".config", "gad", "gad.db"), "repo"},
-		config.KeyLogLevel:     {"warn", "global"},
-		config.KeyActor:        {"me", "env:GAD_ACTOR"},
-		config.KeyBinaryPath:   {"", "unset"},
-		config.KeyLogMaxSizeMB: {float64(5), "default"},
-		config.KeyStaleDays:    {float64(14), "default"},
-		config.KeyServePort:    {float64(8989), "default"},
-		config.KeyParallel:     {float64(3), "global"},
-		config.KeyAuthorModel:  {"claude-sonnet-5-5", "default"},
-		config.KeyReviewEffort: {"high", "default"},
-		config.KeyUpdateAuto:   {true, "default"},
-		config.KeyUpdateHours:  {float64(24), "default"},
+		config.KeyDBPath:        {filepath.Join(repo, ".config", "gad", "gad.db"), "repo"},
+		config.KeyLogLevel:      {"warn", "global"},
+		config.KeyActor:         {"me", "env:GAD_ACTOR"},
+		config.KeyBinaryPath:    {"", "unset"},
+		config.KeyLogMaxSizeMB:  {float64(5), "default"},
+		config.KeyStaleDays:     {float64(14), "default"},
+		config.KeyServePort:     {float64(8989), "default"},
+		config.KeyParallel:      {float64(3), "global"},
+		config.KeyAuthorModel:   {"claude-sonnet-5-5", "default"},
+		config.KeyReviewEffort:  {"high", "default"},
+		config.KeyUpdateAuto:    {true, "default"},
+		config.KeyUpdateHours:   {float64(24), "default"},
+		config.KeyUpdateChannel: {"release", "default"},
+		config.KeyUpdateRCRepo:  {"", "unset"},
 	} {
 		if got := got["config"].Settings[k]; got != want {
 			t.Errorf("%s = %+v, want %+v", k, got, want)
@@ -255,7 +258,7 @@ func TestPrereleaseDatabase(t *testing.T) {
 		}
 		return st.Close()
 	}
-	const refusal = "Only a full release may do that"
+	const refusal = "To create it anyway: gad db migrate"
 	for _, v := range []string{"v0.18.0-dev.1", "v0.18.0-rc.1"} {
 		if err := open(v, shared); err == nil || !strings.Contains(err.Error(), refusal) {
 			t.Errorf("%s creates the shared database: %v", v, err)
@@ -270,8 +273,17 @@ func TestPrereleaseDatabase(t *testing.T) {
 	if err := open("v0.18.0-rc.1", shared); err != nil {
 		t.Errorf("a prerelease with no migration to run: %v", err)
 	}
-	if err := mayUpgrade(env, shared, 1, 2); err == nil || !strings.Contains(err.Error(), refusal) {
+	var refused *PrereleaseMigrationError
+	if err := mayUpgrade(env, shared, 1, 2); !errors.As(err, &refused) || !strings.Contains(err.Error(), "To apply them, after a backup: gad db migrate") ||
+		!strings.Contains(err.Error(), "gad update --version <a release>") {
 		t.Errorf("a prerelease upgrades the shared database: %v", err)
+	}
+	// It names the release to go back to, once a check has found one.
+	if err := (release.State{Latest: "v0.17.0"}).Save(env.Config.GlobalDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := mayUpgrade(env, shared, 1, 2); err == nil || !strings.Contains(err.Error(), "To go back instead: gad update --version 0.17.0") {
+		t.Errorf("with a release known: %v", err)
 	}
 	version = "v0.18.0"
 	if err := mayUpgrade(env, shared, 1, 2); err != nil {

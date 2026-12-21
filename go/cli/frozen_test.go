@@ -21,7 +21,9 @@ func TestBlockerFrozen(t *testing.T) {
 	u.refuses("a", "can't stop holding up", "blockers", "update", "p:B1", `{"holds":[]}`)
 	const next = `{"kind":"user_action","replaces":"p:B1","why":"It's a tag now.","title":"Tag it","body":"1. Tag it."`
 	u.refuses("a", "send user_asked", "blockers", "create", next+`}`)
-	u.run("a", "blockers", "create", next+`,"user_asked":"yes, replace it"}`)
+	u.refuses("a", "quote the user's own words", "blockers", "create", next+`,"user_asked":"yes, replace it"}`)
+	u.refuses("a", "quote the user's own words", "blockers", "create", next+`,"user_asked":"which"}`)
+	u.run("a", "blockers", "create", next+`,"user_asked":"Which release?"}`)
 
 	old, made := blockerOf(t, u.run("a", "blockers", "get", "p:B1")), blockerOf(t, u.run("a", "blockers", "get", "p:B2"))
 	if old.Status != "dropped" || *old.Outcome != "Dropped: replaced by B2: It's a tag now." || *old.Body != "Run the release." || len(old.Holds) != 0 {
@@ -74,4 +76,14 @@ func TestBlockerFrozenHolds(t *testing.T) {
 	u.run("setup", "plans", "create", `{"title":"Q","slug":"q"}`)
 	u.run("setup", "phases", "create", `{"plan_id":"q","title":"One","slug":"1"}`)
 	u.run("a", "tasks", "move", "p:1.3", `{"phase_id":"q:1"}`)
+}
+
+// A plan with a question or an action open for the user is the user's to delete: an agent archives it instead.
+func TestPlanDeleteGuard(t *testing.T) {
+	t.Parallel()
+	u := newUndoDB(t)
+	u.run("a", "blockers", "create", `{"kind":"user_action","holds":["p:1.3"],"title":"Release it","body":"Run the release."}`)
+	u.refuses("a", "is open for the user", "plans", "delete", "p")
+	u.refuses("a", "Archive it instead", "plans", "delete", "p", "--dry-run") // a dry run says what would happen
+	u.run("human", "plans", "delete", "p")                                    // the user may
 }

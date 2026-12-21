@@ -186,3 +186,54 @@ func TestInstallAPIURL(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallFromAnotherRepo: an rc or dev GAD_VERSION comes from GAD_RC_REPO or GAD_DEV_REPO, asked with a token from
+// the first request (the fake fails the test if gad's own repo gets one it didn't need); a release never does.
+func TestInstallFromAnotherRepo(t *testing.T) {
+	const dev = "acme/gad-dev"
+	srv := fakeReleases(t, "#!/bin/sh\necho public\n", false)
+	srv.Private(dev)
+	srv.PublishIn(t, dev, "v1.3.0-rc.1", []byte("#!/bin/sh\necho rc\n"))
+	srv.PublishIn(t, dev, "v1.3.0-dev.1", []byte("#!/bin/sh\necho dev\n"))
+	srv.PublishIn(t, dev, "v9.0.0", []byte("#!/bin/sh\necho private release\n"))
+	repos := []string{"GAD_RC_REPO=" + dev, "GAD_DEV_REPO=" + dev}
+	// A gh with no login, in front of any real one, whose token would go to the fake.
+	noGH := t.TempDir()
+	if err := os.WriteFile(filepath.Join(noGH, "gh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // a test's script
+		t.Fatal(err)
+	}
+	repos = append(repos, "PATH="+noGH+":/usr/bin:/bin")
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want string // what the installed gad prints, or in the error
+		ok   bool
+	}{
+		{"an rc", append([]string{"GAD_VERSION=v1.3.0-rc.1", "GH_TOKEN=" + releasetest.Token}, repos...), "rc", true},
+		{"a dev build, with GITHUB_TOKEN", append([]string{"GAD_VERSION=1.3.0-dev.1", "GITHUB_TOKEN=" + releasetest.Token}, repos...), "dev", true},
+		{"the latest, from gad's own", append([]string{"GH_TOKEN=" + releasetest.Token}, repos...), "public", true},
+		{"a release, only from gad's own", append([]string{"GAD_VERSION=v9.0.0", "GH_TOKEN=" + releasetest.Token}, repos...), "404", false},
+		{"an rc without a token", append([]string{"GAD_VERSION=v1.3.0-rc.1"}, repos...), "gh auth login", false},
+		{"an rc with a token that's refused", append([]string{"GAD_VERSION=v1.3.0-rc.1", "GH_TOKEN=wrong"}, repos...), "can't read release", false},
+		{"a repo that isn't owner/name", []string{"GAD_VERSION=v1.3.0-rc.1", "GAD_RC_REPO=https://github.com/acme/x"}, "isn't a GitHub repo", false},
+		{"a repo with no owner", []string{"GAD_VERSION=v1.3.0-dev.1", "GAD_DEV_REPO=gad"}, "isn't a GitHub repo", false},
+		{"an owner that goes up", []string{"GAD_VERSION=v1.3.0-dev.1", "GAD_DEV_REPO=../x"}, "isn't a GitHub repo", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			out, err := runInstall(t, srv, home, tc.env...)
+			if (err == nil) != tc.ok {
+				t.Fatalf("err %v:\n%s", err, out)
+			}
+			if !tc.ok {
+				if !strings.Contains(out, tc.want) {
+					t.Errorf("want %q in:\n%s", tc.want, out)
+				}
+				return
+			}
+			if got, err := exec.Command(filepath.Join(home, ".local", "bin", "gad")).Output(); err != nil || string(got) != tc.want+"\n" {
+				t.Errorf("installed gad printed %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

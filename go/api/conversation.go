@@ -59,9 +59,10 @@ func (c Config) postRequestComment(w http.ResponseWriter, r *http.Request) {
 }
 
 // replyDue starts a reply for a request whose last message is the user's, unless one is under way or the request is
-// being checked: the check's end lets it start.
-func (a *Agents) replyDue(ctx context.Context, st Store, r store.Request) error {
-	if r.Status == store.StatusReview {
+// being checked: the check's end lets it start. What's in copied is the shared database's server's: it answers those
+// messages, and no check of those requests ends here.
+func (a *Agents) replyDue(ctx context.Context, st Store, r store.Request, copied store.Copied) error {
+	if r.Status == store.StatusReview && !copied.Has(r.ID, r.UpdatedAt) {
 		return nil
 	}
 	var last *plan.Comment
@@ -82,7 +83,7 @@ func (a *Agents) replyDue(ctx context.Context, st Store, r store.Request) error 
 	live := old != nil && old.live()
 	failed := old != nil && old.updatedAt == last.ID && old.state == runFailed // the same message: not again and again
 	a.mu.Unlock()
-	if live || failed {
+	if live || failed || copied.Has(last.ID, last.UpdatedAt) {
 		return nil
 	}
 	q := asked{plan: replyRuns, id: r.ID, slug: "request", number: r.Slug, what: "reply", updatedAt: last.ID, request: "reply-" + r.Slug + "-" + plan.NewID()[24:]}

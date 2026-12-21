@@ -6,7 +6,7 @@ Build a small thing, with `inline code` and a [link](https://example.com).
 - **Origin**: (none)
 - **Related Plans**: (none)
 
-## Task Update Workflow
+## Project Background
 
 | # | Task | Status | Priority | Brief comments |
 |---|------|--------|----------|----------|

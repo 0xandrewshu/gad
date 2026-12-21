@@ -4,18 +4,22 @@
 import type { Priority } from './priority.ts'
 
 export type Page = {
+  id: string
   slug: string
   title: string
   title_html: string
   status: string
   tags?: string[] // left out when it has none
   priority: Priority
-  intro_html: string
+  origin_html: string // what the plan came from, with links; "" for nothing
+  related_html: string
+  head_html: string // what else the plan's header lists, or ""
+  intro_html: string // the objective, and what else is above the first section
   sections: Section[]
   phases: Phase[]
   questions: Task[] // for the user, also the answered ones
   actions: Action[]
-  artifacts: number
+  artifacts: Artifact[]
   agent: PageAgent
   started: Started[]
   reviews: Work[] // the runs that ended, oldest first
@@ -26,6 +30,10 @@ export type Page = {
   workspaces: PlanWorkspace[] // where agents worked on it, the latest first
   paused_at: string | null // when a paused plan was paused; null for one that isn't
 }
+
+/** A file or a web page of the plan (PageArtifact in go/internal/mdplan). away is a web page, and here is false for a file
+ * that isn't in the server's checkout. */
+export type Artifact = { label: string; title_html: string; kind: string; href: string; away: boolean; here: boolean; tasks: { slug: string; href: string }[] }
 
 /** A machine that runs gad, by its name now (plan.Machine in go/internal/plan). */
 export type Machine = { id: string; name: string }
@@ -39,8 +47,8 @@ export type Next = { title: string; href: string; same: Record<string, { href: s
 /** A question that an agent in another session started on and hasn't finished. where is its checkout and branch, or ''. */
 export type Started = { task: string; where: string; machine: Machine | null; started_at: string }
 
-/** The agents that the page can start (go/api/agents.go). off is why it can't, and where is the other repo. */
-export type PageAgent = { off: '' | 'turned_off' | 'not_installed' | 'no_checkout' | 'other_repo'; where: string; max: number; reviewer: boolean; runs: Run[]; work: Work[]; batch: Batch | null }
+/** The agents that the page can start (go/api/agents.go). off is why it can't, and where the setting that turned them off, or the other repo. */
+export type PageAgent = { off: '' | 'turned_off' | 'not_installed' | 'no_checkout' | 'other_repo'; where: string; max: number; reviewer: boolean; runs: Run[]; copied: string[]; work: Work[]; batch: Batch | null }
 
 /** An agent on a question, until it's done. Its reply is then in the question's thread. */
 export type Run = {
@@ -233,6 +241,36 @@ export type Option = { key: string; name_html: string; detail_html: string; cost
 
 export type Status = 'completed' | 'skipped' | 'in_progress' | 'blocked' | 'paused' | 'todo'
 
+/** A section that the page makes: it isn't one of the plan's text. */
+const made = (kind: string, title: string): Section => ({ anchor: kind, title, kind, html: '', after_html: '', entries: [], groups: [] })
+
+/** The tabs that show the plan itself. */
+export type PlanView = 'summary' | 'details'
+
+const isDetail = (s: Section) => s.kind === 'breakdown' || s.kind === 'log'
+
+/** The address of the plan's Blockers section, which the Blockers tab shows instead. */
+export const BLOCKERS_SECTION = 'section_blockers'
+
+/** A tab's sections, in the order it shows them. Details has the Task Breakdown and the Work Log. Summary has the rest of the
+ * plan, after its objective and the plans it's related to, and then where agents worked on it. */
+export function sectionsOf(page: Page, view: PlanView): Section[] {
+  if (view === 'details') return page.sections.filter(isDetail)
+  return [
+    ...(page.intro_html ? [made('objective', 'Objective')] : []),
+    made('related', 'Related Plans'),
+    ...page.sections.filter((s) => !isDetail(s) && s.anchor !== BLOCKERS_SECTION),
+    ...(page.workspaces.length > 0 ? [made('workspaces', 'Workspaces')] : []),
+  ]
+}
+
+/** The tab that has the place an address names: a task's description and its log are in Details, its row in Summary. */
+export const viewOf = (page: Page, anchor: string): PlanView => {
+  const details = sectionsOf(page, 'details')
+  const has = (s: Section) => s.anchor === anchor || `${s.html}${s.after_html}`.includes(` id="${anchor}"`)
+  return details.length > 0 && (anchor === 'details' || (anchor !== '' && details.some(has))) ? 'details' : 'summary'
+}
+
 /** Whether the plan is completed or archived. gad then takes no answers for it. A paused plan isn't: its answers go to
  * agents as on an active plan. */
 export const isClosed = (page: Page) => page.status === 'completed' || page.status === 'archived'
@@ -240,6 +278,9 @@ export const isClosed = (page: Page) => page.status === 'completed' || page.stat
 /** Whether the plan is paused: set aside, still open. It isn't on the Blockers page and agents don't start its tasks, but its
  * questions go to agents as usual. */
 export const isPaused = (page: Page) => page.status === 'paused'
+
+/** Whether agents start the plan's tasks: not once it's paused or closed. */
+export const isStartable = (page: Page) => !isPaused(page) && !isClosed(page)
 
 export const isDone = (t: Task) => t.status === 'completed' || t.status === 'skipped'
 

@@ -424,7 +424,7 @@ func TestSectionAsMarkdown(t *testing.T) {
 		t.Errorf("the new text isn't in its place:\n%s", md)
 	}
 	var log plan.Note
-	for _, n := range decodePlan(t, mustRun(t, "plans", "get", newPlan, "--db", db)).Notes {
+	for _, n := range decodePlan(t, mustRun(t, "plans", "get", "--json", newPlan, "--db", db)).Notes {
 		if strings.Contains(n.Body, "Began") {
 			log = n
 		}
@@ -438,10 +438,51 @@ func TestSectionAsMarkdown(t *testing.T) {
 	failsIn(t, read+"\n```\nopen\n", update, "never closed")
 	failsIn(t, "## Project Background\n\nX\n", update, "which note?")
 	failsIn(t, "## Blockers\n\nX\n", create, "gad blockers create")
+	failsIn(t, "## Task Update Workflow\n\nX\n", create, "gad's own text", "## Agent Instructions")
+	failsIn(t, "## Additional Notes\n\nX\n", create, "is gone", "gad artifacts create")
 	failsIn(t, "### Task 1.2\n\nX\n", create, "heading of the section")
 	failsIn(t, "## Work Log\n", create, "no text")
 	failsIn(t, "## Work Log\n\nX\n", []string{"notes", "create", "--db", db}, "which plan?")
 	failsIn(t, mustRun(t, "tasks", "get", newPlan+":1.1", "--markdown", "--db", db), update, "gad tasks update")
+}
+
+// TestStoredWorkflow: a plan stored with a workflow section of its own shows gad's instead, and edits to the plan as
+// markdown leave the stored one be.
+func TestStoredWorkflow(t *testing.T) {
+	t.Parallel()
+	db, doc, _ := partsDB(t)
+	body := `{"notes": [{"plan_id": "` + doc.Plan.ID + `", "kind": "section", "title": "Task Update Workflow", "body": ""},
+		{"plan_id": "` + doc.Plan.ID + `", "kind": "workflow", "body": "Edit this file by hand."}]}`
+	own := notesOf(t, mustRunIn(t, body, "notes", "create", "--db", db))
+	kept := func(after string) {
+		t.Helper()
+		for _, n := range own {
+			if got := noteOf(t, mustRun(t, "notes", "get", n.ID, "--db", db)); got.Title != n.Title || got.Body != n.Body {
+				t.Errorf("after %s: %+v, want %+v", after, got, n)
+			}
+		}
+		md := mustRun(t, "plans", "render", newPlan, "--db", db)
+		if strings.Contains(md, "by hand") || strings.Count(md, "## Task Update Workflow") != 1 || !strings.Contains(md, "`gad tasks next <plan>` says what to work on") {
+			t.Errorf("after %s: render:\n%s", after, md)
+		}
+	}
+	kept("creating it")
+
+	runOK(t, "## Work Log\n\n- More.\n", "notes", "create", newPlan, "--db", db)
+	kept("adding to the Work Log")
+	runOK(t, "", "plans", "replace", newPlan, `{"old": "on trains", "new": "on planes"}`, "--db", db)
+	kept("a replace")
+	failsIn(t, "", []string{"plans", "replace", newPlan, `{"old": "says what to work on", "new": "x"}`, "--db", db}, "doesn't have the text")
+	failsIn(t, mustRun(t, "notes", "get", own[1].ID, "--markdown", "--db", db)+"With care.\n", []string{"notes", "update", own[1].ID, "--db", db}, "isn't shown any more")
+
+	dir := t.TempDir()
+	mustRun(t, "sync", "pull", newPlan, "--dir", dir, "--db", db)
+	md := filepath.Join(dir, newPlan+".md")
+	editFile(t, md, "on planes", "on boats")
+	if f, _ := pushOK(t, md, db); f.Deleted != 0 || f.Updated != 1 {
+		t.Errorf("a push: %+v", f)
+	}
+	kept("a push")
 }
 
 func TestReplaceText(t *testing.T) {

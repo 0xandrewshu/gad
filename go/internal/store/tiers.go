@@ -233,3 +233,9 @@ func edge(r rune, left, right string) bool {
 
 // word reports whether r is part of a word: a letter or a digit, in any script.
 func word(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// ValidOp reports whether op is one a change can name (Proposed.Op).
+func ValidOp(op string) bool {
+	_, ok := tiers[op]
+	return ok
+}

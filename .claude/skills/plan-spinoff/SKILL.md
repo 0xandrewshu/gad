@@ -55,7 +55,8 @@ to carry on in. The new plan **replaces** the old one, by copying:
   way, from the new plan's Origin and its opening note back to the old plan.
 - **Copy, don't summarize, what's still live**: every ⬜, ⌛, ⏸️ and 🚫 task with its Task List
   row (same ID, status and Brief comment), its full Task Breakdown entry, and its Work Log
-  entries; the Project Background, Additional Notes and Future to-dos that still apply.
+  entries; the Agent Instructions, Project Background and Future to-dos that still apply, and the note artifacts those
+  tasks need (link them to the new plan too).
 - **Leave finished work behind.** ✅ and ⏩ tasks, their Breakdown entries and their logs stay in
   the old plan. The new plan's Project Background lists them in one line each, with any
   decision the remaining work depends on, so it works without opening the old plan.

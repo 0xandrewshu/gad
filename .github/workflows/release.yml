@@ -79,10 +79,12 @@ jobs:
           fi
           # release_cli.sh checks this for every release. A dev build's code may not be reviewed, so a tag pushed
           # without the script has to have passed too.
+          # Any run that passed counts: the newest can be one still going, such as a scheduled one.
           if [[ $GITHUB_REF_NAME == *-dev.* ]]; then
-            check=$(gh run list --workflow check.yml --commit "$GITHUB_SHA" --limit 1 --json conclusion --jq '.[].conclusion')
-            if [[ $check != success ]]; then
-              echo "::error::Check hasn't passed on the tagged commit: ${check:-no finished run}."
+            passed=$(gh run list --workflow check.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[].databaseId')
+            if [[ -z $passed ]]; then
+              newest=$(gh run list --workflow check.yml --commit "$GITHUB_SHA" --limit 1 --json status,conclusion --jq '.[] | "\(.status) \(.conclusion)"')
+              echo "::error::Check hasn't passed on the tagged commit: ${newest:-no run}. Start one (gh workflow run check.yml --ref <branch>), then re-run this."
               exit 1
             fi
           fi

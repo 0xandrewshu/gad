@@ -7,6 +7,9 @@ posted it and where: actor, agent, session, host, repo and directory.
   task_id      the task it's on
   blocker_id   the blocker it's on, such as a question; one of kind task has none
   parent_id    the comment it replies to; on its own, the reply is on what that one is on
+  request_id   a request's number, in quotes ("12"): the comment is a message of its conversation.
+               With parent_id, the message it answers (an agent always gives one); body is all else
+               it takes
   --dry-run    run every check and print the result; save nothing
 
 example:

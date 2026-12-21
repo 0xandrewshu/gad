@@ -101,7 +101,7 @@ func runCreateArtifact(env Env, args []string) int {
 	}
 	in, err := readItems(env, argAt(pos, 0), "artifacts", "artifact")
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	if len(in.Items) > 0 {
 		if _, ok := in.Items[0]["request_id"]; ok {

@@ -43,7 +43,10 @@ func main() {
 		// Hand over before the strict load: the repo's own build may know config keys this gad
 		// doesn't (config.Handover reads just binary.path and trusted_dirs, leniently).
 		warnings = append(warnings, delegate(config.Handover(os.Getenv, cwd))...)
-		env.Config, err = config.Load(os.Getenv, cwd)
+		var warning string
+		if env.Config, warning, err = cli.LoadConfig(env, cwd); warning != "" {
+			warnings = append(warnings, warning)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "gad: config: %v\n", err) //nolint:errcheck // stderr: nowhere left to report a failed write

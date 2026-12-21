@@ -1,7 +1,10 @@
 usage: gad db backup-ls
 
-List the backups beside the database, newest first. name is what backup-restore takes. kind is daily
-(made before the day's first write) or version (made before an upgrade or a restore).
+List the database's backups, newest first: those beside it, and those in db.backup_folder. name is
+what backup-restore takes. kind is daily (made before the day's first write), migration (made before
+an upgrade: its name has the day and the version it upgraded from), prerestore (made before a
+restore, or before gad serve brought a checkout's own database up to date), manual (made with gad db
+backup) or version (made by an older gad, before an upgrade or a restore).
 Works when the database itself is gone.
 
-see also: gad db backup-restore --help · gad schema backups
+see also: gad db backup --help · gad db backup-restore --help · gad schema backups

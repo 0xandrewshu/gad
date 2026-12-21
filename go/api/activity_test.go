@@ -66,7 +66,7 @@ func TestActivity(t *testing.T) {
 		}
 	})
 	a := f.activity("who=agent")
-	if len(a.Entries) != 1 || a.Next != "" {
+	if len(a.Entries) != 1 || a.Total != 1 {
 		t.Fatalf("%+v", a)
 	}
 	e := a.Entries[0]
@@ -112,7 +112,7 @@ func TestActivity(t *testing.T) {
 	}
 
 	// History outlives the plan.
-	f.st.SetChange(store.Change{Command: "plans delete", Session: "s2"})
+	f.st.SetChange(store.Change{Command: "plans delete", Session: "human"}) // an agent may not delete a plan with an open question
 	doc, _ := f.st.Load(context.Background(), "demo")
 	if _, err := f.st.Delete(context.Background(), doc.Plan.ID); err != nil {
 		t.Fatal(err)
@@ -126,35 +126,40 @@ func TestActivity(t *testing.T) {
 	}
 }
 
-// TestActivityPages: every entry is on one page, once, also when there's a new one in between.
+// TestActivityPages: every entry is on one page, once, with how many there are in all.
 func TestActivityPages(t *testing.T) {
 	f := newFixture(t)
-	edit := func(n int) {
+	for n := range defaultPageSize + 5 {
 		f.as(fmt.Sprintf("s%d", n), "tasks update", func(d *plan.Document) { text := fmt.Sprint(n); d.Tasks[0].Design = &text })
 	}
-	for n := range activityPage + 20 {
-		edit(n)
-	}
-	first := f.activity("")
-	if len(first.Entries) != activityPage || first.Next == "" {
-		t.Fatalf("%d entries, next %q", len(first.Entries), first.Next)
-	}
-	edit(1000)
-	rest := f.activity("after=" + first.Next)
-	if len(rest.Entries) != 21 || rest.Next != "" { // the 20, and the plan being stored
-		t.Fatalf("%d more entries, next %q", len(rest.Entries), rest.Next)
-	}
+	const all = defaultPageSize + 6 // those, and the plan being stored
 	seen := map[string]bool{}
-	for _, e := range append(first.Entries, rest.Entries...) {
-		if seen[e.ID] {
-			t.Errorf("%s twice", e.ID)
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{{"", defaultPageSize}, {"page=2", 6}} {
+		a := f.activity(tc.query)
+		if len(a.Entries) != tc.want || a.Total != all {
+			t.Errorf("%q: %d entries of %d, want %d of %d", tc.query, len(a.Entries), a.Total, tc.want, all)
 		}
-		seen[e.ID] = true
+		for _, e := range a.Entries {
+			if seen[e.ID] {
+				t.Errorf("%s twice", e.ID)
+			}
+			seen[e.ID] = true
+		}
 	}
-	// An entry that has another ID by now: the page starts at the first older one.
-	change, planID, _ := strings.Cut(first.Next, ".")
-	if got := f.activity("after=" + change + "x." + planID); len(got.Entries) != 22 {
-		t.Errorf("%d entries after one that's gone", len(got.Entries))
+	// Past the end is the last page, and a kind is counted over every page.
+	if a := f.activity("page=9&size=10"); len(a.Entries) != 1 {
+		t.Errorf("past the end: %d entries", len(a.Entries))
+	}
+	if a := f.activity("kind=task&size=10"); len(a.Entries) != 10 || a.Total != all-1 {
+		t.Errorf("tasks: %d entries of %d", len(a.Entries), a.Total)
+	}
+	for _, q := range []string{"page=0", "page=x", "size=0", "size=101"} {
+		if w := request(f.h, "GET", "/api/activity?"+q, "localhost"); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, w.Code)
+		}
 	}
 }
 

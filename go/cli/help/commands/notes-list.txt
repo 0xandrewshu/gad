@@ -1,8 +1,8 @@
 usage: gad notes list <plan> [--kind k] [--task t]
 
 List a plan's notes (the text of every section) in plan order.
-  --kind   only this kind: section, header, workflow, task_list_intro, task_list, background,
-           breakdown, log, additional, todos
+  --kind   only this kind: section, header, workflow, instructions, task_list_intro, task_list,
+           background, breakdown, log, todos
   --task   only notes about this task
 
 example:

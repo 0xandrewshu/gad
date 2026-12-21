@@ -6,13 +6,13 @@ import { Html } from './Html'
 import { useLive } from './live'
 import { blockersOf, dropPicks, type Drafts } from './needs'
 import { useLatest } from './latest'
-import { NewRequest, RequestsTab } from './PlanRequests'
+import { HeadActions } from './HeadActions'
+import { RequestsTab } from './PlanRequests'
 import { PlanTab } from './PlanTab'
-import { PauseButton } from './Pause'
-import { PlanMeta } from './Summary'
-import type { Page } from './plan'
+import { PlanDates, PlanNames } from './Summary'
+import { BLOCKERS_SECTION, isClosed, sectionsOf, viewOf, type Page } from './plan'
 import type { Plan as ListedPlan } from './planOrder'
-import { requestPath, requestsOfPlan, yours, type Listed, type Request } from './requestsData'
+import { requestPath, requestsOfPlan, turning, yours, type Listed, type Request } from './requestsData'
 import { Stale } from './Stale'
 import { countOnYou } from './status'
 import { useStickyHead } from './stickyHead'
@@ -67,7 +67,7 @@ function useAnchor(): string {
 }
 
 // The address says what's open: #requests is that tab, #blockers is that tab, #blockers-1.3 one question in it, and anything
-// else is a place in the Plan tab.
+// else is a place in the Summary or the Details tab (viewOf).
 function Plan({ page, setPage, hold, drafts, setDrafts }: {
   page: Page
   setPage: SetData<Page>
@@ -84,8 +84,10 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
   const onYou = countOnYou(page, blockers)
   const any = blockers.you.length + blockers.later.length + blockers.outside.length > 0
   const [, key] = any ? (anchor.match(/^blockers(?:-(.+))?$/) ?? []) : []
-  const onBlockers = any && /^blockers(-|$)/.test(anchor)
+  const onBlockers = any && (anchor === BLOCKERS_SECTION || /^blockers(-|$)/.test(anchor))
   const onRequests = anchor === 'requests'
+  const view = viewOf(page, anchor)
+  const onPlan = !onBlockers && !onRequests
   const listed = useGet<{ plans: ListedPlan[] }>('/api/plans')
   const plans = listed.data?.plans
   const requests = useGet<{ requests: Listed[] }>('/api/requests')
@@ -93,24 +95,29 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
   const planID = plans?.find((p) => p.slug === page.slug)?.id
   const waiting = planID ? yours(requestsOfPlan(requests.data?.requests ?? [], planID)) : 0
   const [sent, setSent] = useState<Request>()
-  // The new request shows in the tab at once, before the next look at the server.
+  // A request that was just made or changed shows at once, before the next look at the server.
+  function onChanged(r: Request) {
+    const now = latest.current // the list may have changed while the request was sent
+    if (!now) return
+    const had = now.some((x) => x.slug === r.slug)
+    requests.set({ requests: had ? now.map((x) => (x.slug === r.slug ? { ...x, ...r } : x)) : [...now, { ...r, issues: 0, open: 0, open_blockers: 0 }] }, 'saved')
+  }
   function onSent(r: Request) {
     setSent(r)
-    const now = latest.current // the list may have changed while the request was sent
-    if (now && !now.some((x) => x.slug === r.slug)) requests.set({ requests: [...now, { ...r, issues: 0, open: 0, open_blockers: 0 }] }, 'saved')
+    onChanged(r)
   }
   return (
     <>
-      <header className="plan-head" ref={head}>
+      <header className="plan-head tinted" ref={head}>
         <div className="head-row">
           <div>
             <Crumb slug={page.slug} />
             <Html as="h1" html={page.title_html} />
+            <PlanNames page={page} />
           </div>
           <div className="head-side">
-            <PlanMeta live={live} />
-            <PauseButton live={live} />
-            <NewRequest slug={page.slug} plans={plans ?? []} sent={onSent} />
+            <HeadActions page={page} plans={plans ?? []} sent={onSent} />
+            <PlanDates page={page} />
           </div>
         </div>
         {sent && (
@@ -119,9 +126,14 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
           </p>
         )}
         <nav className="tabs" aria-label="Views of this plan">
-          <a href="#summary" aria-current={onBlockers || onRequests ? undefined : 'page'}>
-            Plan
+          <a href="#summary" aria-current={onPlan && view === 'summary' ? 'page' : undefined}>
+            Summary
           </a>
+          {sectionsOf(page, 'details').length > 0 && (
+            <a href="#details" aria-current={onPlan && view === 'details' ? 'page' : undefined}>
+              Details
+            </a>
+          )}
           <a href="#requests" aria-current={onRequests ? 'page' : undefined} title={waiting > 0 ? `${waiting} waiting on you` : undefined}>
             Requests{waiting > 0 && ` (${waiting})`}
           </a>
@@ -137,7 +149,14 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
       ) : onBlockers ? (
         <BlockersTab live={live} at={key} blockers={blockers} drafts={drafts} setDrafts={setDrafts} open={open} setOpen={setOpen} />
       ) : (
-        <PlanTab live={live} anchor={anchor} open={open} setOpen={setOpen} />
+        <PlanTab
+          live={live}
+          view={view}
+          anchor={anchor}
+          open={open}
+          setOpen={setOpen}
+          turning={{ request: turning(requests.data?.requests ?? [], page.id, isClosed(page) ? 'reopen' : 'close'), known: !!requests.data, changed: onChanged }}
+        />
       )}
     </>
   )

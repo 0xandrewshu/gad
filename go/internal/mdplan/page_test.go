@@ -4,6 +4,7 @@ import (
 	"html"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ var (
 // pageHTML is all of a page's HTML, with its sections' anchors as the page writes them.
 func pageHTML(p Page) string {
 	var b strings.Builder
+	b.WriteString(p.OriginHTML + p.RelatedHTML + p.HeadHTML)
 	b.WriteString(p.IntroHTML)
 	for _, s := range p.Sections {
 		b.WriteString(`<h2 id="` + s.Anchor + `">` + html.EscapeString(s.Title) + "</h2>\n" + s.HTML + s.AfterHTML)
@@ -215,7 +217,27 @@ func TestPage(t *testing.T) {
 	}
 }
 
-// TestPageOrder: the header list comes first, and the Work Log goes by phase, in Task List order.
+// TestPageHeader: the page shows when the plan was made by itself, and Origin and Related Plans too, so the header list has
+// only what else the plan's own header says.
+func TestPageHeader(t *testing.T) {
+	const id = "00000000-0000-7000-8000-000000000001"
+	objective := "Do it.\n\nThen stop."
+	for _, date := range []*string{nil, ptr("2026-12-01")} {
+		p, err := NewPage(plan.Document{Plan: plan.Plan{ID: id, Slug: "demo", Title: "Demo", Objective: &objective, CreatedAt: date}}, nil, nil, allHere)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.ID != id || p.HeadHTML+p.OriginHTML+p.RelatedHTML != "" || p.IntroHTML != "<p>Do it.</p>\n<p>Then stop.</p>\n" {
+			t.Errorf("id %q, head %q, origin %q, related %q, intro %q", p.ID, p.HeadHTML, p.OriginHTML, p.RelatedHTML, p.IntroHTML)
+		}
+	}
+	p := pageOf(t, "# Demo\n\nDo it.\n\n- **Created**: 2026-12-01\n- **Owner**: the shop team\n- **Origin:** A talk with `support`\n- **Related Plans**: (none)\n\n## Task List\n\n| # | Task | Status | Priority | Brief comments |\n|---|------|--------|----------|----------|\n|| **Phase 1: First** ||||\n| 1.1 | A | ⬜ TODO | High | |\n")
+	if p.OriginHTML != "A talk with <code>support</code>" || p.RelatedHTML != "" || p.HeadHTML != "<ul>\n<li><strong>Owner</strong>: the shop team</li>\n</ul>\n" {
+		t.Errorf("origin %q, related %q, head %q", p.OriginHTML, p.RelatedHTML, p.HeadHTML)
+	}
+}
+
+// TestPageOrder: the header list is apart from the objective, and the Work Log goes by phase, in Task List order.
 func TestPageOrder(t *testing.T) {
 	p := pageOf(t, `# Order
 
@@ -299,9 +321,13 @@ Notes.
 			rest = after
 		}
 	}
-	inOrder(p.IntroHTML, "Created", "Origin", "Do it.", "one", "Then stop.")
-	if p.Artifacts != 0 {
-		t.Errorf("artifacts %d", p.Artifacts)
+	inOrder(p.IntroHTML, "Do it.", "one", "Then stop.")
+	// This plan's day isn't stored, since its header list isn't the first one, so it stays in the list.
+	if strings.Contains(p.IntroHTML, "Created") || p.HeadHTML != "<ul>\n<li><strong>Created</strong>: 2026-12-02</li>\n</ul>\n" {
+		t.Errorf("the header %q isn't apart from the rest: %q", p.HeadHTML, p.IntroHTML)
+	}
+	if p.Artifacts == nil || len(p.Artifacts) != 0 {
+		t.Errorf("artifacts %#v; want an empty list", p.Artifacts)
 	}
 
 	breakdown, log := p.Sections[1], p.Sections[2]
@@ -355,8 +381,8 @@ func TestPageOtherPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `<strong>Related Plans</strong>: <a href="/plans/plan-b">plan-b</a> (same area), PR #8`; !strings.Contains(p.IntroHTML, want) {
-		t.Errorf("no %q in %s", want, p.IntroHTML)
+	if want := `<a href="/plans/plan-b">plan-b</a> (same area), PR #8`; p.RelatedHTML != want {
+		t.Errorf("related %q, want %q", p.RelatedHTML, want)
 	}
 	out := pageHTML(p)
 	for _, want := range []string{`<td><a href="/plans/plan-b">plan-b</a></td>`, `<td><a href="/plans/plan-b#task_2.1">plan-b:2.1</a></td>`, "<td>PR #8</td>"} {
@@ -429,6 +455,14 @@ func TestPageArtifacts(t *testing.T) {
 	if got := p.Phases[0].Tasks[0]; got.LinksHTML != want || !strings.Contains(got.CommentsHTML, `<a href="/plans/demo/note-1">`) {
 		t.Errorf("1.1: links %s, comments %s", got.LinksHTML, got.CommentsHTML)
 	}
+	wantList := []PageArtifact{
+		{Label: "Link 1", TitleHTML: "A &quot;page&quot; &lt;b&gt;", Kind: plan.ArtifactLink, Href: "https://example.com/?a=1&b=2", Away: true, Here: true, Tasks: []PageArtifactTask{{"1.1", "#breakdown_task_1.1"}}},
+		{Label: "Note 1", TitleHTML: "A note", Kind: plan.ArtifactNote, Href: "/plans/demo/note-1", Here: true, Tasks: []PageArtifactTask{{"1.1", "#breakdown_task_1.1"}}},
+		{Label: "Note 2", TitleHTML: "Gone", Kind: plan.ArtifactNote, Href: "/plans/demo/note-2", Tasks: []PageArtifactTask{}},
+	}
+	if !reflect.DeepEqual(p.Artifacts, wantList) {
+		t.Errorf("artifacts %+v, want %+v", p.Artifacts, wantList)
+	}
 	files := "- [The page](https://example.com/?a=1&b=2)\n- [A note](notes/a.md)\n- `other.go`: with text"
 	doc.Blockers = append(doc.Blockers, plan.Blocker{ID: plan.NewID(), PlanID: doc.Plan.ID, Kind: plan.BlockerQuestion, Slug: "B9", Title: "Which?", RelevantFiles: &files})
 	if q, err := NewPage(doc, nil, nil, func(plan.Artifact) bool { return false }); err != nil || !strings.HasSuffix(q.Questions[0].Question.LookHTML,
@@ -452,5 +486,29 @@ func TestPageArtifacts(t *testing.T) {
 	}
 	if strings.Contains(out, "; Link 1") || strings.Contains(out, ", Note 1") {
 		t.Error("the links are in the Brief comments' text too")
+	}
+}
+
+// TestPageAgentInstructionsFirst: the plan's page shows the Agent Instructions as the first of the plan's sections, in
+// the Summary tab, wherever the plan has them.
+func TestPageAgentInstructionsFirst(t *testing.T) {
+	src := "# Demo\n\n- **Created**: 2026-12-20\n\n## Task List\n\n| # | Task | Status | Priority | Brief comments |\n|---|---|---|---|---|\n|| **Phase 1: Build** ||||\n| 1.1 | Build it | ⬜ TODO | Medium | |\n\n" +
+		"## Project Background\n\nContext.\n\n## Agent Instructions\n\nRun make check before each commit.\n\n" +
+		"## Blockers\n\n| Task | Waits on | Kind | Note | State |\n|---|---|---|---|---|\n\n## Links\n\n| From | Kind | To | Note |\n|---|---|---|---|\n"
+	doc, _, err := Parse([]byte(src), "demo", plan.SeqIDs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewPage(doc, nil, nil, allHere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Sections) == 0 || p.Sections[0].Title != "Agent Instructions" || p.Sections[0].Kind != plan.NoteInstructions ||
+		!strings.Contains(p.Sections[0].HTML, "Run make check before each commit.") {
+		var titles []string
+		for _, s := range p.Sections {
+			titles = append(titles, s.Title)
+		}
+		t.Errorf("sections %q; want Agent Instructions first, with its text", titles)
 	}
 }

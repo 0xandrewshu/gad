@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, CircleCheck, Wrench } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { MarkIcon } from './components/icons'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ArtifactIcon, MarkIcon } from './components/icons'
+import { CopyText } from './components/CopyText'
 import { adminHref } from './adminData'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
@@ -39,9 +40,9 @@ import {
   outsideHref,
   parseIssue,
   requestPath,
-  statusOf,
-  turnOf,
-  type BlockerGroup,
+  standingOf,
+  leadParts,
+  type GroupedBlocker,
   type Listed,
   type PageArtifact,
   type RequestPlan,
@@ -54,14 +55,16 @@ import {
 import { PriorityControl, PriorityIcon, PriorityMark } from './Priority'
 import { byPriority } from './priority'
 import { justClosed, type Mark } from './states'
+import { useReading } from './reading'
+import { useCurrentInView } from './Sidebars'
 import { Stale } from './Stale'
 import { problemText } from './status'
 import { useStickyHead } from './stickyHead'
 import { SubmitButton } from './SubmitButton'
-import { when } from './time'
+import { isoMinute, when } from './time'
 import { TopBar } from './TopBar'
 
-/** A request's own page: its Request tab, with the Summary, the
+/** A request's own page, laid out as a plan's is: its Request tab, with where it stands, the
  * conversation, its blockers and its artifacts, and its Blockers tab. */
 export function RequestView({ number, tab }: { number: string; tab: 'request' | 'blockers' }) {
   const { data, error, set } = useGet<RequestPage>(`/api/requests/${encodeURIComponent(number)}`)
@@ -96,9 +99,20 @@ export function RequestView({ number, tab }: { number: string; tab: 'request' | 
   return (
     <>
       <TopBar at="requests" />
-      <header className="plan-head" ref={head}>
-        {crumb}
-        <h1>{data.request.title}</h1>
+      <header className="plan-head tinted" ref={head}>
+        <div className="head-row">
+          <div>
+            {crumb}
+            <h1>{data.request.title}</h1>
+            <p className="plan-names">
+              <CopyText text={data.request.slug} label="Copy the request number" /> <span className="dot" aria-hidden="true">•</span>{' '}
+              <CopyText text={data.request.id} label="Copy the request ID" />
+            </p>
+          </div>
+          <div className="head-side">
+            <RequestDates request={data.request} />
+          </div>
+        </div>
         <AgentStatus agent={agent} status={data.request.status} />
         <nav className="tabs" aria-label="Views of this request">
           <a href={requestPath(number)} aria-current={tab === 'request' ? 'page' : undefined}>
@@ -117,7 +131,7 @@ export function RequestView({ number, tab }: { number: string; tab: 'request' | 
         <Columns
           open={open}
           setOpen={setOpen}
-          className="request-tab"
+          className="plan-tab request-tab"
           left={{ label: 'Contents', content: <Contents data={data} /> }}
           right={{ label: 'About this request', content: <AboutBox data={data} set={set} /> }}
         >
@@ -129,23 +143,55 @@ export function RequestView({ number, tab }: { number: string; tab: 'request' | 
   )
 }
 
+/** When it was asked, last changed and finished, where a plan's page has its dates. */
+const RequestDates = ({ request: r }: { request: Request }) => (
+  <dl className="pairs plan-dates">
+    {(
+      [
+        ['Created', r.created_at],
+        ['Updated', r.updated_at],
+        ['Finished', r.finished_at],
+      ] as const
+    ).map(
+      ([name, at]) =>
+        at && (
+          <Fragment key={name}>
+            <dt>{name}</dt>
+            <dd title={at}>{isoMinute(at)}</dd>
+          </Fragment>
+        ),
+    )}
+  </dl>
+)
+
+/** The Request tab's headings, with the one being read marked, and the request's own blockers under theirs. */
 function Contents({ data }: { data: RequestPage }) {
   const own = data.groups.filter((g) => g.key !== 'outside').flatMap((g) => g.blockers)
+  const sections = [['conversation', 'Conversation'], ...(data.groups.length ? [['blockers', 'Blockers']] : []), ...(data.artifacts.length ? [['artifacts', 'Artifacts']] : [])]
+  const at = useReading(
+    sections.map(([anchor]) => anchor),
+    data,
+  )
+  const reading = at || sections[0][0]
+  const nav = useCurrentInView(reading)
   return (
-    <div className="contents">
-      <a href="#summary">Summary</a>
-      <a href="#conversation">Conversation</a>
-      {data.groups.length > 0 && <a href="#blockers">Blockers</a>}
-      {own.length > 0 && (
-        <div className="contents-phases">
-          {own.map((b) => (
-            <a key={b.id} href={`${requestPath(data.request.slug)}/blockers#${b.slug}`} title={b.title}>
-              {b.slug}. {b.title}
-            </a>
-          ))}
-        </div>
-      )}
-      {data.artifacts.length > 0 && <a href="#artifacts">Artifacts</a>}
+    <div className="contents" ref={nav}>
+      {sections.map(([anchor, title]) => (
+        <Fragment key={anchor}>
+          <a href={`#${anchor}`} aria-current={reading === anchor || undefined}>
+            {title}
+          </a>
+          {anchor === 'blockers' && own.length > 0 && (
+            <div className="contents-entries">
+              {own.map((b) => (
+                <a key={b.id} href={`${requestPath(data.request.slug)}/blockers#${b.slug}`} title={b.title}>
+                  {b.slug} {b.title}
+                </a>
+              ))}
+            </div>
+          )}
+        </Fragment>
+      ))}
     </div>
   )
 }
@@ -153,10 +199,7 @@ function Contents({ data }: { data: RequestPage }) {
 function RequestTab({ data, set, reviews }: { data: RequestPage; set: SetData<RequestPage>; reviews: Work[] }) {
   return (
     <>
-      <section>
-        <h2 id="summary">Summary</h2>
-        <SummaryPart data={data} set={set} />
-      </section>
+      <SummaryPart data={data} set={set} />
       <section>
         <h2 id="conversation">Conversation</h2>
         <Conversation data={data} set={set} reviews={reviews} />
@@ -164,9 +207,7 @@ function RequestTab({ data, set, reviews }: { data: RequestPage; set: SetData<Re
       {data.groups.length > 0 && (
         <section>
           <h2 id="blockers">Blockers</h2>
-          {data.groups.map((g) => (
-            <Group key={g.key} data={data} group={g} />
-          ))}
+          <Blockers data={data} />
         </section>
       )}
       {data.artifacts.length > 0 && (
@@ -179,14 +220,17 @@ function RequestTab({ data, set, reviews }: { data: RequestPage; set: SetData<Re
   )
 }
 
-/** The cards, the lead line, and what the user can do now: apply or discard the drafts, submit, try again, cancel, undo. */
+/** The cards, the line on what happens next, and what the user can do now: apply or discard the drafts, submit, try again, cancel, undo. */
 function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPage> }) {
   const [undoing, setUndoing] = useState(false)
   const [said, setSaid] = useState('')
   const [busy, setBusy] = useState(false)
   const r = data.request
   const listed: Listed = { ...r, issues: data.issues.length, open: data.open, open_blockers: (r.blockers ?? []).filter((b) => !b.resolved_at).length }
-  const [mark, text] = statusOf(listed, data.undone_by)
+  const { mark, state, more } = standingOf(listed, data.undone_by)
+  const lead = failed(r) && r.error ? undefined : leadParts(data.lead) // the error below says more
+  const counts = cards(data.counts)
+  const priority = useRef<HTMLDivElement>(null)
   const draft = drafted(r)
   const waitingDraft = asking(r) && r.check_only
   async function act(what: string) {
@@ -205,36 +249,35 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
   const steps = data.comments.filter((c) => c.kind === 'step')
   return (
     <>
-      <p className="soft turn">
-        <span>
-          Request {r.slug}, asked {when(r.created_at)}
-          {r.check_only && ', as a draft'}
-        </span>
-        <span className={`st st-${data.undone_by ? 'closed' : turnOf(listed)}`}>
-          <MarkIcon mark={mark} /> {text}
-        </span>
-        <span className="blocker-priority">
-          <span>Priority</span>
-          <PriorityControl value={r.priority} of={`request ${r.slug}`} foot="Saved at once." save={async (p) => set(await setRequestPriority(r.slug, p), 'saved')} />
-        </span>
-      </p>
-      <div className="cards">
-        {cards(data.counts).map((c) => (
-          <a key={c.text} className="card" href={c.href}>
+      <div className={counts.length > 1 ? 'cards' : 'cards three'}>
+        <div className="card">
+          <strong className={CARD_COLOR[mark]}>{state}</strong>
+          <span>status{more && ` · ${more}`}</span>
+        </div>
+        <div className="card" ref={priority}>
+          <PriorityControl value={r.priority} of={`request ${r.slug}`} foot="Saved at once." save={async (p) => set(await setRequestPriority(r.slug, p), 'saved')} card={priority} />
+          <span>priority</span>
+        </div>
+        {counts.map((c) => (
+          <a key={c.href} className="card" href={c.href !== '#blockers' || data.groups.length ? c.href : undefined} title={c.title}>
             <strong>{c.n}</strong>
             <span>{c.text}</span>
           </a>
         ))}
       </div>
-      <p className="lead">{data.lead}</p>
+      {lead && (
+        <p className="standing">
+          {lead.head && <strong>{lead.head}</strong>} {lead.rest}
+        </p>
+      )}
       {failed(r) && r.error && <p className="failed">{r.error}. Nothing has changed.</p>}
       {data.undone_by && (
-        <p className="saved">
+        <p className="standing">
           Undone by <a href={requestPath(data.undone_by)}>request {data.undone_by}</a>. To get it back, undo that one.
         </p>
       )}
       {data.undo_asked && (
-        <p className="saved">
+        <p className="standing">
           You asked to undo this, in <a href={requestPath(data.undo_asked)}>request {data.undo_asked}</a>. Nothing has changed yet.
         </p>
       )}
@@ -312,6 +355,9 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
   )
 }
 
+/** The colour of the status card's words, as a plan's has them: the user's turn, an agent's, and done. */
+const CARD_COLOR: Partial<Record<Mark, string>> = { you: 'is-you', ready: 'is-you', review: 'is-run', done: 'is-done' }
+
 /** The reply box, then the messages, newest first. */
 function Conversation({ data, set, reviews }: { data: RequestPage; set: SetData<RequestPage>; reviews: Work[] }) {
   const [text, setText] = useState('')
@@ -371,40 +417,31 @@ function Conversation({ data, set, reviews }: { data: RequestPage; set: SetData<
   )
 }
 
-/** One group of blockers, as rows that link to the Blockers tab, or to the plan for one outside the request. */
-function Group({ data, group }: { data: RequestPage; group: BlockerGroup }) {
-  const { slug, check_only: draft } = data.request
-  const holds = (x: BlockerGroup['blockers'][number]) => {
-    if (group.key === 'outside') return ''
-    const own = data.request.blockers?.find((b) => b.id === x.id)
-    if (own && !unanswered(own)) {
-      const { turn, text } = blockerStatus(own)
+/** The blockers by group, each with a link to the Blockers tab, or to its plan for one outside the request. */
+function Blockers({ data }: { data: RequestPage }) {
+  const { slug, check_only: draft, blockers = [] } = data.request
+  const standing = (x: GroupedBlocker) => {
+    if (x.plan)
       return (
         <>
-          <MarkIcon mark={turn} /> {text}
+          In the plan <a href={`/plans/${encodeURIComponent(x.plan)}`}>{x.plan}</a>
         </>
       )
-    }
-    return draft ? 'Holds up applying the drafts' : 'Holds up the request'
+    const own = blockers.find((b) => b.id === x.id)
+    if (!own || unanswered(own)) return draft ? 'Holds up applying the drafts' : 'Holds up the request'
+    const { turn, text } = blockerStatus(own)
+    return (
+      <>
+        <MarkIcon mark={turn} /> {text}
+      </>
+    )
   }
-  return (
-    <>
-      <h3>{group.title}</h3>
-      <ul className="blockers">
-        {group.blockers.map((b) => (
-          <li key={b.id}>
-            <div>
-              <span className="num">{b.plan ? `${b.plan} ${b.slug}` : b.slug} </span>
-              <a href={b.plan ? outsideHref(b) : `${requestPath(slug)}/blockers#${b.slug}`}>{b.title}</a>
-            </div>
-            <div className="soft">
-              <span>{holds(b) || `In the plan ${b.plan}`}</span>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </>
-  )
+  const columns: Column<GroupedBlocker>[] = [
+    { key: 'number', label: '#', cell: (b) => b.slug },
+    { key: 'blocker', label: 'Blocker', primary: true, cell: (b) => <a href={b.plan ? outsideHref(b) : `${requestPath(slug)}/blockers#${b.slug}`}>{b.title}</a> },
+    { key: 'standing', label: 'Status', cell: standing },
+  ]
+  return <DataTable className="blocker-groups" of={['blocker', 'blockers']} columns={columns} groups={data.groups.map((g) => ({ key: g.key, heading: g.title, rows: g.blockers }))} rowKey={(b) => b.id} />
 }
 
 /** The notes, links and plans: a note opens in place. */
@@ -430,6 +467,7 @@ function Artifacts({ slug, artifacts }: { slug: string; artifacts: PageArtifact[
   return (
     <DataTable
       className="artifacts"
+      of={['artifact', 'artifacts']}
       columns={columns}
       rows={artifacts}
       rowKey={(a) => a.label + a.target}
@@ -981,7 +1019,7 @@ function AboutBox({ data, set }: { data: RequestPage; set: SetData<RequestPage> 
               <li key={i}>{l}</li>
             ))}
           </ol>
-          {!finished && <p className="soft">All of it at once, or none of it.</p>}
+          {!finished && <p className="soft">All of it at once, or none of it{r.check_only && ', and only once you apply it'}.</p>}
         </section>
       )}
       {!finished && (
@@ -1009,6 +1047,7 @@ function AboutBox({ data, set }: { data: RequestPage; set: SetData<RequestPage> 
 /** The request's plans, each with a Remove that takes it off the request. A plan it made stays. */
 function AboutPlans({ data, set }: { data: RequestPage; set: SetData<RequestPage> }) {
   const r = data.request
+  const named = data.artifacts.filter((a) => a.kind === 'plan') // the same plans in the same order, with their titles
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<{ ok: boolean; text: string }>()
   async function remove(p: RequestPlan) {
@@ -1025,16 +1064,26 @@ function AboutPlans({ data, set }: { data: RequestPage; set: SetData<RequestPage
   return (
     <section>
       <h3>{r.plans.length > 1 ? 'Plans' : 'Plan'}</h3>
-      {r.plans.map((p) => (
-        <p key={p.plan_id} className="about-plan">
-          <a href={`/plans/${encodeURIComponent(p.plan_slug)}`}>{p.plan_slug}</a>
-          {p.role !== 'new' && (
-            <Button variant="text" disabled={busy} aria-label={`Remove ${p.plan_slug}`} onClick={() => void remove(p)}>
-              Remove
-            </Button>
-          )}
-        </p>
-      ))}
+      {r.plans.length > 0 && (
+        <ul className="plain files">
+          {r.plans.map((p, i) => (
+            <li key={p.plan_id}>
+              <ArtifactIcon kind="plan" />
+              <div>
+                <a className="name" href={`/plans/${encodeURIComponent(named[i]?.target ?? p.plan_slug)}`}>
+                  {named[i]?.title ?? p.plan_slug}
+                </a>
+                <div className="soft">{named[i]?.target ?? p.plan_slug}</div>
+                {p.role !== 'new' && (
+                  <Button variant="text" disabled={busy} aria-label={`Remove ${p.plan_slug}`} onClick={() => void remove(p)}>
+                    Remove
+                  </Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
       {r.plans.length === 0 && <p className="soft">None</p>}
       {said && (
         <p role={said.ok ? 'status' : 'alert'} className={said.ok ? 'soft' : 'failed'}>

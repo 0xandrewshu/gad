@@ -13,11 +13,11 @@ test('the view in the address', () => {
   assert.equal(writeView(readView('?who=nope&as=nope')), '')
   const v = readView('?who=user&kind=answer&plan=p&repo=r&machine=m1&tags=ui,cli&as=commands')
   assert.equal(writeView(v), '?who=user&kind=answer&plan=p&repo=r&machine=m1&tags=ui,cli&as=commands')
-  assert.equal(activityPath(v, 'x'), '/api/activity?who=user&kind=answer&plan=p&repo=r&tag=ui&tag=cli&machine=m1&after=x') // as is the page's
+  assert.equal(activityPath(v, 2, 50), '/api/activity?who=user&kind=answer&plan=p&repo=r&tag=ui&tag=cli&machine=m1&page=2&size=50') // as is the page's
   const except = readView('?tags=ui&tag_mode=except')
   assert.equal(writeView(except), '?tags=ui&tag_mode=except')
-  assert.equal(activityPath(except), '/api/activity?not_tag=ui')
-  assert.equal(activityPath(readView('')), '/api/activity')
+  assert.equal(activityPath(except, 1, 25), '/api/activity?not_tag=ui&page=1&size=25')
+  assert.equal(activityPath(readView(''), 1, 25), '/api/activity?page=1&size=25')
 })
 
 test('by day, then by session in the order each first shows', () => {

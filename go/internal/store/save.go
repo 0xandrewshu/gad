@@ -241,6 +241,11 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if found {
+		if err := sv.tx.keepInstructions(stored.Slug, storedNotes, doc.Notes); err != nil {
+			return "", err
+		}
+	}
 	sv.kept += phaseMatch.kept + taskMatch.kept + noteMatch.kept
 	refs, err := sv.matchRefs(ctx, planID, doc)
 	if err != nil {

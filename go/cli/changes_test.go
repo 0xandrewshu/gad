@@ -32,7 +32,7 @@ func TestChangesList(t *testing.T) {
 	}
 	editFile(t, md, "| 2B.1 | Handle a \\| pipe |", "| 2B.1 | Pushed |")
 	mustRun(t, "sync", "push", md, "--db", db, "--actor", "carol")
-	beforeDelete := mustRun(t, "plans", "get", basicID, "--db", db)
+	beforeDelete := mustRun(t, "plans", "get", "--json", basicID, "--db", db)
 	mustRun(t, "plans", "delete", basicID, "--db", db)
 
 	listOut := mustRun(t, "changes", "list", basicID, "--db", db)
@@ -58,13 +58,13 @@ func TestChangesList(t *testing.T) {
 	}
 
 	// As of the push, the plan is as get printed it just before the delete.
-	asOf := mustRun(t, "plans", "get", basicID, "--db", db, "--as-of", list.Changes[3].ID)
+	asOf := mustRun(t, "plans", "get", "--json", basicID, "--db", db, "--as-of", list.Changes[3].ID)
 	if asOf != beforeDelete {
 		t.Errorf("as of the push:\n%s\nwant\n%s", asOf, beforeDelete)
 	}
 	// As of the first update, 1.1 is in progress and 1.2 still medium.
 	var v plan.Document
-	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", basicID, "--db", db, "--as-of", list.Changes[1].ID)), &v); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", "--json", basicID, "--db", db, "--as-of", list.Changes[1].ID)), &v); err != nil {
 		t.Fatal(err)
 	}
 	for _, tk := range v.Tasks {
@@ -72,10 +72,19 @@ func TestChangesList(t *testing.T) {
 			t.Errorf("as of alice's update: %+v", tk)
 		}
 	}
+	// render --as-of prints that plan as markdown: what get --as-of piped to render prints.
+	rendered := mustRun(t, "plans", "render", basicID, "--db", db, "--as-of", list.Changes[1].ID)
+	want2 := mustRunIn(t, mustRun(t, "plans", "get", "--json", basicID, "--db", db, "--as-of", list.Changes[1].ID), "plans", "render")
+	if rendered != want2 || !strings.Contains(rendered, "In Progress") {
+		t.Errorf("render as of alice's update:\n%s\nwant\n%s", rendered, want2)
+	}
 	// As of the delete there's no plan; an unknown change is an error.
 	for _, c := range []string{list.Changes[4].ID, plan.NewID()} {
-		if code, _, stderr := runWith("", "plans", "get", basicID, "--db", db, "--as-of", c); code != ExitError || !strings.Contains(stderr, "not found") {
-			t.Errorf("as of %s: exit %d %q", c, code, stderr)
+		for _, verb := range [][]string{{"get", "--json"}, {"render"}} {
+			args := append(append([]string{"plans"}, verb...), basicID, "--db", db, "--as-of", c)
+			if code, _, stderr := runWith("", args...); code != ExitError || !strings.Contains(stderr, "not found") {
+				t.Errorf("%v as of %s: exit %d %q", verb, c, code, stderr)
+			}
 		}
 	}
 	// A plan with no history.

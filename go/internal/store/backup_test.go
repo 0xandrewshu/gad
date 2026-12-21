@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -72,7 +74,7 @@ func TestUpgradeBacksUp(t *testing.T) {
 	ctx := context.Background()
 	path := oldDB(t)
 	newer := withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;")
-	s, err := open(ctx, path, newer, nil)
+	s, err := open(ctx, path, newer, nil, BackupOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,13 +103,59 @@ func TestUpgradeBacksUp(t *testing.T) {
 	}
 
 	// Nothing pending: no second backup.
-	s, err = open(ctx, path, newer, nil)
+	s, err = open(ctx, path, newer, nil, BackupOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close() //nolint:errcheck // test cleanup after reads
 	if s.Backup() != "" {
 		t.Errorf("backed up again, to %s", s.Backup())
+	}
+}
+
+// The backup's name has the day and the version it was at. A second one that day, as when a migration failed and the
+// next command tries again, doesn't replace the first, and what a gad that was stopped halfway left is no obstacle.
+func TestUpgradeBackupName(t *testing.T) {
+	ctx := context.Background()
+	path := oldDB(t)
+	s, err := sql.Open("sqlite", DSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close() //nolint:errcheck // test cleanup after reads
+	p, err := NewProvider(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := p.GetDBVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().Format("20060102")
+	first := fmt.Sprintf("migration-%s-v%d", day, version)
+	if err := os.WriteFile(path+".bak-"+first+".part", []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := open(ctx, path, withMigration(t, "ALTER TABLE nothing ADD COLUMN extra TEXT;"), nil, BackupOptions{}); err == nil {
+			t.Fatal("the migration didn't fail")
+		}
+	}
+	up, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), nil, BackupOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close() //nolint:errcheck // test cleanup after reads
+	if want := path + ".bak-" + first + "-3"; up.Backup() != want {
+		t.Errorf("the backup is %s, want %s", up.Backup(), want)
+	}
+	if got, want := names(t, path, "migration"), []string{first, first + "-2", first + "-3"}; !slices.Equal(got, want) {
+		t.Errorf("backups %v, want %v", got, want)
+	}
+	for _, name := range names(t, path, "migration") {
+		if n := plansIn(t, path+".bak-"+name); n != 1 {
+			t.Errorf("%s has %d plans, want 1", name, n)
+		}
 	}
 }
 
@@ -118,7 +166,7 @@ func TestUpgradeAtOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			s, err := open(context.Background(), path, newer, nil)
+			s, err := open(context.Background(), path, newer, nil, BackupOptions{})
 			if err != nil {
 				t.Error(err)
 				return
@@ -136,8 +184,8 @@ func TestUpgradeAtOnce(t *testing.T) {
 func TestUpgradeFails(t *testing.T) {
 	ctx := context.Background()
 	path := oldDB(t)
-	if _, err := open(ctx, path, withMigration(t, "ALTER TABLE nothing ADD COLUMN extra TEXT;"), nil); err == nil ||
-		!strings.Contains(err.Error(), "(a backup from before is at "+path+".bak-v") {
+	if _, err := open(ctx, path, withMigration(t, "ALTER TABLE nothing ADD COLUMN extra TEXT;"), nil, BackupOptions{}); err == nil ||
+		!strings.Contains(err.Error(), "(a backup from before is at "+path+".bak-migration-") {
 		t.Errorf("a failed migration: %v", err)
 	}
 
@@ -152,7 +200,7 @@ func TestUpgradeFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(dir, 0o700) //nolint:errcheck,gosec // so the test's directory can be removed
-	if _, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), nil); err == nil ||
+	if _, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), nil, BackupOptions{}); err == nil ||
 		!strings.Contains(err.Error(), "back it up first") {
 		t.Errorf("no backup possible: %v", err)
 	}
@@ -175,7 +223,7 @@ func TestPruneBackups(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pruneBackups(path)
+	BackupOptions{MaxAuto: 1}.pruneAuto(path, "migration-20261203-v13", time.Now())
 	for i, n := range names {
 		_, err := os.Stat(filepath.Join(dir, n))
 		if gone := os.IsNotExist(err); gone != (i == 3 || i == 4) { // the two oldest backups
@@ -188,7 +236,7 @@ func TestPruneBackups(t *testing.T) {
 func TestUpgradeFindsNewer(t *testing.T) {
 	ctx := context.Background()
 	path := oldDB(t)
-	s, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), nil)
+	s, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), nil, BackupOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +245,7 @@ func TestUpgradeFindsNewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := upgrade(ctx, s.DB(), p, path, nil); err == nil || !strings.Contains(err.Error(), "is at version 900") {
+	if _, err := upgrade(ctx, s.DB(), p, path, nil, BackupOptions{}); err == nil || !strings.Contains(err.Error(), "is at version 900") {
 		t.Errorf("upgrade: %v", err)
 	}
 }
@@ -210,7 +258,7 @@ func TestOpenIf(t *testing.T) {
 	asked := ""
 	ask := func(from, to int64) error { asked += fmt.Sprintf("%d to %d;", from, to); return no }
 	path := oldDB(t)
-	s, err := OpenIf(ctx, path, ask)
+	s, err := OpenIf(ctx, path, ask, BackupOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,11 +266,11 @@ func TestOpenIf(t *testing.T) {
 	if asked != "" {
 		t.Errorf("asked %q with nothing to upgrade", asked)
 	}
-	if _, err := OpenIf(ctx, filepath.Join(t.TempDir(), "new.db"), ask); !errors.Is(err, no) || asked != "0 to 1;" {
+	if _, err := OpenIf(ctx, filepath.Join(t.TempDir(), "new.db"), ask, BackupOptions{}); !errors.Is(err, no) || asked != "0 to 2;" {
 		t.Errorf("a refused create: %v, asked %q", err, asked)
 	}
 	asked = ""
-	if _, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), ask); !errors.Is(err, no) || asked != "1 to 900;" {
+	if _, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), ask, BackupOptions{}); !errors.Is(err, no) || asked != "2 to 900;" {
 		t.Errorf("a refused upgrade: %v, asked %q", err, asked)
 	}
 	if got := backups(t, path); len(got) != 0 {

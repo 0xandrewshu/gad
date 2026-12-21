@@ -85,7 +85,7 @@ func runCreatePhase(env Env, args []string) int {
 	}
 	in, err := readItems(env, argAt(pos, 0), "phases", "phase")
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	id := ""
 	if len(in.Items) > 0 {
@@ -125,7 +125,7 @@ func runUpdatePhase(env Env, args []string) int {
 		return usageError(env, "phases update: want <phase-id> [json], or a body with several phases on stdin")
 	}
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantFields)
 	}
 	first, err := ops.UpdateItems(&in, id, "phases", "phase")
 	if err != nil {

@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"gad/internal/plan"
@@ -17,8 +19,31 @@ func (t *Tx) AddRequestComment(ctx context.Context, ref, body string) (plan.Comm
 	return t.addRequestComment(ctx, ref, "", body)
 }
 
-// AnswerRequestComment saves the agent's answer to a message of the conversation, as a reply to it.
+// AnswerRequestComment saves the agent's answer to a message of the conversation, as a reply to it. A message of another
+// request is refused: the answer would be in the wrong conversation, and the message would still have none.
 func (t *Tx) AnswerRequestComment(ctx context.Context, ref, to, body string) (plan.Comment, error) {
+	r, err := t.Request(ctx, ref)
+	if err != nil {
+		return plan.Comment{}, err
+	}
+	m, err := t.q.GetCommentByID(ctx, to)
+	if errors.Is(err, sql.ErrNoRows) {
+		return plan.Comment{}, notFound{"comment", to}
+	}
+	if err != nil {
+		return plan.Comment{}, err
+	}
+	if m.RequestID.String != r.ID {
+		on := "a question or an action, not on a request"
+		if m.RequestID.Valid {
+			other, err := t.Request(ctx, m.RequestID.String)
+			if err != nil {
+				return plan.Comment{}, err
+			}
+			on = "request " + other.Slug
+		}
+		return plan.Comment{}, fmt.Errorf("comment %s is on %s, so it can't be answered on request %s", to, on, r.Slug)
+	}
 	return t.addRequestComment(ctx, ref, to, body)
 }
 

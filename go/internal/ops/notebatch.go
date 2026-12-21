@@ -317,6 +317,9 @@ func applyNoteFields(obj Object, doc plan.Document, n *plan.Note) error {
 		if !plan.NoteKind(k).Valid() {
 			return errors.New(BadNoteKind(k))
 		}
+		if plan.NoteKind(k) == plan.NoteAdditional {
+			return errors.New("kind additional (Additional Notes) is gone: " + mdplan.NotesAreArtifacts)
+		}
 		n.Kind = plan.NoteKind(k)
 	}
 	switch {
@@ -487,6 +490,9 @@ func SaveNotePart(ctx context.Context, tx *store.Tx, d Deps, in NotePartInput, n
 	before, err := LoadPlan(ctx, tx, planID)
 	if err != nil {
 		return NotePartOut{}, err
+	}
+	if i := slices.IndexFunc(before.Notes, func(n plan.Note) bool { return n.ID == id }); i >= 0 && before.Notes[i].Kind == plan.NoteWorkflow {
+		return NotePartOut{}, fmt.Errorf("%s: note %s isn't shown any more: gad writes the Task Update Workflow itself, the same in every plan", name, id)
 	}
 	base, src, line := before, []byte(nil), 0
 	var now []byte

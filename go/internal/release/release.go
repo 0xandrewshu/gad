@@ -83,23 +83,51 @@ func (v Version) String() string {
 // Prerelease reports whether v is a dev, alpha, beta or rc build. Nobody gets one without asking for it.
 func (v Version) Prerelease() bool { return v[3] < 0 }
 
+// The tracks a build can be on, as Version.Track gives them. They're also the names of the update channels that add
+// them to the releases.
+const (
+	TrackRelease = ""    // vX.Y.Z
+	TrackRC      = "rc"  // alpha, beta and rc builds
+	TrackDev     = "dev" // dev builds, numbered by themselves, so they don't mix with the others
+)
+
+// Track is which of the tracks v is on.
+func (v Version) Track() string {
+	switch {
+	case !v.Prerelease():
+		return TrackRelease
+	case stages[v[3]+len(stages)] == "dev":
+		return TrackDev
+	default:
+		return TrackRC
+	}
+}
+
 // Compare is negative when v is older than w, and positive when it's newer.
 func (v Version) Compare(w Version) int { return slices.Compare(v[:], w[:]) }
 
 // Release is one GitHub release.
 type Release struct {
 	Version Version
+	Repo    string           // the GitHub repo it's in, as owner/name
 	assets  map[string]int64 // file name to asset ID
 }
 
 // Client reads gad's releases from GitHub. They're public, so it asks without a token, and takes one only when GitHub's
 // hourly limit for requests without one is used up: everyone behind the same address shares that limit.
+//
+// Prereleases can also come from other repos (Sources), such as a private one. Those are asked with a token from the
+// first request, since a private repo answers 404 without one.
 type Client struct {
-	api    string
-	http   *http.Client
-	tokens []func() string // tried in order once the limit is reached
-	token  string          // the one that worked, or "" while none was needed
-	err    error           // why it can't ask anything
+	api     string
+	http    *http.Client
+	tokens  []func() string         // tried in order once the limit is reached, or for another repo
+	token   string                  // the one that worked, or "" while none was needed
+	err     error                   // why it can't ask anything
+	rcRepo  string                  // where alpha, beta and rc builds come from: "" for repo
+	devRepo string                  // where dev builds come from: "" for repo
+	theirs  map[string]string       // the token that worked for each other repo, by its name in lower case
+	listed  map[string][]releaseDoc // each repo's list of releases, once read, by its name in lower case
 }
 
 // NewClient looks for a token where install.sh does: $GH_TOKEN, $GITHUB_TOKEN, then gh's own login.
@@ -107,7 +135,7 @@ type Client struct {
 // another address for GitHub's API, and must be https, or on this machine. It isn't install.sh's $GITHUB_API_URL, which can be
 // set for other tools: nobody sees where a background update sends the token.
 func NewClient(getenv func(string) string) *Client {
-	c := &Client{api: defaultAPI, http: &http.Client{CheckRedirect: dropToken}}
+	c := &Client{api: defaultAPI, http: &http.Client{CheckRedirect: dropToken}, theirs: map[string]string{}}
 	if v := getenv("GAD_GITHUB_API_URL"); v != "" {
 		c.api = strings.TrimRight(v, "/")
 		if !safeForToken(c.api) {
@@ -122,6 +150,31 @@ func NewClient(getenv func(string) string) *Client {
 	c.tokens = append(c.tokens, ghToken)
 	return c
 }
+
+// Sources sets the repos, as owner/name, that the rc and dev tracks' builds come from, such as a private one; "" is gad's
+// own. Releases come only from gad's own repo, whatever these are: another repo can't send one to every machine.
+func (c *Client) Sources(rc, dev string) *Client {
+	c.rcRepo, c.devRepo = rc, dev
+	return c
+}
+
+// RepoOf is the repo that the builds of a track come from.
+func (c *Client) RepoOf(track string) string {
+	switch {
+	case track == TrackRC && c.rcRepo != "":
+		return c.rcRepo
+	case track == TrackDev && c.devRepo != "":
+		return c.devRepo
+	}
+	return repo
+}
+
+// Own reports whether r is gad's own repo, which is public: it's asked without a token until the limit is reached, and
+// it's the only one releases come from.
+func Own(r string) bool { return strings.EqualFold(r, repo) }
+
+// ErrNoToken is the error of a request to a repo besides gad's own, when there's no token to ask it with.
+var ErrNoToken = errors.New("it's read with a token, and none was found: run gh auth login, or set GH_TOKEN")
 
 // safeForToken reports whether nobody on the way to api can read what's sent: it's https, or on this machine.
 func safeForToken(api string) bool {
@@ -180,14 +233,16 @@ func refused(err error) bool {
 	return errors.As(err, &s) && s == http.StatusUnauthorized
 }
 
-// explain adds to an answer of GitHub's what it means for someone who wants a release.
-func explain(err error) error {
+// explain adds to an answer of GitHub's about the repo r what it means for someone who wants a release.
+func explain(r string, err error) error {
 	var s statusError
 	switch {
-	case limited(err):
+	case limited(err) && Own(r):
 		return fmt.Errorf("%w. Its hourly limit for this network is probably used up: try again later, run gh auth login, or set GH_TOKEN", err)
-	case errors.As(err, &s) && s == http.StatusNotFound:
+	case errors.As(err, &s) && s == http.StatusNotFound && Own(r):
 		return fmt.Errorf("%w. There's no such release", err)
+	case errors.As(err, &s) && s == http.StatusNotFound:
+		return fmt.Errorf("%w. There's no such release, or no token found can read %s (GH_TOKEN, GITHUB_TOKEN, then gh's login)", err, r)
 	}
 	return err
 }
@@ -195,54 +250,116 @@ func explain(err error) error {
 // Latest is the newest release that isn't a prerelease. GitHub passes over those itself, as long as they're marked as
 // one there: one that isn't would otherwise go to every machine.
 func (c *Client) Latest(ctx context.Context) (*Release, error) {
-	r, err := c.release(ctx, "latest", "the latest release")
+	r, err := c.release(ctx, repo, "latest", "the latest release")
 	if err == nil && r.Version.Prerelease() {
 		return nil, fmt.Errorf("the latest release of %s is %s, a prerelease that isn't marked as one on GitHub", repo, r.Version)
 	}
 	return r, err
 }
 
-// Get is the release v.
+// Get is the release v, from the repo of its track.
 func (c *Client) Get(ctx context.Context, v Version) (*Release, error) {
-	r, err := c.release(ctx, "tags/"+v.String(), "release "+v.String())
+	r, err := c.release(ctx, c.RepoOf(v.Track()), "tags/"+v.String(), "release "+v.String())
 	if err == nil && r.Version != v {
 		return nil, fmt.Errorf("asked GitHub for release %s and got %s", v, r.Version)
 	}
 	return r, err
 }
 
-func (c *Client) release(ctx context.Context, path, what string) (*Release, error) {
+// List is the builds of a track in its repo, newest first: of the last 100 that repo published, those on the track,
+// without drafts. A build on another track is passed over, so another repo never gives a release.
+func (c *Client) List(ctx context.Context, track string) ([]*Release, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
-	body, err := c.fetch(ctx, c.api+"/repos/"+repo+"/releases/"+path, "application/vnd.github+json", maxJSON, lookupTimeout)
+	r := c.RepoOf(track)
+	docs, err := c.listRepo(ctx, r)
 	if err != nil {
-		return nil, fmt.Errorf("can't read %s of %s: %w", what, repo, explain(err))
+		return nil, err
 	}
-	var doc struct {
-		Tag    string `json:"tag_name"`
-		Assets []struct {
-			ID   int64  `json:"id"`
-			Name string `json:"name"`
-		} `json:"assets"`
+	var out []*Release
+	for _, d := range docs {
+		if v, ok := ParseVersion(d.Tag); ok && !d.Draft && v.Track() == track {
+			out = append(out, d.release(v, r))
+		}
 	}
+	slices.SortFunc(out, func(a, b *Release) int { return b.Version.Compare(a.Version) })
+	return out, nil
+}
+
+// listRepo is the last 100 releases r published, read once for each client: tracks from the same repo share it.
+func (c *Client) listRepo(ctx context.Context, r string) ([]releaseDoc, error) {
+	if docs, ok := c.listed[strings.ToLower(r)]; ok {
+		return docs, nil
+	}
+	body, err := c.fetch(ctx, r, c.api+"/repos/"+r+"/releases?per_page=100", "application/vnd.github+json", maxJSON, lookupTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("can't list the releases of %s: %w", r, explain(r, err))
+	}
+	var docs []releaseDoc
+	if err := json.Unmarshal(body, &docs); err != nil {
+		return nil, fmt.Errorf("can't read GitHub's list of the releases of %s: %w", r, err)
+	}
+	if c.listed == nil {
+		c.listed = map[string][]releaseDoc{}
+	}
+	c.listed[strings.ToLower(r)] = docs
+	return docs, nil
+}
+
+// Newest is the newest build of a track, or nil if its repo has none.
+func (c *Client) Newest(ctx context.Context, track string) (*Release, error) {
+	all, err := c.List(ctx, track)
+	if err != nil || len(all) == 0 {
+		return nil, err
+	}
+	return all[0], nil
+}
+
+// releaseDoc is what gad reads of a release in GitHub's answer.
+type releaseDoc struct {
+	Tag    string `json:"tag_name"`
+	Draft  bool   `json:"draft"`
+	Assets []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"assets"`
+}
+
+func (d releaseDoc) release(v Version, r string) *Release {
+	out := &Release{Version: v, Repo: r, assets: map[string]int64{}}
+	for _, a := range d.Assets {
+		out.assets[a.Name] = a.ID
+	}
+	return out
+}
+
+func (c *Client) release(ctx context.Context, r, path, what string) (*Release, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	body, err := c.fetch(ctx, r, c.api+"/repos/"+r+"/releases/"+path, "application/vnd.github+json", maxJSON, lookupTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("can't read %s of %s: %w", what, r, explain(r, err))
+	}
+	var doc releaseDoc
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, fmt.Errorf("can't read GitHub's answer about %s: %w", what, err)
 	}
 	v, ok := ParseVersion(doc.Tag)
 	if !ok {
-		return nil, fmt.Errorf("%s of %s is called %q, which isn't vX.Y.Z or a prerelease such as vX.Y.Z-alpha.1", what, repo, doc.Tag)
+		return nil, fmt.Errorf("%s of %s is called %q, which isn't vX.Y.Z or a prerelease such as vX.Y.Z-alpha.1", what, r, doc.Tag)
 	}
-	r := &Release{Version: v, assets: map[string]int64{}}
-	for _, a := range doc.Assets {
-		r.assets[a.Name] = a.ID
-	}
-	return r, nil
+	return doc.release(v, r), nil
 }
 
-// fetch gets url without a token, or with the one that worked before. When the limit is reached, it tries the tokens, and
-// keeps the first that GitHub accepts for the next requests.
-func (c *Client) fetch(ctx context.Context, url, accept string, limit int64, timeout time.Duration) ([]byte, error) {
+// fetch gets url, of the repo r. From gad's own repo, it's without a token, or with the one that worked before. When the
+// limit is reached, it tries the tokens, and keeps the first that GitHub accepts for the next requests. Another repo
+// is asked with a token from the start (fetchTheirs).
+func (c *Client) fetch(ctx context.Context, r, url, accept string, limit int64, timeout time.Duration) ([]byte, error) {
+	if !Own(r) {
+		return c.fetchTheirs(ctx, r, url, accept, limit, timeout)
+	}
 	body, err := c.get(ctx, url, accept, c.token, limit, timeout)
 	if c.token != "" || !limited(err) {
 		return body, err
@@ -260,6 +377,33 @@ func (c *Client) fetch(ctx context.Context, url, accept string, limit int64, tim
 			c.token = token
 		}
 		return body, tokenErr
+	}
+	return nil, err
+}
+
+// fetchTheirs gets url, of the repo r that isn't gad's own, with the token that worked for r before, or else with each
+// token in turn until one is answered: a private repo answers 404 to a token that can't read it, as to none.
+func (c *Client) fetchTheirs(ctx context.Context, r, url, accept string, limit int64, timeout time.Duration) ([]byte, error) {
+	key := strings.ToLower(r)
+	if token := c.theirs[key]; token != "" {
+		return c.get(ctx, url, accept, token, limit, timeout)
+	}
+	err := ErrNoToken
+	for _, find := range c.tokens {
+		token := find()
+		if token == "" {
+			continue
+		}
+		var body []byte
+		body, err = c.get(ctx, url, accept, token, limit, timeout)
+		var s statusError
+		if err == nil {
+			c.theirs[key] = token
+			return body, nil
+		}
+		if !refused(err) && !limited(err) && (!errors.As(err, &s) || s != http.StatusNotFound) {
+			return nil, err
+		}
 	}
 	return nil, err
 }
@@ -330,10 +474,14 @@ func (c *Client) asset(ctx context.Context, r *Release, name string, limit int64
 	if !ok {
 		return nil, fmt.Errorf("release %s has no %s", r.Version, name)
 	}
-	url := fmt.Sprintf("%s/repos/%s/releases/assets/%d", c.api, repo, id)
-	b, err := c.fetch(ctx, url, "application/octet-stream", limit, downloadTimeout)
+	from := r.Repo
+	if from == "" {
+		from = repo
+	}
+	url := fmt.Sprintf("%s/repos/%s/releases/assets/%d", c.api, from, id)
+	b, err := c.fetch(ctx, from, url, "application/octet-stream", limit, downloadTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("can't download %s of %s: %w", name, r.Version, explain(err))
+		return nil, fmt.Errorf("can't download %s of %s: %w", name, r.Version, explain(from, err))
 	}
 	return b, nil
 }

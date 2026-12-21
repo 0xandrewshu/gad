@@ -1,11 +1,12 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, ClipboardCheck } from 'lucide-react'
 import { Menu } from '@base-ui/react/menu'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { MarkIcon } from './components/icons'
 import { send, setRequestPriority, type SetData } from './api'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
 import { LocalDay } from './components/LocalDay'
+import { MenuOption } from './components/MenuOption'
 import { RequestDrawer } from './components/RequestDrawer'
 import type { Plan } from './planOrder'
 import { useLatest } from './latest'
@@ -14,11 +15,12 @@ import { RequestForm } from './RequestForm'
 import { requestPath, requestsOfPlan, REVIEW, statusOf, turnOf, type Listed, type Request, type RequestPage } from './requestsData'
 
 /** "+ New request" in a plan's header: the request form in a drawer, with this plan added. The arrow beside it has
- * "Review plan", which fills the form in. Sending it closes the drawer and stays on the plan. */
-export function NewRequest({ slug, plans, sent }: { slug: string; plans: Plan[]; sent: (r: Request) => void }) {
+ * "Review plan", which fills the form in, and then children: more items. Sending it closes the drawer and stays on the plan. */
+export function NewRequest({ slug, plans, sent, children }: { slug: string; plans: Plan[]; sent: (r: Request) => void; children?: ReactNode }) {
   const [form, setForm] = useState<{ n: number; action?: string; text?: string }>() // each opening is a new form
   const main = useRef<HTMLButtonElement>(null)
   const arrow = useRef<HTMLButtonElement>(null)
+  const split = useRef<HTMLDivElement>(null) // the menu hangs from both, with no gap
   const opener = useRef<HTMLButtonElement | null>(null) // which of the two gets the focus back
   const picked = useRef(false) // the form takes the focus then, so the menu leaves it
   const open = (from: HTMLButtonElement | null, filled?: { action: string; text: string }) => {
@@ -27,26 +29,27 @@ export function NewRequest({ slug, plans, sent }: { slug: string; plans: Plan[];
   }
   return (
     <>
-      <div className="split">
+      <div className="split" ref={split}>
         <Button variant="go" className="split-main" ref={main} onClick={() => open(main.current)}>
           + New request
         </Button>
         <Menu.Root onOpenChange={(o) => o && (picked.current = false)}>
-          <Menu.Trigger render={<Button variant="go" className="split-more" ref={arrow} aria-label="More kinds of request" />}>
+          <Menu.Trigger render={<Button variant="go" className="split-more" ref={arrow} aria-label="More actions" />}>
             <ChevronDown />
           </Menu.Trigger>
           <Menu.Portal>
-            <Menu.Positioner className="menu-at" align="end" sideOffset={4}>
-              <Menu.Popup className="menu" finalFocus={() => !picked.current}>
-                <Menu.Item
+            <Menu.Positioner className="menu-at" align="end" anchor={split}>
+              <Menu.Popup className="menu solid" finalFocus={() => !picked.current}>
+                <MenuOption
+                  icon={ClipboardCheck}
+                  label={REVIEW.label}
+                  hint={REVIEW.hint}
                   onClick={() => {
                     picked.current = true
                     open(arrow.current, REVIEW)
                   }}
-                >
-                  {REVIEW.label}
-                  <span className="soft">{REVIEW.hint}</span>
-                </Menu.Item>
+                />
+                {children}
               </Menu.Popup>
             </Menu.Positioner>
           </Menu.Portal>
@@ -150,7 +153,7 @@ export function RequestsTab({ planID, requests, error, set }: {
       {mine.length === 0 ? (
         <p className="soft">No requests about this plan.</p>
       ) : (
-        <DataTable className="requests-list plan-requests" columns={columns} rows={mine} rowKey={(r) => r.slug} />
+        <DataTable className="requests-list plan-requests" of={['request', 'requests']} columns={columns} rows={mine} rowKey={(r) => r.slug} />
       )}
     </main>
   )

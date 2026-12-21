@@ -20,7 +20,7 @@ import (
 // lead line, the conversation newest first, the blockers by group, and the artifacts with the plans the request read or
 // made.
 
-// RequestCounts are the Summary's 4 cards.
+// RequestCounts are what the Request tab's cards count, with the messages and artifacts.
 type RequestCounts struct {
 	DraftPlans int `json:"draft_plans"` // plans the proposal changes, while it waits for the user or for gad
 	Blockers   int `json:"blockers"`    // the request's blockers waiting on the user: not those sent back

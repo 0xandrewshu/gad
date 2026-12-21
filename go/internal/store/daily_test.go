@@ -23,7 +23,7 @@ func addPlan(t *testing.T, s *Store, slug string) {
 
 func names(t *testing.T, path, kind string) []string {
 	t.Helper()
-	all, err := Backups(path)
+	all, err := Backups(path, BackupOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestDailyBackup(t *testing.T) {
 	}
 }
 
-// 14 daily backups stay, and pruning them leaves the ones made before an upgrade.
+// The newest daily backups stay, up to the limit, and older ones go. The ones made before an upgrade stay.
 func TestDailyBackupPrunes(t *testing.T) {
 	s, path, day := dailyStore(t)
 	addPlan(t, s, "one")
@@ -94,16 +94,16 @@ func TestDailyBackupPrunes(t *testing.T) {
 	if err := os.WriteFile(old, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for i := range keepDaily + 3 {
+	for i := range DefaultMaxAuto + 3 {
 		*day = day.AddDate(0, 0, 1)
 		addPlan(t, s, "p"+strings.Repeat("x", i+1))
 	}
 	got := names(t, path, "daily")
-	if len(got) != keepDaily || got[0] != "day-20261205" || got[len(got)-1] != "day-20261218" {
+	if len(got) != DefaultMaxAuto || got[0] != "day-20261205" || got[len(got)-1] != "day-20261224" {
 		t.Errorf("daily backups: %v", got)
 	}
 	if _, err := os.Stat(old); err != nil {
-		t.Errorf("the backup from an upgrade: %v", err)
+		t.Errorf("the older backup from an upgrade: %v", err)
 	}
 }
 
@@ -204,7 +204,7 @@ func TestRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, err := CheckBackup(ctx, path, "day-20261202"); err != nil || n != 1 {
+	if _, n, err := CheckBackup(ctx, path, "day-20261202", BackupOptions{}); err != nil || n != 1 {
 		t.Errorf("CheckBackup: %d, %v", n, err)
 	}
 	saved, n, err := other.Restore(ctx, "day-20261202")
@@ -249,7 +249,7 @@ func TestRestoreRefuses(t *testing.T) {
 	if err := os.WriteFile(damaged, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CheckBackup(ctx, path, "day-20200103"); err == nil || !strings.Contains(err.Error(), "backup day-20200103") {
+	if _, _, err := CheckBackup(ctx, path, "day-20200103", BackupOptions{}); err == nil || !strings.Contains(err.Error(), "backup day-20200103") {
 		t.Errorf("a damaged backup: %v", err)
 	}
 	for _, name := range []string{"day-20200101", "day-20200102", "day-20200103", "../x", ""} {
@@ -260,7 +260,7 @@ func TestRestoreRefuses(t *testing.T) {
 	if n, err := s.planCount(ctx); err != nil || n != 1 {
 		t.Errorf("%d plans, %v", n, err)
 	}
-	if got := names(t, path, "version"); len(got) != 0 {
+	if got := names(t, path, "prerestore"); len(got) != 0 {
 		t.Errorf("a refused restore made backups: %v", got)
 	}
 }

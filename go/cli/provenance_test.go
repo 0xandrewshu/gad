@@ -79,8 +79,8 @@ func TestWriteRecordsProvenance(t *testing.T) {
 		vars map[string]string
 		want string
 	}{
-		{[]string{"--session", "human"}, map[string]string{"CLAUDE_CODE_SESSION_ID": "nope"}, "human"},
-		{nil, map[string]string{"GAD_SESSION": "human", "CLAUDE_CODE_SESSION_ID": "nope"}, "human"},
+		{[]string{"--session", "human"}, map[string]string{}, "human"},
+		{nil, map[string]string{"GAD_SESSION": "human"}, "human"},
 	} {
 		tc.vars["HOME"] = home
 		env, _, errb := provEnv(tc.vars, home)
@@ -92,6 +92,33 @@ func TestWriteRecordsProvenance(t *testing.T) {
 		if _, _, _, _, s := lastChange(t, db); s != tc.want {
 			t.Errorf("%v: session %q, want %q", tc.args, s, tc.want)
 		}
+	}
+}
+
+// TestHumanRefusedInAgent checks the guard on GAD_SESSION=human: with a variable that shows an agent is
+// running the command, a write as "human" is refused and says how a person gets past it. A dry run
+// writes nothing, so it passes.
+func TestHumanRefusedInAgent(t *testing.T) {
+	home := t.TempDir()
+	db := filepath.Join(t.TempDir(), "gad.db")
+	for _, name := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "AI_AGENT"} {
+		for _, via := range []string{"flag", "env"} {
+			vars := map[string]string{"HOME": home, name: "x"}
+			args := []string{"plans", "create", "--db", db, `{"title": "Mine"}`}
+			if via == "flag" {
+				args = append([]string{"plans", "create", "--session", "human"}, args[2:]...)
+			} else {
+				vars["GAD_SESSION"] = "human"
+			}
+			env, _, errb := provEnv(vars, home)
+			if code := Run(env, args); code != ExitUsage || !strings.Contains(errb.String(), "unsets "+name) {
+				t.Errorf("%s via %s: exit %d: %s", name, via, code, errb)
+			}
+		}
+	}
+	env, _, errb := provEnv(map[string]string{"HOME": home, "GAD_SESSION": "human", "AI_AGENT": "claude-code"}, home)
+	if code := Run(env, []string{"plans", "create", "--db", db, "--dry-run", `{"title": "Mine"}`}); code != ExitOK {
+		t.Errorf("dry run as human in an agent: exit %d: %s", code, errb)
 	}
 }
 

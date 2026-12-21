@@ -54,7 +54,7 @@ func runCreatePlan(env Env, args []string) int {
 			return code
 		}
 	} else if data, name, err = readInput(env, argAt(pos, 0)); err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, `{"title": …} or a plan document, inline or on stdin, or a markdown plan on stdin`)
 	}
 	fromTitle := false
 	if md == nil && ops.JSONKind(data) == "an object" {
@@ -270,14 +270,14 @@ func encodePlan(doc plan.Document) (*bytes.Buffer, error) {
 }
 
 // seePlan is the hint after a saved plan whose output couldn't be written.
-func seePlan(doc plan.Document) string { return "to see the result: gad plans get " + doc.Plan.ID }
+func seePlan(doc plan.Document) string { return ops.SeePlanOf(doc.Plan.Slug, doc.Plan.ID) }
 
 // readDocument reads and decodes the plan document named by pos[i] (or stdin). On failure it
 // has printed the error and returns nil data with the exit code.
 func readDocument(env Env, pos []string, i int) (data []byte, name string, doc plan.Document, code int) {
 	data, name, err := readInput(env, argAt(pos, i))
 	if err != nil {
-		return nil, name, doc, fail(env, "%v", err)
+		return nil, name, doc, failInput(env, err, "a <plan-id>, or a plan document inline or on stdin")
 	}
 	if doc, code = decodeDocument(env, data, name); code != ExitOK {
 		return nil, name, doc, code
@@ -306,12 +306,19 @@ func runGetPlan(env Env, args []string) int {
 	fs := newFlagSet(env, "gad plans get")
 	dbPath := dbFlag(env, fs)
 	asOf := fs.String("as-of", "", "print the plan as it was right after this change (an id from gad changes list)")
+	asJSON := fs.Bool("json", false, "print the plan as JSON: required, since to read a plan, gad plans render is the command")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
 	}
 	if len(pos) != 1 {
 		return usageError(env, "plans get: want exactly one <plan-id>")
+	}
+	if !*asJSON {
+		// Agents read a plan with one command, and markdown costs fewer tokens: JSON is for scripts. The plan is named
+		// as <plan>: by now a slug given has become the plan's ID, which costs an agent more to copy than it helps.
+		return usageError(env, "plans get prints the plan as JSON, for scripts and jq. To read a plan, use gad plans render <plan> "+
+			"(markdown, fewer tokens). Add --json to get the JSON")
 	}
 	if env.remoteFor(*dbPath) {
 		q := url.Values{}
@@ -356,7 +363,7 @@ func runTagPlan(env Env, args []string) int {
 		if !ok {
 			return code
 		}
-		return env.callServer(call{method: http.MethodPatch, path: "/api/v1/plans/" + url.PathEscape(doc.Plan.ID), body: data, hint: "to see the result: gad plans get " + id})
+		return env.callServer(call{method: http.MethodPatch, path: "/api/v1/plans/" + url.PathEscape(doc.Plan.ID), body: data, hint: ops.SeePlan(id)})
 	}
 	st, code := openFor(env, *dbPath, "plan", id)
 	if st == nil {
@@ -458,7 +465,7 @@ func runUpdatePlan(env Env, args []string) int {
 	}
 	data, name, err := readInput(env, arg)
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantFields)
 	}
 	obj, err := ops.DecodeObject(data)
 	if err != nil {
@@ -486,7 +493,7 @@ func runUpdatePlan(env Env, args []string) int {
 		if name == "<argument>" {
 			q.Set("input", "argument")
 		}
-		return env.callServer(call{method: http.MethodPatch, path: "/api/v1/plans/" + url.PathEscape(id), query: q, body: data, hint: "to see the result: gad plans get " + id})
+		return env.callServer(call{method: http.MethodPatch, path: "/api/v1/plans/" + url.PathEscape(id), query: q, body: data, hint: ops.SeePlan(id)})
 	}
 	st, code := openFor(env, *dbPath, "plan", id)
 	if st == nil {

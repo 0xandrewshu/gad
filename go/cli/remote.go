@@ -77,6 +77,9 @@ type call struct {
 	stderrLast   bool   // the command prints its stderr lines after its output, not before
 	// reshape, when set, changes a read's answer before it's printed: for what an older server may not do itself.
 	reshape func(body []byte) ([]byte, error)
+	// honored, when set, refuses an answer whose headers show the server didn't do what was asked: for what an older
+	// server ignores.
+	honored func(http.Header) error
 }
 
 // callTimeout bounds one call.
@@ -233,6 +236,11 @@ func (env Env) callServer(c call) int {
 	if code != ExitOK {
 		return code
 	}
+	if c.honored != nil {
+		if err := c.honored(a.header); err != nil {
+			return fail(env, "%v", err)
+		}
+	}
 	lines := func() {
 		for _, line := range a.header.Values(api.StderrHeader) {
 			if text, err := strconv.Unquote(line); err == nil {
@@ -296,6 +304,7 @@ func (env Env) where() api.Where {
 	w := api.Where{Command: env.cmd}
 	if c := env.change; c != nil {
 		w.Session, w.Actor, w.Agent, w.User, w.Cwd, w.Host = c.Session, c.Actor, c.Agent, c.User, c.Cwd, c.Host
+		w.UserAsked = c.UserAsked
 		if c.Place != nil {
 			p := c.Place()
 			w.Repo, w.Directory, w.Branch, w.Commit = p.Repo, p.Directory, p.Branch, p.Commit
@@ -310,9 +319,6 @@ func remoteInput(env Env, arg string) (data []byte, argument bool, err error) {
 	data, name, err := readInput(env, arg)
 	if err != nil {
 		return nil, false, err
-	}
-	if arg == "" && len(bytes.TrimSpace(data)) == 0 {
-		return nil, false, errNoInput
 	}
 	return data, name == "<argument>", nil
 }
@@ -329,7 +335,7 @@ func (env Env) remoteGet(noun string, refs []string) int {
 func (env Env) remoteCreate(noun, arg string, dryRun bool) int {
 	body, argument, err := remoteInput(env, arg)
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	return env.callServer(call{
 		method: http.MethodPost, path: "/api/v1/" + noun, body: body, argument: argument, dryRun: dryRun,
@@ -357,7 +363,7 @@ func (env Env) remoteUpdate(pos []string, noun, one, table string, dryRun bool) 
 		return usageError(env, "%s on stdin", usage)
 	}
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantFields)
 	}
 	c := call{
 		method: http.MethodPatch, path: "/api/v1/" + noun, body: body, argument: argument, dryRun: dryRun,

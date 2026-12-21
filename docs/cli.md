@@ -19,7 +19,7 @@ SQLite.
 | Command                                              | Does                                                            |
 |------------------------------------------------------|-----------------------------------------------------------------|
 | `gad plans list [--status s] [--stale] [--stale-days N] [--tag t] [--not-tag t] [--priority p]` | Lists stored plans (headers only), oldest `created_at` first, with `repo`, `branch`, `worktree`, `updated_at`, task counts, `open_blockers` and `stale`; in a git repo, only its plans (`--all-repos` for every repo's). `--tag` keeps plans with any of its tags, `--not-tag` drops plans with any of its ([below](#plan-tags)); `--priority highest,high` keeps plans with any of those ([below](#priorities)) |
-| `gad plans get <plan-id>`                            | Prints a stored plan as JSON                                    |
+| `gad plans get <plan-id> --json [--as-of <change>]`  | Prints a stored plan as JSON, for scripts and `jq`; refused without `--json` (read a plan with `plans render`) |
 | `gad plans create [json]`                            | Starts a plan from a title, or stores a plan document           |
 | `gad plans update <plan-id> [json]`                  | Re-imports a whole document, or changes the header fields given |
 | `gad plans tag <plan> <tag>… [--remove]`             | Adds tags to a plan, keeping its others, or takes them off ([below](#plan-tags)) |
@@ -30,7 +30,7 @@ SQLite.
 | `gad plans search [<plan>] "<text>"`                 | Finds text in a plan, or in this repo's active plans: each line that has it, and what it's a line of |
 | `gad plans replace <plan> [json] [--all]`            | Changes a few words of a plan: `{"old": …, "new": …}`           |
 | `gad plans convert [--slug s] [file]`                | Reads a markdown plan (file or stdin) and prints it as JSON     |
-| `gad plans render <plan-id> [--section "<title>"] \| [json]` | Prints a stored plan, one section of it, or a plan document, as markdown |
+| `gad plans render <plan-id> [--section "<title>"] [--as-of <change>] \| [json]` | Prints a stored plan, one section of it, or a plan document, as markdown; `--as-of`, as it was right after that change |
 | `gad plans validate <file.md>…`                      | Checks that markdown plans convert, store and round-trip, in memory; writes nothing (CI runs it on every plan) |
 | `gad plans files [<plan-id>] [--dir plans]`          | Lists the plan's supporting files (`plans/*/<slug>-*`), whether each is one of the plan's artifacts, and its links to files that are missing; with no plan, every plan in the directory and the orphans, files that aren't an artifact of any plan (warnings, exit 0). Reads the disk, stores nothing |
 | `gad sync push <dir>/<slug>.md`                      | Creates the plan from a new file, or merges the file's edits; rewrites the file |
@@ -51,13 +51,15 @@ SQLite.
 | `gad artifacts list <plan-id> [--kind k] [--task id]` | Lists a plan's files and web pages, in label order             |
 | `gad artifacts get` / `create` / `update` / `delete` | As for tasks: single or bulk (`{"artifacts": […]}`), `--dry-run`. `create` gives the label (`note-1`, shown as Note 1); `--dir` is where files are looked for |
 | `gad artifacts import <dir>`                         | Gives gad the text of each plan file in dir it has none of ([below](#moving-off-a-plans-repo)) |
-| `gad comments list <plan-id> [--task id]`            | Lists what you and agents wrote on a plan's questions and blockers, oldest first |
-| `gad comments get` / `create` / `update` / `delete`  | As for tasks: single or bulk (`{"comments": […]}`), `--dry-run`; a comment is named by its ID |
+| `gad comments list <plan-id>`, `--request <number>`  | Lists what you and agents wrote on a plan's questions and blockers, or a request's conversation, oldest first |
+| `gad comments get` / `create` / `update` / `delete`  | As for tasks: single or bulk (`{"comments": […]}`), `--dry-run`; a comment is named by its ID. `create` with `request_id` writes on a request: an agent gives `parent_id`, the message it answers |
 | `gad changes list <plan-id>`                         | Lists every change to a plan: who, where, which command, rows   |
 | `gad changes undo <change-id>…`                      | Takes back what changes did, and keeps later work; `--of-session` for all of a session's ([below](history.md#undo)) |
-| `gad db backup-ls`                                   | Lists the copies of the database that gad made, newest first   |
+| `gad db migrate`                                     | Applies this gad's migrations after a backup: how a prerelease migrates the shared database ([Updates](#updates)); `--check` |
+| `gad db backup [<suffix>]`                           | Backs up the database now ([below](#backups)); `--dry-run`     |
+| `gad db backup-ls`                                   | Lists the database's backups, newest first                     |
 | `gad db backup-restore <name>`                       | Puts one back in place of everything in the database ([below](#backups)); `--dry-run` |
-| `gad db copy-global` / `set-config` / `clear-repo`   | A checkout's own database, for a migration that isn't released ([below](#config-database-and-logs)) |
+| `gad db copy-global` / `set-config` / `clear-repo`   | A checkout's own database, for working on gad itself ([below](#config-database-and-logs)) |
 | `gad workspaces list`                                | Lists where gad was run: each branch in a directory, when it was last used, and its tasks in progress |
 | `gad workspaces get <workspace>…`                    | Prints one or more of them, by ID or slug                       |
 | `gad machines list`                                  | Lists the computers gad wrote from, with their workspaces and tasks in progress ([below](#machines)) |
@@ -71,6 +73,11 @@ SQLite.
 | `gad requests list [<plan>]`, `get <number>`         | Lists requests by number (`--open`), or prints one              |
 | `gad requests update <number> <json>`                | Changes its priority, or its blockers' ([below](#priorities)); `--dry-run` |
 | `gad requests cancel <number>`                       | Takes back one that isn't finished; `--dry-run`                 |
+| `gad requests propose [<json>]`                      | Keeps a list of changes for the user to apply or discard, as a draft; `--dry-run` |
+| `gad requests apply` / `discard <number> [<json>]`   | Makes a draft's changes (the user's: an agent's session is refused), or drops them; each takes the `updated_at` it was read at |
+| `gad requests reopen` / `retry <number>`             | Checks a finished request again, or one whose plans moved                  |
+| `gad requests unlink <number> <plan>`                | Takes a plan off a request                                      |
+| `gad inbox wait [--repo r] [--limit 1h]`             | Waits (and tells the page that it listens) until the user's reply to a question, or their message on a request, is queued for an agent in this repo, then prints where it is ([below](history.md#several-agents-on-one-plan)) |
 | `gad tasks list [<plan-id>] [--phase id] [--status s]` | Lists a plan's tasks in plan order (`--kind todo` or `all`; `--blocked`, `--ready`); with no plan, every active plan's of the repo you're in (`--plan-status` and `--all-repos` for others) |
 | `gad tasks next [<plan-id>]`                         | The task to work on next, and the ones passed over with their blockers; with no plan, one pick per active plan of the repo you're in (`--all-repos`), leaving out plans with no open tasks |
 | `gad tasks start <task>`                             | Begins a task: marks it in progress, and prints all there is on it and the steps to take ([below](history.md#working-on-a-task)) |
@@ -83,7 +90,7 @@ SQLite.
 | `gad tasks delete <task-id>…`                        | Deletes tasks; or a bulk body on stdin, such as `list` output   |
 | `gad tasks move <task-id> {"phase_id": …}`           | Moves an open task to a phase of another plan: copies it there, marks the original ⏩ and links the two (`replaced_by`), in one change; its open blockers go with it (an action for you stays, and holds up the copy), and blockers waiting on it are repointed. A `{"tasks": […]}` body moves several, all or none |
 
-Rows are named by ID or by reference: a plan by its slug (`gad plans get 2026-12-01-demo`),
+Rows are named by ID or by reference: a plan by its slug (`gad plans render 2026-12-01-demo`),
 anything in a plan as `<plan-slug>:<slug>` (`gad tasks get 2026-12-01-demo:1.2`). In a body,
 or with `--task` and `--phase` on a command that names the plan, a bare slug (`"phase_id":
 "2B"`) means a row in that plan; `"blocking_task_id": "plan-b:1.1"` names a task in another.
@@ -141,7 +148,7 @@ follows.
   prints what a real run would, then saves nothing (`dry run: nothing saved` on stderr).
 - Exit codes: 0 done; 1 failed, nothing saved; 2 usage error; **3 saved, but the output couldn't
   be written** (a full disk, or a reader that closed the pipe early, as `| head` does). Don't
-  retry on 3: stderr says how to see the result (`gad tasks get …`, `gad plans get …`). A delete's
+  retry on 3: stderr says how to see the result (`gad tasks get …`, `gad plans render …`). A delete's
   output can't be printed again, so to keep a copy, redirect it to a file or run `--dry-run`
   first. **4: fix the plan and retry**: `convert` got a markdown plan without its `## Blockers`
   and `## Links` appendices (below).
@@ -152,7 +159,7 @@ Convert a plan and store it, read it back, then work on its tasks:
 
 ```sh
 gad plans convert go/testdata/plans/basic.md | gad plans create   # prints the plan, with its id
-gad plans get <plan-id>
+gad plans render <plan-id>
 gad plans list
 gad tasks list <plan-id> --status todo
 gad tasks create '{"phase_id": "<phase-id>", "title": "Write docs", "priority": "high"}'
@@ -171,7 +178,15 @@ for you to check, complete and append.
 
 `convert` reads every section, not just the Task List: the rest becomes notes (Background
 paragraphs, Task Breakdown entries, Work Log entries, and so on) and Future to-dos become tasks
-of kind `todo`, so no text is lost. A Task Breakdown entry for one task that holds only the four
+of kind `todo`, so no text is lost. The one section it doesn't read is `## Task Update Workflow`: gad writes
+that itself, the same in every plan (`go/internal/mdplan/workflow.md`) but not on its web page, and warns when a file's says something
+else. Plans stored before that keep their copy of it in the database, as notes of kind `workflow`, which aren't shown. A
+plan's own rules for agents go in `## Agent Instructions`, which renders right after the workflow, wherever it was
+added, and which `gad tasks start` prints as `plan_instructions`. They're the user's: an agent's write that adds,
+changes or deletes one is refused unless it sends the user's own words asking for it, `--user-asked "<words>"` (at
+least two words; gad can't see the conversation, so it checks only that they're there, and doesn't record them). A plan has no notes section: a note is an artifact
+(`gad artifacts create` with kind `note` and its `text`). A file's `## Additional Notes`, from before, is read as a
+section of its own with a warning (dropped when empty), and `gad notes` refuses it. A Task Breakdown entry for one task that holds only the four
 labelled fields becomes that task's fields instead (below). Markdown that `render` wrote carries each item's ID in an
 HTML comment naming its type (`<!-- gad:task:<id> -->`, invisible when viewed), and `convert`
 keeps those IDs. The type is the row's: `plan` (the title), `phase`, `task`, `todo` (a Future
@@ -238,7 +253,7 @@ lacks. A row the file adds without an ID comment is just new. `--resolve=file` t
 file outright (reverting changes made there since); `--resolve=db` keeps SQLite's values and adds the
 file's new rows.
 
-SQLite's losing values stay in `changes` (`gad plans get <id> --as-of <change-id>`); the file's
+SQLite's losing values stay in `changes` (`gad plans render <id> --as-of <change-id>`); the file's
 are only in git if committed, so commit the file before `--resolve=db` if they matter.
 `pull` won't overwrite a file with unpushed edits (or no base) unless you pass `--discard`; push
 it first. `plans pull` and `plans apply`,
@@ -746,9 +761,9 @@ any key it leaves out comes from the global layer.
 | Layer  | Where                                                                    | Holds                                    |
 |--------|--------------------------------------------------------------------------|------------------------------------------|
 | Global | `~/.config/gad/` (`$GAD_HOME`, else `$XDG_CONFIG_HOME/gad`)              | `config.toml`, `gad.db`, `logs/`         |
-| Repo   | `<repo>/.config/gad/`, the nearest one above the working directory (below `~`)  | `config.toml` (committed), and optionally `gad.db` and `logs/` (gitignored) |
+| Repo   | `<repo>/.config/gad/`, the nearest one above the working directory (below `~`)  | `config.toml` (committed, or each checkout's own), and optionally `gad.db` and `logs/` (gitignored) |
 
-Precedence, highest first: a flag (`--db`, `--actor`), an env var (`GAD_DB`, `GAD_SERVER`, `GAD_ACTOR`,
+Precedence, highest first: a flag (`--db`, `--actor`), an env var (deprecated, with a warning: `GAD_DB`, `GAD_SERVER`, `GAD_ACTOR`,
 `GAD_LOG_LEVEL`, `GAD_UI_PORT`, `GAD_API_PORT`), the repo layer, the global layer, the built-in default. A relative
 path resolves against its own layer's root: the global dir, or the repo root.
 
@@ -758,27 +773,32 @@ gad config init --repo   # writes <git root>/.config/gad/config.toml, and prints
 gad config show          # settings (each value and its source), and runtime (paths, and which gad this is)
 ```
 
-The keys: `db.path`, `server.name` (with `[servers.<name>] url`, global only: "The database", below), `log.level`, `log.max_size_mb`, `log.max_backups`, `log.rotate_hours`, `log.poll_rotate_hours`, `log.poll_max_backups`, `identity.actor`,
+The keys: `db.path`, `db.use` (repo only: "The database", below), `db.max_manual_backups`, `db.max_auto_backups` and `db.backup_folder` (global only: "Backups", below), `server.name` (with `[servers.<name>] url`, global only: "The database", below), `log.level`, `log.max_size_mb`, `log.max_backups`, `log.rotate_hours`, `log.poll_rotate_hours`, `log.poll_max_backups`, `identity.actor`,
 `plans.stale_after_days` (when `gad plans list` calls a plan stale; default 14), `serve.port` (where
 `gad serve` shows the page; default 8989) and `serve.api_port` (where its API is, for the page and gad on other
-machines; default 8990; [servers](servers.md)) (a trusted repo's gitignored `.config/gad/env` can also set them, as
-`GAD_UI_PORT=<port>` and `GAD_API_PORT=<port>`, for one checkout alone), `serve.hosts` (global only: the names
+machines; default 8990; [servers](servers.md)) (a trusted repo's can set its own, for one checkout alone), `serve.agents` (whether `gad serve` runs
+agents: the global config's for a server on the shared database, and a trusted checkout's for a server on its own, off when
+it leaves it out), `serve.hosts` (global only: the names
 `gad serve` answers to besides localhost, such as the one a TLS proxy in front of it passes on), `delegation.trusted_dirs` (global only), `agents.read_dirs` (the folders every request's agent reads, "What an agent
 reads" above; a trusted repo's replaces the global one; its old name, `delegation.read_dirs`, still works, with a warning), `agents.parallel`, `agents.author.model` and
 `.effort`, and `agents.reviewer.model` and `.effort` (global only: how many agents work at a time on this machine, and the Claude model and
-effort each runs as) and `binary.path` (repo only), and `update.auto` and `update.check_hours` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
+effort each runs as) and `binary.path` (repo only), and `update.auto`, `update.check_hours`, `update.channel`, `update.rc_repo` and `update.dev_repo` (global only; "Updates", below). Every one is described in `docs/config.example.toml` (a copy of
 `go/internal/config/config.example.toml`, which a test keeps in step) and
 `go/internal/config/repo.example.toml`. An unknown key, or a malformed file, stops every command
 with exit 1. `plans.repo`, from before gad kept plans' files itself, still loads, with a warning ("Moving off a plans repo").
 
 **The database.** `--db` picks the SQLite file; `--db repo` is the checkout's own, `.config/gad/gad.db`
-beside its `.config/gad/config.toml`. Without it, gad uses `$GAD_DB`, then `db.path`, then
-`~/.config/gad/gad.db`. So every repo and checkout shares the global database unless its
-`.config/gad/config.toml` sets one of its own. This repo shares it too; a branch with a migration
-that isn't released runs the checkout's own binary with `serve --db repo`, or sets `db.path` for a while (`docs/local_gad.md`, "The database").
-`gad db` manages that database: `copy-global` fills it with a copy of the shared one (`--force`
-replaces one that's there), `clear-repo` deletes it, and `set-config repo|global` adds or takes out
-`db.path` in the checkout's config.
+beside its `.config/gad/config.toml`, and `--db global` the one every repo shares. Without it, gad uses `$GAD_DB`, then
+`db.path`, then `~/.config/gad/gad.db`. So every repo and checkout shares the global database unless its
+`.config/gad/config.toml` sets one of its own.
+
+A gad built in a checkout of gad itself is the exception: it uses that checkout's own database, so that a migration that isn't
+released stays out of the shared one. The database starts as a copy of the shared one, and `bin/gad serve` brings it up to
+date. `[db] use = "global"` in the checkout's config, or `--db global`, sends it to the shared one
+(`docs/local_gad.md`, "Which database gad uses").
+`gad db` manages a checkout's own database: `copy-global` fills it with a copy of the shared one (`--force`
+replaces one that's there), `clear-repo` deletes it, and `set-config repo|global|default` picks one in the checkout's
+config, or takes the choice out.
 
 `gad serve` starts agents for the work queued in its database, without asking. So that a database someone else
 committed to a repo can't run agents on your computer, a database inside a git repo has to be ignored by git, and
@@ -793,7 +813,7 @@ doesn't serve yet fails instead of falling back to this machine's database, unle
 several machines", below). `gad config show` prints `server.name`, its source and `runtime.server_url`.
 
 ```sh
-GAD_DB=/tmp/plans.db gad plans get <plan-id>   # plan not found, until you create it there
+GAD_DB=/tmp/plans.db gad plans render <plan-id>   # plan not found, until you create it there
 ```
 
 The first write creates the database, its directory and its tables. Only an installed gad may
@@ -835,35 +855,63 @@ name is found from anywhere. `gad serve` shows every repo's.
 - **Two repos can't both have a plan with the same file name.**
 
 A newer gad upgrades the database when it opens it. It first copies it to
-`<database>.bak-v<version>-<time>` beside it, says so on stderr, and keeps the newest five copies.
+`<database>.bak-migration-<day>-v<old version>` ("Backups", below), such as `gad.db.bak-migration-20261204-v6`, and
+says so on stderr. A second one that day from the same version ends in `-2`. An older gad named it
+`<database>.bak-v<version>-<time>`.
 To go back to the older gad, stop every gad, delete the database's `-wal` and `-shm` files, and move the copy over the
-database: `db backup-restore` upgrades what it restores.
-A gad built in a checkout never creates or upgrades the global database, since its migration may not be merged, and
-nor does a prerelease, whose migration may still change: only an installed release does.
+database: `db backup-restore` upgrades what it restores. Take out config keys that the older gad doesn't know, such as
+`db.backup_folder` ("Backups", below): it refuses a config that has one.
+A gad built in a checkout never creates or upgrades the global database, since its migration may not be merged. A
+prerelease does only with `gad db migrate` ("Updates", below), since its migration may still change.
 From then on an older gad refuses it, reads
 included, with `is at version 3, but this gad only knows versions up to 2`: update the older gad.
 
 #### Backups
 
-Before its first write of each day (in your time zone), gad copies the database to `<database>.bak-day-<date>` beside
-it, and keeps the newest 14. If that fails, gad warns, goes on, and tries again at the next write.
+Before its first write of each day (in your time zone), gad copies the database to `<database>.bak-day-<date>`, beside
+it or in `db.backup_folder` (below). If that fails, gad warns, goes on, and tries again at the next write. `gad db backup` makes one when you ask,
+`<database>.bak-manual-<time>-<suffix>`.
 
 ```sh
-gad db backup-ls                              # the daily ones, and those from before an upgrade or a restore
+gad db backup before-import                   # now; the suffix is optional
+gad db backup-ls                              # these, the daily ones, and those from before an upgrade or a restore
 gad db backup-restore day-20261204 --dry-run    # check that it can be restored, and change nothing
 gad db backup-restore day-20261204
 ```
 
 A restore replaces everything: every repo's plans, with their history and comments. It first makes a backup of the
-database as it is, and prints its name as `saved`: restore that one to go back. `gad serve` can stay open, but let
+database as it is, `<database>.bak-prerestore-<time>-v<version>`, and prints its name as `saved`: restore that one to
+go back. `gad serve` can stay open, but let
 agents finish first, since a write during the restore can be lost. To take back single changes, use
 [`changes undo`](history.md#undo).
 
+Three settings in the global config (a repo can't set them):
+
+| Key                     | Default             | What it does                                                                  |
+|-------------------------|---------------------|-------------------------------------------------------------------------------|
+| `db.max_manual_backups` | 10                  | How many `gad db backup` keeps. A new one past that deletes the oldest; gad warns from 60% of it. |
+| `db.max_auto_backups`   | 20                  | How many daily backups and those from before a restore, or before `gad serve` brought a checkout's own database up to date, gad keeps, together. |
+| `db.backup_folder`      | beside the database | Where the shared database's backups go                                        |
+
+- **Of the backups from before an upgrade, the newest 5 always stay,** however old they are. They have no setting, and
+  don't count toward the 20.
+- **`db.backup_folder` can be on another disk.** gad doesn't create it: while it isn't there, a backup goes beside the
+  database, with a warning. `backup-ls` and `backup-restore` look in both places, so earlier backups still count.
+  If the folder was away for a while, two backups can have the same name: `backup-ls` shows both, and a restore asks you
+  to move one to another folder first.
+- **Use a folder that only you can write to.** A restore takes what's in the file, so anyone who can replace a backup
+  there can change what it brings back.
+- **On a disk that isn't always connected, use a folder inside it,** not the place it's mounted at. That place can be
+  there without the disk, and gad would put backups in it that the disk then hides.
+- **Give each database a folder of its own,** also when two machines share a disk: backups are told apart only by the
+  database's filename. A database that a repo sets, or `--db`, keeps its backups beside it.
+- **Before you set one of these,** update every gad on the machine: an older one refuses a config with a key it doesn't
+  know. Restart `gad serve` after a change.
 - **If the database file is gone,** `db backup-restore` makes it again.
 - **If it's damaged,** so that gad can't open it, stop every gad, move it and its `-wal` and `-shm` files away, and
   then restore.
-- **The copies are on the same disk,** so they help against mistakes and not against a broken disk. For that, back up
-  the global config dir (`~/.config/gad/`) with the rest of your home folder, as Time Machine does: the database
+- **The copies are on the same disk,** unless `db.backup_folder` is on another, so they help against mistakes and not
+  against a broken disk. For that, set it, or back up the global config dir (`~/.config/gad/`) with the rest of your home folder, as Time Machine does: the database
   holds every plan, with its files, comments and history. Restore a `gad.db.bak-day-*` copy from that backup, not
   `gad.db` itself, which may have been caught mid-write: put it beside the database, and `gad db backup-restore` it.
 - **A database that a repo sets** (`db.path`, or `--db repo`) isn't in that folder: back it up too.
@@ -875,13 +923,13 @@ make db-down     # undo the latest migration (undoing 00001 drops every table an
 make db-redo     # undo the latest migration and apply it again
 ```
 
-All the db targets take `DB=path` and default to `$GAD_DB`, then the shared `~/.config/gad/gad.db`.
+All the db targets take `DB=path` and default to the shared `~/.config/gad/gad.db`.
 `make db`, `db-down` and `db-redo` refuse the shared one: only an installed gad may change its schema.
 
 **A repo's own gad build** (how this repo uses it, worktrees included: `docs/local_gad.md`). When a
 repo's `.config/gad/config.toml` sets `binary.path`, the gad on your PATH runs that binary instead
 whenever you run gad inside the repo. It does this only if the repo is under a directory listed in
-the global `delegation.trusted_dirs`, because the repo's config is committed and could name any
+the global `delegation.trusted_dirs`, because a repo can commit its config, and it could name any
 program. List a parent directory (`["~/code"]`) to trust every repo and worktree beneath
 it. A repo inside another git repo there (cloned into an ignored folder, a submodule, a vendored
 copy) isn't trusted, unless the list names it by itself; that repo's own worktrees are. The handover sets `GAD_DELEGATED=1`, which stops a second handover; set it yourself to run the
@@ -892,7 +940,7 @@ command checks the whole config strictly. This repo sets `binary.path` to its ow
 `make gad`.
 
 **Untrusted repos.** A repo that isn't under `delegation.trusted_dirs` still has its
-`.config/gad/config.toml` read, but only a `db.path` that points inside the repo applies. gad
+`.config/gad/config.toml` read, but only a `db.path` that points inside the repo, or `db.use`, applies. gad
 ignores the rest (`binary.path`, `server.name`, `log.*`, `identity.actor`, and a `db.path` outside the repo) and
 prints a warning on every command, naming what it ignored. So a repo you clone can't point gad at
 another database or change what it records. `gad config show` reports `runtime.repo_trusted`.
@@ -956,18 +1004,62 @@ gad config logs -n 1000 --json | jq -c 'select(.request_id == "<id>") | {time, m
 
 An installed gad updates itself from its GitHub releases. At most once in `update.check_hours` (default 24), a
 command starts a check in the background and goes on without waiting for it. A newer release is
-downloaded, compared with its checksum, run once and put in place of the old one. The next command is the new
-gad, and says so once on stderr: `updated gad to v0.3.0 (was v0.2.0)`.
+downloaded, compared with its checksum, run once and put in place of the old one, and it migrates the shared
+database. The next command is the new gad, and says so once on stderr: `updated gad to v0.3.0 (was v0.2.0)`.
 
 ```sh
-gad update                   # install the latest release now
+gad update                   # install the newest build of the channel now
 gad update --check           # only look
 gad update --version 0.2.0   # install that one, also an older one, or a prerelease (0.3.0-alpha.1)
-gad version                  # which gad this is, and whether the installed one has a newer release
+gad version                  # which gad this is, and whether the installed one has a newer build
+gad version --list           # each channel's builds, newest first, and the repo they come from
+gad version --list rc        # only the rc channel's: release, rc or dev
+gad db migrate               # apply a prerelease's migrations to the shared database, after a backup
 ```
 
+**Channels.** `update.channel` in the global config says which builds `gad update` installs, and which gad says are
+out (`docs/release_migrations.md` has the design):
+
+| Channel   | `gad update` installs the newest of                                                         |
+|-----------|---------------------------------------------------------------------------------------------|
+| `release` | gad's releases (the default)                                                                |
+| `rc`      | the releases, and the alpha, beta and rc builds of `update.rc_repo`                         |
+| `dev`     | the releases, and the dev builds of `update.dev_repo`                                       |
+
+The two repos, as `owner/name`, can be another one, such as a private repo where prereleases are tried; without
+them it's gad's own. Releases come only from gad's own repo, and each repo gives only its own kind of build. The rc and
+dev builds don't mix: dev builds are numbered by themselves, and each channel goes on to the release they come before.
+The background check installs only releases, on every channel; on `rc` and `dev` it says once, for each newer build,
+`gad v0.3.0-rc.1 is out on the rc channel (from acme/gad-dev), and this is v0.2.0. To install it: gad update`.
+
+**Migrations.** After installing a newer release, `gad update` and the background check have the new gad migrate the
+shared database, after a backup, and say which backup and how to restore it. A prerelease doesn't: its migrations can
+still change before the release, and once they're applied, every older gad refuses the database. Its commands refuse
+the shared database until you run `gad db migrate`, which takes the backup, migrates, and prints how to go back:
+to an older gad, which refuses the migrated database, by copying the backup over it with every gad stopped; or with
+this gad, by `gad db backup-restore`, which brings the backup up to its version. `--check` only says whether it's
+due. On a machine with no shared database yet, it creates one. `gad update` says when a prerelease it installed needs
+it.
+
+**`gad version`** prints, for example:
+
+```text
+Checking upgrade: Upgrade available (0.2.0, and the global gad is 0.1.0). To install it: gad update
+Channel: rc, with builds from acme/gad-dev
+Current binary: /Users/me/.local/bin/gad
+Current version: 0.1.0
+```
+
+The first line compares the global gad, the installed one that `gad update` replaces, with the newest build of the
+channel. Otherwise it says `You're on the latest version`, or why it can't tell; `GAD_NO_UPGRADE_CHECK=1` leaves it out.
+The `Channel` line shows only on the rc and dev channels. A build from source prints the commit it was built from. In a
+repo with its own gad (`binary.path`), that build answers, and the check is about the installed gad that handed over;
+`GAD_DELEGATED=1` asks the installed one. `gad version --list` lists the builds of each channel's repo: a repo it can't
+read, such as a private one without a token, says why in its place, and the command fails once the others are listed.
+
 `gad update` and `gad version` print text for a person; with `--json`, `gad update` prints
-`{"from", "to", "exe", "updated"}` and `gad version` prints `{"upgrade", "exe", "version"}`.
+`{"from", "to", "repo", "exe", "updated"}`, `gad version` prints `{"upgrade", "channel", "from", "exe", "version"}`, and
+`gad version --list` prints `{"channel", "sources": [{"channel", "repo", "builds": [{"version", "installed"}], "error"}]}`.
 
 - **To turn it off,** set `auto = false` under `[update]` in `~/.config/gad/config.toml`. `gad update` still works.
   First update every gad on the machine, builds in checkouts included: one from before v0.3.0 refuses to run
@@ -980,20 +1072,26 @@ gad version                  # which gad this is, and whether the installed one 
 - **After going back** to an older release, automatic updates pass over the ones up to the newest known then, and go
   on with the next. `gad update` installs the latest all the same. An older gad refuses a database that a newer one
   has upgraded: "The database", above, says how to go back.
-- **A prerelease** (`-dev.N`, `-alpha.N`, `-beta.N` or `-rc.N`) is installed only when you name it. It updates itself to
-  the next release, never to another prerelease, and doesn't create or upgrade the shared database:
-  `docs/releasing.md`, "Prereleases".
-- **It needs no login.** Only when GitHub's hourly limit for requests without one is used up (everyone on your network
-  shares it) does gad use a token: `$GH_TOKEN`, else `$GITHUB_TOKEN`, else the one `gh` has stored.
+- **A prerelease** (`-dev.N`, `-alpha.N`, `-beta.N` or `-rc.N`) is installed only by `gad update`: when you name it,
+  or on its channel. It updates itself to the next release, never to another prerelease, and creates or upgrades the
+  shared database only with `gad db migrate`: `docs/releasing.md`, "Prereleases".
+- **It needs no login** for gad's own repo. Only when GitHub's hourly limit for requests without one is used up
+  (everyone on your network shares it) does gad use a token: `$GH_TOKEN`, else `$GITHUB_TOKEN`, else the one `gh` has
+  stored. Another repo (`update.rc_repo`, `update.dev_repo`) is asked with that token from the first request, since a
+  private one answers 404 without; without a token, the background check passes over it and says nothing.
 - **A running `gad serve`** restarts by itself as the new gad, within 10 minutes and on the same address. Agents that are
   working finish first. Waiting ones don't start: submit them again after the restart. An open page loads again, or
   offers to while it has something you haven't saved. If the new gad can't start or can't open the database, the old one
-  goes on and says why on stderr. The first command of a new gad upgrades the database, so until the restart an older
-  server may refuse to save. A server from before v0.3.0 doesn't restart: do that by hand.
+  goes on and says why on stderr. The update migrates the database, so until the restart an older server may refuse to
+  save. A server from before v0.3.0 doesn't restart: do that by hand.
+- **A prerelease's `gad serve`** on a shared database that needs `gad db migrate` stops, and says to run it, then
+  `gad daemon restart`. Run by `gad daemon`, it exits 0, so that systemd and launchd don't start it again every few
+  seconds, and `gad daemon status` says why it stopped.
 - **The checksum** comes from the same release as the archive. It catches a broken download, and not someone
   else publishing a release.
-- **Its files** are in the global directory: `update.json` (the last check, the latest release, the last error and
-  the release that's held back), `update.lock`, and `update.notice` until the next command has shown it.
+- **Its files** are in the global directory: `update.json` (the last check, the latest release, the last error, the
+  release that's held back and the newest prerelease announced), `update.lock`, `update.notice` until the next command
+  has shown it, and `serve.stopped` while the daemon's `gad serve` is stopped for `gad db migrate`.
 
 ## Skills
 
@@ -1033,10 +1131,10 @@ gad uninstall --all --yes   # also delete the config folder, with all your plans
   - when `config.toml` can't be read, as it says which database and ports gad uses
   - while a `gad serve` answers on the configured ports, or on this shell's `$GAD_UI_PORT` or `$GAD_API_PORT`. Stop one
     on any other port yourself, and don't start one meanwhile.
-- **A database outside the folder** (`db.path`) is left, also with `--all`.
+- **A database or backups outside the folder** (`db.path`, `db.backup_folder`) are left, also with `--all`.
 - **It removes the installed gad,** also in a repo with its own gad (`binary.path`). It leaves builds from source,
   each repo's `.config/gad/` and the skills in `~/.claude/skills/`.
-- With `--json` it prints `{"exe", "daemon", "config_dir", "config_removed", "db", "dry_run"}`.
+- With `--json` it prints `{"exe", "daemon", "config_dir", "config_removed", "db", "backups", "dry_run"}`.
 
 ## Web page
 

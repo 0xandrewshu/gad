@@ -30,6 +30,10 @@ type Change struct {
 	Cwd     string // the working directory, home written as ~
 	Session string // --session, $GAD_SESSION or $CLAUDE_CODE_SESSION_ID
 
+	// UserAsked is --user-asked: the user's own words asking for this change, which an agent's change to a plan's
+	// Agent Instructions needs (keepInstructions). Not recorded.
+	UserAsked string
+
 	// Machine is the computer it's made on (machines.go); nil for none.
 	Machine *Machine
 

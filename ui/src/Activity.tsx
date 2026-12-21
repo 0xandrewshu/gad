@@ -1,8 +1,9 @@
 import { ArrowRight } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Button } from './components/Button'
-import { DataTable, type Column } from './components/DataTable'
+import { Table, type Column } from './components/DataTable'
 import { Dialog } from './components/Dialog'
+import { Paged } from './components/Paged'
 import { Tag } from './components/Tag'
 import {
   activityPath,
@@ -27,15 +28,17 @@ import {
 import { get, send, undo, useGet } from './api'
 import { machineHref, type PageMachine } from './machinesData'
 import { tagsOf } from './planOrder'
+import { SIZES } from './paging'
 import { Stale } from './Stale'
 import { TagFilter } from './TagFilter'
 
 /** What agents and the user changed in the plans, newest first, with Undo. */
 export function Activity() {
   const [view, setView] = useState(() => readView(location.search))
-  const path = activityPath(view)
+  const [page, setPage] = useState(1)
+  const [size, setSize] = useState(SIZES[0])
+  const path = activityPath(view, page, size)
   const { data, error, set } = useGet<ActivityPage>(path)
-  const [older, setOlder] = useState<{ path: string; entries: Entry[]; next?: string }>()
   const [plans, setPlans] = useState<ListedPlan[]>([])
   const [machines, setMachines] = useState<PageMachine[]>([])
   const [open, setOpen] = useState<Set<string>>(() => new Set())
@@ -60,19 +63,12 @@ export function Activity() {
   function change(to: Partial<View>) {
     const next = { ...view, ...to }
     setView(next)
+    if (!('as' in to)) setPage(1) // the layout shows the same entries another way
     history.replaceState(null, '', location.pathname + writeView(next))
   }
   const repos = [...new Set(plans.map((p) => p.repo).filter((r) => r !== null))].sort()
   const tags = tagsOf(plans)
   const filtered = view.who || view.kind || view.plan || view.repo || view.machine || view.tags.length > 0
-  const more = older?.path === path ? older : undefined
-  const entries = [...(data?.entries ?? []), ...(more?.entries ?? [])]
-  const next = more ? more.next : data?.next
-  async function loadOlder() {
-    if (!next) return
-    const page = await get<ActivityPage>(activityPath(view, next))
-    setOlder({ path, entries: [...(more?.entries ?? []), ...page.entries], next: page.next })
-  }
   function toggle(id: string) {
     const o = new Set(open)
     if (o.has(id)) o.delete(id)
@@ -83,9 +79,9 @@ export function Activity() {
     setAsking(undefined)
     setSaid(`Undone, as request ${request}. You can undo that too.`)
     void loadPlans() // it may have put back a plan or a tag that the filters offer
-    const now = await get<ActivityPage>(path).catch(() => undefined)
+    const now = await get<ActivityPage>(activityPath(view, 1, size)).catch(() => undefined) // the undo is the newest
     if (now) {
-      setOlder(undefined)
+      setPage(1)
       set(now, 'loaded')
       setOpen(new Set(now.entries.slice(0, 1).map((e) => e.id)))
     }
@@ -94,7 +90,7 @@ export function Activity() {
   return (
     <div className="activity">
       <p className="soft">
-        What agents and you changed in the plans, newest first. You can undo a change or a whole session, and later work stays. Each undo is a request of its own, with a
+        What agents and you changed in the plans, newest first. You can undo a change, or all of a session’s that show under its name, and later work stays. Each undo is a request of its own, with a
         number.
       </p>
       <div className="filters">
@@ -157,9 +153,6 @@ export function Activity() {
           </select>
         </label>
       </div>
-      <p className="soft count" role="status">
-        {data && `${entries.length}${next ? '+' : ''} ${entries.length === 1 ? 'change' : 'changes'}`}
-      </p>
       <p className="said" role="status">
         {said}
       </p>
@@ -169,20 +162,26 @@ export function Activity() {
         ) : (
           <p>Loading…</p>
         )
-      ) : entries.length === 0 ? (
+      ) : data.total === 0 ? (
         <p>No changes match.</p>
       ) : (
-        byDay(entries).map((d) => (
-          <section key={d.day} aria-label={dayName(d.day)}>
-            <h2>{dayName(d.day)}</h2>
-            <EntryTable day={d} as={view.as} open={open} toggle={toggle} ask={setAsking} />
-          </section>
-        ))
-      )}
-      {next && (
-        <Button className="older" onClick={loadOlder}>
-          Show older changes
-        </Button>
+        <Paged
+          total={data.total}
+          page={page}
+          size={size}
+          of={['change', 'changes']}
+          change={(p, n) => {
+            setPage(p)
+            setSize(n)
+          }}
+        >
+          {byDay(data.entries).map((d) => (
+            <section key={d.day} aria-label={dayName(d.day)}>
+              <h2>{dayName(d.day)}</h2>
+              <EntryTable day={d} as={view.as} open={open} toggle={toggle} ask={setAsking} />
+            </section>
+          ))}
+        </Paged>
       )}
       {data && <Stale error={error} />}
       {asking && <UndoDialog asking={asking} close={() => setAsking(undefined)} done={undone} />}
@@ -290,12 +289,12 @@ function EntryTable({ day, as, open, toggle, ask }: { day: Day; as: View['as']; 
     indent: 1,
   }
   return bySession ? (
-    <DataTable
+    <Table
       {...table}
       groups={day.sessions.map((s) => ({ key: s.key, heading: <SessionHead entries={s.entries} ask={ask} />, rows: s.entries }))}
     />
   ) : (
-    <DataTable {...table} rows={day.entries} />
+    <Table {...table} rows={day.entries} />
   )
 }
 

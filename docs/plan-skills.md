@@ -26,7 +26,7 @@ folders, size) live with the skill that writes plans: `.claude/skills/plan-creat
 |---|---|---|
 | Create | `/plan-create` | Researches the task, then writes the plan from the standard template, and stores it in gad with the question "Is this plan ready to start?". Without gad, writes and commits `YYYY-MM-DD-<name>.md` in the plans directory (often `plans/`). Stops there. |
 | Review | `/plan-review` | Briefs the user on a plan as a design doc and an implementation plan: status, what it touches, risks, a privacy audit, missing mockups or migration sketches, open questions and the recommended task order. Needs gad. |
-| Work | (gad, or the plan itself) | `gad tasks start` and `finish` print the rules. Without gad, each plan's embedded Task Update Workflow says how to update statuses, when a task counts as done (its verification passes), what goes in the Work Log, and how to pick the next task without asking. |
+| Work | (gad, or the plan itself) | `gad tasks start` and `finish` print the rules, and gad writes them in every plan it prints, as its Task Update Workflow. Without gad, each plan's embedded Task Update Workflow says how to update statuses, when a task counts as done (its verification passes), what goes in the Work Log, and how to pick the next task without asking. |
 | Track drift | `/update-tasks` | Adds work the conversation proposed or agreed that the plan doesn't track yet, placed and prioritized by the conventions. |
 | Split | `/plan-spinoff` | Starts a separate plan for work that should go on independently, linked back to its source. Moves tasks across only when asked. |
 | Continue | `/plan-spinoff replace` | For a plan near the size limit: copies its open work into a new plan and leaves the old one frozen as the record. |

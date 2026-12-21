@@ -68,8 +68,12 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 	}
 	var all []store.Request
 	var stages map[string]store.RunStage
+	var copied store.Copied
 	if err := st.View(ctx, func(tx *store.Tx) (err error) {
 		if all, err = tx.Requests(ctx); err != nil {
+			return err
+		}
+		if copied, err = tx.Copied(ctx); err != nil {
 			return err
 		}
 		stages, err = tx.LiveRunStages(ctx, store.RunRequest, checkKind)
@@ -108,8 +112,11 @@ func (a *Agents) checkQueued(ctx context.Context, st Store) error {
 		if unread[r.ID] {
 			continue
 		}
-		if err := a.replyDue(ctx, st, r); err != nil {
+		if err := a.replyDue(ctx, st, r, copied); err != nil {
 			return err
+		}
+		if copied.Has(r.ID, r.UpdatedAt) { // the shared database's server has it
+			continue
 		}
 		key := runKey{requestRuns, r.ID}
 		a.mu.Lock()

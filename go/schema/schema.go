@@ -203,6 +203,11 @@ var RunV1 []byte
 //go:embed runs.v1.json
 var RunsV1 []byte
 
+// InboxWaitV1 is the output of `gad inbox wait`.
+//
+//go:embed inbox-wait.v1.json
+var InboxWaitV1 []byte
+
 // RequestV1 and RequestsV1 are the outputs of `gad requests get`, `create` and `cancel`, and of `gad requests list`.
 // RequestV1's $defs/create is the input of create.
 //
@@ -217,8 +222,11 @@ var RequestsV1 []byte
 //go:embed request-artifact.v1.json
 var RequestArtifactV1 []byte
 
-// BackupsV1 is the output of `gad db backup-ls`; RestoreV1, of `gad db backup-restore`.
+// BackupV1 is the output of `gad db backup`; BackupsV1, of `gad db backup-ls`; RestoreV1, of `gad db backup-restore`.
 //
+//go:embed backup.v1.json
+var BackupV1 []byte
+
 //go:embed backups.v1.json
 var BackupsV1 []byte
 
@@ -306,8 +314,8 @@ func Compile(name string) (*jsonschema.Schema, error) {
 		"workspace.v1.json": WorkspaceV1, "workspaces.v1.json": WorkspacesV1,
 		"machine.v1.json": MachineV1, "machines.v1.json": MachinesV1,
 		"machine-invite.v1.json": MachineInviteV1, "machine-join.v1.json": MachineJoinV1,
-		"run.v1.json": RunV1, "runs.v1.json": RunsV1, "request.v1.json": RequestV1, "requests.v1.json": RequestsV1, "request-artifact.v1.json": RequestArtifactV1,
-		"backups.v1.json": BackupsV1, "restore.v1.json": RestoreV1,
+		"run.v1.json": RunV1, "runs.v1.json": RunsV1, "inbox-wait.v1.json": InboxWaitV1, "request.v1.json": RequestV1, "requests.v1.json": RequestsV1, "request-artifact.v1.json": RequestArtifactV1,
+		"backup.v1.json": BackupV1, "backups.v1.json": BackupsV1, "restore.v1.json": RestoreV1,
 		"comment.v1.json": CommentV1, "comments.v1.json": CommentsV1, "comments-create.v1.json": CommentsCreateV1,
 		"comments-update.v1.json": CommentsUpdateV1, "comments-delete.v1.json": CommentsDeleteV1,
 		"tasks-start.v1.json": TasksStartV1, "tasks-finish.v1.json": TasksFinishV1, "tasks-check.v1.json": TasksCheckV1,

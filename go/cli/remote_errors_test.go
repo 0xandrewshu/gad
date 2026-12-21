@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +110,7 @@ func TestRemoteProtocolMismatch(t *testing.T) {
 		}
 	}
 	// This gad's own protocol goes through.
-	if code, _, stderr := tw.run(true, "", "plans", "get", "basic"); code != ExitOK {
+	if code, _, stderr := tw.run(true, "", "plans", "get", "--json", "basic"); code != ExitOK {
 		t.Errorf("this gad's protocol: exit %d, %s", code, stderr)
 	}
 }
@@ -124,7 +125,7 @@ func TestRemoteLimits(t *testing.T) {
 
 	defer func(n int) { maxAnswer = n }(maxAnswer)
 	maxAnswer = 1 << 10
-	code, _, stderr = tw.run(true, "", "plans", "get", "basic")
+	code, _, stderr = tw.run(true, "", "plans", "get", "--json", "basic")
 	if code != ExitError || !strings.Contains(stderr, "answered more than 0 MB, more than this gad reads") {
 		t.Errorf("big answer: exit %d, stderr %q", code, stderr)
 	}
@@ -169,11 +170,12 @@ func logEntry(t *testing.T, log, msg string) map[string]any {
 func TestTwinBigPlan(t *testing.T) {
 	tw := newTwin(t, twoPlanSeed)
 	text := strings.Repeat("A long note. ", 9000)
-	code, _, stderr := tw.same("", "notes", "create", `{"plan_id": "basic", "kind": "additional", "title": "Long", "body": "`+text+`"}`)
-	if code != ExitOK || !strings.HasSuffix(stderr, "gad: warning: plan basic is 117 KB, over the 100 KB that an agent can read whole. Go on in a new plan: /plan-spinoff replace\n") {
+	code, _, stderr := tw.same("", "notes", "create", `{"plan_id": "basic", "kind": "background", "title": "Long", "body": "`+text+`"}`)
+	// The size moves with gad's own text in every plan (the workflow), so only its form is checked.
+	if code != ExitOK || !regexp.MustCompile(`gad: warning: plan basic is 1[0-9][0-9] KB, over the 100 KB that an agent can read whole\. Go on in a new plan: /plan-spinoff replace\n$`).MatchString(stderr) {
 		t.Errorf("exit %d, stderr %q", code, stderr)
 	}
-	if _, _, stderr := tw.same("", "notes", "create", `{"plan_id": "basic", "kind": "additional", "title": "Again", "body": "x"}`, "--dry-run"); strings.Contains(stderr, "100 KB") {
+	if _, _, stderr := tw.same("", "notes", "create", `{"plan_id": "basic", "kind": "background", "title": "Again", "body": "x"}`, "--dry-run"); strings.Contains(stderr, "100 KB") {
 		t.Errorf("a dry run warned: %s", stderr)
 	}
 }
@@ -246,7 +248,7 @@ func TestTwinDuplicateGets(t *testing.T) {
 func TestTwinSearchSlug(t *testing.T) {
 	tw := newTwin(t, twoPlanSeed)
 	tw.same("", "plans", "create", `{"title": "Search", "slug": "search"}`)
-	if code, _, stderr := tw.same("", "plans", "get", "search"); code != ExitOK {
+	if code, _, stderr := tw.same("", "plans", "get", "--json", "search"); code != ExitOK {
 		t.Errorf("plans get search: exit %d: %s", code, stderr)
 	}
 	if code, _, stderr := tw.same("", "plans", "search", "basic", "pipe"); code != ExitOK {
@@ -298,5 +300,34 @@ func TestBlockerBatchKeepsUnblock(t *testing.T) {
 	}
 	if _, out, _ := tw.same("", "tasks", "get", "other:2B.1"); !strings.Contains(out, `"status": "todo"`) {
 		t.Errorf("other:2B.1 after its question was answered: %s", out)
+	}
+}
+
+// TestRemoteOldServerAsOf: a server from before plans render --as-of ignores as_of and answers with the plan as it is
+// now. The client sees that it didn't say which change it rendered as of, and refuses the answer.
+func TestRemoteOldServerAsOf(t *testing.T) {
+	tw := newTwin(t, twoPlanSeed)
+	if code, _, stderr := tw.run(true, "", "tasks", "update", "basic:1.2", `{"title": "Renamed"}`); code != ExitOK {
+		t.Fatalf("update: exit %d, %s", code, stderr)
+	}
+	_, out, _ := tw.run(true, "", "changes", "list", basicID)
+	var l ChangeList
+	if err := json.Unmarshal([]byte(out), &l); err != nil || len(l.Changes) == 0 {
+		t.Fatalf("changes list: %v: %s", err, out)
+	}
+	id := l.Changes[len(l.Changes)-1].ID
+	if code, _, stderr := tw.run(true, "", "plans", "render", "basic", "--as-of", id); code != ExitOK {
+		t.Errorf("a server that renders as of a change: exit %d, %s", code, stderr)
+	}
+	current := tw.srv.Config.Handler
+	tw.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		q.Del("as_of") // what an older server does: it doesn't read it
+		r.URL.RawQuery = q.Encode()
+		current.ServeHTTP(w, r)
+	})
+	code, stdout, stderr := tw.run(true, "", "plans", "render", "basic", "--as-of", id)
+	if code != ExitError || stdout != "" || !strings.Contains(stderr, "too old to render a plan as of a change") {
+		t.Errorf("an older server: exit %d, stdout %.80q, stderr %q", code, stdout, stderr)
 	}
 }

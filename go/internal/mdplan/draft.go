@@ -50,7 +50,7 @@ func (e *MissingAppendixError) Error() string {
 	b.WriteString(e.Draft)
 	if len(e.HeaderText) > 0 {
 		b.WriteString("\n\nThe header's **Origin** and **Related Plans** lines are made from ## Links, so this text in\n" +
-			"them would be lost. Move it to Project Background or Additional Notes:\n")
+			"them would be lost. Move it to Project Background, or make it a note artifact (gad artifacts create):\n")
 		for _, t := range e.HeaderText {
 			b.WriteString("\n- " + t)
 		}

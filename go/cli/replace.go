@@ -27,7 +27,7 @@ func runReplaceText(env Env, args []string) int {
 	}
 	data, name, err := readInput(env, argAt(pos, 1))
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, `{"old": …, "new": …}, inline or on stdin`)
 	}
 	old, text, err := ops.ParseReplace(data, name)
 	if err != nil {
@@ -40,7 +40,7 @@ func runReplaceText(env Env, args []string) int {
 		}
 		return env.callServer(call{
 			method: http.MethodPost, path: "/api/v1/plans/" + url.PathEscape(pos[0]) + "/replace", query: q, body: data,
-			dryRun: *dryRun, hint: "to see the result: gad plans get " + pos[0],
+			dryRun: *dryRun, hint: ops.SeePlan(pos[0]),
 		})
 	}
 	st, code := openFor(env, *dbPath, "plan", pos[0])
@@ -63,7 +63,7 @@ func runReplaceText(env Env, args []string) int {
 		return fail(env, "%v", err)
 	}
 	fmt.Fprintln(env.Stderr, res.Summary) //nolint:errcheck // stderr: nowhere left to report a failed write
-	if code := writeSaved(env, out, !*dryRun, ops.SeePlan(res.Replaced.PlanID)); code != ExitOK {
+	if code := writeSaved(env, out, !*dryRun, ops.SeePlanOf(res.Replaced.Slug, res.Replaced.PlanID)); code != ExitOK {
 		return code
 	}
 	return dryRunNote(env, *dryRun)

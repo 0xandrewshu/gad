@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { get, useGet } from './api'
-import { DataTable, type Column } from './components/DataTable'
-import { filterLines, parseLines, type LogFilters, type LogLine } from './logsData'
+import { DataTable, Table, type Column } from './components/DataTable'
+import { Paged } from './components/Paged'
+import { logsPath, type LogFilters, type LogLine, type LogPage } from './logsData'
+import { SIZES } from './paging'
 import { Stale } from './Stale'
 import { when } from './time'
 
@@ -53,9 +55,10 @@ function WithServer({ children }: { children: (s: Server) => ReactNode }) {
 
 const EVERY = 3000
 
-/** The log's last lines, newest first, loaded again every few seconds while the page is in view. */
-function useLog(): { lines?: LogLine[]; error?: string } {
-  const [state, setState] = useState<{ lines?: LogLine[]; error?: string }>({})
+/** The page of the log at this address, loaded again every few seconds while the page is in view. What was there stays until
+ * another address's has loaded. */
+function useLog(path: string): { log?: LogPage; error?: string } {
+  const [state, setState] = useState<{ log?: LogPage; error?: string }>({})
   useEffect(() => {
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout>
@@ -63,8 +66,7 @@ function useLog(): { lines?: LogLine[]; error?: string } {
       clearTimeout(timer)
       if (!document.hidden) {
         try {
-          const { lines } = await get<{ lines: string[] }>(`/api/server/logs?n=${LINES}`, abort.signal)
-          setState({ lines: parseLines(lines) })
+          setState({ log: await get<LogPage>(path, abort.signal) })
         } catch (e) {
           if (abort.signal.aborted) return
           setState((s) => ({ ...s, error: e instanceof Error ? e.message : String(e) }))
@@ -79,11 +81,10 @@ function useLog(): { lines?: LogLine[]; error?: string } {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', look)
     }
-  }, [])
+  }, [path])
   return state
 }
 
-const LINES = 500
 const SOURCES: [LogFilters['source'], string][] = [
   ['', 'All sources'],
   ['api', 'API: gad serve'],
@@ -97,10 +98,14 @@ const LEVELS: [LogFilters['level'], string][] = [
 ]
 
 function LogView({ s }: { s: Server }) {
-  const { lines, error } = useLog()
   const [f, setF] = useState<LogFilters>({ q: '', level: 'INFO', source: '', mine: false })
-  const change = (to: Partial<LogFilters>) => setF({ ...f, ...to })
-  const shown = lines ? filterLines(lines, f, s.pid) : []
+  const [page, setPage] = useState(1)
+  const [size, setSize] = useState(SIZES[0])
+  const { log, error } = useLog(logsPath(f, s.pid, page, size))
+  const change = (to: Partial<LogFilters>) => {
+    setF({ ...f, ...to })
+    setPage(1)
+  }
   return (
     <>
       <div className="filters">
@@ -124,25 +129,36 @@ function LogView({ s }: { s: Server }) {
         </label>
       </div>
       <p className="soft intro">
-        The last {LINES} lines of <code>{s.log_file || 'no log'}</code>, newest first. gad commands run in this checkout write here too.
+        {s.log_file ? <code>{s.log_file}</code> : 'No log'}, newest first. gad commands run in this checkout write here too.
       </p>
       {error && (
         <p role="alert">
-          Can't load the log{lines ? ' again' : ''}: {error}
+          Can't load the log{log ? ' again' : ''}: {error}
         </p>
       )}
-      {!lines ? (
+      {!log ? (
         !error && <p>Loading…</p>
-      ) : shown.length === 0 ? (
-        <p>{lines.length === 0 ? 'The log is empty.' : 'Nothing matches.'}</p>
+      ) : log.total === 0 ? (
+        <p>No lines match.</p>
       ) : (
-        <DataTable
-          className="log"
-          columns={logColumns(s.pid)}
-          rows={shown}
-          rowKey={(l) => String(l.key)}
-          rowProps={(l) => ({ className: l.level === 'ERROR' ? 'error' : l.level === 'WARN' ? 'warn' : undefined })}
-        />
+        <Paged
+          total={log.total}
+          page={page}
+          size={size}
+          of={['line', 'lines']}
+          change={(p, n) => {
+            setPage(p)
+            setSize(n)
+          }}
+        >
+          <Table
+            className="log"
+            columns={logColumns(s.pid)}
+            rows={log.lines}
+            rowKey={(l) => String(l.n)}
+            rowProps={(l) => ({ className: l.level === 'ERROR' ? 'error' : l.level === 'WARN' ? 'warn' : undefined })}
+          />
+        </Paged>
       )}
     </>
   )
@@ -294,6 +310,7 @@ function Values({ settings }: { settings: Record<string, { value: unknown; sourc
       <h2>Values in effect</h2>
       <DataTable
         className="fields"
+        of={['setting', 'settings']}
         columns={SETTING_COLUMNS}
         rows={rows}
         rowKey={(s) => s.key}

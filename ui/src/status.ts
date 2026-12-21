@@ -121,6 +121,8 @@ export function statusOf(page: Page, b: Blocker): Status {
   return isClosed(page) && (s.turn === 'you' || s.turn === 'ready' || s.turn === 'later') ? { turn: 'closed', text: 'Not open for answers' } : s
 }
 
+const IN_SHARED = 'waits in the shared gad'
+
 /** The stored state, and a few words on how far it is. */
 function activeStatus(page: Page, b: Blocker): Status {
   if (b.kind === 'outside') return { turn: 'outside', text: '' }
@@ -130,6 +132,9 @@ function activeStatus(page: Page, b: Blocker): Status {
   const run = runOf(page, number)
   const work = workOn(page, number)
   const other = startedOn(page, number)
+  // It waits for the agents of the shared database, which this one was copied from: the ones here leave it alone.
+  const copied = page.agent.copied.includes(number) && !isLive(run)
+  if (copied && isFiled({ status, step })) return { turn: 'filed', text: 'Waits in the shared gad' }
   if (isFiled({ status, step }) && !isLive(run)) {
     // Its only words are where its review is: "Reviewing 0:22".
     const { text, since } = work ? stageText(work) : { text: 'queued' }
@@ -142,6 +147,7 @@ function activeStatus(page: Page, b: Blocker): Status {
   const note = noteResult(repliesOf(b))?.entry?.kind // what came of a note for Something else instead
   switch (turn) {
     case 'review':
+      if (copied) return at(IN_SHARED)
       if (work) {
         const { text, since } = stageText(work)
         return at(text, since)
@@ -209,7 +215,7 @@ export const toSubmit = (page: Page, { you }: Blockers): Yours[] =>
   you.filter((b) => {
     const { submit, status, number } = stored(b)
     // With no agent to start here, what's sent already is with the next one.
-    return !!submit && !(page.agent.off && status === 'review') && !isLive(runOf(page, number)) && !startedOn(page, number)
+    return !!submit && !((page.agent.off || page.agent.copied.includes(number)) && status === 'review') && !isLive(runOf(page, number)) && !startedOn(page, number)
   })
 
 /** What Send needs of a question or an action. */

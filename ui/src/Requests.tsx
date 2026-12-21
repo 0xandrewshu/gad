@@ -1,19 +1,21 @@
 import { useRef, useState } from 'react'
 import { MarkIcon } from './components/icons'
 import { send, setRequestPriority, useGet } from './api'
+import { Band } from './components/Band'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
 import { Dialog } from './components/Dialog'
+import { PickPage, PickRest, usePicked, type Pick } from './components/PickPage'
 import { RequestDrawer } from './components/RequestDrawer'
 import { useLatest } from './latest'
-import type { Plan } from './planOrder'
+import { isOpen, readFolds, shortTitle, toggleFold, type Plan } from './planOrder'
 import { BulkPriority, PriorityControl } from './Priority'
 import type { Priority } from './priority'
 import { RequestForm } from './RequestForm'
-import { canReopen, dropCall, eachPlan, groups, holdsDrafts, inFlight, nextSort, readSort, requestPath, sortOf, sortRequests, statusOf, turnOf, writeSort, type Listed, type RequestPage, type Sort, type SortColumn } from './requestsData'
+import { canReopen, dropCall, eachPlan, groups, holdsDrafts, inFlight, nextSort, readSort, requestPath, sortOf, sortRequests, statusOf, turnOf, writeQuery, type Listed, type RequestGroup, type RequestPage, type RequestPlan, type Sort, type SortColumn } from './requestsData'
 import { Stale } from './Stale'
 import { inOrder } from './tagEdit'
-import { LocalDay } from './components/LocalDay'
+import { when } from './time'
 import { TopBar } from './TopBar'
 
 /** The path of the request form, in the place of a request's number: the list with the form open. */
@@ -26,22 +28,32 @@ export function Requests() {
   const all = list.data?.requests
   const latest = useLatest(all)
   const [sort, setSort] = useState(() => readSort(location.search))
-  const plans = useGet<{ plans: Plan[] }>('/api/plans').data?.plans ?? []
+  const [folds, setFolds] = useState(() => readFolds(new URLSearchParams(location.search)))
+  const listed = useGet<{ plans: Plan[] }>('/api/plans')
+  const plans = listed.data?.plans ?? []
+  // What to call each request's plans: their titles once they're here, and the slug of one that's been deleted.
+  const titles = new Map(plans.map((p) => [p.id, p.title]))
+  const nameOf = (p: RequestPlan) => titles.get(p.plan_id) ?? (listed.data || listed.error ? p.plan_slug : '')
   const [asking, setAsking] = useState(() => location.pathname === requestPath(NEW))
   const opener = useRef<HTMLElement>(null)
-  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  const { picked, setPicked, pick, rest } = usePicked()
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState('')
   const [dropping, setDropping] = useState(false)
   const [queue] = useState(inOrder) // a row's change waits for a change of many, and so stays when it was made later
   function close() {
     setAsking(false)
-    history.replaceState(null, '', `/requests${sort ? writeSort(sort) : ''}`)
+    history.replaceState(null, '', `/requests${writeQuery(sort, folds)}`)
   }
   function sortBy(now: Sort, column: SortColumn) {
     const next = nextSort(now, column)
     setSort(next)
-    history.replaceState(null, '', writeSort(next))
+    history.replaceState(null, '', location.pathname + writeQuery(next, folds))
+  }
+  function fold(key: string) {
+    const next = toggleFold(key, folds)
+    setFolds(next)
+    history.replaceState(null, '', location.pathname + writeQuery(sort, next))
   }
   /** Shows a request as a call left it, until the list loads again. */
   const show = ({ request }: RequestPage) => list.set({ requests: (latest.current ?? []).map((r) => (r.slug === request.slug ? { ...r, ...request } : r)) }, 'saved')
@@ -53,13 +65,6 @@ export function Requests() {
   const toDrop = chosen.filter(inFlight)
   const toReopen = chosen.filter(canReopen)
   const drafts = toDrop.filter(holdsDrafts)
-  const pick = (numbers: string[], on: boolean) => {
-    setPicked((now) => {
-      const next = new Set(now)
-      for (const n of numbers) (on ? next.add(n) : next.delete(n))
-      return next
-    })
-  }
   /** One call to the API for each, in turn: no agent is started, and one that fails doesn't stop the rest. With clear, those
    * done leave the pick; what was picked or cleared meanwhile stays as the user left it. */
   async function change(of: Listed[], one: (r: Listed) => Promise<void>, verb: string, clear: boolean) {
@@ -94,6 +99,7 @@ export function Requests() {
         {chosen.length > 0 && (
           <div className="action-bar" role="toolbar" aria-label="Act on the requests you picked">
             <b>{chosen.length} selected</b>
+            <PickRest rest={rest} pick={pick} />
             <BulkPriority
               of="the picked requests"
               values={chosen.map((r) => r.priority)}
@@ -147,24 +153,22 @@ export function Requests() {
         ) : all.length === 0 ? (
           <p>No requests yet.</p>
         ) : (
-          // A table for each, as on the Plans page.
-          groups(all).map(([title, rows]) => {
-            const now = sortOf(rows, sort)
+          // A band and a table for each, as on the Plans page.
+          groups(all).map((g) => {
+            const now = sortOf(g.requests, sort)
             return (
-              <section key={title} aria-label={`${title} requests`}>
-                <h2>
-                  {title} <span className="num">{rows.length}</span>
-                </h2>
+              <Band key={g.key} name={g.key} title={g.title} of="requests" count={g.requests.length} note={g.note} open={isOpen(g.key, folds)} onToggle={() => fold(g.key)}>
                 <DataTable
-                  className="requests-list"
-                  columns={columns(rows, picked, pick, (n, p) => queue(() => savePriority(n, p)))}
-                  rows={sortRequests(rows, now)}
+                  className="requests-list titled"
+                  of={['request', 'requests']}
+                  columns={columns(g, nameOf, picked, pick, (n, p) => queue(() => savePriority(n, p)))}
+                  rows={sortRequests(g.requests, now)}
                   rowKey={(r) => r.slug}
                   rowProps={(r) => ({ className: picked.has(r.slug) ? 'on' : undefined })}
                   sort={now}
                   onSort={(key) => sortBy(now, key as SortColumn)} // only the sortable columns call it
                 />
-              </section>
+              </Band>
             )
           })
         )}
@@ -177,26 +181,42 @@ export function Requests() {
   )
 }
 
-const columns = (rows: Listed[], picked: Set<string>, pick: (numbers: string[], on: boolean) => void, savePriority: (number: string, p: Priority) => Promise<void>): Column<Listed>[] => [
+/** The plans a request is about, on one line under its title: the first, and how many more. The tooltip names them all. */
+function Plans({ plans, nameOf }: { plans: RequestPlan[]; nameOf: (p: RequestPlan) => string }) {
+  const [first, ...more] = plans
+  return (
+    <div className="subtitle" title={plans.map(nameOf).join('\n') || undefined}>
+      {first ? <a href={`/plans/${encodeURIComponent(first.plan_slug)}`}>{shortTitle(nameOf(first))}</a> : <span>No plan</span>}
+      {more.length > 0 && <span className="more-plans">and {more.length} more</span>}
+    </div>
+  )
+}
+
+const Time = ({ at }: { at: string }) => (
+  <time dateTime={at} title={new Date(at).toLocaleString()}>
+    {when(at)}
+  </time>
+)
+
+const columns = ({ title, requests: rows }: RequestGroup, nameOf: (p: RequestPlan) => string, picked: Set<string>, pick: Pick, savePriority: (number: string, p: Priority) => Promise<void>): Column<Listed>[] => [
   {
     key: 'pick',
-    label: <input type="checkbox" aria-label="Select all in this section" checked={rows.every((r) => picked.has(r.slug))} onChange={(e) => pick(rows.map((r) => r.slug), e.target.checked)} />,
+    label: (shown) => <PickPage of={title} shown={shown.map((r) => r.slug)} keys={rows.map((r) => r.slug)} picked={picked} pick={pick} />,
     cell: (r) => <input type="checkbox" aria-label={`Select request ${r.slug}`} checked={picked.has(r.slug)} onChange={(e) => pick([r.slug], e.target.checked)} />,
   },
   { key: 'number', label: '#', sortable: true, cell: (r) => r.slug, td: () => ({ className: 'num' }) },
-  { key: 'title', label: 'Request', primary: true, cell: (r) => <a href={requestPath(r.slug)}>{r.title}</a> },
   {
-    key: 'plans',
-    label: 'Plans',
-    cell: ({ plans: [first, ...more] }) =>
-      first ? (
-        <>
-          <a href={`/plans/${encodeURIComponent(first.plan_slug)}`}>{first.plan_slug}</a>
-          {more.length > 0 && <span className="soft" title={more.map((p) => p.plan_slug).join('\n')}> and {more.length} more</span>}
-        </>
-      ) : (
-        <span className="soft">None</span>
-      ),
+    key: 'title',
+    label: 'Request',
+    primary: true,
+    cell: (r) => (
+      <>
+        <a href={requestPath(r.slug)} title={r.title}>
+          {r.title}
+        </a>
+        <Plans plans={r.plans} nameOf={nameOf} />
+      </>
+    ),
   },
   {
     key: 'status',
@@ -217,6 +237,6 @@ const columns = (rows: Listed[], picked: Set<string>, pick: (numbers: string[], 
     sortable: true,
     cell: (r) => <PriorityControl value={r.priority} of={`request ${r.slug}`} foot="Saved at once." save={(p) => savePriority(r.slug, p)} />,
   },
-  { key: 'created', label: 'Created', sortable: true, cell: (r) => <LocalDay time={r.created_at} />, td: () => ({ className: 'nowrap' }) },
-  { key: 'updated', label: 'Updated', sortable: true, cell: (r) => <LocalDay time={r.updated_at} />, td: () => ({ className: 'nowrap' }) },
+  { key: 'created', label: 'Created', sortable: true, cell: (r) => <Time at={r.created_at} />, td: () => ({ className: 'soft' }) },
+  { key: 'updated', label: 'Updated', sortable: true, cell: (r) => <Time at={r.updated_at} />, td: () => ({ className: 'soft' }) },
 ]

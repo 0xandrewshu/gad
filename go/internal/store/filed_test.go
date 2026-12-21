@@ -54,7 +54,8 @@ func TestHoldForReview(t *testing.T) {
 	}
 	var filed []Filed
 	update(func(tx *Tx) (err error) { filed, err = tx.Filed(ctx); return err })
-	if len(filed) != 1 || filed[0].ID != id || filed[0].Until.After(time.Now().Add(FiledPickUp)) || filed[0].Limit.Before(filed[0].Until) {
+	// The clock may have been set back since, but not the times that gad saves (lastTime).
+	if len(filed) != 1 || filed[0].ID != id || filed[0].Until.After(time.Now().Add(FiledPickUp+clockStep)) || filed[0].Limit.Before(filed[0].Until) {
 		t.Fatalf("filed: %+v", filed)
 	}
 	reword := func(title string) error {

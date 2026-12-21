@@ -140,8 +140,16 @@ func Pick(ctx context.Context, tx *store.Tx, doc plan.Document) (plan.NextTask, 
 	}
 	// A reply that's with the agents and that none has started on: a review unblocks tasks, so it comes before a new
 	// one. Also one that waits on something: only its answer needs that.
+	copied, err := tx.Copied(ctx)
+	if err != nil {
+		return plan.NextTask{}, err
+	}
 	toReview := func(b plan.StoredBlocker) bool {
 		if !b.Replied() || b.Status != store.StatusReview {
+			return false
+		}
+		if copied.Has(b.ID, b.UpdatedAt) {
+			tx.Warn("%s %s: the user's reply was sent in the shared database, which this one is a copy of, and waits for an agent there, so it's passed over", doc.Plan.Slug, b.Slug)
 			return false
 		}
 		u := others(b.ID)

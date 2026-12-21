@@ -1,12 +1,11 @@
 uninstall (remove gad from this machine):
   gad uninstall               stop the daemon and remove the installed gad
-  gad uninstall --all         also delete the config folder (~/.config/gad)
+  gad uninstall --all         also delete the config folder (~/.config/gad), with your plans
   gad uninstall --all --yes   the same, when there are plans in it
   gad uninstall --dry-run     only say what it would remove
-  gad uninstall --json        print JSON: exe, daemon, config_dir, config_removed, db, dry_run
-Without --all, it leaves the config folder and says where that is: it has the config, the logs, and
-the database with your plans and its backups. --all deletes them for good, so it needs --yes when
-there are any.
-Removes the installed gad, also from inside a repo with its own gad (binary.path). It leaves
-checkouts, their .config/gad folders, and skills you copied. --all refuses a folder that could hold
-other things (one that isn't named gad, a link, a checkout), and while a gad serve runs.
+  gad uninstall --json        print {"exe", "daemon", "config_dir", "config_removed", "db",
+                              "backups", "dry_run"}
+
+Without --all, it keeps the config folder: the config, the logs, and the database and its backups.
+
+More, with what --all refuses: docs/cli.md, "Uninstall"

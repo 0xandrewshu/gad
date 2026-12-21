@@ -264,7 +264,7 @@ func (b *BlockerBatch) Update(i int) error {
 	if err := b.readOnly(obj, id); err != nil {
 		return err
 	}
-	if err := b.asked(obj, id); err != nil {
+	if err := b.asked(obj, bl.PlanID, id); err != nil {
 		return err
 	}
 	if _, ok := obj["replaces"]; ok {
@@ -531,21 +531,41 @@ func (b *BlockerBatch) replacement(obj Object, doc *plan.Document, bl *plan.Bloc
 	if _, ok := obj["relevant_files"]; !ok {
 		bl.RelevantFiles = doc.Blockers[i].RelevantFiles
 	}
-	if err := b.asked(obj, old); err != nil {
+	if err := b.asked(obj, doc.Plan.ID, old); err != nil {
 		return obj, err
 	}
 	b.replacing = append(b.replacing, replaced{doc.Plan.ID, old, bl.ID, why})
 	return obj, nil
 }
 
-// asked lets this call drop, replace or free blocker id, when it says what the user said to allow it.
-func (b *BlockerBatch) asked(obj Object, id string) error {
+// asked lets this call drop, replace or free blocker id of plan planID, when user_asked quotes what the user wrote on
+// it (store.Quotes, as the page's check does). One the user hasn't written on needs no quote, but an empty one is refused.
+func (b *BlockerBatch) asked(obj Object, planID, id string) error {
 	said, ok, err := obj.Str("user_asked")
 	if err != nil || !ok {
 		return err
 	}
 	if strings.TrimSpace(said) == "" {
 		return errors.New("user_asked is empty: give the user's words")
+	}
+	cs, err := b.Tx.Comments(b.Ctx, planID)
+	if err != nil {
+		return err
+	}
+	var theirs []string
+	for _, c := range cs {
+		if string(c.BlockerID) == id && (c.Kind == plan.CommentAnswer || c.Kind == plan.CommentSendBack || store.Theirs(c)) {
+			theirs = append(theirs, c.Body)
+		}
+	}
+	// What they saved as the outcome, a note or "Dropped: ...", counts as theirs when it's an outcome the gate takes (mayLetGo).
+	if doc, err := b.Plan(planID); err == nil {
+		if i := slices.IndexFunc(doc.Blockers, func(x plan.Blocker) bool { return x.ID == id }); i >= 0 && doc.Blockers[i].Outcome != nil && *doc.Blockers[i].Outcome != "" {
+			theirs = append(theirs, *doc.Blockers[i].Outcome)
+		}
+	}
+	if len(theirs) > 0 && !store.Quotes(said, theirs) {
+		return errors.New("user_asked must quote the user's own words from the thread, at least two words, as they wrote them: read it with gad comments list")
 	}
 	b.Tx.AllowBlockerChange(id)
 	return nil

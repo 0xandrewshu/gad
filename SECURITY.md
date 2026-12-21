@@ -15,7 +15,16 @@ accounts to set up or prompts to sit at.
 
 ### Agents
 
-gad runs Claude Code (`claude -p`) on your computer, with your own login, for these jobs:
+**By default gad starts no agent.** What you send on the page is queued for an agent session that you run yourself,
+which reads it with `gad inbox wait` and answers with the `gad` command line (the skill `/gad-respond`). That session
+has the permissions you gave it, and gad adds none. Its replies don't go through the page's reviewer, but the store
+still refuses what an agent mustn't do: it can't answer a question for you, can't delete a plan with a question open for
+you, can't apply its own proposed changes, and can't record a change as yours (`GAD_SESSION=human` is refused inside an
+agent session). The wait changes no plan: it writes only that a session is listening, with its session ID, folder and
+repo, and what it prints holds none of your words. A page that anyone on this computer can reach can queue a message for
+that session, so the single-user assumption above still holds.
+
+With `serve.agents = true` in the global config, gad runs Claude Code (`claude -p`) on your computer, with your own login, for these jobs:
 
 | Job                                                             | Can run commands?                 |
 | --------------------------------------------------------------- | --------------------------------- |

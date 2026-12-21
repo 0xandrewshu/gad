@@ -57,6 +57,22 @@ func (b *pageBuilder) artifactLink(a plan.Artifact) string {
 	return `<a href="` + html.EscapeString(b.artifactHref(a)) + `"` + attrs + ` title="` + html.EscapeString(title) + `">` + html.EscapeString(a.Label()) + "</a>"
 }
 
+// pageArtifacts is the plan's artifacts as data, for the page's sidebar.
+func (b *pageBuilder) pageArtifacts() []PageArtifact {
+	out := []PageArtifact{}
+	for _, a := range b.doc.Artifacts {
+		away := plan.IsURL(a.Target)
+		pa := PageArtifact{Label: a.Label(), TitleHTML: TitleHTML(a.Title), Kind: a.Kind, Href: b.artifactHref(a), Away: away, Here: away || b.here(a), Tasks: []PageArtifactTask{}}
+		for _, id := range a.TaskIDs {
+			if t, ok := taskByID(b.doc, id); ok {
+				pa.Tasks = append(pa.Tasks, PageArtifactTask{Slug: t.Slug, Href: b.taskHref(t)})
+			}
+		}
+		out = append(out, pa)
+	}
+	return out
+}
+
 // artifactLinks is a task's short links, "" when it has none.
 func (b *pageBuilder) artifactLinks(t plan.Task) string {
 	var out strings.Builder

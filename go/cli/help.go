@@ -27,7 +27,7 @@ type helpGroup struct {
 }
 
 var helpGroups = []helpGroup{
-	{"whole plans", []string{"plans", "requests", "sync", "changes", "workspaces", "machines", "runs"}},
+	{"whole plans", []string{"plans", "requests", "sync", "changes", "workspaces", "machines", "runs", "inbox"}},
 	{"parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "artifacts", "comments"}},
 	{"gad itself", []string{"config", "db", "daemon", "skills"}},
 }
@@ -41,16 +41,17 @@ var nounDescriptions = map[string]string{
 	"tasks":      "Work items, to-dos.",
 	"notes":      "Sections, e.g. the Work Log.",
 	"blockers":   "What a task waits on.",
-	"links":      "A plan's origin and successors.",
+	"links":      "A plan's origin, successors.",
 	"artifacts":  "Files, web pages.",
 	"comments":   "Talk on a blocker.",
-	"changes":    "Every write, and who.",
-	"workspaces": "Checkouts gad ran in.",
+	"changes":    "Every write, who.",
+	"workspaces": "Where gad ran.",
 	"machines":   "Computers gad ran on.",
 	"runs":       "What agents began.",
+	"inbox":      "Queued for you.",
 	"requests":   "Close, merge, split.",
 	"config":     "Settings.",
-	"db":         "Backups, checkout DBs.",
+	"db":         "Migrate, back up.",
 	"daemon":     "Runs gad serve.",
 }
 
@@ -70,7 +71,7 @@ var retiredCommands = map[string]string{
 // ownVerbOrder gives their order.
 var crudVerbs = []string{"list", "get", "create", "update", "delete"}
 
-var ownVerbOrder = map[string][]string{"sync": {"push", "pull", "copy"}, "config": {"show", "init", "logs"}, "tasks": {"next", "start", "finish", "check", "move"}, "daemon": {"start", "restart", "stop", "status"}, "db": {"backup-ls", "backup-restore", "copy-global", "set-config", "clear-repo"}}
+var ownVerbOrder = map[string][]string{"sync": {"push", "pull", "copy"}, "config": {"show", "init", "logs"}, "tasks": {"next", "start", "finish", "check", "move"}, "daemon": {"start", "restart", "stop", "status"}, "db": {"migrate", "backup", "backup-ls", "backup-restore", "copy-global", "set-config", "clear-repo"}}
 
 // nounVerbs lists a noun's verbs for help: CRUD verbs first, then its own, without retired ones.
 func nounVerbs(noun string) []string {

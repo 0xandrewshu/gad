@@ -191,10 +191,7 @@ func runUpdateMachine(env Env, args []string) int {
 	ref := pos[0]
 	data, name, err := readInput(env, argAt(pos, 1))
 	if err != nil {
-		return fail(env, "%v", err)
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return usageError(env, `machines update: want the fields to change, such as '{"title": "Mini"}', inline or on stdin`)
+		return failInput(env, err, `the fields to change, such as '{"title": "Mini"}', inline or on stdin`)
 	}
 	in, err := ops.DecodeObject(data)
 	if err != nil {

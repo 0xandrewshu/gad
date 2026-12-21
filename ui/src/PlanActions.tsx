@@ -16,6 +16,7 @@ export type Action = 'close' | 'combine' | 'spin_off'
  * Priority, Pause and Resume are for any plan; the rest make a request, so they need plans without one already (). */
 export function ActionBar({
   picked,
+  rest,
   clear,
   open,
   form,
@@ -24,6 +25,7 @@ export function ActionBar({
   priority,
 }: {
   picked: Plan[]
+  rest: ReactNode // offers the other pages, once a page is picked
   clear: () => void
   open: (a: Action) => void
   form: (action: string) => void
@@ -52,6 +54,7 @@ export function ActionBar({
   return (
     <div className="action-bar" role="toolbar" aria-label="Act on the plans you picked">
       <b>{picked.length} selected</b>
+      {rest}
       {(state.length > 0 || note) && (
         <Group label="Change state">
           {each(state)}

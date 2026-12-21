@@ -42,6 +42,7 @@ user answers on the plan's Blockers page.
 | Skill | What it does |
 |---|---|
 | [`move-on`](move-on/SKILL.md) | File the questions the agent is waiting on, open up more unblocked work, schedule checks for waits, then start the next task. |
+| [`gad-respond`](gad-respond/SKILL.md) | Listen in the user's own session for their replies and messages on the page (`gad inbox wait`, plus an optional cron check), and handle each with the command line. |
 
 ## Improving how agents work with the user
 

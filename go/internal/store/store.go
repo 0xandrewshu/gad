@@ -32,7 +32,8 @@ type Store struct {
 	clock func() time.Time // nil means time.Now; tests set it
 	last  lastTime         // what now returned last
 
-	backup string // see Backup
+	backup  string        // see Backup
+	backups BackupOptions // where backups go, and how many stay
 
 	change Change     // who and which command, recorded on each change Update writes
 	ids    plan.IDGen // makes change IDs; nil means plan.NewID
@@ -82,6 +83,19 @@ func newProvider(db *sql.DB, migrations fs.FS) (*goose.Provider, error) {
 	return goose.NewProvider(goose.DialectSQLite3, db, migrations)
 }
 
+// NewerError is a database at a later version than this gad's newest migration.
+type NewerError struct {
+	Path        string
+	Have, Known int64
+}
+
+func (e *NewerError) Error() string {
+	return fmt.Sprintf("%s is at version %d, but this gad only knows versions up to %d: a newer gad upgraded it, "+
+		"so update this one. (Version 3 or 4 can also mean a database that ran a v0.23.0 prerelease's migrations "+
+		"before they were folded into one, and 23 or 24 one from before the first public release: "+
+		"see Migrations in docs/guidelines/schema.md)", e.Path, e.Have, e.Known)
+}
+
 // checkVersion refuses a database at a later version than this gad's newest migration. goose would
 // leave it alone, and gad would then read and write tables it doesn't know.
 func checkVersion(ctx context.Context, p *goose.Provider, path string) error {
@@ -90,9 +104,7 @@ func checkVersion(ctx context.Context, p *goose.Provider, path string) error {
 		return fmt.Errorf("read the version of %s: %w", path, err)
 	}
 	if have > known {
-		return fmt.Errorf("%s is at version %d, but this gad only knows versions up to %d: a newer gad upgraded it, "+
-			"so update this one. (Version 23 or 24 can also mean a database from before the first public release: "+
-			"see Migrations in docs/guidelines/schema.md)", path, have, known)
+		return &NewerError{Path: path, Have: have, Known: known}
 	}
 	return nil
 }
@@ -122,16 +134,19 @@ func (s *Store) checkStill(ctx context.Context, tx *sql.Tx) error {
 
 // Open opens (creating if needed) the database at path and applies pending migrations, after backing
 // up a database that already has a schema (Backup). It refuses one that a newer gad has upgraded.
-func Open(ctx context.Context, path string) (*Store, error) { return OpenIf(ctx, path, nil) }
+func Open(ctx context.Context, path string) (*Store, error) {
+	return OpenIf(ctx, path, nil, BackupOptions{})
+}
 
 // OpenIf is Open, except that mayUpgrade is asked before a database is upgraded from one version to
 // another; from is 0 when it has no schema yet. If it returns an error, nothing is migrated and OpenIf returns it.
-func OpenIf(ctx context.Context, path string, mayUpgrade func(from, to int64) error) (*Store, error) {
-	return open(ctx, path, Migrations(), mayUpgrade)
+// o says where this Store's backups go, and how many stay.
+func OpenIf(ctx context.Context, path string, mayUpgrade func(from, to int64) error, o BackupOptions) (*Store, error) {
+	return open(ctx, path, Migrations(), mayUpgrade, o)
 }
 
 // open is OpenIf with the migrations given, so that tests can add some.
-func open(ctx context.Context, path string, migrations fs.FS, mayUpgrade func(from, to int64) error) (*Store, error) {
+func open(ctx context.Context, path string, migrations fs.FS, mayUpgrade func(from, to int64) error, o BackupOptions) (*Store, error) {
 	db, err := sql.Open("sqlite", DSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
@@ -145,7 +160,7 @@ func open(ctx context.Context, path string, migrations fs.FS, mayUpgrade func(fr
 		db.Close() //nolint:errcheck // already returning the real error
 		return nil, err
 	}
-	backup, err := upgrade(ctx, db, p, path, mayUpgrade)
+	backup, err := upgrade(ctx, db, p, path, mayUpgrade, o)
 	if err != nil {
 		db.Close() //nolint:errcheck // already returning the real error
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
@@ -155,7 +170,7 @@ func open(ctx context.Context, path string, migrations fs.FS, mayUpgrade func(fr
 		db.Close() //nolint:errcheck // already returning the real error
 		return nil, fmt.Errorf("read the version of %s: %w", path, err)
 	}
-	return &Store{db: db, path: path, known: known, backup: backup}, nil
+	return &Store{db: db, path: path, known: known, backup: backup, backups: o}, nil
 }
 
 // OpenMemory opens a fresh, empty in-memory database with the migrations applied. Nothing it

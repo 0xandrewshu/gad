@@ -3,16 +3,19 @@ usage: gad config show [--json]
 Print the settings, then the runtime, as text. --json prints
 {"config": {"settings": {...}, "runtime": {...}}}.
 settings: what a config.toml can set, each with its value and source: default, global, repo,
-repo:.config/gad/env, unset or env:<NAME>.
+unset or env:<NAME>. For db.path also build: this gad was built in a checkout,
+and uses that checkout's own database (build:.config/gad/config.toml: its config says which).
 runtime: what gad works out for itself, which no config file sets directly:
   mode                  local (a gad built in a checkout of its repo) or global (an installed one)
   exe, built_in         this binary, and the checkout it's in ("" when global)
   delegated_from        the installed gad that handed the command over, if one did
   global_dir, global_file, repo_root, repo_file   where the config files are
-  repo_trusted          false: the repo's config only sets a db.path inside the repo
+  repo_trusted          false: the repo's config only sets db.use, or a db.path inside the repo
+  shared_db, local_db   the database every checkout shares, and the checkout's own (may not exist)
   log_dir               where this binary logs
-Env vars: GAD_DB (db.path), GAD_ACTOR (identity.actor), GAD_LOG_LEVEL (log.level),
-GAD_UI_PORT (serve.port), GAD_API_PORT (serve.api_port); both also read from a trusted repo's
-.config/gad/env, below the env var.
+serve.agents is the one a gad serve here would go by: the checkout's config.toml's when its
+database is the checkout's own (off when left out), else the global config's.
+Env vars, deprecated: GAD_DB (db.path), GAD_SERVER (server.name), GAD_ACTOR (identity.actor),
+GAD_LOG_LEVEL (log.level), GAD_UI_PORT (serve.port), GAD_API_PORT (serve.api_port).
 
 see also: docs/cli.md "Config, database and logs"

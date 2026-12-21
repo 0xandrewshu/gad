@@ -1,4 +1,5 @@
-usage: gad comments list <plan> [--task t]
+usage: gad comments list <plan>
+       gad comments list --request <number>
 
 List a plan's comments, oldest first. parent_id is the comment one replies to.
-  --task   only the ones on this task (a question's have its blocker_id)
+  --request   a request's conversation instead: the user's messages and the answers to them

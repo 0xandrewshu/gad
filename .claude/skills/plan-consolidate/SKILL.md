@@ -159,7 +159,8 @@ carried tasks. The steps below that rewrite a carried task's text, Brief comment
 happen after the move.
 
 Read the template in the `/plan-create` skill and fill it the way that skill says, copying the
-`## Task Update Workflow` and `## Future to-dos` blocks verbatim. Then apply these rules.
+`## Task Update Workflow` and `## Future to-dos` blocks verbatim (in gad, leave out the Workflow: gad writes it). Then apply
+these rules.
 
 1. **Objective: one short paragraph, 2–4 sentences.** One or two sentences on the overall
    project's goal, then one or two on this plan's own objective, kept separate. Don't spend long

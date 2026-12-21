@@ -55,7 +55,7 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   plan. It leaves out plans with no task to pick or pass over (no tasks, or all finished), so it
   isn't a list of the active plans; `plans list` is. A flag that only makes sense inside one plan (`--phase`) still needs the plan's ID.
 
-- **Rows are named by ID or by reference.** A reference is a plan's slug (`plans get basic`),
+- **Rows are named by ID or by reference.** A reference is a plan's slug (`plans render basic`),
   or `<plan-slug>:<slug>` for anything in a plan (`tasks get basic:1.2`, `notes get
   basic:log_task_1.2`). Where the plan is already known, a bare slug works too: a body item's
   `phase_id`, `task_id`, `from_task_id`, `blocking_task_id` or `to_task_id` beside its `plan_id`
@@ -69,7 +69,7 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
 - **Several IDs mean all or none.** `tasks get A B` and `plans delete A B` check every ID before
   doing anything, and a repeated ID is an error.
 - **Flags can come before or after the arguments** (`parseFlags`), and `--` ends the flags.
-  Every command takes `--db`, which defaults to `$GAD_DB`, else `db.path` from the config
+  Every command takes `--db` (a path, `repo` or `global`), which defaults to `$GAD_DB`, else `db.path` from the config
   layers (`docs/cli.md`, "Config, database and logs"), else `~/.config/gad/gad.db`. A command that writes
   takes `--dry-run`.
 - **Commands that write print the same thing as a read.** `create` and `update` print the stored
@@ -125,6 +125,9 @@ A `[json]` argument is one of:
     refusing to replace one.
 - **Empty stdin with no other input is a usage error** (exit 2), not "invalid JSON". So
   `gad tasks update < /dev/null` prints the one-line usage error.
+- **A terminal on stdin counts as empty,** so a command run without its input says what it wants
+  instead of waiting. An explicit `-` still reads what's typed or pasted there, up to Ctrl-D. Read
+  stdin with `readInput`, `markdownInput` or `readStdin`, which do this.
 
 ### Shapes
 
@@ -181,12 +184,15 @@ Every JSON input is a single object. Which kind of object it is depends on its k
   leave HTML characters as they are. Each document matches a schema in `go/schema/`. Summaries,
   warnings and dry-run notes go to stderr, so `gad … | jq` and `gad … > out.json` always get pure
   JSON.
+- **A whole plan is read as markdown.** `plans render` is how to read one: it costs about two thirds of the tokens
+  of the JSON. So `plans get` refuses without `--json`, and says to use `plans render`; scripts and `jq` pass
+  `--json`. Hints that say how to see a result name `plans render <slug>`.
 
   | Command                         | stdout                                    | stderr                                                   |
   |---------------------------------|-------------------------------------------|----------------------------------------------------------|
   | `tasks get <id>`                | `{"task": {…}}` (`task.v1.json`)          |                                                          |
   | `tasks get <id> <id>`, `tasks list`, any bulk command | `{"tasks": […]}` (`tasks.v1.json`) |                                     |
-  | `plans get`, `create`, `update` | the plan document (`plan.v1.json`)        | `create`/`update`: `saved <slug> (<id>): 2 phases, 4 tasks …` |
+  | `plans get --json`, `create`, `update` | the plan document (`plan.v1.json`) | `create`/`update`: `saved <slug> (<id>): 2 phases, 4 tasks …` |
   | `plans search`                  | `{"matches": […], "total"}` (`search.v1.json`) | how many of the lines are shown, when that isn't all |
   | `plans replace`                 | `{"plan_id", "slug", "replaced", …}` (`plan-replace.v1.json`) | what changed |
   | `tasks` and `notes` `create`, `update`, with markdown | as with JSON; `notes` always prints a list: the notes that changed | what changed |
@@ -203,6 +209,7 @@ Every JSON input is a single object. Which kind of object it is depends on its k
   | `notes list`, several IDs, any bulk notes command | `{"notes": […]}` (`notes.v1.json`) |                                       |
   | `changes list [<plan-id>]`      | `{"changes": […], "change_items": […]}` (`changes.v1.json`) |                        |
   | `changes undo <change-id>…`     | `{"change_id", "undone", "rows", "kept", "started"}` (`undo.v1.json`) | what was undone, what later work was kept, and the tasks started since |
+  | `db backup [<suffix>]`          | `{"backup", "count", "limit", "deleted"}` (`backup.v1.json`) | from 60% of the limit, how many there are |
   | `db backup-ls`                  | `{"backups": […]}` (`backups.v1.json`)     |                                         |
   | `db backup-restore <name>`      | `{"restored", "plans", "saved"}` (`restore.v1.json`) | the backup of what was there before |
   | `workspaces get <workspace>`    | `{"workspace": {…}}` (`workspace.v1.json`) |                                         |
@@ -345,7 +352,11 @@ first level or none, and each level names the next.
   noun file 1.2 KB, a command or topic file 2 KB, and lines past 100 characters.
 - **A new noun** needs an entry in `helpGroups` and `nounDescriptions`. **A new shared rule**
   goes in a topic, which the command files point to with `see also:`, not into every command.
-- Retired commands aren't listed; their error points at the replacement's help.
+- Retired commands aren't listed; their error points at the replacement's help. A word people type for a command,
+  such as `gad upgrade`, goes in `lookalikes` in `cli.go`: its error asks whether they meant that command.
+- **The help is a reminder, not the manual.** A noun file lists the commands, then, after a blank line, a line or two
+  on what most people need, and ends by naming the doc with the rest (`More: docs/cli.md, "Updates"`). Settings few
+  people change, such as update channels, belong in the docs.
 - The data model isn't in the help files: the top level points at `gad schema <name>`, which
   reads it from `go/schema/*.json`.
 

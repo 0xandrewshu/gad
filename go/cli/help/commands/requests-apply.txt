@@ -1,0 +1,13 @@
+usage: gad requests apply <number> [<json>] [--dry-run]
+
+Make the changes a draft proposes, as the page's Apply does. It is the user's: an agent's session
+is refused (the user applies on the page, or runs it as themselves). Refused when the plans moved
+since the check: gad requests retry asks for a new one. Give {"updated_at": "…"} as gad requests
+get prints it, here or on stdin; a draft that changed since is refused.
+  --dry-run   run every check and print the result; save nothing
+Prints {"request": {…}}.
+
+example:
+  gad requests apply 12 '{"updated_at": "2026-12-01T10:00:00Z"}'
+
+see also: gad requests get --help · gad requests discard --help

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { actionBar, filterPlans, isOpen, machinesOf, nextSort, percentDone, readFilters, readSort, sections, sortPlans, stateTags, tagsOf, toggleFold, workspaceName, writeQuery, writeSort } from './planOrder.ts'
+import { shortTitle, actionBar, filterPlans, isOpen, machinesOf, nextSort, percentDone, readFilters, readSort, sections, sortPlans, stateTags, tagsOf, toggleFold, workspaceName, writeQuery, writeSort } from './planOrder.ts'
 
 // An active plan's sub-state, as the server works it out (substate in go/api/server.go).
 const substate = (status, yours, done, total) =>
@@ -238,4 +238,9 @@ test('the Attention column: a paused plan says so, and its questions are yours a
   assert.deepEqual(tags({ status: 'archived' }), ['Archived (plain)'])
   const stale = (status) => stateTags({ ...p('x', { status }), stale: true }).map((t) => t.text)
   assert.deepEqual([stale('active'), stale('paused')], [['No recent changes'], ['Paused']]) // a paused plan is quiet on purpose
+})
+
+test('a title in one short line', () => {
+  assert.equal(shortTitle('Gift cards: pay for part of an order: step 1'), 'Gift cards')
+  assert.equal(shortTitle('Gift cards at 10:30'), 'Gift cards at 10:30')
 })

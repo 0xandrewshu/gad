@@ -393,6 +393,12 @@ func ParseNote(src []byte, add bool) (NotePart, error) {
 		if k := appendixKind(p.Title); k != "" {
 			return p, fmt.Errorf("## %s isn't a section of text: use gad %s create and update", k, strings.ToLower(k))
 		}
+		if sectionKind(p.Title) == plan.NoteAdditional {
+			return p, fmt.Errorf("## %s is gone: %s", headingFor(plan.NoteAdditional), NotesAreArtifacts)
+		}
+		if sectionKind(p.Title) == plan.NoteWorkflow {
+			return p, fmt.Errorf("## %s is gad's own text, the same in every plan, and can't be changed: put this plan's own rules in ## %s", headingFor(plan.NoteWorkflow), headingFor(plan.NoteInstructions))
+		}
 		if strings.TrimSpace(p.Title) == "" {
 			return p, errors.New("line 1: the section has no title")
 		}
@@ -431,10 +437,13 @@ func RenderNote(n plan.Note, d plan.Document, version string) []byte {
 	return []byte(text + "\n")
 }
 
-// RenderSection writes the section with the given title as a part, read at version. Blockers, Links and Artifacts have no
+// RenderSection writes the section with the given title as a part, read at version. Blockers, Links and Artifacts, and gad's own workflow section, have no
 // version, since they aren't changed as text. When there's no such section, it returns the titles of those there are.
 func RenderSection(d plan.Document, title, version string) (text []byte, titles []string) {
 	title = strings.TrimSpace(strings.TrimLeft(title, "#"))
+	if sectionKind(title) == plan.NoteWorkflow {
+		return []byte(renderWorkflow() + "\n"), nil
+	}
 	if id := sectionID(d, title); id != "" {
 		for _, n := range d.Notes {
 			if n.ID == id {
@@ -453,8 +462,9 @@ func RenderSection(d plan.Document, title, version string) (text []byte, titles 
 		}
 		return []byte("## " + linksHeading + "\n" + links + "\n"), nil
 	}
+	titles = append(titles, headingFor(plan.NoteWorkflow))
 	for _, s := range newRenderer(d).sectionList() {
-		if s.note != nil {
+		if s.note != nil && !isWorkflow(*s.note) {
 			titles = append(titles, s.note.Title)
 		}
 	}
@@ -466,7 +476,7 @@ func RenderSection(d plan.Document, title, version string) (text []byte, titles 
 func RenderWith(doc plan.Document, id, text string) (src []byte, line int) {
 	r := newRenderer(doc)
 	r.replace = map[string]string{id: text}
-	return withLine(r.document("", true), text)
+	return withLine(r.document("", style{artifacts: true, workflow: true}), text)
 }
 
 // RenderAdding writes doc as markdown with text added at the end of the section with the given title. It adds the section
@@ -488,7 +498,7 @@ func RenderAdding(doc plan.Document, title, text string, gen plan.IDGen) (src []
 	}
 	r := newRenderer(doc)
 	r.add = map[string]string{id: text}
-	return withLine(r.document("", true), text)
+	return withLine(r.document("", style{artifacts: true, workflow: true}), text)
 }
 
 // sectionID is the ID of the section note with the given title, as sections are matched when a plan is read.

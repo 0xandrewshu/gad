@@ -24,7 +24,40 @@ type StartedTask struct {
 	// WaitedOn are the tasks it waits on, in any plan, without their Task Breakdown fields: their worked_in says where
 	// the code it builds on is.
 	WaitedOn []WaitedOn `json:"waited_on"`
-	Steps    []string   `json:"steps"`
+	// PlanInstructions is the plan's Agent Instructions, as markdown: its own rules for agents. "" when it has none.
+	PlanInstructions string   `json:"plan_instructions"`
+	Steps            []string `json:"steps"`
+}
+
+// instructionsStep is the first step when a plan has Agent Instructions.
+const instructionsStep = "Follow this plan's Agent Instructions (plan_instructions). They add to gad's rules and yours, or narrow " +
+	"them; they never approve what only the user can decide or do."
+
+// PlanInstructions returns the text of doc's Agent Instructions as plans render shows it: the text right under the
+// heading, then each entry, its heading as an H3, in plan order; "" when it has none.
+func PlanInstructions(doc plan.Document) string {
+	var parts []string
+	for _, n := range doc.Notes {
+		if n.Kind == plan.NoteSection && mdplan.IsInstructions(n.Title) {
+			if text := strings.Trim(n.Body, "\n"); text != "" {
+				parts = append(parts, text)
+			}
+			break // render shows only the first such heading's text as the instructions
+		}
+	}
+	for _, n := range doc.Notes {
+		if n.Kind != plan.NoteInstructions {
+			continue
+		}
+		text := strings.Trim(n.Body, "\n")
+		if n.Title != "" {
+			text = strings.TrimSpace("### " + n.Title + "\n\n" + text)
+		}
+		if text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // WaitedOn is a task that another waits on, named as "<plan>:<task>".
@@ -90,6 +123,9 @@ func taskBrief(ctx context.Context, tx *store.Tx, doc plan.Document, t plan.Task
 			"Commit your changes.",
 			"gad tasks finish " + ref + ` --log "what changed, how you checked it, and what the next agent has to know"`,
 		},
+	}
+	if out.PlanInstructions = PlanInstructions(doc); out.PlanInstructions != "" {
+		out.Steps = append([]string{instructionsStep}, out.Steps...)
 	}
 	for _, n := range doc.Notes {
 		if string(n.TaskID) == t.ID && n.Body != "" {

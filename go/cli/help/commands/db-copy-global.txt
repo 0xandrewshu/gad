@@ -1,11 +1,14 @@
 usage: gad db copy-global [--force]
 
 Copy the shared database to the checkout's own, .config/gad/gad.db beside its
-.config/gad/config.toml, to try a migration that isn't released on real plans. The copy is
-consistent while others use the shared one, and isn't migrated until a gad opens it.
+.config/gad/config.toml. The copy is consistent while others use the shared one, and is upgraded to
+this gad's version; the shared one isn't. What waits for an agent in the shared one is left to its
+agents: the copy's don't take it until you change it there. A gad built in a checkout uses that
+database by default and makes this copy by itself when it's missing, so this is for replacing one.
   --force   replace the checkout's database once the copy is whole; without it, one that's there
-            is refused. Stop gad serve and other gads using it first: they'd keep the old file
-Prints {"copied", "db"}. Then use it with --db repo, or gad db set-config repo.
+            is refused. What was saved only in it is gone. Stop gad serve and other gads using it
+            first: they'd keep the old file
+Prints {"copied", "db"}. An installed gad uses it with --db repo, or gad db set-config repo.
 
 example:
-  gad db copy-global && gad db set-config repo
+  gad db copy-global --force

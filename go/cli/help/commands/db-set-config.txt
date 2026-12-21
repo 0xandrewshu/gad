@@ -1,11 +1,14 @@
-usage: gad db set-config repo|global
+usage: gad db set-config repo|global|default
 
-Point the checkout's .config/gad/config.toml at its own database or at the shared one.
-  repo     add path = ".config/gad/gad.db" under [db], so every gad command in the checkout uses
-           its own database: what a branch with a migration that isn't released needs
-  global   take it out again, as it must be before the branch merges
+Pick the database in the checkout's .config/gad/config.toml: its own or the shared one.
+  repo      add path = ".config/gad/gad.db" under [db]: every gad uses the checkout's own database
+            there, an installed one too
+  global    add use = "global" under [db]: every gad uses the shared one there, also a gad built in
+            the checkout, which may not upgrade it
+  default   take either out again, as it must be before the branch merges: a gad built in the
+            checkout uses the checkout's own, and an installed one the shared one
 Comments and other keys stay. A file the edit breaks is put back. Prints
 {"config", "changed", "db_path", "source"}: what's in effect now, which GAD_DB overrides.
-For one command instead, pass --db repo: bin/gad serve --db repo
+For one command instead, pass --db repo or --db global: bin/gad serve --db global
 
 see also: gad db copy-global --help · gad db clear-repo --help

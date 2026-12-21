@@ -4,7 +4,7 @@ import { Fold, MarkIcon } from './components/icons'
 import { Button } from './components/Button'
 import { Agents, MachineLine, onLine, RunBox, StartedBox, stopAgents, useNow } from './Agents'
 import { Refused, save } from './api'
-import { BlockerPriority, Holds, numberOf, titleOf } from './BlockersSection'
+import { BlockerPriority, Holds, numberOf, titleOf } from './BlockerLine'
 import { Columns, type Open } from './Columns'
 import { CommentBox, type Box } from './CommentBox'
 import { CopyPrompt } from './CopyPrompt'
@@ -21,7 +21,7 @@ import { groupsOf, isLive, lastSaid, noteResult, replacedBy, replaces, repliesOf
 import { AnswerBox, OptionCard } from './OptionCard'
 import { From, Thread } from './Thread'
 import { dated, when } from './time'
-import { isClosed, isDone, type Action, type Page, type Question, type Task } from './plan'
+import { isClosed, isDone, isStartable, type Action, type Page, type Question, type Task } from './plan'
 
 // Picks that aren't one of the question's options; the server has the same. WORDS is the answer to a
 // question without options, and RESET takes back what was saved.
@@ -599,7 +599,7 @@ function PickForm({ page, b, draft, change, saver, stored, answer, needsNote, hi
         </Failed>
       )}
       {pick === undefined && stored && <div className="actions">{resetButton}</div>}
-      {b.kind !== 'question' && <CopyPrompt prompt={promptFor(page, b, text)}>{null}</CopyPrompt>}
+      {b.kind !== 'question' && <CopyPrompt prompt={promptFor(page, b, text)} />}
       <div className="state" role="status">
         {pick === undefined ? (
           <p className="soft">
@@ -904,7 +904,7 @@ function Settle({ live, b, draft, change }: Omit<FormProps<Extract<Yours, { kind
           </OptionCard>
         </fieldset>
       </form>
-      <CopyPrompt prompt={promptFor(page, b, choice === OTHER ? instead : note)}>{null}</CopyPrompt>
+      <CopyPrompt prompt={promptFor(page, b, choice === OTHER ? instead : note)} />
     </>
   )
 }
@@ -989,7 +989,7 @@ function Frees({ page, held }: { page: Page; held: Task[] }) {
   const started = open.filter((t) => t.status === 'in_progress')
   return (
     <>
-      {ready.length > 0 && <><Tasks tasks={ready} /> can start.</>}
+      {ready.length > 0 && <><Tasks tasks={ready} /> {isStartable(page) ? 'can start' : ready.length > 1 ? 'need nothing else' : 'needs nothing else'}.</>}
       {started.length > 0 && <> <Tasks tasks={started} /> {started.length > 1 ? 'have' : 'has'} started.</>}
       {open.filter((t) => t.waits_on.length > 0 && t.status !== 'in_progress').map((t) => (
         <Fragment key={t.slug}> <Tasks tasks={[t]} /> still waits for <Bits bits={waitsFor(page, t)} />.</Fragment>

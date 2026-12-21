@@ -34,7 +34,7 @@ func twoPlanDB(t *testing.T) (string, plan.Document) {
 // nothing.
 func snapshot(t *testing.T, db string, other plan.Document) string {
 	t.Helper()
-	return mustRun(t, "plans", "get", basicID, "--db", db) + mustRun(t, "plans", "get", other.Plan.ID, "--db", db)
+	return mustRun(t, "plans", "get", "--json", basicID, "--db", db) + mustRun(t, "plans", "get", "--json", other.Plan.ID, "--db", db)
 }
 
 // unlinked returns plan documents (one or more, one after another) with every note's task_id and slug
@@ -305,10 +305,10 @@ func TestBulkCreate(t *testing.T) {
 	}
 
 	// Restore: delete every task of basic, give the output back, and the plan is reproduced.
-	want := mustRun(t, "plans", "get", basicID, "--db", db)
+	want := mustRun(t, "plans", "get", "--json", basicID, "--db", db)
 	all := mustRun(t, "tasks", "list", basicID, "--db", db)
 	mustRunIn(t, mustRunIn(t, all, "tasks", "delete", "--db", db), "tasks", "create", "--db", db)
-	if got := mustRun(t, "plans", "get", basicID, "--db", db); unlinked(t, got) != unlinked(t, want) {
+	if got := mustRun(t, "plans", "get", "--json", basicID, "--db", db); unlinked(t, got) != unlinked(t, want) {
 		t.Errorf("after restore:\n%s", got)
 	}
 }
@@ -317,8 +317,8 @@ func TestBulkCreate(t *testing.T) {
 func TestBulkPlansDelete(t *testing.T) {
 	t.Parallel()
 	db, other := twoPlanDB(t)
-	basic := mustRun(t, "plans", "get", basicID, "--db", db)
-	second := mustRun(t, "plans", "get", other.Plan.ID, "--db", db)
+	basic := mustRun(t, "plans", "get", "--json", basicID, "--db", db)
+	second := mustRun(t, "plans", "get", "--json", other.Plan.ID, "--db", db)
 
 	// An unknown ID deletes nothing.
 	const unknown = "00000000-0000-7000-8000-0000000000ff"
@@ -330,7 +330,7 @@ func TestBulkPlansDelete(t *testing.T) {
 		!strings.Contains(stderr, "given twice") {
 		t.Errorf("repeated ID: exit %d, stderr %q", code, stderr)
 	}
-	if got := mustRun(t, "plans", "get", basicID, "--db", db); got != basic {
+	if got := mustRun(t, "plans", "get", "--json", basicID, "--db", db); got != basic {
 		t.Error("a refused delete changed basic")
 	}
 
@@ -348,7 +348,7 @@ func TestBulkPlansDelete(t *testing.T) {
 	}
 	mustRunIn(t, basic, "plans", "create", "--db", db)
 	mustRunIn(t, second, "plans", "create", "--db", db)
-	if got := mustRun(t, "plans", "get", basicID, "--db", db); got != basic {
+	if got := mustRun(t, "plans", "get", "--json", basicID, "--db", db); got != basic {
 		t.Error("restored basic differs")
 	}
 }
@@ -497,12 +497,12 @@ func TestStaleWriteCheck(t *testing.T) {
 	}
 
 	// The same body again is now stale (written within the same second, too): nothing changes.
-	before := mustRun(t, "plans", "get", basicID, "--db", db)
+	before := mustRun(t, "plans", "get", "--json", basicID, "--db", db)
 	code, out, stderr := runWith(edit(fetched, "Second"), "tasks", "update", "--db", db)
 	if code != ExitError || out != "" || !strings.Contains(stderr, "tasks[0] ("+task12ID+"): changed since you read it") {
 		t.Errorf("stale update: exit %d, stdout %q, stderr %q", code, out, stderr)
 	}
-	if mustRun(t, "plans", "get", basicID, "--db", db) != before {
+	if mustRun(t, "plans", "get", "--json", basicID, "--db", db) != before {
 		t.Error("a stale update changed the plan")
 	}
 

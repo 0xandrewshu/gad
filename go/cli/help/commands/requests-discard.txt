@@ -1,0 +1,11 @@
+usage: gad requests discard <number> [<json>] [--dry-run]
+
+Drop a draft's changes, as the page's Discard does: they are not made. Give {"updated_at": "…"}
+as gad requests get prints it, here or on stdin; a draft that changed since is refused.
+  --dry-run   run every check and print the result; save nothing
+Prints {"request": {…}}.
+
+example:
+  gad requests discard 12 '{"updated_at": "2026-12-01T10:00:00Z"}'
+
+see also: gad requests propose --help · gad requests apply --help

@@ -15,16 +15,21 @@
 # Without --yes, each command checks everything and says what it would push, but pushes nothing.
 #
 # Usage:
-#   bin/publish_release.sh prepare --version vX.Y.Z --private <remote> --public <remote> --names <file> --notes <file> [--commit <rev>] [--yes]
-#   bin/publish_release.sh publish --version vX.Y.Z --private <remote> --public <remote> --names <file> --commit <sha> [--yes]
+#   bin/publish_release.sh prepare --version vX.Y.Z --private <remote> --public <remote> --names <file> --notes <file> [--commit <rev>] [--yes] [--allow-migration-change]
+#   bin/publish_release.sh publish --version vX.Y.Z --private <remote> --public <remote> --names <file> --commit <sha> [--yes] [--allow-migration-change]
 #     --private  the private repo, as a remote name or URL. Its main has the commit, and a vX.Y.Z-* prerelease
 #                tag on it: every public release is tried as a private prerelease first
 #     --public   the public repo, as a remote name or URL
 #     --names    a file outside the repo: private names, one a line (# starts a comment). Any of them in the
-#                copy or its message, in any letter case, stops it
+#                copy or its message, in any letter case, stops it: anywhere in a line, or for a name of 4
+#                characters or fewer, as a whole word, so that it doesn't match inside a hash
 #     --notes    prepare: the commit message. Its first line is `gad vX.Y.Z: <summary>`, then the release notes
 #     --commit   prepare: the private commit to release (default: the tip of the private main).
 #                publish: the commit the review approved, which release/vX.Y.Z must still be
+#     --allow-migration-change
+#                with --yes: go on when the commit changes a database migration that a vX.Y.Z-* prerelease
+#                shipped (edited, deleted or renamed). Without it, both commands warn, and --yes stops. publish
+#                checks again, for a prerelease cut while the release was in review
 #
 # Needs git, gitleaks, gh (logged in), timeout (on macOS, from coreutils) and the tools of make check. For this script's tests only:
 # GAD_PUBLISH_CHECK is run in place of `make check`, and GAD_PUBLISH_GH in place of gh.
@@ -37,6 +42,8 @@ NOREPLY='@users\.noreply\.github\.com$'
 ALLOWLIST=utils/release/internal/public-paths.txt
 STRIP=utils/release/internal/strip-private.sh
 STRIP_TEST=go/internal/release/strip_private_test.go
+# From this script's own checkout, which may not be the one it runs in.
+CHANGED_MIGRATIONS=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/utils/release/internal/changed-migrations.sh
 
 die() {
   printf 'publish: %s\n' "$*" >&2
@@ -119,11 +126,15 @@ check_tags() {
 # commit message.
 check_tree() {
   local dir=$1 hits code
-  hits=$(grep -rnIiF -f "$tmp/names" -- "$dir" "${@:2}" | sed "s#^$dir/##" | cut -c1-200 || true)
+  # A long name counts anywhere in a line, a short one only as a whole word: three letters turn up by chance in
+  # a lockfile's hashes and in base64 text.
+  hits=$({ grep -rnIiF -f "$tmp/names" -- "$dir" "${@:2}"; grep -rnIiwF -f "$tmp/short" -- "$dir" "${@:2}"; } |
+    sort -u | sed "s#^$dir/##" | cut -c1-200 || true)
   [[ -z $hits ]] || die "private names in the copy:
 $hits"
   # File and folder names are published too.
-  hits=$(cd "$dir" && find . -mindepth 1 | sed 's#^\./##' | grep -iF -f "$tmp/names" || true)
+  (cd "$dir" && find . -mindepth 1 | sed 's#^\./##') >"$tmp/paths"
+  hits=$({ grep -iF -f "$tmp/names" "$tmp/paths"; grep -iwF -f "$tmp/short" "$tmp/paths"; } | sort -u || true)
   [[ -z $hits ]] || die "private names in the copy's paths:
 $hits"
   # The markers are split here, so that this file has none.
@@ -218,6 +229,33 @@ github_repo() {
   sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)$#\2#p' <<<"$u"
 }
 
+# check_migrations <commit> <ls-remote of the version's tags>: warns when the commit changed a database migration that
+# one of the version's prereleases shipped, since a machine that ran gad db migrate on it keeps it as it was. With
+# --yes, that stops prepare, unless --allow-migration-change.
+check_migrations() {
+  local c=$1 line tag sha changed
+  local -a pairs=() objects=()
+  while read -r line; do
+    tag=${line#* }
+    sha=${line%% *}
+    [[ $tag =~ ^${version//./\\.}-(dev|alpha|beta|rc)\.[1-9][0-9]*$ ]] || continue
+    objects+=("$sha")
+    pairs+=("$tag=$sha")
+  done < <(awk '$2 !~ /\^\{\}$/ { t = $2; sub("refs/tags/", "", t); print $1, t }' <<<"$2")
+  ((${#pairs[@]})) || return 0
+  net git fetch -q --no-tags --no-write-fetch-head "$private" "${objects[@]}" || die "can't fetch the prerelease tags of $version"
+  changed=$("$CHANGED_MIGRATIONS" "$c" "${pairs[@]}") || die "can't compare the migrations with the prereleases'"
+  [[ -n $changed ]] || return 0
+  echo "Warning: ${c:0:7} changes database migrations that prereleases of $version shipped:"
+  while read -r line; do echo "  $line"; done <<<"$changed"
+  echo "A machine that ran gad db migrate on one of those keeps its schema at that version, and $version won't fix it:"
+  echo "once it has $version, it restores the backup gad db migrate made (gad db backup-ls, then gad db backup-restore <name>),"
+  echo "which applies $version's migrations to it, and replaces what was saved since (kept in a backup of its own)."
+  if $yes && ! $allow; then
+    die "${c:0:7} changes a migration that a prerelease shipped. To go on anyway, add --allow-migration-change"
+  fi
+}
+
 prepare() {
   local privmain pubtip pubversion c tags pretag subject date new left body gh repo
   local -a paths excludes
@@ -243,6 +281,7 @@ prepare() {
   pretag=$(awk -v c="$c" '$1 == c { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | sort -u | paste -sd' ')
   [[ -n $pretag ]] || die "${c:0:7} has no $version-* prerelease tag in $private: try it as a prerelease first, such as
   bin/release_cli.sh --publish-version $version-rc.1"
+  check_migrations "$c" "$tags"
   public_author "$pubtip"
 
   export_tree "$c" "$tmp/tree"
@@ -296,7 +335,7 @@ Then cut the release in a clone of the public repo (docs/releasing.md, \"Publish
 }
 
 publish() {
-  local privmain pubtip rel parents c
+  local privmain pubtip rel parents c tags
   [[ -n $commit ]] || die "publish needs --commit: the commit the review approved"
   pubtip=$(fetch_tip "$public" main)
   [[ -n $pubtip ]] || die "$public has no main"
@@ -315,6 +354,9 @@ publish() {
   check_public_refs "$privmain"
   ! git merge-base --is-ancestor "$rel" "$privmain" || die "${rel:0:7} is a commit of the private main"
   check_tags
+  # Again: a prerelease cut while the release was in review may have shipped a migration it then changes.
+  tags=$(net git ls-remote --tags "$private" "refs/tags/$version-*") || die "can't list the tags of $private"
+  check_migrations "$rel" "$tags"
 
   mkdir "$tmp/tree"
   git archive "$rel" | tar -x -C "$tmp/tree"
@@ -344,7 +386,7 @@ main() {
   (($#)) || usage
   cmd=$1
   shift
-  version='' private='' public='' names='' notes='' commit='' yes=false
+  version='' private='' public='' names='' notes='' commit='' yes=false allow=false
   while (($#)); do
     case $1 in
       --version | --private | --public | --names | --notes | --commit)
@@ -354,6 +396,10 @@ main() {
         ;;
       --yes)
         yes=true
+        shift
+        ;;
+      --allow-migration-change)
+        allow=true
         shift
         ;;
       -h | --help) usage ;;
@@ -380,7 +426,10 @@ main() {
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  grep -vE '^[[:space:]]*(#|$)' "$names" >"$tmp/names" || die "--names lists no names"
+  grep -vE '^[[:space:]]*(#|$)' "$names" >"$tmp/all" || die "--names lists no names"
+  # Names of 4 characters or fewer match as whole words (check_tree), the rest anywhere.
+  awk 'length($0) > 4' "$tmp/all" >"$tmp/names"
+  awk 'length($0) <= 4' "$tmp/all" >"$tmp/short"
   "$cmd"
 }
 

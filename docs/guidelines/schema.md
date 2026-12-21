@@ -80,6 +80,10 @@ filed (kind `filed`) has no start in `runs`, since nobody works on the question 
 A stage isn't in `DataVersion`, or each one would make every open page load all it shows again: a page that has work going on
 asks for the stages itself (`go/api/work.go`).
 
+`copied_work` names, by table and ID, what waited for the shared database's agents when this database was copied from it
+(`store.CopyFile`), so that the agents here leave it alone. It keeps the row's `updated_at` instead of a state, so a later change
+of that row needs no write here: a mark counts only while the two are equal.
+
 ### Tables that tie two others together
 
 `artifact_tasks` ties an artifact to each task it matters to. Nothing names one of its rows but its two
@@ -237,4 +241,56 @@ recreating every trigger and foreign key that names it.
   On 2026-12-17, also before that release, `00002_invite_for_machine.sql` was folded into it the same way: a database
   without `machine_invites.for_machine_id` gets it, as `ALTER TABLE machine_invites ADD COLUMN for_machine_id TEXT
   REFERENCES machines(id)`, in that transaction.
+- The same exception, for one migration a release: on 2026-12-21, before v0.23.0, the three migrations that only
+  prereleases had shipped (`00002_listeners.sql`, `00003_copied_work.sql` and
+  `00004_additional_notes_to_artifacts.sql`, which moves each plan's Additional Notes into a note artifact) were folded,
+  unchanged and in that order, into `00002_release_v0_23_0.sql`. `go/internal/store/fold_test.go` checks that it gives
+  the same schema and rows as the three, and that the renumbering below gives them too. A database that ran them is at
+  version 3 or 4, and v0.23.0 refuses it as newer until it's renumbered by hand. For the shared database (a checkout's
+  own, `.config/gad/gad.db`, the same way):
+  1. Stop every gad that uses it: `gad daemon stop`, and any `gad serve` or `gad inbox wait` in a terminal.
+  2. Back it up, check the copy (it prints `ok`) and read the version:
+
+     ```sh
+     sqlite3 ~/.config/gad/gad.db ".backup '$HOME/.config/gad/gad.db.bak-renumber'"
+     sqlite3 ~/.config/gad/gad.db.bak-renumber 'PRAGMA integrity_check'
+     sqlite3 ~/.config/gad/gad.db 'SELECT max(version_id) FROM goose_db_version'
+     ```
+
+  3. At version 4, it has all three: delete goose's rows past 2.
+
+     ```sh
+     sqlite3 -bail ~/.config/gad/gad.db 'BEGIN; DELETE FROM goose_db_version WHERE version_id > 2; COMMIT;'
+     ```
+
+  4. At version 3, it lacks 00004's move of the Additional Notes. In one transaction, run that step of the folded
+     file (from its line `-- ---- Additional Notes into note artifacts` to `-- +goose Down`) and delete goose's rows
+     past 2. In a checkout of v0.23.0 (the `case` stops it, changing nothing, if `sed` didn't find the step):
+
+     ```sh
+     step=$(sed -n '/^-- ---- Additional Notes into note artifacts$/,/^-- +goose Down$/p' \
+       go/internal/store/migrations/00002_release_v0_23_0.sql)
+     case $step in *'INSERT INTO artifacts'*) ;; *) echo 'no Additional Notes step found'; false ;; esac &&
+       printf 'BEGIN;\n%s\nDELETE FROM goose_db_version WHERE version_id > 2; COMMIT;\n' "$step" |
+       sqlite3 -bail ~/.config/gad/gad.db
+     ```
+
+  5. At version 2, check that it has `copied_work` (this prints 1). No prerelease shipped `00002_listeners.sql`
+     alone, but one whose `00003` failed stopped there, and v0.23.0 would take it for the folded migration. If it
+     prints 0, take out what `00002_listeners.sql` added, so that `gad db migrate` runs the folded one whole (the
+     listeners it drops come back with the next `gad inbox wait`):
+
+     ```sh
+     sqlite3 ~/.config/gad/gad.db "SELECT count(*) FROM sqlite_master WHERE name = 'copied_work'"
+     sqlite3 -bail ~/.config/gad/gad.db 'BEGIN; DROP INDEX listeners_repo_seen; DROP TABLE listeners;
+       DELETE FROM goose_db_version WHERE version_id > 1; COMMIT;'
+     ```
+
+  6. `gad db migrate`, run by v0.23.0, then says it's up to date at version 2 (or, after step 5, migrates it there).
+     Then start what step 1 stopped.
+
+  Backups need the same care before `gad db backup-restore`, which opens a copy of the backup and migrates it: one at
+  version 3 or 4 (a daily one, say) is refused as newer, and one at version 2 without `copied_work` would be restored
+  without it. Renumber a copy of such a backup the same way first. One from before `gad db migrate` (version 1)
+  needs nothing.
 - Every `-- +goose Up` has a matching `-- +goose Down`.

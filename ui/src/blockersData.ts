@@ -4,7 +4,7 @@
 import { blockerHref, isFiled, stateOf } from './needs.ts'
 import { LABEL } from './states.ts'
 import type { Action, Task, Work } from './plan.ts'
-import { readTags, tagged, writeTags, type TagFilters } from './planOrder.ts'
+import { readTags, shortTitle, tagged, writeTags, type TagFilters } from './planOrder.ts'
 import { byPriority } from './priority.ts'
 import { requestPath } from './requestsData.ts'
 
@@ -50,7 +50,6 @@ export type Row = {
   unsent?: boolean // a blocker you replied to and haven't sent
   other?: boolean // a blocker you picked "Something else instead" on
   priority: Task['priority']
-  holds: string[] // the numbers of the tasks a blocker holds up, or "The request"
   at: string // when it was asked
   summary: string
 }
@@ -67,7 +66,7 @@ export function blockerRows({ plans, requests }: BlockersData): Row[] {
 const requestBlockers = (r: BlockersRequest) =>
   r.blockers.map((b): Row => ({
     key: `request:${r.slug}:${b.slug}`, number: b.slug, title: b.title, href: `${requestPath(r.slug)}/blockers#${b.slug}`, resource: requestOf(r),
-    kind: b.kind === 'user_question' ? 'question' : 'action', unsent: b.status === 'ready', priority: b.priority, holds: ['The request'], at: b.created_at,
+    kind: b.kind === 'user_question' ? 'question' : 'action', unsent: b.status === 'ready', priority: b.priority, at: b.created_at,
     summary: b.summary,
   }))
 
@@ -77,14 +76,14 @@ function planBlockers(p: BlockersPlan): Row[] {
       .filter((q) => stateOf(q) === 'you' || q.question?.status === 'ready')
       .map((q): Row => ({
         key: `${p.slug}:${q.slug}`, number: q.slug, title: q.title, href: planHref(p, blockerHref(q.slug)), resource: planOf(p),
-        kind: 'question', unsent: q.question?.status === 'ready', other: q.question?.sent_back === 'other', priority: q.priority, holds: q.question?.holds ?? [], at: q.question?.asked_at || q.updated_at,
+        kind: 'question', unsent: q.question?.status === 'ready', other: q.question?.sent_back === 'other', priority: q.priority, at: q.question?.asked_at || q.updated_at,
         summary: p.summaries[q.slug] ?? '',
       })),
     ...p.actions
       .filter((a) => a.status === 'open' || a.status === 'ready')
       .map((a): Row => ({
         key: `${p.slug}:${a.number}`, number: a.number, title: a.text, href: planHref(p, blockerHref(a.id)), resource: planOf(p),
-        kind: 'action', unsent: a.status === 'ready', other: a.sent_back === 'other', priority: a.priority, holds: a.holds, at: a.asked_at, summary: p.summaries[a.number] ?? '',
+        kind: 'action', unsent: a.status === 'ready', other: a.sent_back === 'other', priority: a.priority, at: a.asked_at, summary: p.summaries[a.number] ?? '',
       })),
   ]
 }
@@ -96,8 +95,8 @@ export function filedRows(plans: BlockersPlan[]): (Row & { work: Work })[] {
       const q = p.questions.find((q) => q.slug === work.task && q.question && isFiled(q.question))
       const a = p.actions.find((a) => a.number === work.task && isFiled(a))
       const row = { key: `${p.slug}:${work.task}`, number: work.task, resource: planOf(p), summary: p.summaries[work.task] ?? '', work }
-      if (q) return [{ ...row, title: q.title, href: planHref(p, blockerHref(q.slug)), kind: 'question' as const, priority: q.priority, holds: q.question!.holds, at: q.question!.asked_at || q.updated_at }]
-      if (a) return [{ ...row, title: a.text, href: planHref(p, blockerHref(a.id)), kind: 'action' as const, priority: a.priority, holds: a.holds, at: a.asked_at }]
+      if (q) return [{ ...row, title: q.title, href: planHref(p, blockerHref(q.slug)), kind: 'question' as const, priority: q.priority, at: q.question!.asked_at || q.updated_at }]
+      if (a) return [{ ...row, title: a.text, href: planHref(p, blockerHref(a.id)), kind: 'action' as const, priority: a.priority, at: a.asked_at }]
       return [] // the user has it by now
     }),
   )
@@ -119,7 +118,7 @@ export function withPriority({ plans, requests }: BlockersData, r: Row, priority
 }
 
 /** What a row says it belongs to: the title up to its first colon, with a request's number, which the title may not name. */
-export const shortName = (r: Resource) => (r.type === 'request' ? `Request ${r.slug}: ` : '') + r.title.split(': ')[0]
+export const shortName = (r: Resource) => (r.type === 'request' ? `Request ${r.slug}: ` : '') + shortTitle(r.title)
 
 /** A row's kind, as the page shows it. */
 export const kindLabel = (r: Row) => `${r.kind === 'question' ? 'Question' : 'Action'}${r.unsent ? ` · ${LABEL.ready}` : ''}${r.other ? ' · Something else instead' : ''}`
@@ -133,7 +132,6 @@ const by = {
   title: (a: Row, b: Row) => a.title.localeCompare(b.title),
   plan: (a: Row, b: Row) => a.resource.title.localeCompare(b.resource.title),
   kind: (a: Row, b: Row) => a.kind.localeCompare(b.kind),
-  holds: (a: Row, b: Row) => a.holds.length - b.holds.length,
   priority: (a: Row, b: Row) => byPriority(b.priority, a.priority), // the highest is the most, as on the Plans page
   at: (a: Row, b: Row) => Date.parse(a.at || '0') - Date.parse(b.at || '0'),
 }
@@ -145,14 +143,14 @@ export type Sort = { column: Column; down: boolean }
 export type Shown = Exclude<Column, 'number' | 'plan'>
 export const COLUMNS: { column: Shown; label: string }[] = [
   { column: 'title', label: 'Question or action' }, { column: 'kind', label: 'Kind' }, { column: 'priority', label: 'Priority' },
-  { column: 'holds', label: 'Holds up' }, { column: 'at', label: 'Asked' },
+  { column: 'at', label: 'Asked' },
 ]
 
 /** Highest priority first. */
 export const DEFAULT_SORT: Sort = { column: 'priority', down: true }
 
 /** The sort after a click on a heading: the other way round, or a new column's most useful end first. */
-export const nextSort = (sort: Sort, column: Column): Sort => ({ column, down: sort.column === column ? !sort.down : ['at', 'holds', 'priority'].includes(column) })
+export const nextSort = (sort: Sort, column: Column): Sort => ({ column, down: sort.column === column ? !sort.down : ['at', 'priority'].includes(column) })
 
 /** The rows in that order. Ties go by plan or request, then by number, both ways; with the same priority, the newest comes first. */
 export function sortRows(rows: Row[], { column, down }: Sort): Row[] {

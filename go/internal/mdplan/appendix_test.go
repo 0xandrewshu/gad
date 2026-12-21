@@ -374,7 +374,7 @@ Do it.
 	if len(me.HeaderText) != 1 || me.HeaderText[0] != "See the thread in Slack" {
 		t.Errorf("header text = %q", me.HeaderText)
 	}
-	if !strings.Contains(me.Error(), "Move it to Project Background or Additional Notes") {
+	if !strings.Contains(me.Error(), "Move it to Project Background, or make it a note artifact") {
 		t.Errorf("error: %v", me)
 	}
 

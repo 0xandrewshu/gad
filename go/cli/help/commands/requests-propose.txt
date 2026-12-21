@@ -1,0 +1,22 @@
+usage: gad requests propose [<json>] [--dry-run]
+
+Keep changes for the user to apply or discard, as a draft request. Where their words asked for a
+change, make it yourself with the command for it; this is for the rest. Give a JSON object
+(or nothing, with the object on stdin):
+  changes   required: what to propose, each {"op": …} with what that op takes. op is one of
+            task_status, edit, task, todo, note, blocker, link, move_task, new_plan, plan_status,
+            undo, drop_question, replace_question, free_task. Each names its plan (plan, to_plan,
+            or question as <plan>:<number>). relies_on lists what else you read to write it, as
+            <plan>:<number> or <plan>:<section>: versions has to have each plan it names
+  title     one line (default: how many changes)
+  body      what the proposal says and why, as markdown
+  versions  {"<plan>": "<updated_at>"}, from gad plans list before you read it: a plan that
+            moved since asks for a check again when it is applied (default: the plan as it is now)
+Prints {"request": {…}}, a draft: the user applies it on the page, or discards it.
+  --dry-run   run every check and print the result; save nothing
+
+example:
+  gad requests propose '{"changes": [{"op": "task_status", "plan": "2026-12-01-demo",
+    "task": "2026-12-01-demo:2.1", "status": "skipped"}]}'
+
+see also: gad requests apply --help · gad requests discard --help

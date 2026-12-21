@@ -38,6 +38,10 @@
           "$ref": "comment.v1.json#/$defs/comment/properties/blocker_id",
           "description": "The blocker it's on: of any kind but task."
         },
+        "request_id": {
+          "type": "string",
+          "description": "A request's number or ID: the comment is a message on its conversation. Takes only body and parent_id with it. An agent gives parent_id, the message it answers; a message with none is the user's."
+        },
         "parent_id": {
           "$ref": "comment.v1.json#/$defs/comment/properties/parent_id",
           "description": "The comment it replies to. Without blocker_id, the reply is on what that comment is on."

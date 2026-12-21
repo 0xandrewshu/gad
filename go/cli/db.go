@@ -14,7 +14,7 @@ import (
 )
 
 // gad db clear-repo, copy-global and set-config manage a checkout's own database, .config/gad/gad.db,
-// which a branch with a migration that isn't released needs (docs/local_gad.md, "The database").
+// which a gad built there uses by default (docs/local_gad.md, "The databases").
 // The backup verbs are in backups.go.
 
 // repoDBRel is db.path for the checkout's own database, as set-config writes it.
@@ -22,11 +22,10 @@ const repoDBRel = config.RepoDir + "/" + config.DBName
 
 // repoPaths returns the checkout's root and its own database's path.
 func repoPaths(env Env, cmd string) (root, db string, err error) {
-	if env.Config == nil || env.Config.RepoRoot == "" {
+	if env.Config == nil || env.Config.LocalRoot() == "" {
 		return "", "", fmt.Errorf("%s: no %s/%s in this directory or above, so no checkout's database", cmd, config.RepoDir, config.FileName)
 	}
-	root = env.Config.RepoRoot
-	return root, filepath.Join(root, config.RepoDir, config.DBName), nil
+	return env.Config.LocalRoot(), env.Config.LocalDB(), nil
 }
 
 // dbFiles are the database at path and SQLite's files beside it.
@@ -94,6 +93,12 @@ func runRepoDBCopyGlobal(env Env, args []string) int {
 	if sameFile(db, shared) {
 		return fail(env, "db copy-global: %s is the shared database (db.path in the global config), so there's nothing to copy", db)
 	}
+	ctx := context.Background()
+	if have, known, err := store.Version(ctx, shared); err != nil {
+		return fail(env, "db copy-global: %v", err)
+	} else if have > known { // the copy would be one that this gad can't open
+		return fail(env, "db copy-global: %v", env.tooNew(&store.NewerError{Path: shared, Have: have, Known: known}))
+	}
 	_, statErr := os.Stat(db)
 	if statErr == nil && !*force {
 		return fail(env, "db copy-global: %s exists; to replace it: gad db copy-global --force", db)
@@ -101,7 +106,6 @@ func runRepoDBCopyGlobal(env Env, args []string) int {
 	if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil { //nolint:gosec // the repo's .config/gad, which holds its committed config
 		return fail(env, "db copy-global: %v", err)
 	}
-	ctx := context.Background()
 	if statErr != nil { // nothing to replace
 		if err := store.CopyFile(ctx, shared, db); err != nil {
 			return fail(env, "db copy-global: %v", err)
@@ -129,22 +133,34 @@ func runRepoDBCopyGlobal(env Env, args []string) int {
 	return output(env, encodeIndented(map[string]any{"copied": shared, "db": db}))
 }
 
-// tableRe matches a TOML table header line, such as [db]; dbPathRe a path key in it.
+// tableRe matches a TOML table header line, such as [db]; dbPickRe a key in [db] that picks the database.
 var (
 	tableRe  = regexp.MustCompile(`^\s*\[([^\]]+)\]\s*(#.*)?$`)
-	dbPathRe = regexp.MustCompile(`^\s*(path|"path"|'path')\s*=`)
+	dbPickRe = regexp.MustCompile(`^\s*(path|use|"path"|"use"|'path'|'use')\s*=`)
 )
 
+// dbPicks are what set-config writes under [db] for each choice. repo is a path, which gads from before db.use know
+// too; global isn't, since they'd read it as a file of that name. default is neither: the gad that runs decides.
+var dbPicks = map[string]string{
+	config.UseRepo:   fmt.Sprintf("path = %q\n", repoDBRel),
+	config.UseGlobal: fmt.Sprintf("use = %q\n", config.UseGlobal),
+	"default":        "",
+}
+
 // runRepoDBSetConfig points the checkout's .config/gad/config.toml at its own database (repo) or at
-// the shared one (global), by adding or taking out db.path. Comments and other keys stay as they are.
+// the shared one (global), or takes the choice out (default). Comments and other keys stay as they are.
 func runRepoDBSetConfig(env Env, args []string) int {
 	fs := newFlagSet(env, "gad db set-config")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
 	}
-	if len(pos) != 1 || (pos[0] != "repo" && pos[0] != "global") {
-		return usageError(env, "db set-config: want repo or global")
+	if len(pos) != 1 {
+		return usageError(env, "db set-config: want repo, global or default")
+	}
+	want, ok := dbPicks[pos[0]]
+	if !ok {
+		return usageError(env, "db set-config: want repo, global or default")
 	}
 	root, _, err := repoPaths(env, "db set-config")
 	if err != nil {
@@ -155,7 +171,7 @@ func runRepoDBSetConfig(env Env, args []string) int {
 	if err != nil {
 		return fail(env, "db set-config: %v", err)
 	}
-	text := setDBPath(string(old), pos[0] == "repo")
+	text := setDBPick(string(old), want)
 	changed := text != string(old)
 	if changed {
 		if err := writeReplacing(path, []byte(text)); err != nil {
@@ -163,7 +179,7 @@ func runRepoDBSetConfig(env Env, args []string) int {
 		}
 	}
 	// Read the layers again, so a file this broke is put back, and to say what's in effect now.
-	cfg, err := config.Load(env.Getenv, root)
+	cfg, _, err := LoadConfig(env, root)
 	if err != nil {
 		if changed {
 			err = errors.Join(err, writeReplacing(path, old))
@@ -175,63 +191,64 @@ func runRepoDBSetConfig(env Env, args []string) int {
 	}))
 }
 
-// setDBPath returns the config text with path under [db] set to the checkout's own database (repo), or
-// taken out (global), along with a [db] header that has no keys left.
-func setDBPath(text string, repo bool) string {
+// setDBPick returns the config text with want, a line, as the one key under [db] that picks the database. An empty want
+// takes them out, along with a [db] header that has nothing left.
+func setDBPick(text, want string) string {
 	lines := strings.SplitAfter(text, "\n")
 	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
-	header, end, pathAt := -1, len(lines), -1
+	header, end := -1, len(lines)
 	for i, l := range lines {
 		m := tableRe.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
 		if m == nil {
-			if header >= 0 && end == len(lines) && pathAt < 0 && dbPathRe.MatchString(l) {
-				pathAt = i
-			}
 			continue
 		}
 		if header >= 0 {
 			end = i
 			break
 		}
-		if strings.TrimSpace(m[1]) == "db" {
+		switch strings.TrimSpace(m[1]) {
+		case "db", `"db"`, `'db'`:
 			header = i
 		}
 	}
-	want := fmt.Sprintf("path = %q\n", repoDBRel)
-	switch {
-	case repo && pathAt >= 0:
-		lines[pathAt] = want
-	case repo && header >= 0:
-		if !strings.HasSuffix(lines[header], "\n") { // the last line: what follows a comment would join it
-			lines[header] += "\n"
+	if header < 0 {
+		if want == "" {
+			return text
 		}
-		lines = append(lines[:header+1], append([]string{want}, lines[header+1:]...)...)
-	case repo:
 		if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\n") {
 			lines[n-1] += "\n"
 		}
 		if n := len(lines); n > 0 && strings.TrimSpace(lines[n-1]) != "" {
 			lines = append(lines, "\n")
 		}
-		lines = append(lines, "[db]\n", want)
-	case pathAt >= 0:
-		lines = append(lines[:pathAt], lines[pathAt+1:]...)
-		end--
-		// A [db] with nothing but blank lines left goes too.
-		empty := true
-		for _, l := range lines[header+1 : end] {
-			if t := strings.TrimSpace(l); t != "" {
-				empty = false
-				break
-			}
+		return strings.Join(append(lines, "[db]\n", want), "")
+	}
+	// The first key there is replaced, so that a comment above it stays with it, and any other goes.
+	var body []string
+	placed, dropped := want == "", false
+	for _, l := range lines[header+1 : end] {
+		if !dbPickRe.MatchString(l) {
+			body = append(body, l)
+			continue
 		}
-		if empty {
-			lines = append(lines[:header], lines[end:]...)
+		dropped = true
+		if !placed {
+			body, placed = append(body, want), true
 		}
 	}
-	return strings.Join(lines, "")
+	if !placed {
+		if !strings.HasSuffix(lines[header], "\n") { // the last line: what follows a comment would join it
+			lines[header] += "\n"
+		}
+		body = append([]string{want}, body...)
+	}
+	top := header + 1
+	if want == "" && dropped && strings.TrimSpace(strings.Join(body, "")) == "" {
+		top, body = header, nil // a [db] with nothing but blank lines left goes too
+	}
+	return strings.Join(lines[:top], "") + strings.Join(body, "") + strings.Join(lines[end:], "")
 }
 
 // writeReplacing writes data to a file beside path and renames it over path, so a failed write leaves path as it was.

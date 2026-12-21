@@ -1,14 +1,11 @@
 serve (a web page to read the plans and answer their questions in, on this machine):
   gad serve [--port 8989] [--api-port 8990] [--dir plans] [--db path|repo]
-The page is at http://127.0.0.1:8989 until Ctrl-C: the plans, each at /plans/<slug>. Its API, for
-the page and gad on other machines, is on 8990, the only port with /api (docs/servers.md). It
-shows gad config show's database, or --db (repo: the checkout's own .config/gad/gad.db, while its
-migrations aren't released). serve.port and serve.api_port set the ports. A plan's files are read
-from --dir, by default plans/ in your git repo, so other checkouts' files don't show; closed
-plans: --dir ../old-plans. Outside a repo, files need --dir, and agents one in a repo. The
-Blockers tab saves your answers; a button there
-has Claude Code, reading only this checkout, reply to a question or check an answer, within your
-Claude plan's limits (docs/cli.md). Other sites' writes are refused.
-A taken port exits 1, but beside the gad daemon, or after another --port, the next free ones are
-used (--port 0: any). Restarts within 10 minutes of an update. It logs to stderr.
-A gad built in a checkout follows code changes (dev mode), without --port 0 (GAD_SERVE_PLAIN=1: no).
+
+The page is at http://127.0.0.1:8989 until Ctrl-C, and its API on 8990 (serve.port and
+serve.api_port set them). It shows the database of gad config show, or --db, and reads plans'
+files from --dir (default: plans/ in your git repo).
+
+It logs to stderr, and restarts within 10 minutes of an update.
+To keep it running in the background: gad daemon start
+
+More, with ports and agents: docs/web-page.md

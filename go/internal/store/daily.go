@@ -7,76 +7,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"gad/internal/store/db"
-
-	"modernc.org/sqlite"
 )
 
 // Besides the copy before an upgrade (backup.go), the first write of each day copies the database as it was
-// before that write. They're on the same disk, so they help against mistakes and not against a broken disk.
-
-// keepDaily is how many daily backups of a database stay beside it.
-const keepDaily = 14
-
-const backupTime = "20060102T150405.000000Z"
-
-// backupNameRe matches a backup's name: "day-20261204", or "v6-20261204T195931.009464Z" for one made before
-// an upgrade or a restore.
-var backupNameRe = regexp.MustCompile(`^(?:day-([0-9]{8})|v([0-9]+)-([0-9]{8}T[0-9]{6}\.[0-9]{6}Z))$`)
-
-// BackupFile is a backup of a database, beside it.
-type BackupFile struct {
-	Name      string `json:"name"` // what names it in `gad db backup-restore`: its filename after "<database>.bak-"
-	Kind      string `json:"kind"` // daily, or version: made before an upgrade or a restore
-	Path      string `json:"path"`
-	Size      int64  `json:"size"`       // in bytes
-	CreatedAt string `json:"created_at"` // when it was finished (RFC 3339, UTC)
-}
-
-// Backups lists the backups of the database at path, newest first. The database itself may be gone.
-func Backups(path string) ([]BackupFile, error) {
-	out := []BackupFile{}
-	entries, err := os.ReadDir(filepath.Dir(path))
-	if errors.Is(err, os.ErrNotExist) {
-		return out, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
-		name, ok := strings.CutPrefix(e.Name(), filepath.Base(path)+".bak-")
-		m := backupNameRe.FindStringSubmatch(name)
-		if !ok || m == nil || !e.Type().IsRegular() {
-			continue
-		}
-		fi, err := e.Info()
-		if errors.Is(err, os.ErrNotExist) {
-			continue // just pruned
-		}
-		if err != nil {
-			return nil, err
-		}
-		b := BackupFile{Name: name, Kind: "daily", Path: filepath.Join(filepath.Dir(path), e.Name()), Size: fi.Size()}
-		at := fi.ModTime()
-		if m[3] != "" {
-			b.Kind = "version"
-			if t, err := time.Parse(backupTime, m[3]); err == nil {
-				at = t
-			}
-		}
-		b.CreatedAt = at.UTC().Format(timeFormat)
-		out = append(out, b)
-	}
-	slices.SortStableFunc(out, func(a, b BackupFile) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
-	return out, nil
-}
+// before that write. Unless BackupOptions.Folder is on another disk, they help against mistakes and not against a
+// broken disk.
 
 // lockDir takes the lock that gads making, pruning or restoring backups in a database's directory wait for.
 // It's on the directory, so it leaves no file. release gives it back.
@@ -102,16 +41,16 @@ func (s *Store) dailyBackup(ctx context.Context) {
 	if s.clock != nil {
 		now = s.clock()
 	}
-	to := s.path + ".bak-day-" + now.Local().Format("20060102")
-	if _, err := os.Stat(to); err == nil {
+	name := dayName(now)
+	if s.backups.has(s.path, name) {
 		return
 	}
-	if err := s.makeDaily(ctx, to); err != nil && s.warn != nil {
+	if err := s.makeDaily(ctx, name, now); err != nil && s.warn != nil {
 		s.warn(fmt.Sprintf("today's backup of the database failed, and this command goes on without it: %v", err))
 	}
 }
 
-func (s *Store) makeDaily(ctx context.Context, to string) error {
+func (s *Store) makeDaily(ctx context.Context, name string, now time.Time) error {
 	if saved, err := db.New(s.db).AnyChange(ctx); err != nil || !saved {
 		return err // nothing was ever saved in it
 	}
@@ -120,39 +59,28 @@ func (s *Store) makeDaily(ctx context.Context, to string) error {
 		return err
 	}
 	defer release()
-	if _, err := os.Stat(to); err == nil {
+	if s.backups.has(s.path, name) {
 		return nil // another gad made it during the wait
 	}
-	// What a gad that was stopped halfway left. Nobody else is writing it, with the lock held.
-	if err := os.Remove(to + ".part"); err != nil && !errors.Is(err, os.ErrNotExist) {
+	o := s.backups
+	o.Warn = s.warn
+	if _, err := o.save(ctx, s.db, s.path, name); err != nil {
 		return err
 	}
-	if err := copyDB(ctx, s.db, to); err != nil {
-		return err
-	}
-	all, err := Backups(s.path)
-	if err != nil {
-		return err
-	}
-	all = slices.DeleteFunc(all, func(b BackupFile) bool { return b.Kind != "daily" })
-	slices.SortFunc(all, func(a, b BackupFile) int { return strings.Compare(b.Name, a.Name) })
-	for _, b := range all[min(keepDaily, len(all)):] {
-		os.Remove(b.Path) //nolint:errcheck // it only leaves an extra file
-	}
+	o.pruneAuto(s.path, name, now)
 	return nil
 }
 
 // checkedBackup copies a backup of the database at path to a temporary file, checks it and upgrades it to
-// this gad's version. The backup itself isn't changed. remove deletes the copy.
-func checkedBackup(ctx context.Context, path, name string) (copied string, plans int, remove func(), err error) {
-	if !backupNameRe.MatchString(name) {
-		return "", 0, nil, notFound{"backup", name}
-	}
-	from := path + ".bak-" + name
-	if _, err := os.Stat(from); errors.Is(err, os.ErrNotExist) {
-		return "", 0, nil, notFound{"backup", name}
-	} else if err != nil {
+// this gad's version. The backup itself isn't opened, since SQLite can't work on every disk it may be on (save).
+// remove deletes the copy.
+func checkedBackup(ctx context.Context, path, name string, o BackupOptions) (copied string, plans int, remove func(), err error) {
+	from, err := o.find(path, name)
+	if err != nil {
 		return "", 0, nil, err
+	}
+	if o.Restoring != "" && from != o.Restoring {
+		return "", 0, nil, fmt.Errorf("backup %s was at %s when it was checked, and now there's another at %s: nothing is restored, so try again", name, o.Restoring, from)
 	}
 	dir, err := os.MkdirTemp("", "gad-restore-") // readable by the user alone
 	if err != nil {
@@ -164,18 +92,14 @@ func checkedBackup(ctx context.Context, path, name string) (copied string, plans
 			cleanup()
 		}
 	}()
-	src, err := sql.Open("sqlite", DSN(from))
-	if err != nil {
-		return "", 0, nil, err
-	}
-	defer src.Close() //nolint:errcheck // only read from
-	if check, err := db.New(src).QuickCheck(ctx); err != nil {
-		return "", 0, nil, fmt.Errorf("backup %s can't be read: %w", name, err)
-	} else if check != "ok" {
-		return "", 0, nil, fmt.Errorf("backup %s is damaged, so restore another one", name)
-	}
 	copied = filepath.Join(dir, "gad.db")
-	if err := copyDB(ctx, src, copied); err != nil {
+	// A gad or sqlite3 that had the backup open, and was stopped, leaves its last writes in the -wal file.
+	for _, ext := range []string{"", "-wal"} {
+		if err := copyFile(from+ext, copied+ext); err != nil && (ext == "" || !errors.Is(err, os.ErrNotExist)) {
+			return "", 0, nil, fmt.Errorf("read backup %s: %w", name, err)
+		}
+	}
+	if err := quickCheck(ctx, copied, name); err != nil {
 		return "", 0, nil, err
 	}
 	st, err := Open(ctx, copied)
@@ -189,6 +113,21 @@ func checkedBackup(ctx context.Context, path, name string) (copied string, plans
 	return copied, plans, cleanup, nil
 }
 
+// quickCheck checks the copy at path of the backup called name.
+func quickCheck(ctx context.Context, path, name string) (err error) {
+	src, err := sql.Open("sqlite", DSN(path))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, src.Close()) }()
+	if check, err := db.New(src).QuickCheck(ctx); err != nil {
+		return fmt.Errorf("backup %s can't be read: %w", name, err)
+	} else if check != "ok" {
+		return fmt.Errorf("backup %s is damaged, so restore another one", name)
+	}
+	return nil
+}
+
 func (s *Store) planCount(ctx context.Context) (int, error) {
 	n := 0
 	err := s.View(ctx, func(tx *Tx) error {
@@ -199,14 +138,18 @@ func (s *Store) planCount(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// CheckBackup reports whether the named backup of the database at path can be restored, and how many plans
+// CheckBackup reports whether the named backup of the database at path can be restored, its file, and how many plans
 // it has. It's what Restore does before it changes anything.
-func CheckBackup(ctx context.Context, path, name string) (plans int, err error) {
-	_, plans, remove, err := checkedBackup(ctx, path, name)
+func CheckBackup(ctx context.Context, path, name string, o BackupOptions) (file string, plans int, err error) {
+	if file, err = o.find(path, name); err != nil {
+		return "", 0, err
+	}
+	o.Restoring = file
+	_, plans, remove, err := checkedBackup(ctx, path, name, o)
 	if err == nil {
 		remove()
 	}
-	return plans, err
+	return file, plans, err
 }
 
 // Restore puts the named backup back in place of everything in the database, history included, after copying
@@ -218,11 +161,13 @@ func (s *Store) Restore(ctx context.Context, name string) (saved string, plans i
 		return "", 0, err
 	}
 	defer release()
-	from, plans, remove, err := checkedBackup(ctx, s.path, name)
+	from, plans, remove, err := checkedBackup(ctx, s.path, name, s.backups)
 	if err != nil {
 		return "", 0, err
 	}
 	defer remove()
+	o := s.backups
+	o.Warn = s.warn
 	used, err := db.New(s.db).AnyChange(ctx)
 	if err != nil {
 		return "", 0, err
@@ -236,34 +181,16 @@ func (s *Store) Restore(ctx context.Context, name string) (saved string, plans i
 		if err != nil {
 			return "", 0, err
 		}
-		saved = "v" + strconv.FormatInt(version, 10) + "-" + time.Now().UTC().Format(backupTime)
-		if err := copyDB(ctx, s.db, s.path+".bak-"+saved); err != nil {
+		saved = prerestoreName(version, time.Now())
+		if _, err := o.save(ctx, s.db, s.path, saved); err != nil {
 			return "", 0, fmt.Errorf("back up the database as it is now: %w", err)
 		}
 	}
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return saved, 0, err
-	}
-	defer conn.Close() //nolint:errcheck // returns the connection to the pool
-	err = conn.Raw(func(c any) error {
-		dst, ok := c.(interface {
-			NewRestore(string) (*sqlite.Backup, error)
-		})
-		if !ok {
-			return errors.New("the SQLite driver has no restore")
-		}
-		dsn, _, _ := strings.Cut(DSN(from), "?") // the escaped path, without the pragmas
-		b, err := dst.NewRestore(dsn)
-		if err != nil {
-			return err
-		}
-		_, err = b.Step(-1) // every page, in one transaction
-		return errors.Join(err, b.Finish())
-	})
-	if err != nil {
+	if err := replaceContent(ctx, s.db, from); err != nil {
 		return saved, 0, fmt.Errorf("restore %s: %w", name, err)
 	}
-	pruneBackups(s.path)
+	if saved != "" {
+		o.pruneAuto(s.path, saved, time.Now())
+	}
 	return saved, plans, nil
 }

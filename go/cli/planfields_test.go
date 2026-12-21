@@ -82,7 +82,7 @@ func TestPlansUpdateCreated(t *testing.T) {
 		}
 	}
 	var doc map[string]any
-	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", basicID, "--db", db)), &doc); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", "--json", basicID, "--db", db)), &doc); err != nil {
 		t.Fatal(err)
 	}
 	doc["plan"].(map[string]any)["created_at"] = nil

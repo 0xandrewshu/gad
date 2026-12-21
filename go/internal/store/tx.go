@@ -436,10 +436,28 @@ func (t *Tx) deleteAmong(ctx context.Context, id string, going []string) (plan.D
 	if err := t.refuseHeldElsewhere(ctx, doc, going); err != nil {
 		return plan.Document{}, err
 	}
+	if err := t.keepAskedPlan(doc); err != nil {
+		return plan.Document{}, err
+	}
 	if _, err := t.q.DeletePlan(ctx, id); err != nil {
 		return plan.Document{}, err
 	}
 	return doc, nil
+}
+
+// keepAskedPlan refuses to delete a plan that still has a question or an action open for the user, unless the user makes the change (ForUser). Deleting a plan deletes its questions, which only the user
+// may delete one by one (keepAsked), and the user may be about to answer one. Archive the plan instead.
+func (t *Tx) keepAskedPlan(doc plan.Document) error {
+	if t.ForUser() {
+		return nil
+	}
+	for _, b := range doc.Blockers {
+		if onUser(string(b.Kind)) && b.ResolvedAt == nil {
+			return fmt.Errorf("plan %s can't be deleted: %s %s is open for the user. Archive it instead "+
+				"(gad plans update <plan> '{\"status\": \"archived\"}'), or ask the user to delete it", doc.Plan.Slug, b.Kind, b.Slug)
+		}
+	}
+	return nil
 }
 
 // unlinkDropped does to the document what deleting the tasks it drops (stored tasks of this plan

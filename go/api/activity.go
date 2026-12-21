@@ -2,22 +2,19 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 
 	"gad/internal/activity"
 	"gad/internal/plan"
 	"gad/internal/store"
 )
 
-// activityPage is how many entries GET /api/activity sends at once.
-const activityPage = 100
-
 // Activity is GET /api/activity: a page of what was done to the plans, newest first.
 type Activity struct {
 	Entries []ActivityEntry `json:"entries"`
-	Next    string          `json:"next,omitempty"` // the `after` of the next page, left out on the last one
+	Total   int             `json:"total"` // how many there are on every page together
 }
 
 // ActivityEntry is what one session did to one plan within a short time.
@@ -66,9 +63,13 @@ type ActivityChange struct {
 	At      string `json:"at"`
 }
 
-// getActivity is GET /api/activity?plan=&repo=&tag=&not_tag=&who=user|agent&kind=&machine=<id>&after=. tag and
-// not_tag repeat, as on GET /api/v1/plans: the plans with any of the tags, and none of the not_tags.
+// getActivity is GET /api/activity?plan=&repo=&tag=&not_tag=&who=user|agent&kind=&machine=<id>&page=1&size=25.
+// tag and not_tag repeat, as on GET /api/v1/plans: the plans with any of the tags, and none of the not_tags.
 func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
+	p, ok := pagingOf(w, r)
+	if !ok {
+		return
+	}
 	f := store.ActivityFilter{Plan: r.FormValue("plan"), Repo: r.FormValue("repo")}
 	f.Tags, f.NotTags = r.Form["tag"], r.Form["not_tag"] // FormValue parsed the form
 	switch who := r.FormValue("who"); who {
@@ -116,26 +117,35 @@ func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		groups = groups[firstAfter(groups, r.FormValue("after")):]
+		if machine != "" {
+			groups = slices.DeleteFunc(groups, func(g store.ActivityGroup) bool {
+				m := g.Changes[0].MachineID
+				return m == nil || *m != machine
+			})
+		}
 		if rows := kind.Rows(); rows != nil {
 			if groups, err = a.Wrote(r.Context(), groups, rows...); err != nil {
 				return err
 			}
 		}
-		for _, g := range groups {
+		if kind != "" {
+			var of []store.ActivityGroup
+			for _, g := range groups {
+				k, err := c.kindOf(r.Context(), a, g)
+				if err != nil {
+					return err
+				}
+				if k == kind {
+					of = append(of, g)
+				}
+			}
+			groups = of
+		}
+		page.Total = len(groups)
+		for _, g := range on(p, groups) {
 			d, err := describe(r.Context(), a, g)
 			if err != nil {
 				return err
-			}
-			if kind != "" && d.Kind != kind {
-				continue
-			}
-			if m := g.Changes[0].MachineID; machine != "" && (m == nil || *m != machine) {
-				continue
-			}
-			if len(page.Entries) == activityPage {
-				page.Next = page.Entries[activityPage-1].ID
-				break
 			}
 			e, err := entry(r.Context(), a, g, d, places)
 			if m := g.Changes[0].MachineID; m != nil {
@@ -168,20 +178,19 @@ func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 // entryID is an entry's newest change and its plan, since one change can touch several plans.
 func entryID(g store.ActivityGroup) string { return g.Changes[0].ID + "." + g.PlanID }
 
-// firstAfter is the index of the entry after the one with this ID. That entry has another ID if its session
-// has changed the plan again since, and then it's the first one older than it was.
-func firstAfter(groups []store.ActivityGroup, id string) int {
-	if id == "" {
-		return 0
+// kindOf is what an entry is mostly about. That takes reading its rows, which is slow for every entry there is, so it's
+// kept: history is only added to, and an entry that grew is another one here.
+func (c Config) kindOf(ctx context.Context, a *store.Activity, g store.ActivityGroup) (activity.Kind, error) {
+	key := fmt.Sprint(entryID(g), g.Changes[len(g.Changes)-1].ID, len(g.Changes))
+	if k, ok := c.kinds.Load(key); ok {
+		return k.(activity.Kind), nil
 	}
-	if i := slices.IndexFunc(groups, func(g store.ActivityGroup) bool { return entryID(g) == id }); i >= 0 {
-		return i + 1
+	d, err := describe(ctx, a, g)
+	if err != nil {
+		return "", err
 	}
-	change, _, _ := strings.Cut(id, ".")
-	if i := slices.IndexFunc(groups, func(g store.ActivityGroup) bool { return g.Changes[0].ID < change }); i >= 0 {
-		return i
-	}
-	return len(groups)
+	c.kinds.Store(key, d.Kind)
+	return d.Kind, nil
 }
 
 func describe(ctx context.Context, a *store.Activity, g store.ActivityGroup) (activity.Description, error) {

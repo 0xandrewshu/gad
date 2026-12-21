@@ -181,8 +181,9 @@ backups too, for good: `gad uninstall --all --yes`.
 
 ## Security
 
-Read [SECURITY.md](SECURITY.md). The agents that the web page starts have a full shell, as you,
-with your own Claude Code login and plan.
+Read [SECURITY.md](SECURITY.md). By default gad starts no agent: what you send on the web page waits for your own
+agent session, which picks it up with `/gad-respond` and the `gad` command line. The agents that `gad serve` can start
+instead (`serve.agents = true`) have a full shell, as you, with your own Claude Code login and plan.
 
 ## Development
 
@@ -191,7 +192,7 @@ Needs Go 1.21 or later, and Node 22.12 or later for the web UI.
 ```sh
 make tools hooks   # install the pinned tools and the git hooks
 make ui dev        # build the web UI and bin/gad, and give the checkout a database of its own
-bin/gad serve --db repo   # show the plans in a web page, reloading as you edit the code
+bin/gad serve             # show the plans in a web page, reloading as you edit the code
 make ci            # the checks CI runs
 ```
 

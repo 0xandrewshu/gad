@@ -13,6 +13,7 @@
 #
 # Precedence, highest first: a flag (--db, --server), then an env var (GAD_DB, GAD_SERVER, GAD_ACTOR,
 # GAD_LOG_LEVEL, GAD_UI_PORT, GAD_API_PORT), then the repo layer, then this file, then the built-in default.
+# For the database, a gad built in a checkout of gad uses that checkout's own before it looks here.
 # `gad config show` prints every resolved value and where it came from.
 #
 # Every key is optional. Each line below that is commented out shows the built-in default.
@@ -20,6 +21,20 @@
 [db]
 # The SQLite database. Built-in default: gad.db in this directory.
 # path = "gad.db"
+#
+# Backups of the database (docs/cli.md, "Backups"). These three are read from this global file only. A gad from before
+# they existed refuses to run with one of them set: update every gad on this machine first, builds in checkouts
+# included. Restart gad serve after a change.
+#
+# How many backups made with `gad db backup` stay. Past that, a new one deletes the oldest. 1 to 1000.
+# max_manual_backups = 10
+# How many of the daily ones (before each day's first write) and those from before a restore stay, together. 1 to 1000.
+# Of those from before an upgrade, the newest 5 always stay.
+# max_auto_backups = 20
+# Where backups of the database above go, such as a folder on another disk. ~/ works. Built-in default: beside the
+# database. gad doesn't create the folder: while it isn't there, backups go beside the database, with a warning. Give
+# each database a folder of its own, also when two machines share a disk. A repo's own database keeps its backups beside it.
+# backup_folder = "/mnt/backup/gad"
 
 [server]
 # Send commands to a gad server on another machine instead of using a database on this one: the name of
@@ -58,7 +73,7 @@
 # repo's binary only when the repo root is a listed directory or sits under one, but not inside
 # another git repo there (a clone in a checkout's tmp/, a submodule): that one has to be listed
 # by itself. A checkout's own worktrees count, wherever they are. An
-# untrusted repo's config applies only a db.path inside the repo, and gad warns on every command
+# untrusted repo's config applies only a db.path inside the repo, or db.use, and gad warns on every command
 # there, naming the keys it ignored. Listing a parent directory trusts every repo and
 # worktree under it: "~/code" also covers sibling worktrees such as
 # ~/code/myrepo-my-branch. Entries must be absolute or start with ~/, and symlinks are
@@ -100,8 +115,8 @@
 
 [serve]
 # gad serve, and the daemon, always open two ports, both on 127.0.0.1 only. serve.port shows the page; serve.api_port
-# answers gad on other machines, and has no page. Env GAD_UI_PORT and GAD_API_PORT set them. A trusted repo can also keep
-# those two lines in .config/gad/env (gitignored), to give each worktree its own: they beat both config files.
+# answers gad on other machines, and has no page. A trusted repo's config.toml can set its own, to give each checkout its
+# own ports. Env GAD_UI_PORT and GAD_API_PORT still beat both, but are deprecated.
 # port = 8989
 # api_port = 8990
 # The names `gad serve` answers to besides localhost and 127.0.0.1, such as the one a TLS proxy in front of it passes on
@@ -112,7 +127,8 @@
 # false: gad serve runs no agents itself. A question you submit on its page then goes only to a client machine that
 # runs gad daemon and has the plan's repo; when none is polling, it comes back to you to submit again. Before any
 # client machine has polled, it waits for the next agent on the plan. A request (the Requests page) is only ever
-# run by this server's own agents, so false leaves requests waiting. Global config only.
+# run by this server's own agents, so false leaves requests waiting. This one is for a gad serve on the shared
+# database: one on a checkout's own goes by serve.agents in that checkout's config.toml, and runs none without it.
 # agents = true
 
 # An installed gad updates itself: at most once in check_hours, a command looks for a new release in the
@@ -124,3 +140,13 @@
 # [update]
 # auto = true
 # check_hours = 24      # 1 to 8760
+#
+# Which builds `gad update` installs, and gad says are out: "release" (releases only), "rc" (also alpha, beta and rc
+# builds) or "dev" (also dev builds). The rc and dev builds don't mix: each channel goes on to the release they
+# come before. The background check installs only releases, whatever the channel.
+# channel = "release"
+# The GitHub repos, as owner/name, that the rc and dev channels' builds come from, such as a private one: gad asks
+# it with your token (GH_TOKEN, GITHUB_TOKEN or gh's login). Releases come only from gad's own repo. Built-in
+# default: gad's own repo.
+# rc_repo = "acme/gad-dev"
+# dev_repo = "acme/gad-dev"

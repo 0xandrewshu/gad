@@ -37,7 +37,8 @@ export type Entry = {
   machine?: { id: string; name: string } // the machine of its last change, by its name now
 }
 
-export type ActivityPage = { entries: Entry[]; next?: string }
+/** A page of the entries, and how many there are in all. */
+export type ActivityPage = { entries: Entry[]; total: number }
 
 export type UndoRow = { entity: string; row_id: string; plan_id: string; ref: string; op: 'update' | 'delete' | 'create'; fields?: string[]; was?: string }
 export type UndoConflict = { entity: string; row_id: string; ref: string; field?: string; why: string; old?: unknown; now?: unknown }
@@ -86,8 +87,8 @@ export function writeView(v: View): string {
   return s ? `?${s}` : ''
 }
 
-/** GET /api/activity's address for the filters the server applies: the tags as tag or not_tag, one a tag. */
-export function activityPath(v: View, after = ''): string {
+/** GET /api/activity's address for a page, with the filters the server applies: the tags as tag or not_tag, one a tag. */
+export function activityPath(v: View, page: number, size: number): string {
   const q = new URLSearchParams()
   if (v.who) q.set('who', v.who)
   if (v.kind) q.set('kind', v.kind)
@@ -95,9 +96,9 @@ export function activityPath(v: View, after = ''): string {
   if (v.repo) q.set('repo', v.repo)
   for (const t of v.tags) q.append(v.tagMode === 'only' ? 'tag' : 'not_tag', t)
   if (v.machine) q.set('machine', v.machine)
-  if (after) q.set('after', after)
-  const s = q.toString()
-  return `/api/activity${s ? `?${s}` : ''}`
+  q.set('page', String(page))
+  q.set('size', String(size))
+  return `/api/activity?${q}`
 }
 
 /** Who made an entry's changes: the user, or a session, or what gad itself did. One group a session. */

@@ -48,7 +48,7 @@ func TestHostileValuesStoredLiterally(t *testing.T) {
 func TestHostileKeysRejected(t *testing.T) {
 	t.Parallel()
 	db := basicDB(t)
-	before := mustRun(t, "plans", "get", basicID, "--db", db)
+	before := mustRun(t, "plans", "get", "--json", basicID, "--db", db)
 	for _, tc := range []struct {
 		name  string
 		stdin string
@@ -87,7 +87,7 @@ func TestHostileKeysRejected(t *testing.T) {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q, want %q", tc.name, code, out, stderr, tc.want)
 		}
 	}
-	if got := mustRun(t, "plans", "get", basicID, "--db", db); got != before {
+	if got := mustRun(t, "plans", "get", "--json", basicID, "--db", db); got != before {
 		t.Error("a rejected input changed the plan")
 	}
 }

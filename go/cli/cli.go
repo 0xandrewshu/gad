@@ -20,6 +20,7 @@ import (
 
 	"gad/internal/config"
 	"gad/internal/gitrepo"
+	"gad/internal/ops"
 	"gad/internal/plan"
 	"gad/internal/release"
 	"gad/internal/service"
@@ -212,22 +213,33 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"push": runSyncPush,
 	},
 	"db": {
+		"backup":         runBackup,
 		"backup-ls":      runListBackups,
 		"backup-restore": runRestoreBackup,
 		"clear-repo":     runRepoDBClear,
 		"copy-global":    runRepoDBCopyGlobal,
+		"migrate":        runMigrate,
 		"set-config":     runRepoDBSetConfig,
+	},
+	"inbox": {
+		"wait": runInboxWait,
 	},
 	"runs": {
 		"list":  runListRuns,
 		"start": runStartRun,
 	},
 	"requests": {
-		"cancel": runCancelRequest,
-		"create": runCreateRequest,
-		"get":    runGetRequest,
-		"list":   runListRequests,
-		"update": runUpdateRequest,
+		"apply":   runApplyRequest,
+		"cancel":  runCancelRequest,
+		"create":  runCreateRequest,
+		"discard": runDiscardRequest,
+		"get":     runGetRequest,
+		"list":    runListRequests,
+		"propose": runProposeRequest,
+		"reopen":  runReopenRequest,
+		"retry":   runRetryRequest,
+		"unlink":  runUnlinkRequest,
+		"update":  runUpdateRequest,
 	},
 	"workspaces": {
 		"get":  runGetWorkspace,
@@ -251,6 +263,9 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 func Run(env Env, args []string) int {
 	return logged(env, args, dispatch)
 }
+
+// lookalikes are words that aren't commands but that people type for one: each names the command it suggests.
+var lookalikes = map[string]string{"upgrade": "update"}
 
 // dispatch runs the command args names, or answers a request for help.
 func dispatch(env Env, args []string) int {
@@ -281,6 +296,10 @@ func dispatch(env Env, args []string) int {
 	noun := args[0]
 	verbs, ok := commands[noun]
 	if !ok {
+		if meant, ok := lookalikes[noun]; ok {
+			env.cmd = meant
+			return usageError(env, "unknown command %q. Did you mean gad %s?", noun, meant)
+		}
 		return usageError(env, "unknown noun %q (nouns: %s)", noun, strings.Join(helpNouns(), ", "))
 	}
 	env.cmd = noun
@@ -418,21 +437,24 @@ func dbFlag(env Env, fs *flag.FlagSet) *string {
 	if env.change != nil {
 		fs.StringVar(&env.change.Actor, "actor", env.change.Actor, "who is writing, recorded on each change (env GAD_ACTOR; default unknown)")
 		fs.StringVar(&env.change.Session, "session", env.change.Session, "the session writing, recorded on each change (env GAD_SESSION, else CLAUDE_CODE_SESSION_ID; GAD_SESSION=human for a person)")
+		fs.StringVar(&env.change.UserAsked, "user-asked", env.change.UserAsked, "the user's own words asking for this change: an agent's change to a plan's Agent Instructions needs them")
 	}
 	db := &def
-	fs.Var(&dbValue{path: db, env: env}, "db", "SQLite database path, or repo for this checkout's own, .config/gad/gad.db (env GAD_DB, else db.path in .config/gad/config.toml or ~/.config/gad/config.toml)")
+	fs.Var(&dbValue{path: db, env: env}, "db", "SQLite database path, or repo for this checkout's own, .config/gad/gad.db, or global for the one every checkout shares (env GAD_DB, else db.path or db.use in .config/gad/config.toml, else a gad built in a checkout uses that checkout's own and an installed one the shared one)")
 	if env.refs != nil {
 		env.refs.db = db
 	}
 	return db
 }
 
-// repoDB is the --db value that names the checkout's own database, RepoDB.
-const repoDB = "repo"
+// The --db values that aren't a path: repoDB names the checkout's own database (config.Resolved.LocalDB), and globalDB
+// the one every checkout shares.
+const (
+	repoDB   = config.UseRepo
+	globalDB = config.UseGlobal
+)
 
-// dbValue is --db: a path, or repo for the checkout's own database, as if db.path in its
-// .config/gad/config.toml said so. It's the way round mayUpgrade's refusal for a checkout whose
-// migrations aren't released yet.
+// dbValue is --db: a path, repo or global.
 type dbValue struct {
 	path *string
 	env  Env
@@ -446,12 +468,18 @@ func (v *dbValue) String() string {
 }
 
 func (v *dbValue) Set(s string) error {
-	if s == repoDB {
+	switch s {
+	case repoDB:
 		p, err := v.env.repoDB()
 		if err != nil {
 			return err
 		}
 		s = p
+	case globalDB:
+		if v.env.Config == nil || v.env.Config.SharedDB == "" {
+			return errors.New("--db global: no config loaded, so gad can't tell where the shared database is")
+		}
+		s = v.env.Config.SharedDB
 	}
 	*v.path = s
 	if v.env.dbSet != nil {
@@ -460,13 +488,13 @@ func (v *dbValue) Set(s string) error {
 	return nil
 }
 
-// repoDB is the checkout's own database: .config/gad/gad.db in the repo whose .config/gad/config.toml
-// gad read.
+// repoDB is the checkout's own database: .config/gad/gad.db in the one this gad was built in, else in the repo whose
+// .config/gad/config.toml gad read.
 func (env Env) repoDB() (string, error) {
-	if env.Config == nil || env.Config.RepoRoot == "" {
+	if env.Config == nil || env.Config.LocalRoot() == "" {
 		return "", fmt.Errorf("--db %s: no %s/%s in this directory or above, so no checkout's database to use", repoDB, config.RepoDir, config.FileName)
 	}
-	return filepath.Join(env.Config.RepoRoot, config.RepoDir, config.DBName), nil
+	return env.Config.LocalDB(), nil
 }
 
 // forceFlag registers --force on a command that saves task statuses: it keeps a status that
@@ -496,6 +524,11 @@ func noServer(env Env, path string) error {
 // never be merged, and every other gad would refuse the database from then on. The same goes for a prerelease,
 // whose migration may still change. An installed release may, and so may any gad with another database.
 func mayUpgrade(env Env, path string, from, to int64) error {
+	return mayMigrate(env, path, from, to, false)
+}
+
+// mayMigrate is mayUpgrade, except that with asked, a prerelease may upgrade the shared database: gad db migrate asks.
+func mayMigrate(env Env, path string, from, to int64, asked bool) error {
 	if env.Config == nil || !sameFile(path, env.Config.SharedDB) {
 		return nil
 	}
@@ -504,17 +537,105 @@ func mayUpgrade(env Env, path string, from, to int64) error {
 		return fmt.Errorf("%s is the shared database, and gad can't tell if this is an installed gad, the only one that may upgrade it: %w", path, err)
 	}
 	if !ok {
-		if v := buildVersion(); prerelease(v) {
-			return fmt.Errorf("%s is the shared database, at version %d, and this gad, the prerelease %s, would upgrade it to %d. "+
-				"Only a full release may do that. %s", path, from, v, to, prereleaseHelp)
+		if v := buildVersion(); prerelease(v) && !asked {
+			return &PrereleaseMigrationError{Path: path, Version: v, From: from, To: to, Back: env.lastRelease()}
 		}
 		return nil
 	}
 	return fmt.Errorf("%s is the shared database, at version %d, and this gad, built in %s, would upgrade it to %d. "+
 		"Only an installed gad may do that. If this checkout's migrations are in a release, install it (docs/releasing.md) and run "+
-		"GAD_DELEGATED=1 gad plans list. If not, give the checkout its own database: run bin/gad with --db %s (bin/gad serve --db %s), "+
-		"or set db.path in its %s/%s",
-		path, from, root, to, repoDB, repoDB, config.RepoDir, config.FileName)
+		"GAD_DELEGATED=1 gad plans list --db global. If not, %s", path, from, root, to, env.useOwnDB())
+}
+
+// useOwnDB says how a gad built in a checkout gets off the shared database, which it uses only when told to.
+func (env Env) useOwnDB() string {
+	if env.Config.BuildRoot == "" { // a gad kept in another project: the shared database is its default
+		return "give the repo its own database, with --db " + repoDB
+	}
+	return "use this checkout's own database, the default: leave out --db " + globalDB + " and GAD_DB, " +
+		"and if its config picks the shared one, run gad db set-config default"
+}
+
+// tooNew rewords a store.NewerError for a gad built in a checkout: it isn't updated but rebased and built again, and its
+// own database can be one that another branch's build upgraded.
+func (env Env) tooNew(err error) error {
+	var e *store.NewerError
+	if env.Config == nil || env.Config.BuildRoot == "" || !errors.As(err, &e) {
+		return err
+	}
+	switch {
+	case samePath(e.Path, env.Config.SharedDB):
+		return fmt.Errorf("%s is the shared database, at version %d, and this gad, built in %s, only knows versions up to %d: "+
+			"rebase this checkout's branch onto main, then run make gad", e.Path, e.Have, env.Config.BuildRoot, e.Known)
+	case samePath(e.Path, env.Config.LocalDB()):
+		return fmt.Errorf("%s is this checkout's own database, at version %d, and this gad only knows versions up to %d: "+
+			"a build of another branch upgraded it. To replace it with a copy of the shared one, which drops what was saved only in it: "+
+			"%s db copy-global --force", e.Path, e.Have, e.Known, ops.ShellArg(env.exe()))
+	}
+	return err
+}
+
+// fillLocal makes the checkout's own database as a copy of the shared one, when path is that database and it's missing.
+// Nothing to copy is fine: it then starts empty, made under the copy's lock (store.CreateEmpty). It's for a checkout of
+// gad only (config.Resolved.CopiesGlobal).
+func fillLocal(env Env, path string) error {
+	c := env.Config
+	if c == nil || !c.CopiesGlobal() || !samePath(path, c.LocalDB()) || samePath(path, c.SharedDB) || exists(path) {
+		return nil
+	}
+	if fi, err := os.Stat(c.SharedDB); errors.Is(err, os.ErrNotExist) || err == nil && fi.Size() == 0 {
+		return store.CreateEmpty(path)
+	} else if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	have, known, err := store.Version(ctx, c.SharedDB)
+	if err != nil {
+		return fmt.Errorf("read the version of %s, to copy it: %w", c.SharedDB, err)
+	}
+	if have > known {
+		return env.tooNew(&store.NewerError{Path: c.SharedDB, Have: have, Known: known})
+	}
+	switch err := store.CopyFile(ctx, c.SharedDB, path); {
+	case errors.Is(err, os.ErrExist): // another gad made it meanwhile
+		return nil
+	case err != nil:
+		return fmt.Errorf("copy the shared database %s to this checkout's own: %w", c.SharedDB, err)
+	}
+	fmt.Fprintf(env.Stderr, "gad: made this checkout's own database, %s, as a copy of the shared one, %s\n", path, c.SharedDB) //nolint:errcheck // stderr: nowhere left to report a failed write
+	return nil
+}
+
+// PrereleaseMigrationError is a prerelease's refusal to migrate the shared database by itself: gad db migrate does it.
+// gad serve tells it apart, to stay down until then.
+type PrereleaseMigrationError struct {
+	Path     string // the shared database
+	Version  string // this gad's
+	From, To int64  // the database's version, and the one this gad needs
+	Back     string // the release to go back to, or "" when gad doesn't know one
+}
+
+func (e *PrereleaseMigrationError) Error() string {
+	back := "gad update --version <a release>"
+	if e.Back != "" {
+		back = "gad update --version " + e.Back
+	}
+	return fmt.Sprintf("this gad, %s, needs database version %d, and %s is at version %d. A prerelease doesn't migrate the "+
+		"shared database by itself: its migrations can still change before the release, and once they're applied, gads "+
+		"older than %s refuse the database. To apply them, after a backup: gad db migrate. To go back instead: %s",
+		e.Version, e.To, e.Path, e.From, e.Version, back)
+}
+
+// lastRelease is the newest release that the update checks found, as gad update --version takes it, or "".
+func (env Env) lastRelease() string {
+	if env.Config == nil {
+		return ""
+	}
+	v, ok := release.ParseVersion(release.LoadState(env.Config.GlobalDir).Latest)
+	if !ok || v.Prerelease() {
+		return ""
+	}
+	return plainVersion(v)
 }
 
 // prereleaseHelp is what to do when a prerelease is refused the shared database.
@@ -527,9 +648,23 @@ func prerelease(version string) bool {
 	return ok && v.Prerelease()
 }
 
+// isShared reports whether path is the shared database, which may not be there.
+func isShared(env Env, path string) (bool, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	shared := env.Config.SharedDB
+	return abs == filepath.Clean(shared) || sameFile(abs, shared) ||
+		(filepath.Base(abs) == filepath.Base(shared) && sameFile(filepath.Dir(abs), filepath.Dir(shared))), nil
+}
+
 // mayCreate refuses to let a gad built in a checkout, or a prerelease, create the shared database, for the same reason. An
 // empty file counts as missing: SQLite makes one on the way to a database.
-func mayCreate(env Env, path string) error {
+func mayCreate(env Env, path string) error { return mayCreateAs(env, path, false) }
+
+// mayCreateAs is mayCreate, except that with asked, a prerelease may create the shared database: gad db migrate asks.
+func mayCreateAs(env Env, path string, asked bool) error {
 	if env.Config == nil {
 		return nil
 	}
@@ -538,31 +673,76 @@ func mayCreate(env Env, path string) error {
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
+	if same, err := isShared(env, path); err != nil || !same {
 		return err
-	}
-	shared := env.Config.SharedDB
-	same := abs == filepath.Clean(shared) || sameFile(abs, shared) ||
-		(filepath.Base(abs) == filepath.Base(shared) && sameFile(filepath.Dir(abs), filepath.Dir(shared)))
-	if !same {
-		return nil
 	}
 	root, ok, err := env.Config.BuiltIn(env.exe(), env.Getenv("HOME"))
 	if err != nil {
 		return fmt.Errorf("%s is the shared database, and gad can't tell if this is an installed gad, the only one that may create it: %w", path, err)
 	}
 	if !ok {
-		if v := buildVersion(); prerelease(v) {
+		if v := buildVersion(); prerelease(v) && !asked {
 			return fmt.Errorf("%s is the shared database, which doesn't exist yet, and this gad, the prerelease %s, would create it. "+
-				"Only a full release may do that. %s", path, v, prereleaseHelp)
+				"A prerelease doesn't by itself: once it has, gads older than it refuse the database. To create it anyway: gad db migrate. %s",
+				path, v, prereleaseHelp)
 		}
 		return nil
 	}
 	return fmt.Errorf("%s is the shared database, which doesn't exist yet, and this gad, built in %s, would create it. "+
 		"Only an installed gad may do that. Run this command with the installed one (docs/releasing.md): GAD_DELEGATED=1 gad ... "+
-		"Or give the checkout its own database: run bin/gad with --db %s (bin/gad serve --db %s), or set db.path in its %s/%s",
-		path, root, repoDB, repoDB, config.RepoDir, config.FileName)
+		"Or %s", path, root, env.useOwnDB())
+}
+
+// samePath is sameFile, also for a file that doesn't exist yet.
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return absA == absB || sameFile(absA, absB) ||
+		filepath.Base(absA) == filepath.Base(absB) && sameFile(filepath.Dir(absA), filepath.Dir(absB))
+}
+
+// refreshLocal brings the checkout's own database up to date with the shared one for `gad serve`, when path is that
+// database. One that can't be is served as it is, with a warning. A missing one is made when it's opened (fillLocal).
+func refreshLocal(env Env, path string) {
+	c := env.Config
+	if c == nil || c.BuildRoot == "" || !samePath(path, c.LocalDB()) || samePath(path, c.SharedDB) || !exists(path) {
+		return
+	}
+	warn := func(format string, a ...any) {
+		fmt.Fprintf(env.Stderr, "gad: warning: this checkout's own database, %s, %s\n", path, fmt.Sprintf(format, a...)) //nolint:errcheck // stderr: nowhere left to report a failed write
+	}
+	if fi, err := os.Stat(c.SharedDB); errors.Is(err, os.ErrNotExist) || err == nil && fi.Size() == 0 {
+		return // nothing to bring it up to date with
+	} else if err != nil {
+		warn("couldn't be brought up to date with the shared one: %v", err)
+		return
+	}
+	writes := func(n int) string {
+		if n == 1 {
+			return "1 write"
+		}
+		return fmt.Sprintf("%d writes", n)
+	}
+	r, err := store.Refresh(context.Background(), c.SharedDB, path, backupOptions(env, path))
+	var newer *store.NewerError
+	switch {
+	case errors.As(err, &newer) && samePath(newer.Path, path):
+		// Opening it refuses it and says what to do, unless dev mode builds a gad that knows its version first.
+	case err != nil:
+		warn("couldn't be brought up to date with the shared one: %v", env.tooNew(err))
+	case r.State == store.RefreshDone:
+		fmt.Fprintf(env.Stderr, "gad: brought this checkout's own database, %s, up to date with the shared one, which was %s ahead; a backup from before is at %s\n", path, writes(r.Behind), r.Backup) //nolint:errcheck // stderr: nowhere left to report a failed write
+	case r.State == store.RefreshInUse:
+		warn("is %s behind the shared one, and stays so because another gad has it open. To bring it up to date, stop that one and run gad serve again", writes(r.Behind))
+	case r.State == store.RefreshOwn:
+		warn("is %s behind the shared one, and stays so because it has %s of its own. To replace it and drop those: %s db copy-global --force", writes(r.Behind), writes(r.Own), ops.ShellArg(env.exe()))
+	}
 }
 
 func sameFile(a, b string) bool {
@@ -577,7 +757,15 @@ func sameFile(a, b string) bool {
 // openStore opens (creating if needed) the database at path, recording env's actor and command
 // on what it writes, and printing each status the blocked sync moves as a warning.
 func openStore(env Env, path string) (*store.Store, error) {
+	return openStoreWith(env, path, backupOptions(env, path))
+}
+
+// openStoreWith is openStore with other options for the database's backups.
+func openStoreWith(env Env, path string, o store.BackupOptions) (*store.Store, error) {
 	if err := noServer(env, path); err != nil {
+		return nil, err
+	}
+	if err := fillLocal(env, path); err != nil {
 		return nil, err
 	}
 	if err := mayCreate(env, path); err != nil {
@@ -587,9 +775,9 @@ func openStore(env Env, path string) (*store.Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create the database's directory: %w", err)
 	}
-	st, err := store.OpenIf(context.Background(), path, func(from, to int64) error { return mayUpgrade(env, path, from, to) })
+	st, err := store.OpenIf(context.Background(), path, func(from, to int64) error { return mayUpgrade(env, path, from, to) }, o)
 	if err != nil {
-		return st, err
+		return st, env.tooNew(err)
 	}
 	if b := st.Backup(); b != "" {
 		fmt.Fprintf(env.Stderr, "gad: upgraded %s; a backup from before is at %s\n", path, b) //nolint:errcheck // stderr: nowhere left to report a failed write
@@ -644,10 +832,13 @@ func (env Env) newID() string {
 // errNoDB is returned by openExisting when the database file doesn't exist.
 var errNoDB = errors.New("no database")
 
-// openExisting opens the database at path, but never creates one: commands that only read or
+// openExisting opens the database at path, but never creates an empty one: commands that only read or
 // change stored plans have nothing to do without it.
 func openExisting(env Env, path string) (*store.Store, error) {
 	if err := noServer(env, path); err != nil {
+		return nil, err
+	}
+	if err := fillLocal(env, path); err != nil {
 		return nil, err
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {

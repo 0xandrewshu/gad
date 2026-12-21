@@ -100,7 +100,7 @@ func TestTasksMove(t *testing.T) {
 
 	// Refused, changing nothing: a ✅ task, the ⏩ original, a phase of its own plan, a
 	// taken slug, a slug outside the phase, no phase_id and an unknown key.
-	before := mustRun(t, "plans", "get", "pb", "--db", db)
+	before := mustRun(t, "plans", "get", "--json", "pb", "--db", db)
 	for _, tc := range []struct{ id, body, want string }{
 		{"pa:1.1", `{"phase_id": "pb:1"}`, "pa 1.1 is completed: only open work moves"},
 		{"pa:2B.1", `{"phase_id": "pb:1"}`, "pa 2B.1 is skipped"},
@@ -115,7 +115,7 @@ func TestTasksMove(t *testing.T) {
 			t.Errorf("move %s %s: exit %d: %s", tc.id, tc.body, code, stderr)
 		}
 	}
-	if after := mustRun(t, "plans", "get", "pb", "--db", db); after != before {
+	if after := mustRun(t, "plans", "get", "--json", "pb", "--db", db); after != before {
 		t.Error("a refused move changed plan pb")
 	}
 
@@ -124,7 +124,7 @@ func TestTasksMove(t *testing.T) {
 	if code != ExitOK || !strings.Contains(out, `"slug": "2B.7"`) || !strings.Contains(stderr, "dry run: nothing saved") {
 		t.Errorf("dry run: exit %d: %s\n%s", code, out, stderr)
 	}
-	if after := mustRun(t, "plans", "get", "pb", "--db", db); after != before {
+	if after := mustRun(t, "plans", "get", "--json", "pb", "--db", db); after != before {
 		t.Error("a dry run changed plan pb")
 	}
 }
@@ -215,7 +215,7 @@ func TestTasksMoveBulk(t *testing.T) {
 	db := basicPair(t)
 	id := func(ref string) string { return decodeTask(t, mustRun(t, "tasks", "get", ref, "--db", db)).ID }
 	a12, a2B1 := id("pa:1.2"), id("pa:2B.1")
-	before := mustRun(t, "plans", "get", "pb", "--db", db)
+	before := mustRun(t, "plans", "get", "--json", "pb", "--db", db)
 
 	// All or none: the second item fails, so the first isn't saved either; the error names it.
 	body := `{"tasks": [{"id": "pa:2B.1", "phase_id": "pb:2B"}, {"id": "pa:1.1", "phase_id": "pb:1"}]}`
@@ -223,7 +223,7 @@ func TestTasksMoveBulk(t *testing.T) {
 	if code != ExitError || !strings.Contains(stderr, "tasks[1] (") || !strings.Contains(stderr, "pa 1.1 is completed") {
 		t.Errorf("exit %d: %s", code, stderr)
 	}
-	if after := mustRun(t, "plans", "get", "pb", "--db", db); after != before {
+	if after := mustRun(t, "plans", "get", "--json", "pb", "--db", db); after != before {
 		t.Error("a failed bulk move changed plan pb")
 	}
 

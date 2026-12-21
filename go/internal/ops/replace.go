@@ -78,7 +78,7 @@ func ReplaceText(ctx context.Context, tx *store.Tx, d Deps, in ReplaceInput) (Re
 	if err != nil {
 		return ReplaceOut{}, err
 	}
-	src := mdplan.Render(before)
+	src := mdplan.RenderOwn(before) // the workflow section is the same in every plan, and can't be changed
 	edited, lines := mdplan.Replace(src, in.Old, in.New)
 	switch {
 	case len(lines) == 0:
@@ -97,8 +97,18 @@ func ReplaceText(ctx context.Context, tx *store.Tx, d Deps, in ReplaceInput) (Re
 	return ReplaceOut{Replaced: res, Summary: fmt.Sprintf("%s: replaced %d; %s", saved.Plan.Slug, res.Replaced, ChangeSummary(before, saved))}, nil
 }
 
-// SeePlan is the hint after a saved plan whose output couldn't be written.
-func SeePlan(id string) string { return "to see the result: gad plans get " + id }
+// SeePlan is the hint after a saved plan whose output couldn't be written: render it, by its slug (or its ID), as an
+// agent reads a plan.
+func SeePlan(ref string) string { return "to see the result: gad plans render " + ref }
+
+// SeePlanOf is SeePlan for a plan named by its slug, or by its ID when it has none or its slug starts with "{", which
+// the command would read as JSON.
+func SeePlanOf(slug, id string) string {
+	if slug == "" || strings.HasPrefix(slug, "{") {
+		return SeePlan(id)
+	}
+	return SeePlan(slug)
+}
 
 // places shows the first few of the given lines of src, each with the heading it's under.
 func places(src []byte, at []int) string {

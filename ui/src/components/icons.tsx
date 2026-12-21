@@ -1,4 +1,4 @@
-import { Ban, Bot, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CirclePause, CircleX, Clock, Hourglass, LoaderCircle, Lock, Send, SkipForward, TriangleAlert, Undo2, type LucideIcon } from 'lucide-react'
+import { Ban, Bot, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CirclePause, CircleX, Clock, FileText, Hourglass, Link, LoaderCircle, Lock, PanelsTopLeft, ScrollText, Send, SkipForward, TriangleAlert, Undo2, type LucideIcon } from 'lucide-react'
 import type { State } from '../needs'
 import type { Mark } from '../states'
 
@@ -33,14 +33,23 @@ const STATES: Record<State, LucideIcon> = {
   back: Hourglass,
   filed: Hourglass,
   ready: Circle,
+  todo: Circle,
   blocked: Ban,
   paused: CirclePause,
 }
 
-/** Where a task stands, in a colour of its own: its words have none. */
+/** Where a task stands, in the colour of its words (.task-state). */
 export function TaskIcon({ state }: { state: State }) {
   const Icon = STATES[state]
-  return <Icon className={`task-${state}`} />
+  return <Icon />
+}
+
+const ARTIFACTS: Record<string, LucideIcon> = { link: Link, log: ScrollText, mock: PanelsTopLeft }
+
+/** What kind of artifact it is: a document, unless it's one of these. */
+export function ArtifactIcon({ kind }: { kind: string }) {
+  const Icon = ARTIFACTS[kind] ?? FileText
+  return <Icon />
 }
 
 /** After a button's words: it opens a menu. */

@@ -45,7 +45,7 @@ func TestFiledIsChecked(t *testing.T) {
 	is("B3", "open/")
 
 	var doc map[string]any
-	if err := json.Unmarshal([]byte(u.run("a", "plans", "get", "p")), &doc); err != nil {
+	if err := json.Unmarshal([]byte(u.run("a", "plans", "get", "--json", "p")), &doc); err != nil {
 		t.Fatal(err)
 	}
 	all := doc["blockers"].([]any)

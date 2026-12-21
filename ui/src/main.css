@@ -110,10 +110,19 @@
   --hover: color-mix(in srgb, var(--pick) 54%, transparent); /* laid over what's under the mouse */
   --focus: light-dark(#55664a, #6c8b41); /* the ring around what the keyboard is on */
   --link: var(--ink); /* links are the text's color, underlined; also picked borders */
-  --pick: light-dark(#d8edbb, #2c3822); /* the picked row or section */
+  --pick: light-dark(#d8edbb, #2c3822); /* the picked row or section, and a green box */
+  --pick-edge: light-dark(#b9d68f, #45582f); /* around a green box */
+  --on-pick: light-dark(#101408, #93ce40); /* marks and strong words on it */
+  --menu: light-dark(#c4e496, #2c3822); /* a menu that hangs from what opens it */
+  --menu-edge: light-dark(#a7c181, #45582f); /* around it, and between its options */
+  --menu-hover: light-dark(#b9d88e, #36452a); /* under the mouse in it */
+  --soft-on-menu: light-dark(#4f4f4f, #b8bcb3); /* secondary text on it */
+  --raised-on-menu: light-dark(#8a2b09, #f29a72); /* priorities on it */
+  --lowered-on-menu: light-dark(#25517a, #8fbbe6);
+  --plan-band: light-dark(#e2e9d9, #0e120b); /* behind a plan's or a request's header and tabs */
   /* What needs you, and the main action: a leaf fill with its edge and the text on it. */
-  --cta: light-dark(#b8eb70, #93ce40);
-  --cta-edge: light-dark(#87b643, #6c8b41);
+  --cta: #93ce40;
+  --cta-edge: light-dark(#829c5e, #6c8b41);
   --on-cta: #101408;
   --cta-button: light-dark(#101609, #111708); /* a button inside a leaf banner */
   --on-cta-button: #ffffff;
@@ -124,6 +133,7 @@
   --done: light-dark(#666666, #9da0a4);
   --run: light-dark(#0f55aa, #c4c6c9); /* an agent at work */
   --bad: light-dark(#c2291e, #e8968d);
+  --bad-bg: light-dark(#c2291e0f, #e8968d24);
   --warn: light-dark(#8a5a00, #f0bd62);
   --warn-bg: light-dark(#fdf3dd, #2f2716);
   --added: light-dark(#1d6b3a, #7fcf9b); /* a diff's and a change's new text */
@@ -137,8 +147,7 @@
   --shadow: rgb(0 0 0 / 0.18);
   --shadow-strong: rgb(0 0 0 / 0.25);
   --shadow-soft: rgb(0 0 0 / 0.08);
-  /* Widths that differ between the themes. */
-  --cta-width: 2px;
+  /* A width that differs between the themes. */
   --tab-width: 2px;
   /* The type: every family, size, weight and line height of text (docs/design.md, "Typography"). */
   --font-text: 'Commissioner', system-ui, sans-serif;
@@ -177,7 +186,6 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --cta-width: 1px;
     --tab-width: 4px;
   }
 }
@@ -205,10 +213,10 @@ a:hover {
 /* Links that are controls, told apart by their shape. */
 :is(.top, .tabs, .contents) a,
 a:is(.btn, .card, .pick, .tag-state, .plan-tag, .away),
-.side a:is(.name, .log) {
+.side a.name {
   text-decoration: none;
 }
-.side a:is(.name, .log):hover {
+.side a.name:hover {
   text-decoration: underline;
 }
 /* One ring for the keyboard. button.link and .fold-toggle are `all: unset`, so they're named to keep it. */
@@ -407,6 +415,91 @@ small code {
   overflow-x: auto;
   margin: var(--gap-block) 0;
 }
+/* A table and its pager (components/Paged.tsx). The pager stays at the window's bottom while its table goes on below it. */
+.paged {
+  margin: var(--gap-block) 0;
+}
+.paged > .scroll {
+  margin: 0;
+}
+.pager {
+  container-type: inline-size;
+  position: sticky;
+  bottom: -1px; /* its height isn't in whole pixels, and at 0 a line of the row below can show under it */
+  z-index: 1;
+  background: var(--bg);
+}
+.pager > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+  padding: var(--pad-row) var(--space-3) calc(var(--pad-row) + 1px);
+  font-variant-numeric: tabular-nums;
+}
+.pager label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.pager select {
+  padding: var(--pad-control) var(--space-3);
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.pages {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.pages button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.2rem;
+  padding: var(--pad-control) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+.pages button.step {
+  padding-inline: var(--space-5);
+  border-color: var(--line);
+}
+.pages button:where(:not([aria-current], [aria-disabled='true'])):hover {
+  border-color: var(--soft);
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+.pages button[aria-current] {
+  background: var(--pick);
+  font-weight: var(--weight-strong);
+}
+.pages .gap {
+  min-width: 1.4rem;
+  color: var(--soft);
+  text-align: center;
+}
+.pages .narrow {
+  display: none;
+}
+@container (max-width: 36rem) {
+  .pages {
+    justify-content: space-between;
+    width: 100%;
+  }
+  .pages .wide {
+    display: none;
+  }
+  .pages .narrow {
+    display: inline;
+  }
+  .pages button.step {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 table {
   border-collapse: collapse;
   width: 100%;
@@ -445,20 +538,28 @@ summary::before {
 details[open] > summary::before {
   transform: rotate(90deg);
 }
-/* Where a task stands: its words beside it have no colour. */
-.task-you {
-  color: var(--you);
-}
-.task-in_progress,
-.task-back,
-.task-filed {
-  color: var(--run);
-}
-.task-completed {
-  color: var(--done);
-}
-:is(.task-skipped, .task-ready, .task-blocked, .task-paused) {
+/* Where a task stands, in the Task List: what can move or is stuck is filled, and the rest is quiet. */
+.task-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   color: var(--soft);
+}
+.task-state:is(.is-ready, .is-in_progress, .is-blocked) {
+  padding: 1px var(--space-3);
+  border-radius: var(--radius-sm);
+  font-weight: var(--weight-strong);
+}
+.task-state:is(.is-ready, .is-in_progress) {
+  background: var(--pick);
+  color: var(--on-pick);
+}
+.task-state.is-blocked {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.task-state:is(.is-completed, .is-skipped) {
+  color: var(--done);
 }
 /* DataTable's sort headers. */
 .data th button {
@@ -538,6 +639,30 @@ table:not(.data) tbody tr:has(> :first-child a) {
   border-color: var(--tab);
   color: var(--ink);
   font-weight: var(--weight-strong);
+}
+/* Whether an agent listens for what you send (TopBar). Neutral; blue only for a live listener, as the plan page's mockup has it. */
+.top .listening {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: center;
+  margin-left: auto;
+  font-size: var(--text-sm);
+  color: var(--soft);
+}
+.top .listening .dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--line);
+}
+.top .listening.on {
+  color: var(--run);
+}
+.top .listening.on .dot {
+  background: var(--run);
+}
+.top .listening.quiet .dot {
+  background: var(--soft);
 }
 .list-head {
   display: flex;
@@ -935,13 +1060,6 @@ tbody tr:target > td {
   padding: var(--space-3) 0;
   border-block: 1px solid var(--line);
 }
-.page .fold h2 {
-  display: inline;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  font-size: var(--text-lg);
-}
 .plain {
   list-style: none;
   padding: 0;
@@ -973,10 +1091,10 @@ tbody tr:target > td {
 }
 .tabs {
   display: flex;
-  margin-left: calc(-1 * var(--space-6)); /* the first tab's text stays level with the page's */
+  margin-left: calc(-1 * var(--space-5)); /* the first tab's text stays level with the page's */
 }
 .tabs a {
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-4) var(--space-5);
   border-bottom: 2px solid transparent;
   color: var(--soft);
 }
@@ -1010,8 +1128,28 @@ tbody tr:target > td {
   margin: 2.5rem 0 var(--space-4);
 }
 .plan .page > h2:first-child,
-.plan .page > section:first-child > h2 {
+.plan .page > section:first-child > h2,
+.plan-tab .page > section:first-child > h2 {
   margin-top: 0;
+}
+
+/* Summary and Details, and a request's own tab: the sidebars have short rows, so they're narrower than a Blockers tab's, and leave the plan more room. */
+.plan.plan-tab {
+  --side-width: clamp(16.5rem, 17.4vw, 24rem);
+  --gap-section: calc(2 * var(--space-6));
+}
+.plan-tab .side-head strong {
+  font-size: var(--text-md);
+}
+.plan-tab .page h2 {
+  margin-top: var(--gap-section);
+  padding-bottom: var(--space-3);
+}
+.plan-tab .page h3 {
+  margin: var(--space-6) 0 var(--space-3);
+}
+.plan-tab .cards + :is(.standing, .failed) {
+  margin-top: var(--gap-section);
 }
 
 /* Status summary */
@@ -1021,6 +1159,12 @@ tbody tr:target > td {
   grid-template-columns: repeat(4, 1fr);
   gap: var(--gap-block);
   margin: var(--space-6) 0 var(--space-4);
+}
+.cards:first-child {
+  margin: 0 0 var(--gap-block);
+}
+.cards.three {
+  grid-template-columns: repeat(3, 1fr);
 }
 .card {
   display: flex;
@@ -1039,9 +1183,71 @@ tbody tr:target > td {
   font-size: var(--text-xl);
   line-height: var(--leading-tight);
 }
-.card span {
+.card > span {
   font-size: var(--text-sm);
   color: var(--soft);
+}
+/* A value that opens a menu hanging from its card, with a pencil at its end. The line is as high as the other cards'. */
+.card-value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-3));
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-tight);
+  text-align: left;
+}
+.card-value:hover {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+.card-value > span {
+  flex: 1;
+  min-width: 0;
+}
+.card-value > .lucide {
+  width: 15px;
+  height: 15px;
+}
+/* A closed plan's priority has no pencil: the same size as the others' values. */
+.card strong .priority {
+  display: flex;
+}
+.card strong .lucide {
+  width: 15px;
+  height: 15px;
+}
+.card-value > .lucide-pencil {
+  color: var(--soft);
+}
+.card :is(.card-value, strong).is-run {
+  color: var(--run);
+}
+.card :is(.card-value, strong).is-you {
+  color: var(--you);
+}
+.card :is(.card-value, strong).is-done {
+  color: var(--done);
+}
+.card .card-error {
+  color: var(--bad);
+}
+/* The menu's top edge is the card's bottom one. */
+.card:has([data-popup-open]) {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+/* What a plan's or a request's status means, under its cards (Summary.tsx, StatusCard.tsx, RequestView.tsx). */
+.standing {
+  margin: var(--gap-block) 0;
+  padding: var(--pad-box);
+  border: 1px solid var(--pick-edge);
+  border-radius: var(--radius-md);
+  background: var(--pick);
+}
+.standing strong {
+  color: var(--on-pick);
 }
 
 /* A plan between its two sidebars. A hidden sidebar leaves a thin button, its rail. */
@@ -1157,86 +1363,37 @@ tbody tr:target > td {
 .contents-phases {
   margin: var(--space-2) 0 var(--space-3) var(--space-5);
 }
-.contents-phases a {
+.contents-phases > a {
   font-weight: var(--weight-strong);
   font-size: var(--text-sm);
 }
 
-.outline {
+/* The plan's files and web pages, in the right sidebar (Sidebars.tsx). */
+.files {
+  margin: 0 var(--space-3);
   line-height: var(--leading-tight);
 }
-.phase-head {
+.files li {
   display: flex;
-  justify-content: space-between;
   gap: var(--space-3);
-  margin: var(--space-5) var(--space-3) var(--space-2);
-  font-weight: var(--weight-strong);
+  margin: 0;
+  padding: var(--space-3) 0;
 }
-.outline section:first-child .phase-head {
-  margin-top: var(--space-2);
-}
-.phase-head span {
-  font-weight: var(--weight-regular);
+.files li > .lucide {
+  width: 15px;
+  height: 15px;
   color: var(--soft);
 }
-.task {
-  display: grid;
-  grid-template-columns: 1.4rem minmax(0, 1fr) auto;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-}
-.task:hover {
-  background: var(--hover);
-}
-.task[aria-current] {
-  background: var(--pick);
-  font-weight: var(--weight-strong);
-}
-.task .name {
-  display: block;
+.files .name {
   color: inherit;
 }
-.task.done .name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.task.done .name,
-.task .why,
-.task .log {
-  color: var(--soft);
-}
-.task .why,
-.task .log {
-  font-size: var(--text-md);
-}
-.task code {
+.files code {
   background: none;
   padding: 0;
 }
 
-/* Blockers: the section in the Plan tab, then the tab */
+/* The Blockers tab */
 
-.page .blockers {
-  max-width: none;
-  list-style: none;
-  padding: 0;
-}
-.blockers li {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: var(--space-2) var(--space-7);
-  margin: 0;
-  padding: var(--pad-row) 0;
-  border-bottom: 1px solid var(--line);
-}
-.raw {
-  margin-top: var(--space-7);
-}
-.raw > summary {
-  cursor: pointer;
-}
 .plan.blockers-tab > .page {
   padding-bottom: 6rem;
 }
@@ -1319,7 +1476,7 @@ tbody tr:target > td {
 }
 .banner.you {
   background: var(--cta);
-  border: var(--cta-width) solid var(--cta-edge);
+  border: 1px solid var(--cta-edge);
   color: var(--on-cta);
 }
 .banner .grow {
@@ -1604,13 +1761,13 @@ textarea {
 }
 .btn.go {
   background: var(--cta);
-  border: var(--cta-width) solid var(--cta-edge);
+  border: 1px solid var(--cta-edge);
   color: var(--on-cta);
   font-weight: var(--weight-strong);
 }
 .btn.submit:enabled {
   background: var(--cta);
-  border: var(--cta-width) solid var(--cta-edge);
+  border: 1px solid var(--cta-edge);
   color: var(--on-cta);
   font-weight: var(--weight-strong);
 }
@@ -1932,11 +2089,12 @@ a.btn:hover {
   .task-list td.c-needs {
     min-width: 9rem;
   }
-  .cards {
+  .cards,
+  .cards.three {
     grid-template-columns: 1fr 1fr;
   }
-  .blockers li {
-    grid-template-columns: minmax(0, 1fr);
+  .cards.three > :first-child {
+    grid-column: 1 / -1;
   }
 }
 
@@ -2008,10 +2166,6 @@ a.btn:hover {
 }
 .activity .said {
   color: var(--done);
-}
-.activity .count {
-  margin: var(--space-3) 0 0;
-  font-size: var(--text-sm);
 }
 /* A day's changes (Activity.tsx): the sentence takes what the other columns leave. */
 .activity-table {
@@ -2121,9 +2275,6 @@ del {
 ins {
   color: var(--added);
   text-decoration: none;
-}
-.btn.older {
-  margin-top: var(--space-7);
 }
 /* components/Dialog.tsx: centred over the page, which the backdrop dims. */
 .backdrop {
@@ -2367,44 +2518,47 @@ ins {
 .blockers-table .c-status { /* "Reviewing 1:57", of those an agent is reading */
   width: 8rem;
 }
-.blockers-table .c-holds {
-  width: 9rem;
-}
 /* Wide enough for this year's dates on one line ("Dec 15, 11:27 PM"); one with a year wraps, so no cell is
    wider than its column and the table never scrolls sideways. */
 .blockers-table .c-at {
   width: 9.2rem;
 }
-.blockers-table td.c-title {
+/* A table whose first column is each row's title, with what it belongs to under it (the Blockers and Requests pages). */
+.titled td.c-title {
   font-weight: var(--weight-strong);
 }
 /* One line each, cut short: the tooltip has the rest. */
-.blockers-table td.c-title a {
+.titled td.c-title a {
   display: block;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--ink);
 }
-.blockers-table td.c-title a.resource {
-  margin-top: var(--space-2);
+.titled td.c-title :is(a.resource, .subtitle, .subtitle a) {
   color: var(--soft);
   font-size: var(--text-sm);
   font-weight: var(--weight-regular);
 }
+.titled td.c-title :is(a.resource, .subtitle) {
+  margin-top: var(--space-2);
+}
+.titled .subtitle {
+  display: flex;
+  gap: var(--space-2);
+  min-height: calc(var(--text-sm) * var(--leading)); /* before the plans' titles are here */
+}
+.titled .more-plans {
+  flex: none;
+}
 /* A table of links: an underline on each would be most of what's seen. */
-.blockers-table td a {
+.titled td a {
   text-decoration: none;
 }
-.blockers-table td a:hover {
+.titled td a:hover {
   text-decoration: underline;
 }
 /* The least useful columns go first, so that the title keeps its room. */
-@media (max-width: 1000px) {
-  .blockers-table .c-holds {
-    display: none;
-  }
-}
 @media (max-width: 760px) {
   .blockers-table {
     min-width: 0;
@@ -2420,7 +2574,7 @@ ins {
   }
 }
 
-/* The Requests page's table (Requests.tsx). */
+/* The Requests page's table (Requests.tsx), and, but for the times, the one in a plan's Requests tab (PlanRequests.tsx). */
 .requests-list {
   table-layout: fixed;
   min-width: 44rem;
@@ -2435,9 +2589,6 @@ ins {
 .requests-list th.c-number {
   width: 3.5rem;
 }
-.requests-list th.c-plans {
-  width: 24%;
-}
 .requests-list th.c-status {
   width: 20%;
 }
@@ -2447,23 +2598,18 @@ ins {
 .requests-list th.c-priority {
   width: 7.5rem;
 }
+/* As wide as the Blockers page's. */
 .requests-list th.c-created,
 .requests-list th.c-updated {
-  width: 6.5rem;
+  width: 9.2rem;
 }
-.requests-list .c-created,
-.requests-list .c-updated {
-  padding-right: var(--space-5);
-}
-.requests-list td.c-plans {
-  overflow-wrap: anywhere;
+/* The titles are the bold ones. */
+.requests-list.titled tr:not(.on) .st {
+  font-weight: var(--weight-regular);
 }
 @media (max-width: 1000px) {
   .requests-list .c-created {
     display: none;
-  }
-  .requests-list th.c-plans {
-    width: 18%;
   }
   .requests-list th.c-status {
     width: 8rem;
@@ -2476,7 +2622,6 @@ ins {
   .requests-list {
     min-width: 0;
   }
-  .requests-list .c-plans,
   .requests-list .c-created,
   .requests-list .c-updated {
     display: none;
@@ -2488,6 +2633,10 @@ ins {
 @media (max-width: 560px) {
   .requests-list .c-blockers,
   .requests-list .c-number {
+    display: none;
+  }
+  /* The section's heading says whose turn it is, and the title needs the room. */
+  .requests-list.titled .c-status {
     display: none;
   }
 }
@@ -2592,7 +2741,7 @@ ins {
   margin-right: auto;
 }
 .list-head .btn.new {
-  border: var(--cta-width) solid var(--cta-edge);
+  border: 1px solid var(--cta-edge);
   background: var(--cta);
   color: var(--on-cta);
   font-weight: var(--weight-strong);
@@ -2628,6 +2777,26 @@ ins {
 }
 
 /* A request's page (RequestView.tsx): the Request tab's sections. */
+.request-tab .page > .actions {
+  margin-top: var(--space-5);
+}
+.blocker-groups .c-number {
+  width: 3rem;
+}
+.blocker-groups th.c-standing {
+  width: 38%;
+}
+.blocker-groups td:is(.c-number, .c-standing) {
+  color: var(--soft);
+}
+.about .files {
+  margin-inline: 0;
+  overflow-wrap: anywhere;
+}
+.about .files .text {
+  color: var(--soft);
+  text-decoration: underline;
+}
 .request-tab .head {
   display: block;
   margin: var(--space-5) 0 var(--space-3);
@@ -2653,25 +2822,6 @@ ins {
 .fold-plain > summary {
   cursor: pointer;
   color: var(--soft);
-}
-table.machines,
-table.workspaces {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--text-md);
-}
-:is(table.machines, table.workspaces) :is(th, td) {
-  padding: var(--pad-row) var(--space-5) var(--pad-row) 0;
-  text-align: left;
-  vertical-align: top;
-  border-bottom: 1px solid var(--line);
-}
-:is(table.machines, table.workspaces) thead th {
-  color: var(--soft);
-  font-weight: var(--weight-regular);
-}
-:is(table.machines, table.workspaces) .nowrap {
-  white-space: nowrap;
 }
 table.artifacts tr.under td {
   padding: var(--space-2) 0 var(--space-5) var(--space-5);
@@ -2733,87 +2883,87 @@ pre.diff .del {
   }
 }
 
-/* A plan's page header: the crumb and title, with its dates and status on the right (Summary's PlanMeta). */
+/* A plan's or a request's page header: the crumb, title, names and tags, with + New request and its dates on the right. */
+.plan-head.tinted {
+  background: var(--plan-band);
+}
 .head-row {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: var(--space-2) var(--space-7);
+  align-items: flex-start;
+  gap: var(--space-5) var(--space-7);
+  padding-bottom: var(--space-4);
 }
-.head-row .plan-meta {
-  margin-bottom: var(--space-3);
+.head-row > :first-child {
+  flex: 1 1 24rem;
+  min-width: 0;
 }
-.plan-meta {
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: var(--space-1) var(--space-5);
+.head-row .crumb {
+  margin-bottom: var(--space-5);
+}
+.plan-names {
+  margin: 0;
   font-size: var(--text-sm);
-  font-weight: var(--weight-regular);
   color: var(--soft);
 }
-.plan-meta > :nth-child(even) {
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
+.plan-names .dot {
+  margin-inline: var(--space-3);
 }
-.plan-meta .st {
+/* A code that a click copies (CopyText.tsx). The code font is about as wide in bold, so hardly anything moves under the mouse. */
+.copy-text {
+  margin: -4px 0;
+  padding: 4px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: var(--text-sm) var(--font-code);
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: pointer;
+}
+.copy-text:is(:hover, :focus-visible) {
   font-weight: var(--weight-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.plan-meta .plan-tags {
+.tip {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  box-shadow: 0 2px 8px var(--shadow);
+  font-size: var(--text-sm);
+}
+.head-row .plan-tags {
+  margin: var(--space-3) 0 0;
+}
+/* Names and their values in two columns, each with one left edge. */
+.pairs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-5);
   margin: 0;
-  max-width: 16rem;
+}
+.pairs dt {
+  color: var(--soft);
+}
+.pairs dd {
+  margin: 0;
+}
+/* The dates are in the code font, whose digits all have one width, so they line up: the text font has none. */
+.plan-dates {
+  grid-template-columns: max-content max-content;
+  row-gap: 0;
+  font-size: var(--text-sm);
+}
+.plan-dates dd {
+  font-family: var(--font-code);
 }
 a.plan-tag:hover {
   text-decoration: none;
-}
-.plan-meta .st-you {
-  color: var(--you);
-}
-.plan-meta .st-agent {
-  color: var(--run);
-}
-.plan-meta .st-answered {
-  color: var(--done);
-}
-.plan-meta .st-closed {
-  color: var(--soft);
-}
-.plan-meta .st-paused {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-/* Pause and Resume, beside + New request (Pause.tsx). */
-.pause {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-2);
-}
-.pause-button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  color: var(--ink);
-}
-.pause .error {
-  color: var(--bad);
-  font-size: var(--text-sm);
-  max-width: 20rem;
-}
-/* A paused plan's note at the top of its summary (Summary.tsx). */
-.paused-note {
-  background: var(--side);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: var(--pad-box);
-  margin-bottom: var(--gap-block);
-}
-.paused-note p {
-  margin: 0;
-}
-.paused-note p + p {
-  margin-top: var(--space-3);
 }
 /* The Admin page's Runtime and Configs tabs: label and value rows. */
 .fields th.c-from {
@@ -2851,7 +3001,7 @@ a.plan-tag:hover {
   font-weight: var(--weight-strong);
 }
 
-/* The toggle in front of a section heading that folds (the states and sub-states on the Plans page). */
+/* The toggle in front of a section heading that folds (components/Band.tsx). */
 .fold-toggle {
   all: unset;
   cursor: pointer;
@@ -2875,8 +3025,26 @@ section.substate .fold-toggle {
   width: 1.6rem;
   margin-left: 0;
 }
+/* The arrow's button covers its whole row, so a click anywhere on it folds, and the row lights up in its place. During a
+   search there's no button, and so neither. */
+.band,
+section.substate h3 {
+  position: relative;
+}
+:is(.band, section.substate h3) button.fold-toggle::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+:is(.band, section.substate h3) .fold-toggle:hover {
+  background: none;
+}
+:is(.band, section.substate h3):has(button.fold-toggle:hover) {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
 
-/* The Plans page grouped by status: a band for each state, with its sub-states indented under it (Plans.tsx). */
+/* A band for each state of the plans or the requests (components/Band.tsx), with its table, or the Plans page's sub-states,
+   indented under it. */
 .band {
   display: flex;
   flex-wrap: wrap;
@@ -2910,7 +3078,7 @@ section.state:first-of-type .band {
   color: var(--soft);
 }
 section.substate,
-section.state > .scroll,
+section.state > .paged,
 section.state > table {
   margin-left: calc(var(--pad-box) + 1px); /* the band's padding and border */
 }
@@ -2918,7 +3086,9 @@ section.substate h3 {
   display: flex;
   align-items: baseline;
   gap: var(--space-4);
-  margin: var(--space-6) 0 var(--space-2);
+  margin: var(--space-5) 0 0;
+  padding: var(--space-3) 0;
+  border-radius: var(--radius-lg);
 }
 section.substate h3 small {
   font-weight: var(--weight-regular);
@@ -2926,7 +3096,7 @@ section.substate h3 small {
 /* On a narrow window the titles need the width more than the indent does. */
 @media (max-width: 819.98px) {
   section.substate,
-  section.state > .scroll,
+  section.state > .paged,
   section.state > table {
     margin-left: 0;
   }
@@ -2935,13 +3105,13 @@ section.substate h3 small {
   }
 }
 
-/* A plan's header: its status, and + New request (PlanRequests.tsx). */
+/* + New request, over the plan's dates (PlanRequests.tsx). */
 .plan-head .head-side {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-5) var(--space-7);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-4);
+  margin-left: auto;
 }
 /* The button and its arrow, as one. */
 .split {
@@ -2949,12 +3119,20 @@ section.substate h3 small {
 }
 /* By name, not :first-child and :last-child: an open menu puts elements of its own beside the arrow. */
 .split .split-main {
+  border-right: 0;
   border-radius: var(--radius-md) 0 0 var(--radius-md);
 }
 .split .split-more {
   padding-inline: var(--space-4);
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  border-left: 1px solid var(--bg);
+  border-left: 1px solid var(--cta-edge);
+}
+/* The menu's top edge is the button's bottom one. */
+.split:has([data-popup-open]) .split-main {
+  border-bottom-left-radius: 0;
+}
+.split:has([data-popup-open]) .split-more {
+  border-bottom-right-radius: 0;
 }
 /* Its menu, in <body> as Base UI's popups are, over the sticky header. */
 .menu-at {
@@ -2982,20 +3160,80 @@ section.substate h3 small {
 .menu [role='menuitem'] .soft {
   font-size: var(--text-sm);
 }
+.menu [role='menuitem'][data-disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* One green box that hangs from what opens it, with no gap: its options run from edge to edge, with a line between them. */
+.menu.solid {
+  --soft: var(--soft-on-menu);
+  --raised: var(--raised-on-menu);
+  --lowered: var(--lowered-on-menu);
+  --line: var(--menu-edge);
+  box-sizing: border-box;
+  width: min(24rem, calc(100vw - 2 * var(--page-margin)));
+  padding: 0;
+  overflow: hidden;
+  background: var(--menu);
+  border-color: var(--menu-edge);
+}
+.menu.solid[data-side='bottom'][data-align='start'] {
+  border-top-left-radius: 0;
+}
+.menu.solid[data-side='bottom'][data-align='end'] {
+  border-top-right-radius: 0;
+}
+.menu.solid.status-menu {
+  width: min(20rem, calc(100vw - 2 * var(--page-margin)));
+}
+.menu.solid.priority-menu {
+  width: 16rem;
+}
+.menu.solid.priority-menu [role^='menuitem']:is(.p-highest, .p-lowest):not([data-checked]) {
+  font-weight: var(--weight-regular); /* only the current one is bold */
+}
+.menu.solid [role^='menuitem'] {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--pad-row) var(--space-5);
+  border-radius: 0;
+}
+.menu.solid [role^='menuitem'] + [role^='menuitem'] {
+  border-top: 1px solid var(--menu-edge);
+}
+.menu.solid [role^='menuitem'][data-highlighted] {
+  background: var(--menu-hover);
+}
+.menu.solid [role='menuitem'] > .lucide {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  color: var(--on-pick);
+}
+.menu.solid [role^='menuitem']:focus-visible {
+  outline-offset: -3px;
+}
+.menu-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.menu-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.menu-label svg {
+  width: 14px;
+  height: 14px;
+}
 .requests-list.plan-requests th.c-updated {
   width: 6.5rem;
 }
 .requests-list.plan-requests th.c-link {
   width: 10rem;
-}
-.about-plan {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-4);
-}
-.about-plan a {
-  min-width: 0;
 }
 @media (max-width: 560px) {
   .requests-list.plan-requests th.c-status {
@@ -3289,6 +3527,21 @@ button.priority:where(:not(:disabled)):hover {
   border-top: 1px solid var(--line);
   font-size: var(--text-xs);
 }
+.priority-menu.solid [role='menuitemradio'] {
+  align-items: center;
+  padding-block: var(--space-3);
+  background: none;
+}
+.priority-menu.solid [role='menuitemradio'][data-highlighted] {
+  background: var(--menu-hover);
+}
+.priority-menu.solid .tick {
+  color: var(--on-pick);
+}
+.priority-menu.solid p {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+}
 /* A blocker's priority, beside what it holds up or whose turn it is. */
 .blocker-priority {
   display: inline-flex;
@@ -3299,22 +3552,9 @@ button.priority:where(:not(:disabled)):hover {
 .blocker-priority button.priority {
   margin-left: 0;
 }
-.blockers li .soft {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-7);
-}
 .pick .priority {
   vertical-align: -0.15em;
 }
-details.waits > summary {
-  cursor: pointer;
-}
-table.waits td.c-priority {
-  min-width: 6.3rem;
-}
-
 /* A control that's off. Last, so that no control's own cursor wins over it. */
 :is(button, input, select, textarea):disabled,
 [aria-disabled='true'] {

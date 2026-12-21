@@ -40,7 +40,7 @@ The web page can also close, combine and split plans, and undo what an agent did
   across plans. Think about it as a message you send to an agent. Right now, gad sends the request to
   `claude -p`. They're meant for things like "close XYZ plans after reviewing", "create this plan", "rewrite this
   task", or "tell me how the code does XYZ". They let you have conversations with agents outside your main sessions.
-- **Workstations.** This is a combination of repository, worktree (branch/path) and machine. This is a loose proxy for
+- **Workspaces.** This is a combination of repository, worktree (branch/path) and machine. This is a loose proxy for
   which agent is working on it.
 
 ## Tips

@@ -212,7 +212,7 @@ func sectionTitle(n plan.Note) string {
 		return n.Title
 	}
 	return map[plan.NoteKind]string{
-		plan.NoteWorkflow: "Task Update Workflow", plan.NoteTaskIntro: "Task List", plan.NoteTaskList: "Task List", plan.NoteBackground: "Project Background",
+		plan.NoteWorkflow: "Task Update Workflow", plan.NoteInstructions: "Agent Instructions", plan.NoteTaskIntro: "Task List", plan.NoteTaskList: "Task List", plan.NoteBackground: "Project Background",
 		plan.NoteBreakdown: "Task Breakdown", plan.NoteLog: "Work Log", plan.NoteAdditional: "Additional Notes", plan.NoteTodos: "Future to-dos",
 	}[n.Kind]
 }

@@ -6,5 +6,5 @@ changes (every write to a plan, with where it ran):
   list --workspace w                 the changes made there in every plan
   undo <change>...                   take back what they did, and keep the work done since
   undo [<plan>] --of-session id      the same for everything a session changed
-to see a plan as it was: gad plans get <plan> --as-of <change>
+to see a plan as it was: gad plans render <plan> --as-of <change>
 details: gad changes list --help · gad changes undo --help

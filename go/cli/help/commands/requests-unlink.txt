@@ -1,0 +1,10 @@
+usage: gad requests unlink <number> <plan> [--dry-run]
+
+Take a plan off a request, as the page does. A plan it isn't about is not an error.
+  --dry-run   run every check and print the result; save nothing
+Prints {"request": {…}}.
+
+example:
+  gad requests unlink 12 2026-12-01-demo
+
+see also: gad requests get --help

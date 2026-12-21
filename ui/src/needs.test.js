@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { awaitedOf, blockersOf, dropPicks, headline, inline, lookupPrompt, needsOf, promptFor, startPrompt, stateOf, stillNeeds, tasksAfter } from './needs.ts'
+import { blockersOf, dropPicks, findTask, inline, lookupPrompt, needsOf, promptFor, startPrompt, stateIn, stateOf, stillNeeds, tasksAfter } from './needs.ts'
 
 // Tasks are written short: t('1.2', { waits: ['1.1', 'user: say yes', 'plan-b:2.1', 'ext: a release'] }).
 const t = (slug, { waits = [], ...more } = {}) => ({
@@ -52,38 +52,15 @@ test('states that the status and the blockers disagree on', () => {
   assert.equal(stateOf(q('1.1', { status: 'in_progress' })), 'you')
 })
 
-const lead = (tasks, more) => text(headline(page(tasks, more)))
-
-test('the line under the progress bar', () => {
-  assert.equal(
-    lead([q('1.1'), q('1.2'), q('1.3'), t('1.4', { waits: ['1.1', '1.2', '1.3'] }), t('1.5', { waits: ['1.2', '1.3'] }), t('2.1', { waits: ['1.4'] })]),
-    'No agent can start until you answer. The shortest way to get one going: answer 1.2 and 1.3, and 1.5 (do 1.5) can start.',
-  )
-  assert.equal(
-    lead([q('1.1'), t('1.2'), t('1.3', { waits: ['1.1', 'user: say yes'] })]),
-    'An agent can start 1.2. The shortest way to get the next task going: answer 1.1, settle “say yes”, and 1.3 (do 1.3) can start.',
-  )
-  assert.equal(
-    lead([q('1.1'), t('1.2', { status: 'in_progress' }), t('1.3', { waits: ['1.1'], priority: 'low' }), t('1.4', { waits: ['1.1'], priority: 'high' })]),
-    'An agent is working on 1.2. The shortest way to get the next task going: answer 1.1, and 1.4 (do 1.4) can start.',
-  )
-  assert.equal(lead([q('1.1'), ...['2', '3', '4', '5', '6'].map((n) => t(`1.${n}`))]), 'An agent can start 1.2, 1.3, 1.4 and 2 more. No task waits on your answer.')
-})
-
-test('an ask is not called an answer', () => {
-  assert.equal(lead([t('1.1', { waits: ['user: push it'] })]), 'No agent can start without you. The shortest way to get one going: settle “push it”, and 1.1 (do 1.1) can start.')
-})
-
-test('a question being clarified is not one to answer', () => {
-  const tasks = [q('1.1', { sent_back: 'clarify' }), t('1.2', { waits: ['1.1'] })]
-  assert.equal(lead(tasks), 'Nothing needs you right now. An agent has to rework 1.1 before you can answer.')
-  assert.equal(lead([...tasks, q('1.3', { holds: ['1.4'] }), t('1.4', { waits: ['1.1', '1.3'] })]), 'An agent can rework 1.1. Your answer won’t free a task yet: what it holds up also waits on something else.')
-})
-
-test('no line when nothing waits on the user, or the plan is not active', () => {
-  assert.equal(lead([t('1.1'), t('1.2', { waits: ['1.1'] })]), '')
-  assert.equal(lead([q('1.1', { status: 'completed', holds: ['1.2'] }), t('1.2')]), '')
-  assert.equal(lead([q('1.1')], { status: 'archived' }), '')
+test('nothing can start in a plan that is paused or closed', () => {
+  const p = page([t('1.1'), t('1.2', { status: 'in_progress' }), q('1.3', { holds: ['1.4'] }), t('1.4', { waits: ['1.3'] })])
+  const at = (status) => {
+    const now = { ...p, status }
+    const [first, second, asked, held] = ['1.1', '1.2', '1.3', '1.4'].map((slug) => findTask(now, slug))
+    return [stateIn(now, first), stateIn(now, second), text(stillNeeds(now, held, blockersOf(now).you[0])), stateIn(now, asked)]
+  }
+  assert.deepEqual(at('active'), ['ready', 'in_progress', 'Can start as soon as you answer this', 'you'])
+  for (const status of ['paused', 'archived', 'completed']) assert.deepEqual(at(status), ['todo', 'in_progress', 'Nothing else', 'you'])
 })
 
 test('the blockers', () => {
@@ -137,7 +114,7 @@ test('the prompt names everything in full', () => {
   const { you } = blockersOf(p)
   const old = promptFor(p, you[1], ' Why?\nReally \n')
   assert.ok(old.includes('Blocker: "cut it", which demo:1.2 (Do 1.2) waits on me for'), old)
-  for (const want of ['Plan: demo (read it with `gad plans get demo`)', 'Holds up: demo:1.2 (Do 1.2)', '> Why?\n> Really\n', '`gad blockers get demo:B1`']) assert.ok(old.includes(want), want)
+  for (const want of ['Plan: demo (read it with `gad plans render demo`)', 'Holds up: demo:1.2 (Do 1.2)', '> Why?\n> Really\n', '`gad blockers get demo:B1`']) assert.ok(old.includes(want), want)
   const p2 = page([t('1.1', { waits: ['ext: a release'] })])
   const out = promptFor(p2, blockersOf(p2).outside[0], '')
   assert.ok(out.includes('"a release", which demo:1.1 (Do 1.1) waits for\n') && out.includes('whether it has happened') && !out.includes('What I wrote') && !out.includes('each option'), out)
@@ -145,7 +122,7 @@ test('the prompt names everything in full', () => {
 
 test('the prompt that starts an agent', () => {
   const text = startPrompt(page([t('1.1')]))
-  for (const want of ['`gad tasks next demo`', 'gad plans get demo', 'not a file in the repo']) assert.ok(text.includes(want), want)
+  for (const want of ['`gad tasks next demo`', 'gad plans render demo', 'not a file in the repo']) assert.ok(text.includes(want), want)
   assert.ok(!text.includes('plans/demo.md'))
   const remote = startPrompt(page([t('1.1')]), 'https://box.example.com')
   for (const want of ['gad server at https://box.example.com', 'runtime.server_url', 'another machine']) assert.ok(remote.includes(want), want)
@@ -153,7 +130,7 @@ test('the prompt that starts an agent', () => {
 
 test('the lookup prompt names the plan and the server, and ends open for more words', () => {
   const text = lookupPrompt(page([t('1.1')]), 'http://localhost:8989')
-  for (const want of ['`demo`', 'summarize its goal, its current state, and what\'s next', 'http://localhost:8989', 'gad plans get demo', 'runtime.server_url']) assert.ok(text.includes(want), want)
+  for (const want of ['`demo`', 'summarize its goal, its current state, and what\'s next', 'http://localhost:8989', 'gad plans render demo', 'runtime.server_url']) assert.ok(text.includes(want), want)
   assert.ok(text.endsWith('\n\n'))
 })
 
@@ -188,10 +165,4 @@ test('one thing that several tasks wait on has the highest of their priorities',
   Object.assign(three, { priority: 'medium' })
   assert.deepEqual(blockersOf(p).outside.map((b) => [b.waits.text, b.waits.priority, b.holds.length]), [['a release', 'highest', 2], ['a quote', 'medium', 1]])
   assert.equal(one.priority, 'low', 'the page stays as it was')
-})
-
-test('the tasks that others wait on, once each', () => {
-  const tasks = [t('1.1'), t('1.2'), t('2.1', { waits: ['1.1', '1.2'] }), t('2.2', { waits: ['1.1', 'ext: a release'] }), t('2.3', { waits: ['1.2'], status: 'completed' })]
-  for (const x of tasks) for (const w of x.waits_on) if (w.task) w.priority = w.task === '1.2' ? 'high' : 'medium'
-  assert.deepEqual(awaitedOf(page(tasks)).map((w) => [w.task.slug, w.priority, w.holds.map((x) => x.slug)]), [['1.2', 'high', ['2.1']], ['1.1', 'medium', ['2.1', '2.2']]])
 })

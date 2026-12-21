@@ -8,12 +8,15 @@
 # Worktrees live beside the main repo as ../<repo>-<descriptor>, where the
 # descriptor is the branch name camel-cased (feat/bulk-edit -> featBulkEdit).
 #
-# Each worktree has 10 ports of its own, kept in its .config/gad/env (gitignored): the main repo
-# the first 10, the others the lowest 10 no worktree has. Removing a worktree frees its ports.
+# Each worktree has 10 ports of its own, kept as port and api_port under [serve] in its
+# .config/gad/config.toml (gitignored), which this writes from .config/gad/config.example.toml when it's missing:
+# the main repo the first 10, the others the lowest 10 no worktree has. Removing a worktree frees its ports.
 
 set -e
 
 INVOKE_DIR=$(pwd)
+# The checkout this script is in, for the config template when a worktree's branch has none.
+SELF_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The first entry from git worktree list is always the main worktree,
 # regardless of which worktree this script is invoked from.
 MAIN_REPO=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')
@@ -58,10 +61,47 @@ rel_path() {
   if [[ "$real" == "$PARENT_DIR/"* ]]; then echo "../${real#"$PARENT_DIR"/}"; else echo "$real"; fi
 }
 
+# The header of the [serve] table, as TOML allows it: spaces inside the brackets, and the name in quotes. serve_value and
+# write_ports both go by it, so they read and write the same table.
+readonly SERVE_HEADER='^[[:space:]]*[[][[:space:]]*("serve"|'"'"'serve'"'"'|serve)[[:space:]]*[]][[:space:]]*(#.*)?$'
+
+# serve_value <config.toml> <key>: the key's value under [serve], if the file sets it.
+serve_value() {
+  [ -f "$1" ] || return 0
+  awk -v key="$2" -v header="$SERVE_HEADER" '
+    /^[[:space:]]*\[/ { in_serve = ($0 ~ header); next }
+    in_serve && $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
+      sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; exit
+    }' "$1"
+}
+
+# old_env <dir> <name>: a value from the worktree's .config/gad/env, where its ports were before its config.toml had
+# them (and still are on a branch that commits its config.toml).
+old_env() {
+  [ -f "$1/.config/gad/env" ] || return 0
+  sed -n "s/^$2=//p" "$1/.config/gad/env" | head -1
+}
+
+# Whether the worktree's branch still commits its config.toml, from before it was each checkout's own.
+config_committed() {
+  git -C "$1" ls-files --error-unmatch .config/gad/config.toml >/dev/null 2>&1
+}
+
 # The first port of a worktree's block; nothing if it has none yet.
 port_base() {
-  [ -f "$1/.config/gad/env" ] || return 0
-  sed -n 's/^GAD_PORT_BASE=//p' "$1/.config/gad/env" | head -1
+  local base=""
+  config_committed "$1" || base=$(serve_value "$1/.config/gad/config.toml" port)
+  [ -n "$base" ] || base=$(old_env "$1" GAD_PORT_BASE)
+  echo "$base"
+}
+
+# port_fix <dir>: where port_base found the worktree's ports, and what to take out of it to get new ones.
+port_fix() {
+  if ! config_committed "$1" && [ -n "$(serve_value "$1/.config/gad/config.toml" port)" ]; then
+    echo "$1/.config/gad/config.toml: take out port and api_port under [serve]"
+  else
+    echo "$1/.config/gad/env: take out its GAD_PORT_BASE line"
+  fi
 }
 
 # The real path of every worktree that still exists, .claude/worktrees/ included.
@@ -74,24 +114,26 @@ worktree_dirs() {
 # Gives a worktree (a real path) its block of ports, unless it has one, and sets BASE to it.
 # Returns 1, with the reason on stderr, if it can't. Run it under lock_ports.
 assign_ports() {
-  local dir="$1" taken=" " other base
+  local dir="$1" taken=" " other base first=""
   while IFS= read -r other; do
     [ "$other" = "$dir" ] && continue
     base=$(port_base "$other")
     [ -n "$base" ] && taken="$taken$base "
+    [ "$base" = "$PORT_FIRST" ] && first=$other
   done < <(worktree_dirs)
 
   BASE=$(port_base "$dir")
   if [ -n "$BASE" ]; then
     if ! [[ "$BASE" =~ ^[1-9][0-9]{3}$ ]] || (( BASE < PORT_FIRST || BASE > PORT_LAST || (BASE - PORT_FIRST) % PORT_BLOCK )); then
-      echo "Error: $dir/.config/gad/env: GAD_PORT_BASE=$BASE isn't one of $PORT_FIRST, $((PORT_FIRST + PORT_BLOCK)) ... Delete the file to get new ports." >&2
+      echo "Error: port $BASE isn't one of $PORT_FIRST, $((PORT_FIRST + PORT_BLOCK)) ...: in $(port_fix "$dir") to get new ports." >&2
       return 1
     fi
     if [[ "$taken" == *" $BASE "* ]]; then
-      echo "Error: $dir/.config/gad/env: another worktree has ports $BASE-$((BASE + PORT_BLOCK - 1)) too (see ./bin/wt list). Delete the file to get new ones." >&2
+      echo "Error: another worktree has ports $BASE-$((BASE + PORT_BLOCK - 1)) too (see ./bin/wt list): in $(port_fix "$dir") to get new ones." >&2
       return 1
     fi
-    return 0
+    write_ports "$dir"
+    return
   fi
 
   BASE=$PORT_FIRST
@@ -104,22 +146,93 @@ assign_ports() {
       return 1
     fi
   elif [[ "$taken" == *" $BASE "* ]]; then
-    echo "Error: another worktree has the main repo's ports, $BASE-$((BASE + PORT_BLOCK - 1)) (see ./bin/wt list). Delete its .config/gad/env." >&2
+    echo "Error: another worktree has the main repo's ports, $BASE-$((BASE + PORT_BLOCK - 1)) (see ./bin/wt list): in $(port_fix "$first") to give it new ones." >&2
     return 1
   fi
+  write_ports "$dir"
+}
+
+# Puts BASE's ports in the worktree's config.toml, as port and api_port under [serve], creating the file from the config
+# template when it's missing. Ports in an old .config/gad/env move over, with a GAD_SERVE_AGENTS line as agents, and the
+# file is deleted once they're in, if it holds nothing else. A branch that still commits its config.toml keeps them in
+# .config/gad/env, which its gad reads, so the committed file isn't changed.
+write_ports() {
+  local dir="$1" cfg="$1/.config/gad/config.toml" env="$1/.config/gad/env"
+  local page api agents template tmp
   # The branch decides what's at these paths: never write through a symlink.
-  if [ -L "$dir/.config" ] || [ -L "$dir/.config/gad" ] || [ -L "$dir/.config/gad/env" ]; then
-    echo "Error: $dir has a symlink at .config, .config/gad or .config/gad/env" >&2
+  if [ -L "$dir/.config" ] || [ -L "$dir/.config/gad" ] || [ -L "$cfg" ] || [ -L "$env" ]; then
+    echo "Error: $dir has a symlink at .config, .config/gad, .config/gad/config.toml or .config/gad/env" >&2
     return 1
   fi
   mkdir -p "$dir/.config/gad" || return 1
-  cat >> "$dir/.config/gad/env" <<EOF || return 1
+  if config_committed "$dir"; then
+    [ -n "$(old_env "$dir" GAD_PORT_BASE)" ] && return 0
+    cat >> "$env" <<EOF || return 1
 # This worktree's ports, $BASE-$((BASE + PORT_BLOCK - 1)), from bin/wt. gad serve shows the page on GAD_UI_PORT and has its
 # API on GAD_API_PORT.
 GAD_PORT_BASE=$BASE
 GAD_UI_PORT=$BASE
 GAD_API_PORT=$((BASE + 1))
 EOF
+    return
+  fi
+
+  page=$(serve_value "$cfg" port)
+  api=$(serve_value "$cfg" api_port)
+  agents=$(serve_value "$cfg" agents)
+  if [ -z "$page" ]; then
+    page=$(old_env "$dir" GAD_UI_PORT)
+    api=${api:-$(old_env "$dir" GAD_API_PORT)}
+  fi
+  page=${page:-$BASE}
+  api=${api:-$((BASE + 1))}
+  [ -n "$agents" ] || agents=$(old_env "$dir" GAD_SERVE_AGENTS)
+  if ! [[ "$page$api" =~ ^[0-9]+$ ]] || ! [[ "$agents" =~ ^(true|false|)$ ]]; then
+    echo "Error: $dir/.config/gad/env: GAD_UI_PORT, GAD_API_PORT or GAD_SERVE_AGENTS isn't a port, or true or false" >&2
+    return 1
+  fi
+
+  if [ ! -f "$cfg" ]; then
+    template="$dir/.config/gad/config.example.toml"
+    [ -f "$template" ] || template="$SELF_ROOT/.config/gad/config.example.toml"
+    if [ ! -f "$template" ] || [ -L "$template" ]; then
+      echo "Error: no config template to write $cfg from" >&2
+      return 1
+    fi
+    cp "$template" "$cfg" || return 1
+  fi
+  if [ "$(serve_value "$cfg" port)" != "$page" ] || [ "$(serve_value "$cfg" api_port)" != "$api" ] ||
+    [ "$(serve_value "$cfg" agents)" != "$agents" ]; then
+    tmp=$(mktemp "$cfg.XXXXXX") || return 1
+    # Sets the keys under [serve], right below its header, or in a new [serve] at the end.
+    if ! awk -v port="$page" -v api="$api" -v agents="$agents" -v header="$SERVE_HEADER" '
+      function keys() { print "port = " port; print "api_port = " api; if (agents != "") print "agents = " agents; done = 1 }
+      /^[[:space:]]*\[/ {
+        in_serve = ($0 ~ header)
+        print
+        if (in_serve && !done) keys()
+        next
+      }
+      in_serve && /^[[:space:]]*(port|api_port|agents)[[:space:]]*=/ { next }
+      { print }
+      END { if (!done) { print ""; print "[serve]"; keys() } }' "$cfg" > "$tmp" || ! mv "$tmp" "$cfg"; then
+      rm -f "$tmp"
+      return 1
+    fi
+  fi
+  if [ "$(serve_value "$cfg" port)" != "$page" ] || [ "$(serve_value "$cfg" api_port)" != "$api" ]; then
+    echo "Error: couldn't write the ports to $cfg" >&2
+    return 1
+  fi
+
+  # The old file goes once what gad and this script read from it is in config.toml, unless it holds something else.
+  if [ -f "$env" ]; then
+    if grep -qvE '^[[:space:]]*(#.*)?$|^(GAD_PORT_BASE|GAD_UI_PORT|GAD_API_PORT|GAD_SERVE_AGENTS)=' "$env"; then
+      echo "Note: moved the ports in $env to $cfg, but left the file: it has other lines too" >&2
+    else
+      rm -f "$env"
+    fi
+  fi
 }
 
 # Keeps two worktrees that ask at once from getting the same ports. Held until the script exits.
@@ -145,7 +258,12 @@ cmd_ports() {
   top=$(cd "$(git -C "$INVOKE_DIR" rev-parse --show-toplevel)" && pwd -P)
   lock_ports
   assign_ports "$top" || exit 1
-  cat "$top/.config/gad/env"
+  if config_committed "$top"; then
+    cat "$top/.config/gad/env"
+  else
+    printf '[serve]\nport = %s\napi_port = %s\n' "$(serve_value "$top/.config/gad/config.toml" port)" \
+      "$(serve_value "$top/.config/gad/config.toml" api_port)"
+  fi
 }
 
 # ── add ───────────────────────────────────────────────────────────────────────
@@ -206,7 +324,7 @@ cmd_add() {
 
   # The worktree is usable without ports, and bin/gad serve asks again.
   if lock_ports && assign_ports "$(cd "$abs" && pwd -P)"; then
-    echo "✓ Ports $BASE-$((BASE + PORT_BLOCK - 1)) (.config/gad/env)"
+    echo "✓ Ports $BASE-$((BASE + PORT_BLOCK - 1)) (.config/gad/config.toml)"
   fi
 
   echo ""
@@ -397,7 +515,7 @@ Commands:
                                 Remove a worktree by fuzzy match (dry run
                                 unless -y; -f discards uncommitted changes;
                                 -e treats the argument as a path)
-  ports                         Print this worktree's ports (.config/gad/env),
+  ports                         Print this worktree's ports (.config/gad/config.toml),
                                 giving it the next free $PORT_BLOCK of $PORT_FIRST-$PORT_LAST
                                 if it has none
 EOF

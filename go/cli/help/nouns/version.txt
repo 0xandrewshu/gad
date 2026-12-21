@@ -1,11 +1,10 @@
-version (which gad this is):
-  gad version [--json]         prints these lines; gad --version does the same:
-    Checking upgrade: Upgrade available (0.2.0, and the global gad is 0.1.0). To install it: ...
-    Current binary: /Users/me/.local/bin/gad
-    Current version: 0.1.0
-The first line asks GitHub for the latest release and compares it with the global gad: the
-installed one that gad update replaces. Otherwise it says "You're on the latest version", or why
-it can't tell. --json prints {"upgrade", "exe", "version"}. GAD_NO_UPGRADE_CHECK=1 leaves the
-check out. A build from source prints the commit it was built from. In a repo with its own gad
-(binary.path), that build answers, and the check is about the installed gad that handed over;
-GAD_DELEGATED=1 asks the installed one.
+version (which gad this is, and whether a newer one is out):
+  gad version                  this gad's version and path, and whether there's a newer build
+  gad version --list [<chan>]  the builds you can install, for each channel or one: release, rc, dev
+  gad version --json           print {"upgrade", "channel", "from", "exe", "version"}
+  gad --version                the same as gad version
+
+GAD_NO_UPGRADE_CHECK=1 skips the check for a newer build.
+
+To install one: gad update
+More, with channels: docs/cli.md, "Updates"

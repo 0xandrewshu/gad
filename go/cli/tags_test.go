@@ -41,7 +41,7 @@ func TestPlanTagsUpdate(t *testing.T) {
 	}
 
 	// A whole document without tags keeps them; one that names them sets them.
-	doc := mustRun(t, "plans", "get", f.PlanID, "--db", db)
+	doc := mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db)
 	without := strings.Replace(doc, `"tags": [`, `"x": [`, 1)
 	var d map[string]any
 	if err := json.Unmarshal([]byte(without), &d); err != nil {
@@ -62,7 +62,7 @@ func TestPlanTagsUpdate(t *testing.T) {
 	// A push of the file, which has no Tags line (the document set them after the pull), keeps them.
 	editFile(t, md, "| 1.1 | First |", "| 1.1 | First, edited |")
 	pushOK(t, md, db)
-	if got := tagsOf(t, mustRun(t, "plans", "get", f.PlanID, "--db", db)); !slices.Equal(got, []string{"infra"}) {
+	if got := tagsOf(t, mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db)); !slices.Equal(got, []string{"infra"}) {
 		t.Errorf("after a push: %q", got)
 	}
 
@@ -181,13 +181,13 @@ func TestPlanTagsMarkdown(t *testing.T) {
 
 	editFile(t, md, "- **Tags**: batch-2, ui", "- **Tags**: ui, cli")
 	pushOK(t, md, db)
-	if got := tagsOf(t, mustRun(t, "plans", "get", f.PlanID, "--db", db)); !slices.Equal(got, []string{"cli", "ui"}) {
+	if got := tagsOf(t, mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db)); !slices.Equal(got, []string{"cli", "ui"}) {
 		t.Errorf("after editing the line: %q", got)
 	}
 	mustRun(t, "sync", "pull", f.PlanID, "--dir", filepath.Dir(md), "--db", db)
 	editFile(t, md, "- **Tags**: cli, ui\n", "")
 	pushOK(t, md, db)
-	if got := tagsOf(t, mustRun(t, "plans", "get", f.PlanID, "--db", db)); !slices.Equal(got, []string{"cli", "ui"}) {
+	if got := tagsOf(t, mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db)); !slices.Equal(got, []string{"cli", "ui"}) {
 		t.Errorf("a file without the line: %q, want them kept", got)
 	}
 	mustRun(t, "sync", "pull", f.PlanID, "--dir", filepath.Dir(md), "--db", db)

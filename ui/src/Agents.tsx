@@ -68,7 +68,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
         <p>
           {off === 'turned_off' && (
             <>
-              This server’s agents are turned off (<code>serve.agents</code>), and no client machine with this repo is polling.
+              This server’s agents are turned off (<code>{where}</code>), and no client machine with this repo is polling.
             </>
           )}
           {off === 'not_installed' && (

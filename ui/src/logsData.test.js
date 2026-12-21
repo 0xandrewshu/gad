@@ -1,37 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { filterLines, parseLines } from './logsData.ts'
+import { logsPath } from './logsData.ts'
 
-const lines = parseLines([
-  '{"time":"2026-12-06T10:00:00Z","level":"INFO","msg":"Request received","pid":1,"request_id":"r1","exe":"/x/gad","cwd":"~","url":"/api/plans","status":200,"user_agent":"Chrome"}',
-  '{"time":"2026-12-06T10:00:01Z","level":"DEBUG","msg":"Request received","pid":1,"source":"api","url":"/api/plans/a/agent","delegated_from":""}',
-  '{"time":"2026-12-06T10:00:02Z","level":"ERROR","msg":"save failed","pid":2,"source":"cli","err":"locked"}',
-  'not json',
-])
-
-test('parses lines, leaving out the noise', () => {
-  assert.deepEqual(lines[0].details, [
-    ['request_id', 'r1'],
-    ['url', '/api/plans'],
-    ['status', '200'],
-  ])
-  assert.equal(lines[0].pid, 1)
-  assert.deepEqual(lines[1].details, [['url', '/api/plans/a/agent']])
-  assert.deepEqual(lines[3], { key: 3, time: '', level: '', msg: 'not json', source: '', details: [] })
-  assert.deepEqual(
-    lines.map((l) => l.source),
-    ['api', 'api', 'cli', ''],
-  )
-})
-
-test('filters, newest first', () => {
-  const msgs = (f) => filterLines(lines, { q: '', level: 'INFO', source: '', mine: false, ...f }, 1).map((l) => l.key)
-  assert.deepEqual(msgs({}), [3, 2, 0])
-  assert.deepEqual(msgs({ level: 'DEBUG' }), [3, 2, 1, 0])
-  assert.deepEqual(msgs({ level: 'WARN' }), [3, 2])
-  assert.deepEqual(msgs({ mine: true }), [3, 0])
-  assert.deepEqual(msgs({ source: 'cli' }), [3, 2])
-  assert.deepEqual(msgs({ source: 'api', level: 'DEBUG' }), [3, 1, 0])
-  assert.deepEqual(msgs({ q: 'LOCKED' }), [3, 2])
-  assert.deepEqual(msgs({ q: 'url=/api/plans' }), [3, 0])
+test('asks for a page of the lines that match', () => {
+  const f = { q: '', level: 'INFO', source: '', mine: false }
+  assert.equal(logsPath(f, 7, 1, 25), '/api/server/logs?level=INFO&page=1&size=25')
+  assert.equal(logsPath({ q: ' a&b ', level: 'WARN', source: 'cli', mine: true }, 7, 3, 50), '/api/server/logs?q=a%26b&level=WARN&source=cli&pid=7&page=3&size=50')
 })

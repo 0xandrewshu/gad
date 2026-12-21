@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -104,14 +105,26 @@ func runBackgroundUpdate(env Env) int {
 	if err := state.Save(dir); err != nil {
 		return fail(env, "update: %v", err)
 	}
-	to, err := env.backgroundInstall(&state, current, exe)
+	to, err := env.backgroundInstall(&state, current, exe, settings)
 	state.Error = ""
 	if err != nil {
 		state.Error = err.Error()
 	}
 	var noticeErr error
 	if err == nil && to != current {
-		noticeErr = release.LeaveNotice(dir, fmt.Sprintf("updated gad to %s (was %s)", to, current))
+		text := fmt.Sprintf("updated gad to %s (was %s)", to, current)
+		say := func(format string, a ...any) { env.logInfo("after the update", "problem", fmt.Sprintf(format, a...)) }
+		if line := env.afterInstall(context.Background(), exe, to, say); line != "" {
+			text += ". " + line
+		}
+		noticeErr = release.LeaveNotice(dir, text)
+	} else if err == nil {
+		// Recorded only once its notice is saved, or it would never be said.
+		if text, v, on := env.announce(state, current, settings); text != "" {
+			if noticeErr = release.LeaveNotice(dir, text); noticeErr == nil {
+				state.Announced, state.AnnouncedOn = v, on
+			}
+		}
 	}
 	if err := state.Save(dir); err != nil {
 		return fail(env, "update: %v", err)
@@ -121,6 +134,9 @@ func runBackgroundUpdate(env Env) int {
 		return fail(env, "update: %v", err)
 	case to == current:
 		env.logInfo("no update", "version", current.String(), "latest", state.Latest, "held", state.Held)
+		if noticeErr != nil {
+			return fail(env, "update: %v", noticeErr)
+		}
 	default:
 		env.logInfo("updated", "from", current.String(), "to", to.String())
 		if noticeErr != nil {
@@ -130,9 +146,10 @@ func runBackgroundUpdate(env Env) int {
 	return ExitOK
 }
 
-// backgroundInstall installs the latest release if state wants it, and returns the version that's now installed.
-func (env Env) backgroundInstall(state *release.State, current release.Version, exe string) (release.Version, error) {
-	client := release.NewClient(env.Getenv)
+// backgroundInstall installs the latest release if state wants it, and returns the version that's now installed. It
+// installs only releases, whatever the channel.
+func (env Env) backgroundInstall(state *release.State, current release.Version, exe string, settings config.Update) (release.Version, error) {
+	client := newClient(env, settings)
 	r, err := client.Latest(context.Background())
 	if err != nil {
 		return current, err
@@ -145,6 +162,35 @@ func (env Env) backgroundInstall(state *release.State, current release.Version, 
 		return current, err
 	}
 	return r.Version, nil
+}
+
+// announce is the notice that the channel has a prerelease newer than this gad and the latest release, once for
+// each, or "", with the version and the "<channel> <repo>" to record in state once the notice is saved. A repo that
+// can't be read, such as a private one without a token, is passed over without a word.
+func (env Env) announce(state release.State, current release.Version, settings config.Update) (text, version, on string) {
+	track := trackOf(settings.Channel)
+	if track == release.TrackRelease {
+		return "", "", ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pre, err := newClient(env, settings).Newest(ctx, track)
+	if err != nil {
+		env.logInfo("can't read the channel's builds", "channel", settings.Channel, "error", err.Error())
+		return "", "", ""
+	}
+	if pre == nil || pre.Version.Compare(current) <= 0 {
+		return "", "", ""
+	}
+	if latest, ok := release.ParseVersion(state.Latest); ok && pre.Version.Compare(latest) <= 0 {
+		return "", "", ""
+	}
+	on = settings.Channel + " " + strings.ToLower(pre.Repo)
+	if announced, ok := release.ParseVersion(state.Announced); ok && state.AnnouncedOn == on && pre.Version.Compare(announced) <= 0 {
+		return "", "", ""
+	}
+	return fmt.Sprintf("gad %s is out on the %s channel%s, and this is %s. To install it: gad update", pre.Version, settings.Channel, fromRepo(pre), current),
+		pre.Version.String(), on
 }
 
 func (env Env) logInfo(msg string, attrs ...any) {

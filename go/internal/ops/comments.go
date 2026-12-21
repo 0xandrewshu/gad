@@ -211,8 +211,11 @@ func GetComments(ctx context.Context, tx *store.Tx, _ Deps, in IDsGetInput) ([]p
 func CreateComments(ctx context.Context, tx *store.Tx, in BulkInput, by Poster) ([]plan.Comment, error) {
 	out := make([]plan.Comment, len(in.Items))
 	for i, obj := range in.Items {
-		c, err := newComment(obj, by)
-		if err == nil {
+		var c plan.Comment
+		var err error
+		if _, ok := obj["request_id"]; ok {
+			c, err = requestComment(ctx, tx, obj)
+		} else if c, err = newComment(obj, by); err == nil {
 			c, err = tx.AddComment(ctx, c)
 		}
 		if err != nil {
@@ -221,6 +224,46 @@ func CreateComments(ctx context.Context, tx *store.Tx, in BulkInput, by Poster) 
 		out[i] = c
 	}
 	return out, nil
+}
+
+// requestComment posts a message on a request's conversation: with parent_id, an answer to that message; without it, a
+// message of the user's own. A message with no parent is what an agent is woken for, so only the user (ForUser) writes
+// one: an agent that wrote one would be waking itself.
+func requestComment(ctx context.Context, tx *store.Tx, obj Object) (plan.Comment, error) {
+	if err := obj.CheckKeys("request_id", "parent_id", "body"); err != nil {
+		return plan.Comment{}, fmt.Errorf("a comment on a request takes request_id, body and parent_id only: %w", err)
+	}
+	ref, _, err := obj.Str("request_id")
+	if err != nil {
+		return plan.Comment{}, err
+	}
+	body, _, err := obj.Str("body")
+	if err != nil {
+		return plan.Comment{}, err
+	}
+	parent, _, err := obj.Str("parent_id")
+	if err != nil {
+		return plan.Comment{}, err
+	}
+	if parent == "" {
+		if !tx.ForUser() {
+			return plan.Comment{}, errors.New("an agent answers a message of the conversation: give parent_id, the message's ID (gad comments list --request <number>)")
+		}
+		return tx.AddRequestComment(ctx, ref, body)
+	}
+	if !plan.ValidID(parent) {
+		return plan.Comment{}, fmt.Errorf("parent_id %q isn't a lowercase UUIDv7", parent)
+	}
+	return tx.AnswerRequestComment(ctx, ref, parent, body)
+}
+
+// ListRequestComments returns a request's conversation, oldest first.
+func ListRequestComments(ctx context.Context, tx *store.Tx, _ Deps, ref string) ([]plan.Comment, error) {
+	r, err := tx.Request(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return tx.RequestComments(ctx, r.ID)
 }
 
 // UpdateComments changes what each item's comment says, and returns them as stored.

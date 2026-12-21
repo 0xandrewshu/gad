@@ -85,6 +85,27 @@ func (q *Queries) FindMachineByToken(ctx context.Context, tokenHash sql.NullStri
 	return id, err
 }
 
+const forgetInvites = `-- name: ForgetInvites :exec
+DELETE FROM machine_invites WHERE used_at IS NULL
+`
+
+// As ForgetTokens: a code that the server made lets nobody in at its copy. A used one is kept, as a record.
+func (q *Queries) ForgetInvites(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, forgetInvites)
+	return err
+}
+
+const forgetTokens = `-- name: ForgetTokens :exec
+UPDATE machines SET token_hash = NULL, joined_at = NULL, polled_at = NULL, reviewer_at = NULL
+`
+
+// For a copy of a server's database (CopyFile): no machine has joined the copy, polled it or reviews for it. updated_at stays, so that this isn't taken
+// for a write of the copy's own (refresh.go).
+func (q *Queries) ForgetTokens(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, forgetTokens)
+	return err
+}
+
 const getMachineSlug = `-- name: GetMachineSlug :one
 SELECT slug FROM machines WHERE id = ?
 `

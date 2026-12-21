@@ -1,24 +1,22 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from './components/Button'
+import { copyText } from './useCopy'
 
-/** Buttons, with one after them that copies a prompt for an agent. It shows what it copied. */
-export function CopyPrompt({ prompt, children }: { prompt: string; children: ReactNode }) {
+/** A button that copies a prompt for an agent, and shows what it copied. */
+export function CopyPrompt({ prompt }: { prompt: string }) {
   const [copied, setCopied] = useState<'yes' | 'no'>()
   const pre = useRef<HTMLPreElement>(null)
   useEffect(() => {
     if (copied === 'no' && pre.current) getSelection()?.selectAllChildren(pre.current)
   }, [copied])
   const copy = () =>
-    Promise.resolve()
-      .then(() => navigator.clipboard.writeText(prompt))
-      .then(
-        () => setCopied('yes'),
-        () => setCopied('no'),
-      )
+    copyText(prompt).then(
+      () => setCopied('yes'),
+      () => setCopied('no'),
+    )
   return (
     <>
       <div className="actions">
-        {children}
         <Button onClick={copy}>
           Copy prompt
         </Button>

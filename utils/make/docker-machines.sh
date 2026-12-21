@@ -9,14 +9,14 @@
 #
 # Usage: utils/make/docker-machines.sh
 #   KEEP=1       leave the containers running afterwards, with the server's page on http://localhost:$PAGE_PORT
-#   PAGE_PORT    where the page is published (default: the 9th of this worktree's ports, from .config/gad/env). The API
+#   PAGE_PORT    where the page is published (default: the 9th of this worktree's ports, from ./bin/wt ports). The API
 #                is published on the port after it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 docker info >/dev/null 2>&1 || { echo "docker-machines: Docker isn't running; start it (Docker Desktop on a Mac, `sudo systemctl start docker` on Linux) and try again" >&2; exit 1; }
 if [ -z "${PAGE_PORT:-}" ]; then
-  base=$(sed -n 's/^GAD_PORT_BASE=//p' .config/gad/env 2>/dev/null || true)
+  base=$(./bin/wt ports 2>/dev/null | sed -n 's/^port = //p' || true)
   PAGE_PORT=$(( ${base:-8030} + 8 ))
 fi
 API_PORT=$(( PAGE_PORT + 1 ))
@@ -127,7 +127,7 @@ check "1.3 finished on studio, in its checkout and branch" \
 check "2B.1 in progress on travel" \
   '.task.status == "in_progress" and .task.worked_in.machine.name == "travel" and .task.worked_in.branch == "feat/travel"' \
   gad tasks get basic:2B.1
-check "travel's push saved the title" '.plan.title == "Basic Plan, edited on travel"' gad plans get basic
+check "travel's push saved the title" '.plan.title == "Basic Plan, edited on travel"' gad plans get basic --json
 check "studio's changes name it" '[.changes[]] | length > 0' gad changes list --machine studio
 check "the machine page lists both, and what travel has in progress" \
   '[.machines[] | select(.name == "travel") | .in_progress[].task] == ["2B.1"]' \

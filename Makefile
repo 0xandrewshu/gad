@@ -6,8 +6,8 @@ GITLEAKS_VERSION := v8.30.1
 # The shared database that every checkout uses, where gad looks for it: $GAD_HOME, else
 # $XDG_CONFIG_HOME/gad, else ~/.config/gad. (A db.path in the global config.toml isn't read here.)
 SHARED_DB := $(or $(GAD_HOME),$(if $(XDG_CONFIG_HOME),$(XDG_CONFIG_HOME)/gad),$(HOME)/.config/gad)/gad.db
-# Database for the db targets: $GAD_DB if set, else the shared one. Override with `make db DB=path`.
-DB ?= $(or $(GAD_DB),$(SHARED_DB))
+# Database for the db targets: the shared one, which they refuse. Give another with `make db DB=path`.
+DB ?= $(SHARED_DB)
 GOOSE := go run github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION) -dir go/internal/store/migrations sqlite3 $(DB)
 
 # `make ui gad` must finish the page before gad embeds it, even with -j in MAKEFLAGS.
@@ -22,9 +22,9 @@ gad:
 	go -C go build -o ../bin/gad .
 
 # Set up a new worktree or clone: build gad, then load every plans/*.md that the checkout's own database,
-# .config/gad/gad.db, doesn't have. Every command it runs gets --db repo, so a migration that isn't
-# released works without touching the config; see the page with `bin/gad serve --db repo`. Safe to run
-# again. PLAN pushes only those files: `make dev PLAN="plans/a.md plans/b.md"`.
+# .config/gad/gad.db, doesn't have. That's the database a gad built here uses by default; it starts as a
+# copy of the shared one. See the page with `bin/gad serve`. Safe to run again. PLAN pushes only those
+# files: `make dev PLAN="plans/a.md plans/b.md"`.
 dev: gad
 	@utils/make/dev-setup.sh local $(PLAN)
 
@@ -132,7 +132,7 @@ define not-shared
 	@db='$(DB)'; shared='$(SHARED_DB)'; \
 	real() { d=$$(cd "$$(dirname "$$1")" 2>/dev/null && pwd -P) || d=$$(dirname "$$1"); echo "$$d/$$(basename "$$1")"; }; \
 	if [ "$$db" -ef "$$shared" ] || [ "$$(real "$$db")" = "$$(real "$$shared")" ]; then \
-		echo "make: $$db is the shared database, and only an installed gad may create or migrate it (docs/local_gad.md, \"The database\"). For a scratch database: make $@ DB=path" >&2; exit 2; fi
+		echo "make: $$db is the shared database, and only an installed gad may create or migrate it (docs/local_gad.md, \"The databases\"). For a scratch database: make $@ DB=path" >&2; exit 2; fi
 endef
 
 # Create the database, or apply any pending migrations to it.

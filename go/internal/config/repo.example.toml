@@ -9,7 +9,7 @@
 # Relative paths resolve against the repo root (the directory holding .config/gad/).
 #
 # All of this applies only when the repo is under delegation.trusted_dirs in the global config.
-# In an untrusted repo, gad uses only a db.path inside the repo, ignores the other keys, and
+# In an untrusted repo, gad uses only a db.path inside the repo, or db.use, ignores the other keys, and
 # warns on every command.
 # `gad config show` prints every resolved value and where it came from.
 
@@ -28,6 +28,10 @@
 [db]
 # A database for this repo alone. Left out, the repo uses the global one.
 # path = ".config/gad/gad.db"
+# Or, in a checkout of gad itself, "global" for the one every checkout shares or "repo" for its own. Left out, a gad
+# built in the checkout uses the checkout's own, and an installed one the shared one. Not with path.
+# use = "global"
+# max_manual_backups, max_auto_backups and backup_folder are read from the global config only.
 
 [server]
 # A server for this repo, by its name in the global config's [servers]; not with db.path above.
@@ -50,7 +54,11 @@
 # stale_after_days = 14
 
 [serve]
-# For ports of one checkout's own, put GAD_UI_PORT=<port> and GAD_API_PORT=<port> in .config/gad/env instead.
+# This checkout's own ports, in place of the global config's.
 # port = 8989
 # api_port = 8990
-# hosts and agents are read from the global config only: they are about this machine, not a repo.
+# Whether a gad serve on this checkout's own database (db.use = "repo") runs agents itself. Off when left out, whatever
+# the global config says: that one's serve.agents is for a server on the shared database, and a checkout on the shared
+# database goes by it.
+# agents = false
+# hosts is read from the global config only: it's about this machine, not a repo.

@@ -113,7 +113,7 @@ func (u undoDB) state() string {
 	}
 	for _, p := range l.Plans {
 		var doc plan.Document
-		if err := json.Unmarshal([]byte(u.run("reader", "plans", "get", p.ID)), &doc); err != nil {
+		if err := json.Unmarshal([]byte(u.run("reader", "plans", "get", "--json", p.ID)), &doc); err != nil {
 			u.t.Fatal(err)
 		}
 		for i := range doc.Blockers { // gad makes it at every save, so it can be behind
@@ -339,7 +339,7 @@ func TestUndoSession(t *testing.T) {
 	if got, w := brief(u), brief(want); got != w {
 		t.Errorf("got\n%s\nwant\n%s", got, w)
 	}
-	if code, _, _ := u.try("reader", "plans", "get", "r"); code == ExitOK {
+	if code, _, _ := u.try("reader", "plans", "get", "--json", "r"); code == ExitOK {
 		t.Error("the plan that the session created is still there")
 	}
 	u.refused([]string{"everything that session bad changed there is undone already"}, "--of-session", "bad")
@@ -402,13 +402,13 @@ func TestUndoPlan(t *testing.T) {
 	u.backAndForth(before, archive)
 	u.undo(archive)
 
-	u.backAndForth(before, u.do("bad", "plans", "delete", "p"))
+	u.backAndForth(before, u.do("human", "plans", "delete", "p"))
 	gone := u.last("undoer") // the undo of the undo, which deleted it again
 	u.undo(gone)
 	u.same("back", before)
 
 	// Another plan has its name by now.
-	del := u.do("bad", "plans", "delete", "p")
+	del := u.do("human", "plans", "delete", "p")
 	u.run("good", "plans", "create", `{"title":"P again","slug":"p"}`)
 	u.refused([]string{"plan p slug: another plan has this name now"}, del)
 	u.refused([]string{"can't settle all of it"}, del, "--resolve=later")
@@ -531,7 +531,7 @@ func TestUndoRequestChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := u.run("reader", "plans", "get", "p"); !strings.Contains(got, `"status": "completed"`) {
+	if got := u.run("reader", "plans", "get", "--json", "p"); !strings.Contains(got, `"status": "completed"`) {
 		t.Fatalf("not carried out:\n%s", got)
 	}
 	if code, _, errOut := u.try("user", "changes", "undo", "--request", "1", "p"); code != ExitUsage || !strings.Contains(errOut, "--request takes no") {
@@ -541,7 +541,7 @@ func TestUndoRequestChanges(t *testing.T) {
 	if len(res.Undone) != 1 || res.Request != "2" {
 		t.Errorf("undo: %+v", res)
 	}
-	if got := u.run("reader", "plans", "get", "p"); !strings.Contains(got, `"status": "active"`) {
+	if got := u.run("reader", "plans", "get", "--json", "p"); !strings.Contains(got, `"status": "active"`) {
 		t.Errorf("after the undo:\n%s", got)
 	}
 	if code, _, errOut := u.try("user", "changes", "undo", "--request", "1"); code != ExitError || !strings.Contains(errOut, "undone already") {

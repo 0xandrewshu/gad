@@ -39,6 +39,7 @@ func MergeMarkdown(ctx context.Context, tx *store.Tx, d Deps, name string, doc *
 	if err := adoptIDs(doc, base); err != nil {
 		return m, err
 	}
+	mdplan.KeepWorkflow(doc, base)
 	if artifactsOf != nil {
 		doc.Artifacts = artifactsOfTasksIn(*doc, artifactsOf.Artifacts)
 	}

@@ -6,10 +6,11 @@
 #   With no plans named: every plans/*.md.
 #
 #   local    the checkout's own database, .config/gad/gad.db (every command gets --db repo), created if
-#            it's missing, so a migration that isn't released works. A plan file git has no changes in is
-#            left as it is.
-#   global   the database every checkout shares. A plan named that's already there is pushed again, which
-#            brings an older file up to date. A plan that isn't gets a new version in its title line.
+#            it's missing as a copy of the shared one, so a migration that isn't released works. A plan file
+#            git has no changes in is left as it is.
+#   global   the database every checkout shares (every command gets --db global). A plan named that's
+#            already there is pushed again, which brings an older file up to date. A plan that isn't gets
+#            a new version in its title line.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$(pwd -P)
@@ -25,22 +26,13 @@ fi
 # Writes record who made them. Run by hand, that's a person; an agent's session is already set.
 if [ -z "${GAD_SESSION:-}${CLAUDE_CODE_SESSION_ID:-}" ]; then export GAD_SESSION=human; fi
 
-# local passes --db repo to every command, so neither GAD_DB nor the config can send it elsewhere.
-own=$root/.config/gad/gad.db
+# Every command gets --db, so neither GAD_DB nor the config can send it to the other database.
 if [ "$mode" = local ]; then
-  db=$own
-  gad() { bin/gad "$@" --db repo; }
+  db=$root/.config/gad/gad.db
+  flag="--db repo"
 else
-  gad() { bin/gad "$@"; }
-  # Never load plans into the wrong database: GAD_DB or the config can point at the checkout's own.
-  db=${GAD_DB:-$(bin/gad config show --json | sed -n '/"db.path": {/,/}/s/.*"value": "\(.*\)".*/\1/p')}
-  [[ "$db" == /* ]] || db=$root/$db # a relative GAD_DB is from here, the root
-  if [[ "$db" == "$root"/* ]]; then
-    echo "make dev-shared: this checkout uses its own database, $db." >&2
-    echo "  To use the shared one, take path out of [db] in .config/gad/config.toml (and unset GAD_DB)." >&2
-    echo "  To load plans into its own: make dev" >&2
-    exit 1
-  fi
+  db=$(bin/gad config show --json | sed -n 's/.*"shared_db": "\(.*\)".*/\1/p')
+  flag="--db global"
   # bin/gad refuses to create it too, but once for each plan.
   if [ ! -f "$db" ]; then
     echo "make dev-shared: there's no $db yet, and only an installed gad may create it." >&2
@@ -48,6 +40,8 @@ else
     exit 1
   fi
 fi
+# shellcheck disable=SC2086 # the flag and its value are two words
+gad() { bin/gad "$@" $flag; }
 
 bin/wt ports >/dev/null
 stored_plans=$(gad plans list --all-repos) # stop now if gad can't use the database
@@ -77,7 +71,8 @@ for file in "$@"; do
   fi
   id=$(sed -n 's/.*<!-- gad:plan:\([0-9a-f-]*\).*/\1/p' "$file" | head -1)
   stored=false
-  if gad plans get "${id:-$(basename "$file" .md)}" >/dev/null 2>&1; then stored=true; fi
+  # render, not get: an installed gad from before get needed --json knows it too.
+  if gad plans render "${id:-$(basename "$file" .md)}" >/dev/null 2>&1; then stored=true; fi
   if $stored && { [ "$mode" = local ] || [ "$named" -eq 0 ]; }; then
     there=$((there + 1))
     continue
@@ -93,7 +88,7 @@ for file in "$@"; do
   if ! out=$("${push[@]}" 2>&1); then
     echo "$out" >&2
     if $stored; then
-      echo "  If you haven't edited the file, take the database's copy: bin/gad sync pull $id --discard$([ "$mode" = global ] || echo ' --db repo')" >&2
+      echo "  If you haven't edited the file, take the database's copy: bin/gad sync pull $id --discard $flag" >&2
     fi
     failed=$((failed + 1))
   elif $stored; then
@@ -103,7 +98,7 @@ for file in "$@"; do
   fi
 done
 
-echo "bin/gad uses $db"
+echo "loaded into $db"
 echo "  plans: $loaded loaded, $there already there$([ "$failed" -eq 0 ] || echo ", $failed failed (above)")"
-echo "  see the page: bin/gad serve$([ "$mode" = global ] || echo ' --db repo')"
+echo "  see the page: bin/gad serve $flag"
 [ "$failed" -eq 0 ]

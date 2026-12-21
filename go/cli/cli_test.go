@@ -45,12 +45,18 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"plans", "create", "--nope"}, "gad: plans create: flag provided but not defined: -nope\n  see: gad plans create --help\n"},
 		{[]string{"plans", "update"}, "see: gad plans update --help"},
 		{[]string{"plans", "get", "a", "b"}, "see: gad plans get --help"},
+		{[]string{"plans", "get", "basic"}, "gad: plans get prints the plan as JSON, for scripts and jq. To read a plan, use gad plans render <plan> (markdown"},
 		{[]string{"tasks", "get"}, "see: gad tasks get --help"},
 		{[]string{"tasks", "update"}, "see: gad tasks update --help"},
 		{[]string{"tasks", "create", "{}", "{}"}, "see: gad tasks create --help"},
 		{[]string{"tasks", "list", "x", "--status", "nope"}, "see: gad tasks list --help"},
 		{[]string{"plans", "apply", "x.md"}, "plans apply is retired; use gad sync push <dir>/<slug>.md\n  see: gad sync push --help\n"},
 		{[]string{"help", "nope"}, "see: gad --help"},
+		{[]string{"upgrade"}, "gad: unknown command \"upgrade\". Did you mean gad update?\n  see: gad update --help\n"},
+		{[]string{"update", "--list", "rc"}, "--list moved: to list the builds of each channel, or of one: gad version --list [release|rc|dev]\n  see: gad version --help\n"},
+		{[]string{"version", "rc"}, "takes no arguments; to list the builds of each channel, or of one: gad version --list"},
+		{[]string{"version", "--list", "beta"}, "--list takes a channel (release, rc or dev)"},
+		{[]string{"version", "--list", "rc", "dev"}, "--list takes a channel (release, rc or dev)"},
 	} {
 		code, _, stderr := run(t, nil, tc.args...)
 		if code != ExitUsage {

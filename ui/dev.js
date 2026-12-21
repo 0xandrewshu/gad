@@ -5,15 +5,15 @@
 import { execFileSync, spawn } from 'node:child_process'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import { parseArgs, parseEnv, styleText } from 'node:util'
+import { parseArgs, styleText } from 'node:util'
 import { createLogger, createServer } from 'vite'
 
 const ui = import.meta.dirname
 const root = path.dirname(ui)
 const goDir = path.join(root, 'go') + path.sep
-const usage = `usage: bin/gad serve [--port N] [--api-port N] [--dir plans] [--db path|repo]
-Ports: this worktree's own, from .config/gad/env (./bin/wt ports). $GAD_UI_PORT, or --port, is the page's, and
-$GAD_API_PORT, or --api-port, is the API's.`
+const usage = `usage: bin/gad serve [--port N] [--api-port N] [--dir plans] [--db path|repo|global]
+Ports: this worktree's own, port and api_port under [serve] in .config/gad/config.toml (./bin/wt ports), or --port
+for the page's and --api-port for the API's.`
 
 let args
 try {
@@ -32,9 +32,11 @@ if (args.help) {
 // The ports are fixed, so a worktree's addresses never change.
 let uiPort, apiPort
 try {
-  const mine = parseEnv(execFileSync('./bin/wt', ['ports'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }))
-  uiPort = checkPort('GAD_UI_PORT', args.port ?? (process.env.GAD_UI_PORT || mine.GAD_UI_PORT))
-  apiPort = checkPort('GAD_API_PORT', args['api-port'] ?? (process.env.GAD_API_PORT || mine.GAD_API_PORT))
+  // It prints the [serve] lines of the checkout's config.toml, giving it ports first if it has none.
+  const mine = execFileSync('./bin/wt', ['ports'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  const serve = (key) => mine.match(new RegExp(`^${key} = (\\d+)$`, 'm'))?.[1]
+  uiPort = checkPort('serve.port', args.port ?? serve('port'))
+  apiPort = checkPort('serve.api_port', args['api-port'] ?? serve('api_port'))
 } catch (err) {
   console.error(err.message)
   process.exit(1)

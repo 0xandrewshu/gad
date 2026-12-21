@@ -147,10 +147,13 @@ func TestTwinGets(t *testing.T) {
 		args []string
 		exit int
 	}{
-		{[]string{"plans", "get", basicID}, ExitOK},
-		{[]string{"plans", "get", "basic"}, ExitOK},
-		{[]string{"plans", "get", "nosuch"}, ExitError},
-		{[]string{"plans", "get", basicID, "--as-of", basicID}, ExitError}, // no such change
+		{[]string{"plans", "get", "--json", basicID}, ExitOK},
+		{[]string{"plans", "get", "--json", "basic"}, ExitOK},
+		{[]string{"plans", "get", "--json", "nosuch"}, ExitError},
+		{[]string{"plans", "get", "--json", basicID, "--as-of", basicID}, ExitError}, // no such change
+		{[]string{"plans", "render", "basic"}, ExitOK},
+		{[]string{"plans", "render", "basic", "--section", "Task List"}, ExitOK},
+		{[]string{"plans", "render", basicID, "--as-of", basicID}, ExitError}, // no such change
 		{[]string{"tasks", "get", task1}, ExitOK},
 		{[]string{"tasks", "get", "basic:1.2"}, ExitOK},
 		{[]string{"tasks", "get", task1, "basic:1.2"}, ExitOK},
@@ -169,7 +172,7 @@ func TestTwinGets(t *testing.T) {
 	if code, _, stderr := tw.same("", "tasks", "update", task2, `{"status": "blocked"}`, "--force"); code != ExitOK {
 		t.Fatalf("block 1.2: %s", stderr)
 	}
-	if _, _, stderr := tw.same("", "plans", "get", "basic"); !strings.Contains(stderr, "gad: warning: tasks[1] ("+task2+")") {
+	if _, _, stderr := tw.same("", "plans", "get", "--json", "basic"); !strings.Contains(stderr, "gad: warning: tasks[1] ("+task2+")") {
 		t.Errorf("plans get: stderr %q, want the warning about 1.2", stderr)
 	}
 }
@@ -182,12 +185,12 @@ func TestRemoteRefusals(t *testing.T) {
 	if code != ExitError || out != "" || !strings.Contains(stderr, "gad: requests list isn't available through a server yet") {
 		t.Errorf("requests list through a server: exit %d, stderr %q", code, stderr)
 	}
-	if code, _, stderr := tw.run(true, "", "plans", "get", basicID, "--db", tw.db); code != ExitOK {
+	if code, _, stderr := tw.run(true, "", "plans", "get", "--json", basicID, "--db", tw.db); code != ExitOK {
 		t.Errorf("plans get --db with a server in effect: exit %d: %s", code, stderr)
 	}
 
 	tw.global = t.TempDir() // a machine that never joined
-	code, _, stderr = tw.run(true, "", "plans", "get", basicID)
+	code, _, stderr = tw.run(true, "", "plans", "get", "--json", basicID)
 	if code != ExitError || !strings.Contains(stderr, "this machine hasn't joined the server box") {
 		t.Errorf("not joined: exit %d, stderr %q", code, stderr)
 	}
@@ -269,8 +272,8 @@ func TestTwinTasks(t *testing.T) {
 
 	// The two databases agree, and the server's changes name the joined machine and the session.
 	for _, p := range []string{"basic", "other"} {
-		_, a, _ := tw.run(false, "", "plans", "get", p)
-		_, b, _ := tw.run(true, "", "plans", "get", p)
+		_, a, _ := tw.run(false, "", "plans", "get", "--json", p)
+		_, b, _ := tw.run(true, "", "plans", "get", "--json", p)
 		if normal(a) != normal(b) {
 			t.Errorf("plan %s differs after the same writes:\n local: %.500s\nserver: %.500s", p, a, b)
 		}
@@ -338,8 +341,8 @@ func TestTwinRefs(t *testing.T) {
 			t.Errorf("gad %s: exit %d, want %d: %s", strings.Join(tc.args, " "), code, tc.exit, stderr)
 		}
 	}
-	_, a, _ := tw.run(false, "", "plans", "get", "basic")
-	_, b, _ := tw.run(true, "", "plans", "get", "basic")
+	_, a, _ := tw.run(false, "", "plans", "get", "--json", "basic")
+	_, b, _ := tw.run(true, "", "plans", "get", "--json", "basic")
 	if normal(a) != normal(b) {
 		t.Errorf("plan basic differs after the same writes:\n local: %.500s\nserver: %.500s", a, b)
 	}
@@ -424,10 +427,31 @@ func TestTwinNotesPhasesLinks(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"basic", "other"} {
-		_, a, _ := tw.run(false, "", "plans", "get", p)
-		_, b, _ := tw.run(true, "", "plans", "get", p)
+		_, a, _ := tw.run(false, "", "plans", "get", "--json", p)
+		_, b, _ := tw.run(true, "", "plans", "get", "--json", p)
 		if normal(a) != normal(b) {
 			t.Errorf("plan %s differs after the same writes: %s", p, textDiff(normal(a), normal(b)))
+		}
+	}
+}
+
+// TestTwinAgentInstructions: an agent's change to a plan's Agent Instructions is refused without --user-asked, and
+// made with it, through a server as on this machine: the client sends the words with the call.
+func TestTwinAgentInstructions(t *testing.T) {
+	tw := newTwin(t, twoPlanSeed)
+	tw.vars = map[string]string{"GAD_SESSION": "agent-1"}
+	const md = "## Agent Instructions\n\nNever push.\n"
+	for _, tc := range []struct {
+		args []string
+		exit int
+	}{
+		{[]string{"notes", "create", basicID}, ExitError},
+		{[]string{"notes", "create", basicID, "--user-asked", "yes"}, ExitError},
+		{[]string{"notes", "create", basicID, "--user-asked", "add a rule: never push"}, ExitOK},
+	} {
+		code, _, stderr := tw.same(md, tc.args...)
+		if code != tc.exit || code != ExitOK && !strings.Contains(stderr, "Agent Instructions are the user's") {
+			t.Errorf("gad %s: exit %d, want %d: %s", strings.Join(tc.args, " "), code, tc.exit, stderr)
 		}
 	}
 }
@@ -495,7 +519,7 @@ func TestTwinPlanWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, doc, _ := tw.run(false, "", "plans", "get", "basic")
+	_, doc, _ := tw.run(false, "", "plans", "get", "--json", "basic")
 	doc = strings.NewReplacer(`"slug": "basic"`, `"slug": "basic-again"`, "-8000-000000000", "-8000-00000000a").Replace(doc)
 	for _, tc := range []struct {
 		stdin string
@@ -529,15 +553,15 @@ func TestTwinPlanWrites(t *testing.T) {
 	}
 	// The whole plan sent back with a change.
 	for _, remote := range []bool{false, true} {
-		_, got, _ := tw.run(remote, "", "plans", "get", "basic")
+		_, got, _ := tw.run(remote, "", "plans", "get", "--json", "basic")
 		got = strings.Replace(got, `"title": "Basic`, `"title": "Whole basic`, 1)
 		if code, _, errb := tw.run(remote, got, "plans", "update", "basic"); code != ExitOK || !strings.Contains(errb, "saved basic") {
 			t.Errorf("whole plans update (server %v): exit %d: %s", remote, code, errb)
 		}
 	}
 	for _, p := range []string{"basic", "from-markdown", "basic-again"} {
-		_, a, _ := tw.run(false, "", "plans", "get", p)
-		_, b, _ := tw.run(true, "", "plans", "get", p)
+		_, a, _ := tw.run(false, "", "plans", "get", "--json", p)
+		_, b, _ := tw.run(true, "", "plans", "get", "--json", p)
 		if normal(a) != normal(b) {
 			t.Errorf("plan %s differs after the same writes: %s", p, textDiff(normal(a), normal(b)))
 		}
@@ -590,8 +614,8 @@ func TestTwinArtifacts(t *testing.T) {
 			t.Errorf("gad %s: exit %d, want %d: %s", strings.Join(tc.args, " "), code, tc.exit, stderr)
 		}
 	}
-	_, a, _ := tw.run(false, "", "plans", "get", "basic")
-	_, b, _ := tw.run(true, "", "plans", "get", "basic")
+	_, a, _ := tw.run(false, "", "plans", "get", "--json", "basic")
+	_, b, _ := tw.run(true, "", "plans", "get", "--json", "basic")
 	if normal(a) != normal(b) {
 		t.Errorf("plan basic differs after the same writes: %s", textDiff(normal(a), normal(b)))
 	}
@@ -719,8 +743,8 @@ func TestTwinSync(t *testing.T) {
 			st.files()
 		}
 	}
-	_, a, _ := st.run(false, "", "plans", "get", "basic")
-	_, b, _ := st.run(true, "", "plans", "get", "basic")
+	_, a, _ := st.run(false, "", "plans", "get", "--json", "basic")
+	_, b, _ := st.run(true, "", "plans", "get", "--json", "basic")
 	if normal(a) != normal(b) {
 		t.Errorf("plan basic differs after the same pushes: %s", textDiff(normal(a), normal(b)))
 	}

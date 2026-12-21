@@ -168,8 +168,8 @@ func (w *publishWorld) prepare(version, check string, yes bool, extra ...string)
 	return w.run(check, args...)
 }
 
-func (w *publishWorld) publish(version, commit string, yes bool) (string, bool) {
-	args := []string{"publish", "--version", version, "--private", "origin", "--public", w.pub, "--names", w.names, "--commit", commit}
+func (w *publishWorld) publish(version, commit string, yes bool, extra ...string) (string, bool) {
+	args := append([]string{"publish", "--version", version, "--private", "origin", "--public", w.pub, "--names", w.names, "--commit", commit}, extra...)
 	if yes {
 		args = append(args, "--yes")
 	}
@@ -361,5 +361,90 @@ func TestPublishReleaseRefuses(t *testing.T) {
 	// With all of that fixed, the same release goes through.
 	if out, ok := w.prepare("v0.2.0", "true", true); !ok {
 		t.Fatalf("prepare after the fixes: %s", out)
+	}
+}
+
+// A name of 4 characters or fewer stops the copy only as a whole word: inside a hash, it's chance.
+func TestPublishShortName(t *testing.T) {
+	w := newPublishWorld(t)
+	w.write(w.root, "names.txt", "Acme Secret\nQx7\n")
+
+	w.write(w.work, "go/lock.json", "\"integrity\": \"sha512-abQX7cd9==\"\n")
+	w.commit("chore: a lockfile", "v0.2.0-rc.2")
+	out, ok := w.prepare("v0.2.0", "true", false)
+	if !ok || !strings.Contains(out, "checked: no private names") {
+		t.Fatalf("a short name inside a hash: ok %v, want it to pass:\n%s", ok, out)
+	}
+
+	w.write(w.work, "go/z.go", "// asked qx7 about it\n")
+	w.commit("chore: a note", "v0.2.0-rc.3")
+	out, ok = w.prepare("v0.2.0", "true", false)
+	if ok || !strings.Contains(out, "private names in the copy:\ngo/z.go:1:") {
+		t.Fatalf("a short name as a word: ok %v, want it refused:\n%s", ok, out)
+	}
+
+	w.write(w.work, "go/z.go", "package z\n")
+	w.write(w.work, "go/qx7/x.go", "package x\n")
+	w.commit("chore: a folder", "v0.2.0-rc.4")
+	out, ok = w.prepare("v0.2.0", "true", false)
+	if ok || !strings.Contains(out, "private names in the copy's paths:\ngo/qx7") {
+		t.Fatalf("a short name as a folder: ok %v, want it refused:\n%s", ok, out)
+	}
+}
+
+// TestPublishChangedMigration: prepare warns when the commit changed a migration that a prerelease of the version
+// shipped, and with --yes stops unless --allow-migration-change is given. Added migrations don't count.
+func TestPublishChangedMigration(t *testing.T) {
+	w := newPublishWorld(t)
+	const migration = "go/internal/store/migrations/00001_init.sql"
+	w.write(w.work, migration, "create table a (x);\n")
+	w.commit("feat: a migration", "v0.2.0-rc.2")
+	w.write(w.work, "go/internal/store/migrations/00002_more.sql", "create table b (x);\n")
+	w.commit("feat: another", "v0.2.0-rc.3")
+
+	out, ok := w.prepare("v0.2.0", "true", false)
+	if !ok || strings.Contains(out, "Warning") {
+		t.Fatalf("only an added migration: ok %v\n%s", ok, out)
+	}
+
+	w.write(w.work, migration, "create table a (x, y);\n")
+	w.commit("fix: rework it", "v0.2.0-rc.4")
+	out, ok = w.prepare("v0.2.0", "true", false)
+	if !ok || !strings.Contains(out, "Warning: ") || !strings.Contains(out, "  v0.2.0-rc.2 M "+migration) ||
+		!strings.Contains(out, "  v0.2.0-rc.3 M "+migration) || !strings.Contains(out, "Preview only") {
+		t.Errorf("preview: ok %v\n%s", ok, out)
+	}
+	out, ok = w.prepare("v0.2.0", "true", true)
+	if ok || !strings.Contains(out, "add --allow-migration-change") || w.ref(w.priv, "public-main") != "" {
+		t.Errorf("--yes: ok %v\n%s", ok, out)
+	}
+	out, ok = w.prepare("v0.2.0", "true", true, "--allow-migration-change")
+	if !ok || w.ref(w.priv, "release/v0.2.0") == "" {
+		t.Errorf("--yes --allow-migration-change: ok %v\n%s", ok, out)
+	}
+}
+
+// TestPublishLaterPrerelease: publish checks the migrations again, against a prerelease cut while the release was in
+// review that shipped a migration the release then changes.
+func TestPublishLaterPrerelease(t *testing.T) {
+	w := newPublishWorld(t)
+	const migration = "go/internal/store/migrations/00001_init.sql"
+	w.write(w.work, migration, "create table a (x);\n")
+	w.commit("feat: a migration", "v0.2.0-rc.2")
+	out, ok := w.prepare("v0.2.0", "true", true)
+	m := asLine.FindStringSubmatch(out)
+	if !ok || m == nil {
+		t.Fatalf("prepare: ok %v\n%s", ok, out)
+	}
+	w.write(w.work, migration, "create table a (x, y);\n")
+	w.commit("fix: rework it", "v0.2.0-rc.3")
+
+	out, ok = w.publish("v0.2.0", m[1], true)
+	if ok || !strings.Contains(out, "  v0.2.0-rc.3 M "+migration) || !strings.Contains(out, "add --allow-migration-change") ||
+		w.ref(w.pub, "main") == m[1] {
+		t.Errorf("--yes: ok %v\n%s", ok, out)
+	}
+	if out, ok = w.publish("v0.2.0", m[1], true, "--allow-migration-change"); !ok || w.ref(w.pub, "main") != m[1] {
+		t.Errorf("--yes --allow-migration-change: ok %v\n%s", ok, out)
 	}
 }

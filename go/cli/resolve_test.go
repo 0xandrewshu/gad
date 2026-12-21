@@ -29,7 +29,7 @@ func TestSlugReferences(t *testing.T) {
 	}
 
 	// Positional arguments: a plan by slug, items as <plan-slug>:<slug>.
-	has(gad("plans", "get", "basic"), `"id": "`+basicID+`"`, "plans get basic")
+	has(gad("plans", "get", "--json", "basic"), `"id": "`+basicID+`"`, "plans get basic")
 	has(gad("phases", "list", "basic"), `"id": "`+phase1ID+`"`, "phases list basic")
 	has(gad("phases", "get", "basic:1"), `"id": "`+phase1ID+`"`, "phases get basic:1")
 	has(gad("tasks", "get", "basic:1.1", "basic:1.2"), `"id": "`+task12ID+`"`, "tasks get, two refs")

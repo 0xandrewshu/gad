@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gad.local/schema/backup.v1.json",
+  "title": "gad db backup, version 1",
+  "description": "Output of `gad db backup`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["backup", "count", "limit", "deleted"],
+  "properties": {
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "path", "size", "created_at"],
+      "properties": {
+        "name": {"type": "string", "description": "What `gad db backup-restore` takes."},
+        "kind": {"const": "manual"},
+        "path": {"type": "string", "description": "The file."},
+        "size": {"type": "integer", "description": "In bytes. With --dry-run, the size of the database's file."},
+        "created_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "count": {"type": "integer", "description": "How many manual backups there are now."},
+    "limit": {"type": "integer", "description": "How many stay: db.max_manual_backups."},
+    "deleted": {"type": "array", "items": {"type": "string"}, "description": "The names of the older manual backups that this one took the place of."}
+  }
+}

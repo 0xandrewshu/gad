@@ -35,7 +35,6 @@ test('the blockers waiting on the user', () => {
   const [b1, b5] = rows
   assert.equal(b1.href, '/plans/alpha#blockers-B1')
   assert.equal(b5.href, '/plans/alpha#blockers-id-B5', 'an action is found by its id in the Blockers tab')
-  assert.deepEqual([b1.holds, b5.holds], [['1.3'], ['1.2', '1.3']])
   assert.deepEqual([b1.summary, b5.summary], ['Why it matters.', ''])
   assert.deepEqual(rows.map(kindLabel), ['Question', 'Action', 'Question'])
   assert.equal(b1.at, '2026-12-05T09:00:00Z', 'a question is dated when it was asked')
@@ -44,7 +43,6 @@ test('the blockers waiting on the user', () => {
 test('sorting', () => {
   const blockers = blockerRows({ plans, requests: [] })
   assert.deepEqual(sortRows(blockers, DEFAULT_SORT).map((r) => r.key), ['beta:B1', 'alpha:B1', 'alpha:B5'], 'all medium, so the newest asked first')
-  assert.deepEqual(sortRows(blockers, { column: 'holds', down: true }).map((r) => r.key), ['alpha:B5', 'alpha:B1', 'beta:B1'])
   const five = ['low', 'highest', 'medium', 'lowest', 'high'].map((priority, i) => q(`B${i}`, { priority }))
   const ranked = sortRows(blockerRows({ plans: [plan('gamma', { questions: five })], requests: [] }), DEFAULT_SORT)
   assert.deepEqual(ranked.map((r) => priorityLabel(r.priority)), ['Highest', 'High', 'Medium', 'Low', 'Lowest'])
@@ -52,7 +50,6 @@ test('sorting', () => {
   assert.deepEqual(nextSort({ column: 'at', down: true }, 'at'), { column: 'at', down: false }, 'the same column turns round')
   assert.deepEqual(nextSort({ column: 'at', down: true }, 'title'), { column: 'title', down: false })
   assert.deepEqual(nextSort({ column: 'title', down: false }, 'priority'), { column: 'priority', down: true }, 'highest first')
-  assert.deepEqual(nextSort({ column: 'title', down: false }, 'holds'), { column: 'holds', down: true }, 'most held up first')
 })
 
 test('a priority changed on a row', () => {
@@ -87,7 +84,7 @@ test('the view in the address', () => {
   assert.deepEqual(v, { sort: { column: 'priority', down: false }, q: 'x', plan: 'alpha', repo: 'r', group: 'plan', tags: ['ui', 'cli'], tagMode: 'except' })
   assert.equal(writeView(v), '/blockers?sort=priority&q=x&plan=alpha&repo=r&group=plan&tags=ui,cli&tag_mode=except')
   assert.deepEqual(readView(writeView(v).slice('/blockers'.length)), v, 'round trip')
-  assert.deepEqual(readView('?sort=status').sort, DEFAULT_SORT, "a column there isn't is ignored")
+  for (const gone of ['status', 'holds']) assert.deepEqual(readView(`?sort=${gone}`).sort, DEFAULT_SORT, "a column there isn't is ignored")
   assert.deepEqual(readView('?group=nope'), readView(''))
 })
 
@@ -107,7 +104,7 @@ test("requests' blockers beside the plans'", () => {
   assert.deepEqual(keys(rows), ['alpha:B1', 'alpha:B5', 'beta:B1', 'request:12:B1', 'request:12:B2', 'request:13:B1'])
   const [one, two] = rows.slice(3)
   assert.equal(one.href, '/requests/12/blockers#B1')
-  assert.deepEqual([one.resource.href, one.holds], ['/requests/12', ['The request']])
+  assert.equal(one.resource.href, '/requests/12')
   assert.deepEqual([one, two].map(kindLabel), ['Question', 'Action · Needs review'])
   const find = (f) => keys(filterRows(rows, { ...readView(''), ...f }))
   assert.deepEqual(find({ plan: 'request:12' }), ['request:12:B1', 'request:12:B2'])

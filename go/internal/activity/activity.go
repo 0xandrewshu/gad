@@ -777,6 +777,8 @@ func sectionName(kind string) string {
 		return "Task Breakdown"
 	case plan.NoteWorkflow:
 		return "Task Update Workflow"
+	case plan.NoteInstructions:
+		return "Agent Instructions"
 	case plan.NoteAdditional:
 		return "Additional Notes"
 	case plan.NoteTodos:

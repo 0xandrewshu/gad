@@ -2,11 +2,16 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"gad/internal/config"
 	"gad/internal/release"
@@ -72,12 +77,17 @@ func runUpdate(env Env, args []string) int {
 	}
 	fs := newFlagSet(env, "gad update")
 	check := fs.Bool("check", false, "only look for a newer release")
+	list := fs.Bool("list", false, "moved to gad version --list") // not in the help: only to name where it went
 	background := fs.Bool(backgroundFlag[2:], false, "the automatic update, which gad starts itself")
 	want := fs.String("version", "", "the release to install, such as 0.2.0 (default: the latest)")
 	asJSON := jsonFlag(fs)
 	pos, code, done := parseFlags(fs, args)
 	if done {
 		return code
+	}
+	if *list {
+		env.cmd = "version" // its help is the one to read
+		return usageError(env, "update: --list moved: to list the builds of each channel, or of one: gad version --list [release|rc|dev]")
 	}
 	if len(pos) > 0 {
 		return usageError(env, "update: takes no arguments; for a given release: gad update --version 0.2.0")
@@ -95,6 +105,7 @@ func runUpdate(env Env, args []string) int {
 		}
 		return runBackgroundUpdate(env)
 	}
+	settings := env.updateSettings()
 	from, exe, err := env.installed()
 	if err != nil {
 		return fail(env, "update: %v", err)
@@ -103,7 +114,7 @@ func runUpdate(env Env, args []string) int {
 	// An interrupted update removes its temporary file.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	client := release.NewClient(env.Getenv)
+	client := newClient(env, settings)
 	dir := env.Config.GlobalDir
 	unlock, lockErr := release.Lock(dir, exe)
 	if lockErr == nil {
@@ -112,11 +123,11 @@ func runUpdate(env Env, args []string) int {
 	} else if !*check {
 		return fail(env, "update: %v. If it's the automatic one, it takes a few seconds: see gad version", lockErr)
 	}
-	var r *release.Release
+	var r, latest *release.Release
 	if named {
 		r, err = client.Get(ctx, version)
 	} else {
-		r, err = client.Latest(ctx)
+		r, latest, err = channelNewest(ctx, client, settings.Channel)
 	}
 	if err != nil {
 		return fail(env, "update: %v", err)
@@ -133,7 +144,7 @@ func runUpdate(env Env, args []string) int {
 	case install:
 		if newer < 0 {
 			say("gad: warning: %s is older than %s, and refuses a database that %s has upgraded. "+
-				"The backup from before that is beside the database: %s.bak-*", r.Version, from, from, env.Config.SharedDB)
+				"The backup from before that is beside the database, or in db.backup_folder: %s.bak-migration-* (or .bak-v*, from an older gad)", r.Version, from, from, env.Config.SharedDB)
 		}
 		before := state
 		state.Held = held(state, from, r.Version)
@@ -152,14 +163,21 @@ func runUpdate(env Env, args []string) int {
 			}
 			return fail(env, "update: %v. %s is still %s", err, exe, from)
 		}
-		tell("updated gad from %s to %s", from, r.Version)
+		tell("updated gad from %s to %s%s", from, r.Version, fromRepo(r))
+		if newer > 0 {
+			if line := env.afterInstall(ctx, exe, r.Version, say); line != "" {
+				tell("%s", line)
+			}
+		}
 		tell("if gad serve is running, it restarts by itself as %s within %d minutes", r.Version, int(restartWithin.Minutes()))
 		release.TakeNotice(dir) // about an automatic update that this one replaces
 		if state.Held != "" && config.AutoUpdate(dir).Auto {
 			tell("automatic updates pass over %s, and go on with the release after it", state.Held)
 		}
+	case newer > 0 && named:
+		tell("gad %s%s is newer than this, %s. To install it: gad update --version %s", r.Version, fromRepo(r), from, plainVersion(r.Version))
 	case newer > 0:
-		tell("gad %s is out, and this is %s. To install it: gad update", r.Version, from)
+		tell("gad %s%s is out, and this is %s. To install it: gad update", r.Version, fromRepo(r), from)
 	case newer < 0:
 		tell("this gad, %s, is newer than the latest release, %s", from, r.Version)
 	case named:
@@ -169,7 +187,7 @@ func runUpdate(env Env, args []string) int {
 	}
 	if lockErr == nil { // a --check while another gad updates leaves this to that one
 		if !named {
-			state.Latest = r.Version.String()
+			state.Latest = latest.Version.String() // the background check installs only releases
 			state.CheckedAt, state.Error = env.now().UTC(), ""
 			if !*check {
 				state.Held = "" // asking for the latest takes it back
@@ -179,7 +197,7 @@ func runUpdate(env Env, args []string) int {
 			say("gad: warning: can't save what this found: %v", err)
 		}
 	}
-	result := updateResult{From: from.String(), To: r.Version.String(), Exe: exe, Updated: install, Outcome: outcome}
+	result := updateResult{From: from.String(), To: r.Version.String(), Repo: r.Repo, Exe: exe, Updated: install, Outcome: outcome}
 	if *asJSON {
 		for _, l := range outcome {
 			say("%s", l)
@@ -197,7 +215,124 @@ func runUpdate(env Env, args []string) int {
 type updateResult struct {
 	From    string   `json:"from"`
 	To      string   `json:"to"`
+	Repo    string   `json:"repo"` // the GitHub repo that to is in
 	Exe     string   `json:"exe"`
 	Updated bool     `json:"updated"`
 	Outcome []string `json:"-"` // the text; with --json, it goes to stderr
+}
+
+// updateSettings is the global config's [update], or its defaults when there's no config.
+func (env Env) updateSettings() config.Update {
+	if env.Config == nil {
+		return config.DefaultUpdate()
+	}
+	return env.Config.Update
+}
+
+// newClient asks GitHub for gad's releases, and for the prereleases of the repos that settings name.
+func newClient(env Env, settings config.Update) *release.Client {
+	return release.NewClient(env.Getenv).Sources(settings.RCRepo, settings.DevRepo)
+}
+
+// trackOf is the track whose builds a channel adds to the releases: none for the release channel.
+func trackOf(channel string) string {
+	switch channel {
+	case config.ChannelRC:
+		return release.TrackRC
+	case config.ChannelDev:
+		return release.TrackDev
+	}
+	return release.TrackRelease
+}
+
+// channelNewest is the newest build of a channel, and the latest release, which it's newer than or is.
+func channelNewest(ctx context.Context, client *release.Client, channel string) (newest, latest *release.Release, err error) {
+	latest, err = client.Latest(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	track := trackOf(channel)
+	if track == release.TrackRelease {
+		return latest, latest, nil
+	}
+	pre, err := client.Newest(ctx, track)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the %s channel: %w", channel, err)
+	}
+	if pre != nil && pre.Version.Compare(latest.Version) > 0 {
+		return pre, latest, nil
+	}
+	return latest, latest, nil
+}
+
+// fromRepo names the repo a build came from, when it isn't gad's own.
+func fromRepo(r *release.Release) string {
+	if r.Repo == "" || release.Own(r.Repo) {
+		return ""
+	}
+	return " (from " + r.Repo + ")"
+}
+
+// afterInstall is what follows installing v at exe, a newer gad than before. A release migrates the shared database, as
+// its first command would, and a prerelease only says whether it needs gad db migrate. It's the new gad that does it:
+// this one doesn't have its migrations. It returns a line for the outcome, or "", and warns with say when it fails:
+// the update itself is done by then.
+func (env Env) afterInstall(ctx context.Context, exe string, v release.Version, say func(string, ...any)) string {
+	if env.Config == nil || env.Config.Server != "" { // commands go to a server, whose machine has the database
+		return ""
+	}
+	if fi, err := os.Stat(env.Config.SharedDB); err != nil || fi.Size() == 0 {
+		if v.Prerelease() && errors.Is(err, os.ErrNotExist) {
+			return fmt.Sprintf("there's no shared database yet: %s creates one only with gad db migrate", v)
+		}
+		return "" // a release creates it at its first command
+	}
+	args := []string{"db", "migrate", "--db", "global", "--json"}
+	if v.Prerelease() {
+		args = append(args, "--check")
+	}
+	m, err := runNewGad(ctx, exe, env.Config.GlobalDir, args...)
+	switch {
+	case err != nil && v.Prerelease():
+		say("gad: warning: can't tell whether %s needs gad db migrate: %v", v, err)
+	case err != nil:
+		say("gad: warning: %s is installed, but migrating the shared database failed: %v. Its next command tries again", v, err)
+	case m.Pending:
+		return fmt.Sprintf("%s needs database version %d, and the shared database is at %d. A prerelease doesn't migrate it by itself: "+
+			"to apply them, after a backup: gad db migrate. Until then, it refuses the database", v, m.To, m.From)
+	case m.Migrated:
+		return fmt.Sprintf("migrated the shared database from version %d to %d. The backup from before is %s. To go back to a gad from before: %s",
+			m.From, m.To, m.Backup, m.GoBack)
+	}
+	return ""
+}
+
+// runNewGad runs the gad at exe with args, which print JSON, as the gad that's installed: in a directory of its own, so
+// that no repo's config applies and no command is handed over to a repo's own build, and with this gad's global
+// directory, home, so that it finds the same shared database (a relative GAD_HOME would mean another one there).
+func runNewGad(ctx context.Context, exe, home string, args ...string) (migrateOut, error) {
+	var m migrateOut
+	dir, err := os.MkdirTemp("", "gad-update-")
+	if err != nil {
+		return m, err
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck // a temporary directory
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	// exe is the gad this update just installed, after its checksum and a trial run; args are fixed. No shell runs it.
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // as above
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GAD_HOME="+home, "GAD_DELEGATED=1", release.EnvNoCheck+"=1", "CI=1") // CI: no update check of its own
+	cmd.WaitDelay = 5 * time.Second
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return m, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	if err := json.Unmarshal(out, &m); err != nil {
+		return m, fmt.Errorf("gad db migrate printed %q: %w", out, err)
+	}
+	return m, nil
 }

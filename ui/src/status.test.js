@@ -10,7 +10,7 @@ const q = (slug, { status = 'todo', waits_on = [], qstatus = waits_on.length ? '
 const said = (kind, ...replies) => ({ kind, replies: replies.map((r) => ({ kind: r, questions: [], replies: [] })) })
 const reviewed = (verdict, ...questions) => ({ ...answered, qstatus: 'done', submit: '', replies: [{ kind: 'answer', replies: [{ kind: 'review', verdict, questions, replies: [] }] }] })
 const run = (slug, state, more) => ({ task: slug, state, started_at: '', problem: '', detail: '', ...more })
-const page = (tasks, runs = [], off = '', started = [], work = []) => ({ started, reviews: [], slug: 'demo', status: 'active', phases: [{ tasks: tasks.filter((t) => !t.question) }], questions: tasks.filter((t) => t.question), actions: tasks.flatMap((t) => t.waits_on.filter((w) => w.yours).map((w) => ({ ...w, state: 'open', status: 'open', step: '', submit: '', holds: [t.slug], waits_on: [], replies: [] }))), agent: { off, where: '', max: 2, reviewer: true, runs, work, batch: null } })
+const page = (tasks, runs = [], off = '', started = [], work = [], copied = []) => ({ started, reviews: [], slug: 'demo', status: 'active', phases: [{ tasks: tasks.filter((t) => !t.question) }], questions: tasks.filter((t) => t.question), actions: tasks.flatMap((t) => t.waits_on.filter((w) => w.yours).map((w) => ({ ...w, state: 'open', status: 'open', step: '', submit: '', holds: [t.slug], waits_on: [], replies: [] }))), agent: { off, where: '', max: 2, reviewer: true, runs, copied, work, batch: null } })
 const status = (p, slug, now) => {
   const { you, later } = blockersOf(p)
   return statusText(statusOf(p, [...you, ...later].find((b) => b.key === slug)), now)
@@ -115,6 +115,12 @@ test('the list and the batch', () => {
   ])
   assert.equal(countOnYou(p, b), 5) // Ready for you and Needs review
   assert.deepEqual(toSubmit(p, b).map((x) => x.key), ['1.2', '1.4', '1.6'])
+})
+
+test('a question that waits for the agents of the shared database this one is a copy of', () => {
+  const p = page([q('1.1', sent), q('1.2', reviewing), q('1.3', { qstatus: 'not_ready', step: 'checking' }), q('1.4', back)], [], '', [], [], ['1.1', '1.3'])
+  assert.deepEqual(['1.1', '1.2', '1.3'].map((n) => status(p, n)), ['With an agent · waits in the shared gad', 'With an agent', 'Waits in the shared gad'])
+  assert.deepEqual(toSubmit(p, blockersOf(p)).map((b) => b.key), ['1.2', '1.4'])
 })
 
 test('the button says what it does', () => {

@@ -6,13 +6,16 @@
 # It never touches your working tree, branches or local tags, so it runs from any checkout. Needs
 # `gh`, logged in.
 #
-# Usage: bin/release_cli.sh [--publish-version vX.Y.Z] [--branch name] [--yes] [--wait]
+# Usage: bin/release_cli.sh [--publish-version vX.Y.Z] [--branch name] [--yes] [--allow-migration-change] [--wait]
 #   --publish-version  the version to release, higher than the last. Asks for it if you leave it out;
 #                      a bare vX.Y.Z works too. vX.Y.Z-alpha.N is a prerelease, as are -beta.N, -rc.N
 #                      and -dev.N (an internal build): no machine updates to one by itself.
 #   --branch           for a -dev.N version: the branch to build, merged or not, as it is on origin
 #                      (default: main).
 #   --yes              publish without asking, for running headless. Needs the version.
+#   --allow-migration-change
+#                      with --yes, publish a prerelease that changes a database migration an earlier prerelease of the
+#                      same version shipped. Without --yes, it asks instead.
 #   --wait             watch the release until it's published.
 set -euo pipefail
 
@@ -56,6 +59,17 @@ tag_commit() {
   git rev-parse --verify --quiet "$object^{commit}" || die "can't read the commit of $1"
 }
 
+# check_run <branch> <sha>: the check.yml run on <sha> in <branch>, as "status conclusion url", or nothing: one that
+# passed if there's any, else the newest. A run still going, such as a scheduled one, doesn't hide one that passed.
+check_run() {
+  local run
+  run=$(gh run list --workflow check.yml --branch "$1" --commit "$2" --status success --limit 1 \
+    --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"')
+  [[ -n $run ]] || run=$(gh run list --workflow check.yml --branch "$1" --commit "$2" --limit 1 \
+    --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"')
+  echo "$run"
+}
+
 # pr_check <sha>: the check.yml run of the PR merged as <sha>, as "status conclusion url", or
 # nothing. A PR's run tests its head merged into main as main is then, so it counts only if it was
 # created after <sha>'s parent was: otherwise it tested an older main.
@@ -70,6 +84,16 @@ pr_check() {
     --jq ".[] | select((.createdAt | fromdate) > $since) | \"\(.status) \(.conclusion) \(.url)\""
 }
 
+# changed_migrations <version> <sha> <tags>: the migrations that <sha> changed since the earlier prereleases of
+# <version>'s vX.Y.Z on origin, as changed-migrations.sh lists them, or nothing.
+changed_migrations() {
+  local version=$1 sha=$2 tags=$3 base=${1%%-*} tag pairs=()
+  while read -r tag; do
+    [[ -z $tag || $tag == "$version" ]] || pairs+=("$tag=$(tag_commit "$tag")")
+  done < <({ grep -E "^${base//./\\.}-(dev|alpha|beta|rc)\.[1-9][0-9]*$" || true; } <<<"$tags")
+  ((${#pairs[@]} == 0)) || utils/release/internal/changed-migrations.sh "$sha" "${pairs[@]}"
+}
+
 # release_run <tag> <sha>: the ID of the tag's release.yml run, or nothing if it hasn't started.
 release_run() {
   gh run list --workflow release.yml --event push --branch "$1" --commit "$2" --limit 1 \
@@ -77,16 +101,18 @@ release_run() {
 }
 
 usage() {
-  echo "usage: bin/release_cli.sh [--publish-version vX.Y.Z[-alpha.N]] [--branch name] [--yes] [--wait]" >&2
+  echo "usage: bin/release_cli.sh [--publish-version vX.Y.Z[-alpha.N]] [--branch name] [--yes] [--allow-migration-change] [--wait]" >&2
   exit 2
 }
 
 main() {
   local public here sha tags latest suggested base stage stages last since commits commit version='' branch=main ci reply run='' wait=false yes=false
+  local allow=false changed line
   while (($#)); do
     case $1 in
       --wait) wait=true ;;
       --yes) yes=true ;;
+      --allow-migration-change) allow=true ;;
       --branch | --branch=*)
         if [[ $1 == --branch ]]; then
           shift
@@ -183,12 +209,35 @@ main() {
 
   # release.yml runs only the Go tests, so the rest of check.yml must have passed on this code. Most
   # pushes to main run no check.yml, so without a run on main, the merged PR's run counts. On another
-  # branch it's the run of its open PR, or one started by hand.
-  ci=$(gh run list --workflow check.yml --branch "$branch" --commit "$sha" --limit 1 \
-    --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"')
-  [[ -n $ci || $branch != main ]] || ci=$(pr_check "$sha")
+  # branch it's the run of its open PR, or one started by hand. Except for a dev build: release.yml
+  # builds one only after a run on the tagged commit itself, since its code may not be reviewed, so a
+  # PR's run would let the tag through here and stop the build there.
+  ci=$(check_run "$branch" "$sha")
+  [[ -n $ci || $branch != main || $version == *-dev.* ]] || ci=$(pr_check "$sha")
   [[ $ci == "completed success "* ]] || die "Check hasn't passed on $branch at ${sha:0:7}: ${ci:-no run found. Start one, then release again:
   gh workflow run check.yml -R $GH_REPO --ref $branch}"
+
+  # A machine that ran gad db migrate on an earlier prerelease keeps that migration as it was then: say so before a
+  # prerelease that changed one goes out, and ask.
+  changed=''
+  [[ $version == "$base" ]] || changed=$(changed_migrations "$version" "$sha" "$tags")
+  if [[ -n $changed ]]; then
+    echo
+    echo "Warning: $version changes database migrations that earlier prereleases of $base shipped:"
+    while read -r line; do echo "  $line"; done <<<"$changed"
+    echo "A machine that ran gad db migrate on one of those keeps its schema at that version, and $version won't fix it:"
+    echo "once it has $version, it restores the backup gad db migrate made (gad db backup-ls, then gad db backup-restore <name>),"
+    echo "which applies $version's migrations to it, and replaces what was saved since (kept in a backup of its own)."
+    if $yes; then
+      $allow || die "$version changes a migration an earlier prerelease shipped. To release it anyway, add --allow-migration-change"
+    else
+      read -r -p "Release it anyway? [y/N] " reply || reply=''
+      [[ $reply =~ ^[Yy]([Ee][Ss])?$ ]] || {
+        echo "Nothing pushed."
+        exit 1
+      }
+    fi
+  fi
 
   echo
   if [[ -n $since ]]; then

@@ -72,7 +72,7 @@
       "plan_id": "00000000-0000-7000-8000-000000000001",
       "task_id": null,
       "slug": "section_1",
-      "title": "Task Update Workflow",
+      "title": "Project Background",
       "kind": "section",
       "body": ""
     },
@@ -125,9 +125,9 @@
       "id": "00000000-0000-7000-8000-00000000000a",
       "plan_id": "00000000-0000-7000-8000-000000000001",
       "task_id": null,
-      "slug": "workflow_1",
+      "slug": "background_1",
       "title": "",
-      "kind": "workflow",
+      "kind": "background",
       "body": "| # | Task | Status | Priority | Brief comments |\n|---|------|--------|----------|----------|\n| 9.9 | Not a Task List row | ⬜ TODO | High | Ignored: outside the Task List section |"
     },
     {

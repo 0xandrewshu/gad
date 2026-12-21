@@ -1,60 +1,27 @@
-/** A line of gad's log (logx: one JSON object per line), as the Admin page's Logs tab shows it. */
+/** A line of gad's log, as GET /api/server/logs sends it (LogLine in go/api/logs.go). */
 export type LogLine = {
-  key: number
+  n: number // its number in the file
   time: string // RFC 3339, or '' when the line isn't JSON
   level: string // DEBUG, INFO, WARN or ERROR; '' when the line isn't JSON
   msg: string
   pid?: number
   source: string // api (gad serve), ui (gad serve in dev mode, which runs the page's dev server) or cli (any other command); '' when the line doesn't say, as before gad logged it
-  details: [string, string][] // the other attributes, in the order they were logged, without NOISE
+  details: [string, string][] // the other attributes, in the order they were logged
 }
 
-/** Attributes every line has, or that only repeat what the Runtime tab already says. */
-const NOISE = new Set(['time', 'level', 'msg', 'pid', 'source', 'exe', 'delegated_from', 'cwd', 'proto', 'host', 'remote_addr', 'user_agent', 'referer'])
-
-/** Parses the lines GET /api/server/logs sends. A line that isn't a JSON object is kept as its message. */
-export function parseLines(lines: string[]): LogLine[] {
-  return lines.map((raw, key) => {
-    let o: unknown
-    try {
-      o = JSON.parse(raw)
-    } catch {
-      // kept as text below
-    }
-    if (!o || typeof o !== 'object' || Array.isArray(o)) return { key, time: '', level: '', msg: raw, source: '', details: [] }
-    const r = o as Record<string, unknown>
-    const details: [string, string][] = []
-    for (const [k, v] of Object.entries(r)) {
-      if (NOISE.has(k) || v === '' || v === null || v === undefined) continue
-      details.push([k, typeof v === 'string' ? v : JSON.stringify(v)])
-    }
-    return {
-      key,
-      time: typeof r.time === 'string' ? r.time : '',
-      level: typeof r.level === 'string' ? r.level : '',
-      msg: typeof r.msg === 'string' ? r.msg : '',
-      pid: typeof r.pid === 'number' ? r.pid : undefined,
-      source: typeof r.source === 'string' ? r.source : 'request_id' in r ? 'api' : '', // only the API logs requests
-      details,
-    }
-  })
-}
-
-const RANK: Record<string, number> = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 }
+/** A page of the lines that match, newest first, and how many do in all. */
+export type LogPage = { lines: LogLine[]; total: number }
 
 export type LogFilters = { q: string; level: 'DEBUG' | 'INFO' | 'WARN'; source: '' | 'api' | 'cli' | 'ui'; mine: boolean }
 
-/** The lines at or above the level, from the source if one is picked, from this server's process when mine, holding q in the message or a detail;
- * newest first. A line that isn't JSON always counts as shown, so nothing unexpected is hidden. */
-export function filterLines(lines: LogLine[], f: LogFilters, pid: number): LogLine[] {
-  const q = f.q.trim().toLowerCase()
-  return lines
-    .filter((l) => {
-      if (!l.level) return true
-      if ((RANK[l.level] ?? 1) < RANK[f.level]) return false
-      if (f.source && l.source !== f.source) return false
-      if (f.mine && l.pid !== pid) return false
-      return !q || l.msg.toLowerCase().includes(q) || l.details.some(([k, v]) => `${k}=${v}`.toLowerCase().includes(q))
-    })
-    .reverse()
+/** GET /api/server/logs's address for a page of the lines that the filters let through. `pid` is this server's process. */
+export function logsPath(f: LogFilters, pid: number, page: number, size: number): string {
+  const q = new URLSearchParams()
+  if (f.q.trim()) q.set('q', f.q.trim())
+  q.set('level', f.level)
+  if (f.source) q.set('source', f.source)
+  if (f.mine) q.set('pid', String(pid))
+  q.set('page', String(page))
+  q.set('size', String(size))
+  return `/api/server/logs?${q}`
 }

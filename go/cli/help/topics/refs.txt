@@ -1,5 +1,5 @@
 References: wherever a command takes an ID it also takes a reference.
-  <plan-slug>                  a plan                       gad plans get 2026-12-01-demo
+  <plan-slug>                  a plan                       gad plans render 2026-12-01-demo
   <plan-slug>:<slug>           anything in a plan           gad tasks get 2026-12-01-demo:1.2
   <slug>                       only where the plan is known: body fields beside plan_id,
                                and --task or --phase on a command that names the plan

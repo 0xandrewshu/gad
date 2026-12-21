@@ -21,10 +21,26 @@ included, in both themes.
 | `--code`   | Code, and a quiet fill             | Behind code and commands, plain tags, segmented controls             |
 | `--line`   | A boundary                         | Borders, dividers, rules between rows, the empty part of a bar       |
 | `--hover`  | Under the mouse                    | A faint leaf laid over what the pointer is on (see "States")        |
-| `--pick`   | Picked                             | The picked row, section, option or filter                            |
+| `--pick`   | Picked, and a green box            | The picked row, section, option or filter. Also the boxes below      |
 | `--ink`    | Text                               | Body text, headings and the current item                             |
 | `--soft`   | Secondary text                     | Second lines, times, headings of columns, what's idle or not started |
 | `--link`   | Something you can follow or choose | Links (underlined) and picked borders                                |
+
+`--pick` also fills a few boxes on a plan's page and a request's: the note under the status, and the state of a task that can start or
+is in progress. A menu with lines of help in it (`.menu.solid`) is a stronger green. It hangs from what opens it with no gap,
+and the corners that meet are square. These go with the two:
+
+| Token               | Use it for                                                        |
+|---------------------|-------------------------------------------------------------------|
+| `--pick-edge`       | The border of a `--pick` box                                      |
+| `--on-pick`         | Icons and strong words on `--pick` or `--menu`                    |
+| `--menu`            | The menu's fill                                                   |
+| `--menu-edge`       | Its border, and the lines between its options                     |
+| `--menu-hover`      | The option under the mouse                                        |
+| `--soft-on-menu`    | Secondary text on it                                              |
+| `--raised-on-menu`  | Highest and high on it: `--raised` is too faint there             |
+| `--lowered-on-menu` | Low and lowest on it, for the same reason                         |
+| `--plan-band`       | Neither: the surface behind a plan's or a request's header and tabs |
 
 `--link` is the text's color, so a link needs its underline. A link that's a control (a tab, a
 button, a card) is told apart by its shape instead.
@@ -48,7 +64,8 @@ Keep `--cta` scarce: a second one on a screen competes with what the user has to
 |-------------|------------------------------|-------------------------------------------------------------------|
 | `--run`     | An agent at work             | In-progress marks, the pulsing dot, the current step, busy tints  |
 | `--done`    | Finished or fine             | Completed tasks and steps, passed checks. Quiet on purpose        |
-| `--bad`     | Failed or removed            | Failed steps and bars, errors, a diff's removed text              |
+| `--bad`     | Failed, removed or blocked   | Failed steps and bars, errors, a diff's removed text, a blocked task |
+| `--bad-bg`  | Behind `--bad`               | The state of a blocked task                                       |
 | `--warn`    | Look before you go on        | Warning text: a stale page, a failed request, a change to check   |
 | `--warn-bg` | A warning's box              | Behind `--warn`, or behind a box that holds a warning             |
 | `--added`   | New text                     | A diff's and a change's added text. Not for success: see `--done` |
@@ -72,11 +89,10 @@ Keep `--cta` scarce: a second one on a screen competes with what the user has to
 | `--shadow-strong` | The shadow of a suggestion list                                                  |
 | `--shadow-soft`   | The shadow of a drawer                                                           |
 
-### Widths that follow the theme
+### A width that follows the theme
 
-| Token         | Use it for                                  |
-|---------------|---------------------------------------------|
-| `--cta-width` | The width of the `--cta-edge` border        |
+| Token         | Use it for                                   |
+|---------------|----------------------------------------------|
 | `--tab-width` | The width of the top bar's `--tab` underline |
 
 ## States
@@ -129,7 +145,7 @@ Six, each about 1.15 times the one before. The body is `--text-md`.
 | `--text-xs`  | 10.5px | Small tags and labels beside an item, the second line in a narrow sidebar row |
 | `--text-sm`  | 11.5px | Sidebars, second lines, times, code, `<small>`                                |
 | `--text-md`  | 13px   | Body text, tables, fields, buttons, and other `h3` and `h4`                   |
-| `--text-lg`  | 15px   | A heading inside a section: a plan's `h3`, a dialog's, a folded section's       |
+| `--text-lg`  | 15px   | A heading inside a section: a plan's `h3`, a dialog's                         |
 | `--text-xl`  | 17px   | A section's heading (`h2`), a plan's title, a card's number                   |
 | `--text-2xl` | 22.5px | A list page's title (`h1`)                                                    |
 

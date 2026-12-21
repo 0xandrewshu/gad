@@ -215,7 +215,7 @@ func runCreateTask(env Env, args []string) int {
 	if remote {
 		body, argument, err := remoteInput(env, argAt(pos, 0))
 		if err != nil {
-			return fail(env, "%v", err)
+			return failInput(env, err, wantJSON)
 		}
 		return env.callServer(call{
 			method: http.MethodPost, path: "/api/v1/tasks", body: body, argument: argument, dryRun: *dryRun,
@@ -224,7 +224,7 @@ func runCreateTask(env Env, args []string) int {
 	}
 	in, err := readBulk(env, argAt(pos, 0), ops.OpCreate)
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	what, id := "phase", ""
 	if len(in.Items) > 0 {
@@ -300,7 +300,7 @@ func runUpdateTask(env Env, args []string) int {
 		return usageError(env, "tasks update: want <task-id> [json], or a body with several tasks on stdin")
 	}
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantFields)
 	}
 	first, err := ops.UpdateTarget(&in, id)
 	if err != nil {
@@ -440,7 +440,7 @@ func remoteUpdate(env Env, id, arg string, md []byte, dryRun, takeOver bool) int
 		return usageError(env, "tasks update: want <task-id> [json], or a body with several tasks on stdin")
 	}
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantFields)
 	}
 	return env.callServer(c)
 }

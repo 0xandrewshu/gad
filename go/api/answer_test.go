@@ -338,7 +338,7 @@ func TestRefusals(t *testing.T) {
 			if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.want) {
 				t.Errorf("%d %.300s; want %d with %q", w.Code, w.Body, tc.code, tc.want)
 			}
-			if tc.code == 409 && !strings.Contains(w.Body.String(), `"page":{"slug":"demo"`) {
+			if tc.code == 409 && !strings.Contains(w.Body.String(), `"slug":"demo","title":"Demo","title_html":`) {
 				t.Errorf("a conflict without the page: %.200s", w.Body)
 			}
 			if after := request(f.h, "GET", "/api/plans/demo", "localhost").Body.String(); after != before {
@@ -656,7 +656,7 @@ func TestRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := ask("reset", ""); w.Code != http.StatusOK || outside().Request != nil || len(pageTasks(f.page())) != tasks || f.page().Artifacts != 1 {
+	if w := ask("reset", ""); w.Code != http.StatusOK || outside().Request != nil || len(pageTasks(f.page())) != tasks || len(f.page().Artifacts) != 1 {
 		t.Errorf("reset: %d %s", w.Code, w.Body)
 	}
 

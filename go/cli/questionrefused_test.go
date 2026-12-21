@@ -34,13 +34,13 @@ func TestBadQuestionRefused(t *testing.T) {
 				in["body"] = c.body
 			}
 			body, _ := json.Marshal(in)
-			before := u.run("a", "plans", "get", "p")
+			before := u.run("a", "plans", "get", "--json", "p")
 			want := "gad: <argument>: blockers[0] (null): the "
 			for _, args := range [][]string{{"blockers", "create", string(body)}, {"blockers", "create", string(body), "--dry-run"}} {
 				u.refuses("a", c.want, args...)
 				u.refuses("a", want, args...)
 			}
-			if u.run("a", "plans", "get", "p") != before {
+			if u.run("a", "plans", "get", "--json", "p") != before {
 				t.Error("a refused question changed the plan")
 			}
 			code, _, stderr := u.try("human", "blockers", "create", string(body))
@@ -102,7 +102,7 @@ func TestBadQuestionInAPlan(t *testing.T) {
 		t.Errorf("a plan with an old one: exit %d, %s", code, stderr)
 	}
 	// plans create, from markdown and from JSON, with the same words.
-	made := strings.ReplaceAll(u.run("a", "plans", "get", "p"), "\n", " ")
+	made := strings.ReplaceAll(u.run("a", "plans", "get", "--json", "p"), "\n", " ")
 	u2 := newUndoDB(t)
 	u2.run("human", "plans", "delete", "p")
 	if code, _, stderr := u2.try("a", "plans", "create", made); code != ExitError || !strings.Contains(stderr, "B1 (Keep it?): the question has options and no recommendation") {

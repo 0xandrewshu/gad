@@ -12,7 +12,10 @@ Each change also records where it was made: the session, the agent (`$AI_AGENT`)
 user (`$USER`) and the working directory, written with `~` for the home directory. So every
 command that writes needs a session ID: `--session`, else `$GAD_SESSION`, else
 `$CLAUDE_CODE_SESSION_ID`. Without one it exits 2 and saves nothing; reads and `--dry-run`
-need none. A person sets `GAD_SESSION=human` once, in their shell profile. In Claude Code the
+need none. A person sets `GAD_SESSION=human` once, in their shell profile. A write as `human` is refused
+when `$CLAUDE_CODE_SESSION_ID`, `$CLAUDECODE` or `$AI_AGENT` is set, which shows an agent is running the
+command; a person working in an agent's terminal unsets it first. That stops a mistake, not an agent
+that clears the variables. In Claude Code the
 session is found automatically, and gad checks that its transcript,
 `~/.claude/projects/*/<id>.jsonl`, exists. Another agent can point `$GAD_TRANSCRIPT` at its
 transcript to have it checked. `gad.db` is gitignored, so the host, user and paths stay on
@@ -45,7 +48,7 @@ gad changes list <plan-id> --branch feat/search        # also --commit a1b2c3d
 gad changes list --workspace <workspace>               # what was changed there, in every plan
 gad changes list --machine <machine>                   # what was changed on that computer, in every plan
 gad workspaces list
-gad plans get <plan-id> --as-of <change-id>       # the plan right after that change
+gad plans render <plan-id> --as-of <change-id>    # the plan right after that change
 ```
 
 The first write to a database that predates history records every stored row as one `baseline`
@@ -56,7 +59,7 @@ change of its own with command `outside gad`.
 
 ```sh
 gad tasks next 2026-12-01-demo               # what to work on
-gad tasks start 2026-12-01-demo:1.2          # {"task", "notes", "artifacts", "waited_on", "steps"}
+gad tasks start 2026-12-01-demo:1.2          # {"task", "notes", "artifacts", "waited_on", "plan_instructions", "steps"}
 git commit -m "Cache the results"
 gad tasks finish 2026-12-01-demo:1.2 --log "Results are cached for 5 minutes. The new test in cache_test.go passes."
 ```
@@ -121,6 +124,16 @@ gad can't see an agent that starts without saying so, or tell an agent from its 
 gad runs start 2026-12-01-demo:B1
 gad runs list 2026-12-01-demo --unfinished
 ```
+
+### Waiting for the user's reply
+
+An agent in the user's own session runs `gad inbox wait` in the background. It changes no plan, and writes only that a
+session is listening, every 15 seconds, for the page to show. Every second it looks for something queued in this repo,
+prints one JSON pointer (ids and the commands to read it, none of the user's words) and exits, which wakes the session.
+What is queued is a question or an action whose reply is the user's own words and waits for an agent (not an agent's
+answer waiting for its review) that no other session has started on without finishing, and a request whose newest
+message from the user has no answer. `--limit` (default 1h) ends the wait with `{"queued": false}`, exit 0 too. A
+question is claimed with `gad runs start`; a request has no claim, and the answer is what takes it out of the queue.
 
 ## A copy of a plan
 
@@ -226,8 +239,8 @@ change nothing when another check has replaced the drafts since. When a plan cha
 says to check it again: `…/retry` queues another check. Any other request is carried out automatically once no blocker
 is open.
 
-`GET /api/requests/<number>` gives the page what its Request tab shows: `counts` for the Summary's cards (plans with a
-draft, open blockers, messages, artifacts), the `lead` line, the `messages` newest first, the blockers in `groups`
+`GET /api/requests/<number>` gives the page what its Request tab shows: `counts` (plans with a
+draft, open blockers, messages, artifacts; its cards show the first two), the `lead` line, the `messages` newest first, the blockers in `groups`
 (Ready for you, Needs review, With an agent, Done, Dropped, and Outside this request: the open questions and actions of the plans it's
 about), and the `artifacts`, its notes and links and then its plans.
 
@@ -260,14 +273,14 @@ an agent asks without options is still an issue, for the user to answer in words
 picked, its bar offers Close, Archive, Combine (plans of one repo) and Spin off tasks (one plan, with a phase's box picking
 its tasks). The dialog makes one request for each plan to close or archive, and one to combine or spin off, and can ask
 only for a check. A request is titled by its action and target: "Close: Plan files and URLs", "Combine: 2 plans". The
-Requests page (`/requests`) lists the requests in tables by whose turn it is, each with how many of its blockers aren't settled, with "+ New request" opening the form in a
+Requests page (`/requests`) lists the requests in tables by whose turn it is (the done and dropped ones folded until opened), each with how many of its blockers aren't settled, with "+ New request" opening the form in a
 drawer. Each request in the tables has a check box: picking some offers Priority, Drop (for those in flight: a draft is discarded with its changes, after asking, and any other cancelled) and Reopen (for done or dropped ones but an undo, for when an agent closed one too soon). All are calls to the API, not agents: Reopen only sets the request back to `open`, step `reopened`, clears its finish time, and adds a `reopened` line to the runs log (`gad runs list`); its blockers and comments stay as they were, and nothing is queued until Try again. A request's own page has the issues with their options, what the agent checked, what gad did, and Cancel, Undo and
 "Submit to agent", which sends the answered ones and tries the failed ones again. The bar's count is what waits on the user. The API: `POST /api/requests`, and `POST
 /api/requests/<number>/cancel`, `/reopen`, `/retry` and `/priority` (with a `priority`). `GET /api/plans` gives each plan its open `request`.
 
 A plan's page has "+ New request" too, which opens the form with that plan added. The arrow beside it has "Review
 plan", which also fills in the action (Review) and a text to edit, asking for inconsistencies in the plan and for plans
-that need an update. Either stays on the plan once sent. The page also has a
+that need an update. Either stays on the plan once sent. The same menu has Copy prompt, and the plan's status on its Summary tab has Archive plan and Reopen plan, which send those requests with no form ([the web page](web-page.md)). The page also has a
 Requests tab (`#requests`) with the plan's open and finished requests. Remove, there or beside a plan on a request's page,
 takes the link off.
 
@@ -288,6 +301,16 @@ are archived. The changes after `new_plan` may write in the new plan, but not ch
 **Spinning off.** A spin-off's check proposes the same `new_plan` and a `move_task` for each task the user picked; gad
 refuses to move a task they didn't pick. A question moves only when the agent moves it. The plan it came from stays open,
 with a related link to the new plan, and what waited on a moved task waits on its copy.
+
+### From an agent's own session
+
+The page's agent works through its reply. An agent in a terminal uses the commands: `gad comments create` with
+`request_id` answers a message of a request's conversation (`parent_id` names it; only the user starts one), `gad comments
+list --request 12` reads it, `gad requests propose` keeps changes for the user to apply or discard, `discard` drops a
+draft, `retry` has a request checked again, `reopen` gives a finished one back to the user (nothing checks it until
+`retry`), and `unlink` takes a plan off it. `gad requests apply` is the user's: an agent's session is refused.
+Answering or sending back a request's question stays on the page. A request has no history, so undo doesn't take its
+messages back.
 
 ## Undo
 

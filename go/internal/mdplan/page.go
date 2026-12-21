@@ -24,24 +24,48 @@ import (
 
 // Page is a plan as the web page shows it: the markdown Render writes, as HTML cut into its
 // sections, and the Task List as data for the sidebars. It's made for that page and nothing reads
-// it back, so it isn't one of the JSON documents in schema/. Two things are in another order than in
-// the markdown: the header list comes before the objective, and the Work Log goes by phase.
+// it back, so it isn't one of the JSON documents in schema/. Two things aren't where the markdown has
+// them: the header list is by itself, and the Work Log goes by phase.
 //
 // Anchors are the ids of elements in the HTML: a note's is its slug (log_task_1.2). A Task List row's,
 // which the page itself sets, is task_<number>: that's also how another plan's page links to it.
 type Page struct {
+	ID        string          `json:"id"`
 	Slug      string          `json:"slug"`
 	Title     string          `json:"title"`
 	TitleHTML string          `json:"title_html"`
 	Status    plan.PlanStatus `json:"status"`
 	Tags      []string        `json:"tags,omitempty"` // shown beside the status, each a link to the Plans page filtered by it
 	Priority  plan.Priority   `json:"priority"`       // shown beside the status, and changed there
-	IntroHTML string          `json:"intro_html"`     // the header list and the objective
-	Sections  []PageSection   `json:"sections"`
-	Phases    []PagePhase     `json:"phases"`
-	Questions []PageTask      `json:"questions"` // what the user has to answer, or has answered
-	Actions   []PageAction    `json:"actions"`   // what only the user can do, or has done
-	Artifacts int             `json:"artifacts"` // how many it has
+	// OriginHTML and RelatedHTML are what the header list has after Origin and Related Plans, each plan a link; "" for none.
+	OriginHTML  string `json:"origin_html"`
+	RelatedHTML string `json:"related_html"`
+	// HeadHTML is the list with what else the header has, or "". Created is in it only when gad stores no day
+	// for the plan, which the page shows otherwise.
+	HeadHTML  string         `json:"head_html"`
+	IntroHTML string         `json:"intro_html"` // the objective, and what else is above the first section
+	Sections  []PageSection  `json:"sections"`
+	Phases    []PagePhase    `json:"phases"`
+	Questions []PageTask     `json:"questions"` // what the user has to answer, or has answered
+	Actions   []PageAction   `json:"actions"`   // what only the user can do, or has done
+	Artifacts []PageArtifact `json:"artifacts"`
+}
+
+// PageArtifact is a file or a web page of the plan.
+type PageArtifact struct {
+	Label     string             `json:"label"` // Note 1
+	TitleHTML string             `json:"title_html"`
+	Kind      plan.ArtifactKind  `json:"kind"`
+	Href      string             `json:"href"`
+	Away      bool               `json:"away"` // a web page, not gad's page for a file
+	Here      bool               `json:"here"` // false for a file that isn't in the server's checkout
+	Tasks     []PageArtifactTask `json:"tasks"`
+}
+
+// PageArtifactTask is a task that an artifact is for.
+type PageArtifactTask struct {
+	Slug string `json:"slug"`
+	Href string `json:"href"`
 }
 
 // PageSection is an H2 and what's under it. Its HTML leaves out the H2 itself, and the Task List's
@@ -222,7 +246,9 @@ func NewPage(doc plan.Document, stamps map[string]plan.Stamp, comments []plan.Co
 		unlinked.Artifacts[i].TaskIDs = nil
 	}
 	unlinked.Plan.Tags, unlinked.Plan.Priority = nil, "" // the page shows them beside the status
-	src := render(unlinked, "", len(doc.Artifacts) > 0)  // an empty table there would only be in the way
+	// The workflow section is for agents, which read the plan with gad plans render. An empty table of artifacts would only be
+	// in the way.
+	src := render(unlinked, "", style{artifacts: len(doc.Artifacts) > 0})
 	// The header's Origin and Related Plans name other plans: link them.
 	for _, name := range []string{"Origin", "Related Plans"} {
 		linked := slotRefs(name, doc, func(l plan.Link) string {
@@ -258,9 +284,10 @@ type pageBuilder struct {
 }
 
 func (b *pageBuilder) build() (Page, error) {
-	p := Page{Slug: b.doc.Plan.Slug, Title: b.doc.Plan.Title, Status: b.doc.Plan.Status, Tags: b.doc.Plan.Tags, Priority: b.doc.Plan.Priority, Sections: []PageSection{}, Phases: []PagePhase{}, Questions: []PageTask{}, Actions: []PageAction{}, Artifacts: len(b.doc.Artifacts)}
+	p := Page{ID: b.doc.Plan.ID, Slug: b.doc.Plan.Slug, Title: b.doc.Plan.Title, Status: b.doc.Plan.Status, Tags: b.doc.Plan.Tags, Priority: b.doc.Plan.Priority, Sections: []PageSection{}, Phases: []PagePhase{}, Questions: []PageTask{}, Actions: []PageAction{}, Artifacts: []PageArtifact{}}
 	rows := b.placeIDs()
 	b.findEntries()
+	p.Artifacts = b.pageArtifacts()
 	for _, r := range rows {
 		b.linkRow(r)
 	}
@@ -302,7 +329,11 @@ func (b *pageBuilder) build() (Page, error) {
 			p.Questions = append(p.Questions, q)
 		}
 	}
-	b.headerFirst()
+	if head := b.takeHeader(); head != nil {
+		if err := b.header(&p, head); err != nil {
+			return Page{}, fmt.Errorf("render the header of plan %s: %w", p.Slug, err)
+		}
+	}
 	logGroups, logEntries := b.groupLog(p.Phases, first)
 
 	taskList := map[gast.Node]bool{}
@@ -374,31 +405,65 @@ func addToGroup(groups []PageGroup, e PageEntry, phases []PagePhase, first map[s
 	return append(groups, PageGroup{Anchor: e.Anchor, Title: title, Entries: []string{e.Anchor}})
 }
 
-// headerFirst moves the header list (Created, Origin, Related Plans) above the objective.
-func (b *pageBuilder) headerFirst() {
-	var objective gast.Node
+// takeHeader takes the header list (Created, Origin, Related Plans) out of the page and returns it, or nil without one.
+func (b *pageBuilder) takeHeader() gast.Node {
 	for n := b.root.FirstChild(); n != nil; n = n.NextSibling() {
-		if h, ok := n.(*gast.Heading); ok {
-			if h.Level > 1 {
-				return
-			}
-			continue
-		}
-		if objective == nil {
-			objective = n
+		if h, ok := n.(*gast.Heading); ok && h.Level > 1 {
+			return nil
 		}
 		if _, ok := n.(*gast.List); !ok {
 			continue
 		}
 		for item := n.FirstChild(); item != nil; item = item.NextSibling() {
-			if strings.HasPrefix(plainText(b.inline(item)), "Origin:") {
-				if n != objective {
-					b.root.InsertBefore(b.root, objective, n)
-				}
-				return
+			if s := plainText(b.inline(item)); strings.HasPrefix(s, "Created:") || strings.HasPrefix(s, "Origin:") {
+				b.root.RemoveChild(b.root, n)
+				return n
 			}
 		}
 	}
+	return nil
+}
+
+// headItemRe is how an item of the header list that the page shows by itself starts, as HTML.
+var headItemRe = regexp.MustCompile(`^(?:<p>)?<strong>(Created|Origin|Related Plans)(?::</strong>|</strong>:)\s*`)
+
+// header reads the header list: Origin and Related Plans each by itself, and the rest as a list.
+func (b *pageBuilder) header(p *Page, head gast.Node) error {
+	var next gast.Node
+	for item := head.FirstChild(); item != nil; item = next {
+		next = item.NextSibling()
+		var out bytes.Buffer
+		for c := item.FirstChild(); c != nil; c = c.NextSibling() {
+			if err := pageMD.Renderer().Render(&out, b.src, c); err != nil {
+				return err
+			}
+		}
+		s := strings.TrimSpace(out.String())
+		m := headItemRe.FindStringSubmatch(s)
+		if m == nil || m[1] == "Created" && b.doc.Plan.CreatedAt == nil {
+			continue
+		}
+		value := strings.TrimSpace(strings.TrimSuffix(s[len(m[0]):], "</p>"))
+		if value == "(none)" {
+			value = ""
+		}
+		switch m[1] {
+		case "Origin":
+			p.OriginHTML = value
+		case "Related Plans":
+			p.RelatedHTML = value
+		}
+		head.RemoveChild(head, item)
+	}
+	if head.ChildCount() == 0 {
+		return nil
+	}
+	var out bytes.Buffer
+	if err := pageMD.Renderer().Render(&out, b.src, head); err != nil {
+		return err
+	}
+	p.HeadHTML = out.String()
+	return nil
 }
 
 // groupLog puts the Work Log's entries under a heading for each phase that has any, in Task List

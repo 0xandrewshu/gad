@@ -74,7 +74,7 @@ func TestTasksNext(t *testing.T) {
 func planOf(t *testing.T, db string) plan.Document {
 	t.Helper()
 	var d plan.Document
-	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", basicID, "--db", db)), &d); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", "--json", basicID, "--db", db)), &d); err != nil {
 		t.Fatal(err)
 	}
 	return d

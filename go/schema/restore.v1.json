@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gad.local/schema/restore.v1.json",
-  "title": "gad backups restore, version 1",
-  "description": "Output of `gad backups restore`.",
+  "title": "gad db backup-restore, version 1",
+  "description": "Output of `gad db backup-restore`.",
   "type": "object",
   "additionalProperties": false,
   "required": ["restored", "plans", "saved"],

@@ -2,14 +2,15 @@ import { setTaskPriority } from './api'
 import { DataTable, type Column } from './components/DataTable'
 import { TaskIcon } from './components/icons'
 import { Bits, Html } from './Html'
-import { labelOf, needsOf, stateOf } from './needs'
+import { needsOf, STATE, stateIn } from './needs'
 import { saveNow, type Live } from './live'
 import { isClosed, taskHref, type Page, type Task, type WorkedIn } from './plan'
 import { PriorityControl, PriorityMark } from './Priority'
 import { when } from './time'
 
-/** The Task List's table. The last column is worked out, and then the task's own Brief comments. */
-export function TaskList({ live }: { live: Live }) {
+/** The Task List's table. The last column is worked out, and then the task's own Brief comments. It opens on the page of the
+ * task that the address names. */
+export function TaskList({ live, anchor }: { live: Live; anchor: string }) {
   const { page } = live
   const columns: Column<Task>[] = [
     { key: 'number', label: '#', primary: true, cell: (t) => (t.breakdown.length > 0 ? <a href={taskHref(t)}>{t.slug}</a> : t.slug) },
@@ -18,9 +19,10 @@ export function TaskList({ live }: { live: Live }) {
       key: 'status',
       label: 'Status',
       cell: (t) => (
-        <>
-          <TaskIcon state={stateOf(t)} /> {labelOf(t)}
-        </>
+        <span className={`task-state is-${stateIn(page, t)}`}>
+          <TaskIcon state={stateIn(page, t)} />
+          {STATE[stateIn(page, t)].label}
+        </span>
       ),
     },
     { key: 'priority', label: 'Priority', cell: (t) => <TaskPriority live={live} task={t} /> },
@@ -29,6 +31,8 @@ export function TaskList({ live }: { live: Live }) {
   return (
     <DataTable
       className="task-list"
+      of={['task', 'tasks']}
+      at={anchor}
       columns={columns}
       groups={page.phases.map((p) => ({ key: p.slug, heading: <Html as="span" html={p.title_html} />, rows: p.tasks }))}
       rowKey={(t) => t.slug}

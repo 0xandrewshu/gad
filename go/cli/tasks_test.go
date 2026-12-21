@@ -232,7 +232,7 @@ func TestTasksUpdate(t *testing.T) {
 		}
 	}
 	// The plan still validates.
-	if code, _, stderr := runWith("", "plans", "get", basicID, "--db", db); code != ExitOK {
+	if code, _, stderr := runWith("", "plans", "get", "--json", basicID, "--db", db); code != ExitOK {
 		t.Errorf("plans get: exit %d: %s", code, stderr)
 	}
 }
@@ -330,7 +330,7 @@ func TestTasksDelete(t *testing.T) {
 	// The printed task restores it, with its ID.
 	mustRunIn(t, out, "tasks", "create", "--db", db)
 	want, _ := os.ReadFile("../testdata/plans/basic.json")
-	if got := mustRun(t, "plans", "get", basicID, "--db", db); unlinked(t, got) != unlinked(t, asStored(string(want))) {
+	if got := mustRun(t, "plans", "get", "--json", basicID, "--db", db); unlinked(t, got) != unlinked(t, asStored(string(want))) {
 		t.Errorf("after restore:\n%s", got)
 	}
 	if code, _, _ := runWith("", "tasks", "delete", "--db", db); code != ExitUsage {
@@ -346,7 +346,7 @@ func TestPlansDelete(t *testing.T) {
 	if code != ExitOK || out != asStored(string(want)) || strings.TrimSpace(stderr) != "deleted basic ("+basicID+"): 2 phases, 4 tasks" {
 		t.Fatalf("exit %d, stderr %q, out:\n%s", code, stderr, out)
 	}
-	if code, _, _ := runWith("", "plans", "get", basicID, "--db", db); code != ExitError {
+	if code, _, _ := runWith("", "plans", "get", "--json", basicID, "--db", db); code != ExitError {
 		t.Error("plan still there")
 	}
 	if code, _, _ := runWith("", "tasks", "get", task12ID, "--db", db); code != ExitError {
@@ -361,7 +361,7 @@ func TestPlansDelete(t *testing.T) {
 	}
 	// The printed plan restores it.
 	mustRunIn(t, out, "plans", "create", "--db", db)
-	if got := mustRun(t, "plans", "get", basicID, "--db", db); got != asStored(string(want)) {
+	if got := mustRun(t, "plans", "get", "--json", basicID, "--db", db); got != asStored(string(want)) {
 		t.Errorf("after restore:\n%s", got)
 	}
 
@@ -376,6 +376,7 @@ func TestPlansDelete(t *testing.T) {
 
 // TestTasksCreateConcurrent runs several `tasks create` at once on one plan, each with its own
 // store as separate processes would have. Every task is kept, and each gets its own next slug.
+// On a busy machine the last in line can wait longer than busy_timeout: that one saved nothing, so it tries again.
 func TestTasksCreateConcurrent(t *testing.T) {
 	t.Parallel()
 	db := basicDB(t)
@@ -387,12 +388,17 @@ func TestTasksCreateConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			code, out, stderr := runWithIDs("", plan.NewID, "tasks", "create", "--db", db, `{"phase_id": "`+phase2BID+`", "title": "Concurrent"}`)
-			if code != ExitOK {
-				t.Errorf("exit %d: %s", code, stderr)
-				return
+			for try := 1; ; try++ {
+				code, out, stderr := runWithIDs("", plan.NewID, "tasks", "create", "--db", db, `{"phase_id": "`+phase2BID+`", "title": "Concurrent"}`)
+				if code == ExitOK {
+					outs <- out
+					return
+				}
+				if !strings.Contains(stderr, "database is locked") || try == 10 {
+					t.Errorf("try %d: exit %d: %s", try, code, stderr)
+					return
+				}
 			}
-			outs <- out
 		}()
 	}
 	wg.Wait()

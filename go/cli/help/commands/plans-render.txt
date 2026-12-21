@@ -1,13 +1,15 @@
-usage: gad plans render <plan> [--section "<title>"]
+usage: gad plans render <plan> [--section "<title>"] [--as-of <change>]
        gad plans render [json]
 
-Print a stored plan, or a plan document (inline or on stdin), as markdown. Saves nothing. To
-write a plan's file with its ID comments and hidden files, use gad sync pull.
+Print a stored plan, or a plan document (inline or on stdin), as markdown: how to read a plan.
+Saves nothing. To write a plan's file with its ID comments and hidden files, use gad sync pull.
   --section   only that section (Project Background, Work Log, Blockers…), to edit and send back to
               gad notes update. One task: gad tasks get <task> --markdown
+  --as-of     the plan as it was right after that change (an id from gad changes list)
 
 example:
   gad plans render 2026-12-01-demo --section "Project Background"
-  gad plans get 2026-12-01-demo | gad plans render
+  gad plans render 2026-12-01-demo --as-of <change-id>
+  gad plans get 2026-12-01-demo --json | gad plans render
 
 see also: gad help markdown

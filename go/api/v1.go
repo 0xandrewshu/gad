@@ -35,6 +35,10 @@ const WarningHeader = "Gad-Warning"
 // plan that has grown too big to read whole.
 const WarningAfterHeader = "Gad-Warning-After"
 
+// AsOfHeader is the change a read was made as of, when the call asked for one (as_of): a server from before it
+// ignored as_of and answered with the plan as it is now, so a client checks that the answer carries it.
+const AsOfHeader = "Gad-As-Of"
+
 // ProtocolHeader is the protocol a client's call speaks (Protocol). A server that doesn't answer it refuses the call,
 // saying which side to update.
 const ProtocolHeader = "Gad-Protocol"
@@ -53,6 +57,7 @@ type Where struct {
 	Directory string `json:"directory,omitempty"` // the checkout, with ~ for the home directory
 	Branch    string `json:"branch,omitempty"`
 	Commit    string `json:"commit,omitempty"`
+	UserAsked string `json:"user_asked,omitempty"` // --user-asked (store.Change.UserAsked)
 }
 
 // WhereOf reads a call's Where; the zero Where when it sent none.
@@ -249,7 +254,7 @@ func (c Config) remoteChange(ctx context.Context, where Where) store.Change {
 	place := store.Place{Repo: where.Repo, Directory: where.Directory, Branch: where.Branch, Commit: where.Commit, Host: host}
 	return store.Change{
 		Actor: where.Actor, Command: where.Command, Agent: where.Agent, Host: host, User: where.User, Cwd: where.Cwd,
-		Session: where.Session, Machine: &store.Machine{ID: m.ID, Host: host},
+		Session: where.Session, UserAsked: where.UserAsked, Machine: &store.Machine{ID: m.ID, Host: host},
 		Place: func() store.Place { return place },
 	}
 }

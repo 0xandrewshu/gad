@@ -49,13 +49,22 @@ func TestOutputFailureAfterSave(t *testing.T) {
 		t.Error("update: not stored")
 	}
 
+	// db backup: the file is there, so a caller mustn't make another. A dry run made none.
+	code, stderr = runBroken("", "db", "backup", "--db", db)
+	if code != ExitSaved || !strings.Contains(stderr, "gad db backup-ls") {
+		t.Errorf("db backup: exit %d, stderr %q", code, stderr)
+	}
+	if code, stderr = runBroken("", "db", "backup", "--dry-run", "--db", db); code != ExitError {
+		t.Errorf("db backup --dry-run: exit %d, stderr %q", code, stderr)
+	}
+
 	// tasks delete and plans update: saved, and say so.
 	code, stderr = runBroken("", "tasks", "delete", o11.ID, "--db", db)
 	if code != ExitSaved || !strings.Contains(stderr, "the deleted rows can't be printed again") {
 		t.Errorf("tasks delete: exit %d, stderr %q", code, stderr)
 	}
 	code, stderr = runBroken(`{"title": "Renamed"}`, "plans", "update", basicID, "--db", db)
-	if code != ExitSaved || !strings.Contains(stderr, "gad plans get "+basicID) {
+	if code != ExitSaved || !strings.Contains(stderr, "to see the result: gad plans render basic") {
 		t.Errorf("plans update: exit %d, stderr %q", code, stderr)
 	}
 

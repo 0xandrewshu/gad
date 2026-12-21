@@ -51,8 +51,10 @@ type AgentConfig struct {
 	// Anywhere: with no Dir, as the background daemon has none, run a blocker's agent, when no client machine is
 	// assigned it, and a request's, in whatever checkouts Checkout finds on this machine.
 	Anywhere bool
-	// Off: the user turned this server's agents off (serve.agents), so Runner starts none.
-	Off bool
+	// Off: the user turned this server's agents off, so Runner starts none. OffBy is the setting that did
+	// (config.Resolved.AgentsOn), for the page.
+	Off   bool
+	OffBy string
 	// MergedPRs lists a branch's merged PRs in the repo of dir, for a check: the agent can't ask GitHub. Nil asks no one.
 	MergedPRs func(ctx context.Context, dir, branch string) ([]gitrepo.PR, error)
 }
@@ -397,13 +399,16 @@ func (a *Agents) end(r *run) {
 
 // PageAgent is what the page needs to know to send questions to an agent.
 type PageAgent struct {
-	// Off is why none can be started: not_installed, no_checkout, or other_repo, with the place of
-	// that repo in Where. "" when one can.
-	Off      string    `json:"off"`
-	Where    string    `json:"where"`
-	Max      int       `json:"max"` // how many work at a time
-	Runs     []PageRun `json:"runs"`
-	Reviewer bool      `json:"reviewer"` // whether a second agent here reviews what one writes
+	// Off is why none can be started: turned_off, with the setting that did it in Where, not_installed, no_checkout, or
+	// other_repo, with the place of that repo in Where. "" when one can.
+	Off   string    `json:"off"`
+	Where string    `json:"where"`
+	Max   int       `json:"max"` // how many work at a time
+	Runs  []PageRun `json:"runs"`
+	// Copied is the questions and actions, by number, that wait for the shared database's agents, which this one was copied
+	// from: the ones here leave them alone until the user changes or sends them here.
+	Copied   []string `json:"copied"`
+	Reviewer bool     `json:"reviewer"` // whether a second agent here reviews what one writes
 	// Work is the runs that go on, with their stages, on any server or machine, and Batch how far the last Submit is; null
 	// before the first. What's filed and read before the user is asked is in Work only.
 	Work  []PageWork `json:"work"`
@@ -435,7 +440,7 @@ func (a *Agents) max() int {
 // page is the state of the plan's runs, in the order of its questions.
 // dir is the plan's checkout, as checkout finds it.
 func (a *Agents) page(doc plan.Document, origin plan.StoredPlan, dir string) PageAgent {
-	p := PageAgent{Max: a.max(), Runs: []PageRun{}, Work: []PageWork{}}
+	p := PageAgent{Max: a.max(), Runs: []PageRun{}, Copied: []string{}, Work: []PageWork{}}
 	p.Off, p.Where = a.off(origin, dir)
 	if a == nil {
 		return p
@@ -520,7 +525,7 @@ func (a *Agents) checkout(ctx context.Context, tx *store.Tx, origin plan.StoredP
 func (a *Agents) off(origin plan.StoredPlan, dir string) (why, where string) {
 	switch {
 	case a != nil && a.Off:
-		return "turned_off", ""
+		return "turned_off", a.OffBy
 	case a != nil && a.Dir == "" && dir == "": // before the next: a daemon with no checkout may have no PATH to Claude Code
 		return "no_checkout", ""
 	case a == nil || !a.Runner.Installed():
@@ -730,8 +735,12 @@ func (c Config) ask(ctx context.Context, tx *store.Tx, doc *plan.Document, page 
 			return asked{}, err
 		}
 	}
-	// It's the agents' now, whether or not one starts here: with none, gad tasks next offers it.
+	// It's the agents' now, whether or not one starts here: with none, gad tasks next offers it. And it's this database's
+	// agents', also when it was copied from the shared one with theirs.
 	if err := tx.SetBlockerState(ctx, b.ID, store.StatusReview, ""); err != nil {
+		return asked{}, err
+	}
+	if err := tx.ForgetCopied(ctx, b.ID); err != nil {
 		return asked{}, err
 	}
 	return asked{
@@ -785,6 +794,10 @@ func (c Config) dispatch(ctx context.Context, tx *store.Tx, planID string, origi
 			return err
 		}
 		return c.queued(ctx, tx, *q)
+	case off == "turned_off":
+		// The user runs no agent here: the question stays in review, for the agent session of their own that listens
+		// (gad inbox wait). Handing it back as failed would hide it from that session.
+		return tx.EndJobs(ctx, job.Entity, job.RowID)
 	default:
 		what := repo
 		if what == "" {
@@ -897,7 +910,10 @@ func (c Config) stopAgents(w http.ResponseWriter, r *http.Request) {
 // RequestAgent is what a request's agents are doing: its check and its reply to the user's last message, while
 // they wait, run, or failed. A run that's done is gone: what it did is on the page.
 type RequestAgent struct {
-	Off      string       `json:"off"`      // not_installed or no_checkout when no agent can be started; "" when one can
+	// Off is why no agent can be started: turned_off, not_installed or no_checkout, or copied when the request, or the user's
+	// message on it, waits for the agents of the shared database, which this one was copied from. "" when one can.
+	Off      string       `json:"off"`
+	Where    string       `json:"where"`    // turned_off: the setting that did it
 	Max      int          `json:"max"`      // how many work at a time
 	Running  int          `json:"running"`  // how many work now, on any plan or request
 	Reviewer bool         `json:"reviewer"` // as PageAgent's
@@ -918,7 +934,7 @@ func (a *Agents) request(id string) RequestAgent {
 	p := RequestAgent{Max: a.max(), Runs: []RequestRun{}, Work: []PageWork{}, Reviews: []PageWork{}}
 	switch {
 	case a != nil && a.Off:
-		p.Off = "turned_off"
+		p.Off, p.Where = "turned_off", a.OffBy
 		return p
 	case a == nil || !a.Runner.Installed():
 		p.Off = "not_installed"
@@ -951,12 +967,16 @@ func (c Config) getRequestAgent(w http.ResponseWriter, r *http.Request) {
 	var id string
 	var work []PageWork
 	var replies map[string][]posted
+	var copied bool
 	err := c.Store.View(r.Context(), func(tx *store.Tx) error {
 		req, err := tx.Request(r.Context(), r.PathValue("number"))
 		if err != nil {
 			return err
 		}
 		id = req.ID
+		if copied, err = copiedRequest(r.Context(), tx, req); err != nil {
+			return err
+		}
 		if work, err = c.requestWork(r.Context(), tx, id); err != nil {
 			return err
 		}
@@ -971,6 +991,23 @@ func (c Config) getRequestAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := c.Agents.request(id)
+	if copied {
+		p.Off, p.Where = "copied", ""
+	}
 	p.Work, p.Reviews = c.Agents.inLine(live(work)), withReplies(work, replies)
 	writeValue(w, http.StatusOK, p)
+}
+
+// copiedRequest says whether a request, or the user's last message on it, still waits as it did in the shared database
+// that this one was copied from, whose agents have it then.
+func copiedRequest(ctx context.Context, tx *store.Tx, r store.Request) (bool, error) {
+	copied, err := tx.Copied(ctx)
+	if err != nil || len(copied) == 0 {
+		return false, err
+	}
+	if r.Status == store.StatusReview && copied.Has(r.ID, r.UpdatedAt) {
+		return true, nil
+	}
+	last, err := tx.Unanswered(ctx, r.ID)
+	return last != nil && copied.Has(last.ID, last.UpdatedAt), err
 }

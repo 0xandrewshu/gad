@@ -2,15 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"gad/internal/ops"
-
+	"gad/api"
 	"gad/internal/mdplan"
+	"gad/internal/ops"
 	"gad/internal/plan"
 )
 
@@ -42,6 +43,7 @@ func runRenderPlan(env Env, args []string) int {
 	fs := newFlagSet(env, "gad plans render")
 	dbPath := dbFlag(env, fs)
 	section := fs.String("section", "", "only the section with this title, to edit and send back to gad notes update")
+	asOf := fs.String("as-of", "", "print the plan as it was right after this change (an id from gad changes list)")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -53,15 +55,26 @@ func runRenderPlan(env Env, args []string) int {
 	version := "" // a stored plan's, so the output is the file a pull writes
 	if len(pos) == 1 && pos[0] != "-" && !strings.HasPrefix(strings.TrimSpace(pos[0]), "{") {
 		if env.remoteFor(*dbPath) {
-			return env.callServer(call{method: http.MethodGet, path: "/api/v1/plans/" + url.PathEscape(pos[0]) + "/markdown", query: url.Values{"section": {*section}}})
+			q := url.Values{"section": {*section}}
+			c := call{method: http.MethodGet, path: "/api/v1/plans/" + url.PathEscape(pos[0]) + "/markdown", query: q}
+			if *asOf != "" {
+				q.Set("as_of", *asOf)
+				c.honored = func(h http.Header) error {
+					if h.Get(api.AsOfHeader) != *asOf {
+						return errors.New("plans render --as-of: the server's gad is too old to render a plan as of a change, and answered with the plan as it is now: update gad on the server, or use gad plans get --json --as-of")
+					}
+					return nil
+				}
+			}
+			return env.callServer(c)
 		}
-		md, code, ok := viewOp(env, *dbPath, "plan", pos[0], ops.RenderPlan, ops.RenderInput{ID: pos[0], Section: *section})
+		md, code, ok := viewOp(env, *dbPath, "plan", pos[0], ops.RenderPlan, ops.RenderInput{ID: pos[0], Section: *section, AsOf: *asOf})
 		if !ok {
 			return code
 		}
 		return writeSaved(env, bytes.NewBuffer(md), false, "")
-	} else if *section != "" {
-		return usageError(env, "plans render: --section is for a stored plan: want <plan>")
+	} else if *section != "" || *asOf != "" {
+		return usageError(env, "plans render: --section and --as-of are for a stored plan: want <plan>")
 	} else {
 		data, _, d, code := readDocument(env, pos, 0)
 		if data == nil {
@@ -105,7 +118,7 @@ func writeFiles(data map[string][]byte, order ...string) error {
 }
 
 func printFiles(env Env, f Files, saved bool) int {
-	return printSynced(env, f, saved, "to see the result: gad plans get "+f.PlanID)
+	return printSynced(env, f, saved, ops.SeePlanOf(f.Slug, f.PlanID))
 }
 
 // printAllFiles prints what `sync push --all` and `sync pull --all` did (schema/plan-files-all.v1.json).

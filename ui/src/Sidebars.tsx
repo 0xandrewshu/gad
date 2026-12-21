@@ -1,19 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
-import { Fold, TaskIcon } from './components/icons'
-import { Bits, Html } from './Html'
-import { labelOf, needsOf, stateOf } from './needs'
-import { isDone, taskHref, type Page, type Section, type Task } from './plan'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { ArtifactIcon, Fold } from './components/icons'
+import { Html } from './Html'
+import type { Page, Section } from './plan'
 
-/** The plan's headings. Task Breakdown and the Work Log list their phases: the tasks are in the other
- * sidebar. Another section's entries show while it's being read, or when opened. */
-export function Contents({ page, at }: { page: Page; at: string }) {
+/** The tab's headings. Task Breakdown and the Work Log list their tasks by phase. Another section's entries show while
+ * it's being read, or when opened. */
+export function Contents({ sections, at }: { sections: Section[]; at: string }) {
   const nav = useCurrentInView(at)
   return (
     <div className="contents" ref={nav}>
-      <a href="#summary" aria-current={at === 'summary' || undefined}>
-        Summary
-      </a>
-      {page.sections.map((s) => (
+      {sections.map((s) => (
         <ContentsSection key={s.anchor} section={s} at={at} />
       ))}
     </div>
@@ -41,7 +37,21 @@ function ContentsSection({ section: s, at }: { section: Section; at: string }) {
           </button>
         )}
       </div>
-      {phases && <div className="contents-phases">{s.groups.map((g) => link(g.anchor, g.title, at === g.anchor || g.entries.includes(at)))}</div>}
+      {phases && (
+        <div className="contents-phases">
+          {s.groups.map((g) => {
+            // A phase of the Task Breakdown has no heading of its own there, so its address is its first task's. An entry that
+            // names no task is a group by itself.
+            const tasks = s.entries.filter((e) => g.entries.includes(e.anchor) && e.title !== g.title)
+            return (
+              <Fragment key={g.anchor}>
+                {link(g.anchor, g.title, at === g.anchor && !tasks.some((e) => e.anchor === at))}
+                {tasks.length > 0 && <div className="contents-entries">{tasks.map((e) => link(e.anchor, e.title.replace(/^Task (\S+) — /, '$1 '), at === e.anchor))}</div>}
+              </Fragment>
+            )
+          })}
+        </div>
+      )}
       {s.entries.length > 0 && !phases && (
         <div className="contents-entries" id={list} hidden={!open}>
           {s.entries.map((e) => link(e.anchor, e.title, at === e.anchor))}
@@ -51,50 +61,35 @@ function ContentsSection({ section: s, at }: { section: Section; at: string }) {
   )
 }
 
-/** Every task by phase, in Task List order, with what holds it up. */
-export function Outline({ page, at }: { page: Page; at: string }) {
-  const nav = useCurrentInView(at)
-  return (
-    <div className="outline" ref={nav}>
-      {page.phases.map((p) => (
-        <section key={p.slug}>
-          <div className="phase-head">
-            {p.title}
-            <span title="Completed or skipped">
-              {p.tasks.filter(isDone).length}/{p.tasks.length}
-            </span>
+/** The plan's files and web pages, each with its short name and the tasks it's for. */
+export const Artifacts = ({ page }: { page: Page }) =>
+  page.artifacts.length === 0 ? (
+    <p className="soft files">None yet</p>
+  ) : (
+    <ul className="plain files">
+      {page.artifacts.map((a) => (
+        <li key={a.label}>
+          <ArtifactIcon kind={a.kind} />
+          <div>
+            <a className={a.away ? 'name away' : 'name'} href={a.href} {...(a.away && { target: '_blank', rel: 'noopener noreferrer' })}>
+              <Html as="span" html={a.title_html} />
+            </a>
+            <div className="soft">
+              {a.label}
+              {a.tasks.length > 0 && ', for '}
+              {a.tasks.map((t, i) => (
+                <Fragment key={t.slug}>
+                  {i > 0 && ', '}
+                  <a href={t.href}>Task {t.slug}</a>
+                </Fragment>
+              ))}
+              {!a.here && ', not in this checkout'}
+            </div>
           </div>
-          {p.tasks.map((t) => (
-            <OutlineTask key={t.slug} page={page} task={t} current={t.breakdown.includes(at) || t.log.includes(at)} />
-          ))}
-        </section>
+        </li>
       ))}
-    </div>
+    </ul>
   )
-}
-
-function OutlineTask({ page, task: t, current }: { page: Page; task: Task; current: boolean }) {
-  const label = labelOf(t)
-  const needs = needsOf(page, t)
-  return (
-    <div className={`task${isDone(t) ? ' done' : ''}`} aria-current={current || undefined}>
-      <span role="img" aria-label={label} title={label}>
-        <TaskIcon state={stateOf(t)} />
-      </span>
-      <div>
-        <a className="name" href={taskHref(t)} title={t.title}>
-          {t.slug} <Html as="span" html={t.question?.title_html ?? t.title_html} />
-        </a>
-        {!isDone(t) && <div className="why">{needs.length > 0 ? <Bits bits={needs} /> : label}</div>}
-      </div>
-      {t.log.length > 0 && (
-        <a className="log" href={`#${t.log[0]}`} aria-label={`Work Log for ${t.slug}`}>
-          Log
-        </a>
-      )}
-    </div>
-  )
-}
 
 /** Scrolls a sidebar so that its current link shows. */
 export function useCurrentInView(at: string) {

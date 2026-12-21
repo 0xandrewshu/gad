@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"flag"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"gad/internal/plan"
@@ -63,7 +65,7 @@ func TestRenderSynthesizesSections(t *testing.T) {
 		},
 	}
 	md := string(Render(d))
-	want := "# X <!-- gad:plan:" + p + " -->\n\n- **Created**: 2026-11-29\n\n## Task List\n\n"
+	want := "# X <!-- gad:plan:" + p + " -->\n\n- **Created**: 2026-11-29\n\n" + renderWorkflow() + "\n\n## Task List\n\n"
 	if len(md) < len(want) || md[:len(want)] != want {
 		t.Fatalf("render:\n%s", md)
 	}
@@ -86,3 +88,96 @@ func TestRenderSynthesizesSections(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// TestAgentInstructionsRenderFirst: the plan's Agent Instructions are read into notes of their own kind, and render
+// right after gad's workflow, ahead of the Task List, even when the file had them last. Rendered again, they stay.
+func TestAgentInstructionsRenderFirst(t *testing.T) {
+	src := `# Demo
+
+Ship it.
+
+## Task List
+
+| # | Task | Status | Priority | Brief comments |
+|---|------|--------|----------|----------|
+|| **Phase 1: Build** ||||
+| 1.1 | Build it | ⬜ TODO | Medium | |
+
+## Work Log
+
+## Agent Instructions
+
+Run the tests with make check before each commit.
+
+## Blockers
+
+| Task | Waits on | Kind | Note | State |
+|------|----------|------|------|-------|
+
+## Links
+
+| From | Kind | To | Note |
+|------|------|----|------|
+`
+	doc, _, err := Parse([]byte(src), "demo", plan.SeqIDs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []plan.NoteKind
+	for _, n := range doc.Notes {
+		if n.Body == "Run the tests with make check before each commit." {
+			kinds = append(kinds, n.Kind)
+		}
+	}
+	if !slices.Equal(kinds, []plan.NoteKind{plan.NoteInstructions}) {
+		t.Fatalf("the instructions' notes have kinds %v, want [instructions]", kinds)
+	}
+	got := string(Render(doc))
+	workflow, instr, list := strings.Index(got, "## Task Update Workflow"), strings.Index(got, "## Agent Instructions"), strings.Index(got, "## Task List")
+	if workflow < 0 || workflow >= instr || instr >= list {
+		t.Fatalf("want the workflow, then Agent Instructions, then the Task List:\n%s", got)
+	}
+	back, _, err := Parse([]byte(got), "demo", plan.SeqIDs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := string(Render(back)); again != got {
+		t.Errorf("rendered again:\n%s\nwant\n%s", again, got)
+	}
+}
+
+// TestAdditionalNotesGone: a plan's notes are artifacts, so a file's ## Additional Notes is read, with a warning, as a
+// section of its own when it has text, and dropped when it's empty; as one part to store, it's refused.
+func TestAdditionalNotesGone(t *testing.T) {
+	const appendices = "\n\n## Task List\n\n| # | Task | Status | Priority | Brief comments |\n|---|---|---|---|---|\n\n## Blockers\n\n| Task | Waits on | Kind | Note | State |\n|---|---|---|---|---|\n\n## Links\n\n| From | Kind | To | Note |\n|---|---|---|---|\n"
+	for name, c := range map[string]struct {
+		section string
+		kept    bool
+	}{
+		"empty":     {"## Additional Notes\n", false},
+		"with text": {"## Additional Notes\n\n- A finding.\n\n### Why\n\nBecause.", true},
+	} {
+		doc, warns, err := Parse([]byte("# X\n\n- **Created**: 2026-12-20\n\n"+c.section+appendices), "x", plan.SeqIDs())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(warns) != 1 || !strings.Contains(warns[0].Message, "gad artifacts create") {
+			t.Errorf("%s: warnings %v; want one that names gad artifacts create", name, warns)
+		}
+		var kept []plan.Note
+		for _, n := range doc.Notes {
+			if n.Kind == plan.NoteAdditional || n.Title == "Additional Notes" {
+				kept = append(kept, n)
+			}
+		}
+		if !c.kept && len(kept) != 0 {
+			t.Errorf("%s: kept %+v", name, kept)
+		}
+		if c.kept && (len(kept) != 1 || kept[0].Kind != plan.NoteSection || kept[0].Body != "- A finding.\n\n### Why\n\nBecause.") {
+			t.Errorf("%s: kept %+v; want one section note with all the text", name, kept)
+		}
+	}
+	if _, err := ParseNote([]byte("## Additional Notes\n\nA finding.\n"), true); err == nil || !strings.Contains(err.Error(), "gad artifacts create") {
+		t.Errorf("as a part: %v; want it refused, naming gad artifacts create", err)
+	}
+}

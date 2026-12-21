@@ -133,7 +133,7 @@ func TestSyncPushCreates(t *testing.T) {
 	if !strings.Contains(got, "# Demo <!-- gad:plan:"+f.PlanID+" 2") {
 		t.Errorf("no plan ID comment:\n%s", got)
 	}
-	if out := mustRun(t, "plans", "get", f.PlanID, "--db", db); !strings.Contains(out, `"title": "Second"`) {
+	if out := mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db); !strings.Contains(out, `"title": "Second"`) {
 		t.Errorf("not stored: %s", out)
 	}
 	// An unchanged push changes nothing.
@@ -356,7 +356,7 @@ func TestSyncFilesMatchStore(t *testing.T) {
 	if f.Updated != 1 {
 		t.Errorf("push: %+v", f)
 	}
-	stored := mustRun(t, "plans", "get", basicID, "--db", db)
+	stored := mustRun(t, "plans", "get", "--json", basicID, "--db", db)
 	version := regexp.MustCompile(`(?m)^  "version": "[^"]+",\n`) // the base's own line
 	if base := readFile(t, f.Base); readFile(t, f.Cache) != stored || version.ReplaceAllString(base, "") != stored || base == stored {
 		t.Error("working copy or base isn't the stored plan after push")
@@ -396,7 +396,7 @@ func TestSyncTwoCheckouts(t *testing.T) {
 		mustRun(t, "sync", "push", md, "--resolve=file", "--db", db)
 	}
 	var d plan.Document
-	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", basicID, "--db", db)), &d); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", "--json", basicID, "--db", db)), &d); err != nil {
 		t.Fatal(err)
 	}
 	slugs := map[string]plan.Task{}
@@ -524,7 +524,7 @@ func TestSyncPushReviewFixes(t *testing.T) {
 			t.Errorf("push %d: no rename warning: %s", i+1, stderr)
 		}
 		var got struct{ Plan plan.Plan }
-		if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", basicID, "--db", db)), &got); err != nil {
+		if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", "--json", basicID, "--db", db)), &got); err != nil {
 			t.Fatal(err)
 		}
 		if got.Plan.Slug != "renamed" {
@@ -716,7 +716,7 @@ func TestSyncOlderFileOtherPlan(t *testing.T) {
 	older := readFile(t, md)
 	blocker := func() string {
 		var d plan.Document
-		if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", f.PlanID, "--db", db)), &d); err != nil || len(d.Blockers) != 1 {
+		if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db)), &d); err != nil || len(d.Blockers) != 1 {
 			t.Fatalf("%v: %+v", err, d.Blockers)
 		}
 		return string(d.Blockers[0].BlockingTaskID)

@@ -157,6 +157,38 @@ func TestServeOutsideRepo(t *testing.T) {
 	}
 }
 
+// TestServeAgentsApart: the agents of a server on the shared database and of one on the checkout's own are turned on and
+// off apart, and each says which setting turned its own off.
+func TestServeAgentsApart(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	shared, repo := filepath.Join(home, ".config", "gad"), filepath.Join(home, "shop", ".config", "gad")
+	write := func(path, body string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(body), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, on := range []string{"shared", "own"} {
+		write(filepath.Join(shared, "config.toml"), fmt.Sprintf("[serve]\nagents = %v\n[delegation]\ntrusted_dirs = [\"~\"]\n", on == "shared"))
+		write(filepath.Join(repo, "config.toml"), fmt.Sprintf("[db]\nuse = \"repo\"\n[serve]\nagents = %v\n", on == "own"))
+		getenv := func(k string) string { return map[string]string{"HOME": home}[k] }
+		cfg, err := config.Load(getenv, filepath.Join(home, "shop"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := Env{Getenv: getenv, Config: cfg}
+		for which, db := range map[string]string{"shared": cfg.SharedDB, "own": cfg.LocalDB()} {
+			a := env.agents(api.Files{}, db)
+			by := map[string]string{"shared": "serve.agents in the global config.toml", "own": "serve.agents in .config/gad/config.toml"}[which]
+			if a.Off == (which == on) || a.Off && a.OffBy != by {
+				t.Errorf("turned on for %s: the server on the %s database is off: %v by %q", on, which, a.Off, a.OffBy)
+			}
+			a.Close()
+		}
+	}
+}
+
 // servedPost sends body to the API on db, as `gad serve` would run it, and fails unless it's saved.
 func servedPost(t *testing.T, db, path, body string) {
 	t.Helper()
@@ -216,7 +248,7 @@ func TestServeOutcomeLikeCLI(t *testing.T) {
 			servedPost(t, db, "/api/plans/basic/blockers/"+b.Blocker.ID+"/outcome", `{"outcome": "Yes", "updated_at": "`+b.Blocker.UpdatedAt+`"}`)
 		}
 		idOrTime := regexp.MustCompile(`"(?:[0-9a-f]{8}-[0-9a-f-]{27}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[^"]*)"`)
-		got[i] = idOrTime.ReplaceAllString(mustRun(t, "plans", "get", "basic", "--db", db), `"-"`)
+		got[i] = idOrTime.ReplaceAllString(mustRun(t, "plans", "get", "--json", "basic", "--db", db), `"-"`)
 	}
 	if got[0] != got[1] || !strings.Contains(got[0], `"outcome": "Yes"`) {
 		t.Errorf("the CLI's:\n%s\nthe page's:\n%s", got[0], got[1])

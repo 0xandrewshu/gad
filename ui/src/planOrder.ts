@@ -128,13 +128,23 @@ export function readFilters(search: string): Filters {
     priority: pick('priority', PRIORITY_FILTERS),
     group: pick('group', GROUPS),
     ...readTags(q),
-    folded: commaList(q, 'folded'),
-    opened: commaList(q, 'opened'),
+    ...readFolds(q),
   }
 }
 
 /** A comma list in an address, each value once. */
 const commaList = (q: URLSearchParams, key: string) => [...new Set((q.get(key) ?? '').split(',').map((t) => t.trim()).filter(Boolean))]
+
+/** The folds, as the Plans and Requests pages each keep them in their address. */
+export type Folds = Pick<Filters, 'folded' | 'opened'>
+
+export const readFolds = (q: URLSearchParams): Folds => ({ folded: commaList(q, 'folded'), opened: commaList(q, 'opened') })
+
+/** Puts the folds in an address's query, leaving out an empty list. Its commas want unescaping after, as writeQuery does. */
+export function writeFolds(q: URLSearchParams, { folded, opened }: Folds) {
+  if (folded.length > 0) q.set('folded', folded.join(','))
+  if (opened.length > 0) q.set('opened', opened.join(','))
+}
 
 /** The tag filter, as the Plans, Blockers and Activity pages each keep it in their address. */
 export type TagFilters = Pick<Filters, 'tags' | 'tagMode'>
@@ -164,8 +174,7 @@ export function writeQuery(sort: Sort, f: Filters): string {
   const { tags, tagMode, folded, opened, ...rest } = f
   for (const [k, v] of Object.entries(rest)) if (v && !(k === 'group' && v === 'status')) q.set(k, v)
   writeTags(q, { tags, tagMode })
-  if (folded.length > 0) q.set('folded', folded.join(','))
-  if (opened.length > 0) q.set('opened', opened.join(','))
+  writeFolds(q, { folded, opened })
   return '?' + q.toString().replaceAll('%2C', ',')
 }
 
@@ -278,15 +287,15 @@ export function sections(plans: Plan[], group: Group = 'status', workspace = '')
   return out.filter((s) => s.plans.length > 0)
 }
 
-/** The sections that start folded: Closed, as its plans are many and rarely wanted. */
+/** The sections that start folded: the closed plans, and the finished requests, as they're many and rarely wanted. */
 const FOLDED = new Set(['closed'])
 
 /** Whether a section shows its plans: as it starts, unless it was folded or opened by hand. A search opens every one. */
-export const isOpen = (key: string, f: Pick<Filters, 'q' | 'folded' | 'opened'>) =>
-  f.q.trim() !== '' || (FOLDED.has(key) ? f.opened.includes(key) : !f.folded.includes(key))
+export const isOpen = (key: string, f: Folds & { q?: string }) =>
+  !!f.q?.trim() || (FOLDED.has(key) ? f.opened.includes(key) : !f.folded.includes(key))
 
 /** The folds after a click on a section's arrow. */
-export function toggleFold(key: string, f: Pick<Filters, 'q' | 'folded' | 'opened'>): Pick<Filters, 'folded' | 'opened'> {
+export function toggleFold(key: string, f: Folds): Folds {
   const flip = (keys: string[]) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key])
   return FOLDED.has(key) ? { folded: f.folded, opened: flip(f.opened) } : { folded: flip(f.folded), opened: f.opened }
 }
@@ -342,3 +351,6 @@ export function stateTags(p: Plan): StateTag[] {
   if (p.status === 'archived') tags.push({ text: 'Archived', tone: 'plain' })
   return tags
 }
+
+/** A title up to its first colon, for where there's one line for it, under what belongs to it. */
+export const shortTitle = (title: string) => title.split(': ')[0]

@@ -1,11 +1,6 @@
 package cli
 
-import (
-	"bytes"
-	"errors"
-
-	"gad/internal/ops"
-)
+import "gad/internal/ops"
 
 // Bulk input for `tasks create`, `update` and `delete`: one object, as before, or a body of
 // several items in the {"tasks": […]} wrapper (schema/tasks-<op>.v1.json).
@@ -26,17 +21,11 @@ func readItems(env Env, arg, noun, one string) (ops.BulkInput, error) {
 	if err != nil {
 		return in, err
 	}
-	if arg == "" && len(bytes.TrimSpace(data)) == 0 {
-		return in, errNoInput
-	}
 	if in, err = ops.ParseItems(data, name, noun, one); err != nil {
 		return in, err
 	}
 	return in, env.refs.items(&in)
 }
-
-// errNoInput is returned by readBulk for an empty stdin: update and delete then print usage.
-var errNoInput = errors.New("no input on stdin")
 
 // idsInput makes a bulk input from task IDs given as arguments (`tasks get` and `delete`).
 func idsInput(ids []string) (ops.BulkInput, error) { return idsInputFor(ids, "tasks", "task") }

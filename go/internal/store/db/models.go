@@ -142,6 +142,14 @@ type Comment struct {
 	MachineID sql.NullString
 }
 
+type CopiedWork struct {
+	ID           string
+	Entity       string
+	RowID        string
+	RowUpdatedAt string
+	CreatedAt    string
+}
+
 type Link struct {
 	ID         string
 	PlanID     string
@@ -155,6 +163,19 @@ type Link struct {
 	ToRef      sql.NullString
 	CreatedAt  string
 	UpdatedAt  string
+}
+
+type Listener struct {
+	ID        string
+	MachineID sql.NullString
+	Slug      string
+	Title     string
+	Repo      string
+	Directory sql.NullString
+	Agent     sql.NullString
+	SeenAt    string
+	CreatedAt string
+	UpdatedAt string
 }
 
 type Machine struct {

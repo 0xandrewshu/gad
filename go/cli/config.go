@@ -36,13 +36,15 @@ type configRuntime struct {
 	RepoRoot      string `json:"repo_root"` // empty: no repo layer
 	RepoFile      string `json:"repo_file"`
 	RepoTrusted   bool   `json:"repo_trusted"` // false: only an in-repo db.path applies
+	SharedDB      string `json:"shared_db"`    // the database every checkout shares, which db.path may or may not be
+	LocalDB       string `json:"local_db"`     // the checkout's own database, whether or not it exists; empty: no checkout
 	ServerURL     string `json:"server_url"`   // the url of server.name; empty: commands use the database on this machine
 	LogDir        string `json:"log_dir"`
 }
 
 type configValue struct {
 	Value  any    `json:"value"`
-	Source string `json:"source"` // default, global, repo, repo:.config/gad/env, unset or env:<NAME>
+	Source string `json:"source"` // default, global, repo, build, build:.config/gad/config.toml, unset or env:<NAME>
 }
 
 // loadedConfig is env.Config, or a usage error when none was loaded.
@@ -106,7 +108,7 @@ func (env Env) configShown(cfg *config.Resolved) (configShow, error) {
 	out := configShow{Settings: map[string]configValue{}, Runtime: configRuntime{
 		Mode: mode, Exe: env.exe(), BuiltIn: builtIn, DelegatedFrom: env.Getenv(config.EnvDelegatedFrom),
 		GlobalDir: cfg.GlobalDir, GlobalFile: filepath.Join(cfg.GlobalDir, config.FileName),
-		RepoRoot: cfg.RepoRoot, RepoTrusted: cfg.RepoTrusted, ServerURL: cfg.ServerURL, LogDir: env.logDir(cfg),
+		RepoRoot: cfg.RepoRoot, RepoTrusted: cfg.RepoTrusted, SharedDB: cfg.SharedDB, LocalDB: cfg.LocalDB(), ServerURL: cfg.ServerURL, LogDir: env.logDir(cfg),
 	}}
 	if cfg.RepoRoot != "" {
 		out.Runtime.RepoFile = filepath.Join(cfg.RepoRoot, config.RepoDir, config.FileName)
@@ -142,7 +144,7 @@ func writeConfigShow(w io.Writer, c configShow) error {
 	return writeFields(w, "  ",
 		field{"mode", r.Mode}, field{"exe", r.Exe}, field{"built in", r.BuiltIn}, field{"delegated from", r.DelegatedFrom},
 		field{"global dir", r.GlobalDir}, field{"global file", r.GlobalFile}, field{"repo root", r.RepoRoot},
-		field{"repo file", r.RepoFile}, field{"repo trusted", fmt.Sprint(r.RepoTrusted)}, field{"server url", r.ServerURL}, field{"log dir", r.LogDir})
+		field{"repo file", r.RepoFile}, field{"repo trusted", fmt.Sprint(r.RepoTrusted)}, field{"shared db", r.SharedDB}, field{"local db", r.LocalDB}, field{"server url", r.ServerURL}, field{"log dir", r.LogDir})
 }
 
 // runConfigInit writes the global config.example.toml (always) and config.toml (only when

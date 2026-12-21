@@ -4,8 +4,11 @@ usage: gad notes create [json] [--dry-run]
 
 Add a note, last in its section. As markdown, the section's heading comes first, then the text.
   plan_id, kind, body   required; kind is the section: log (Work Log), background,
-                        breakdown, additional, todos, …: gad notes list --help has them all
+                        breakdown, instructions, todos, …: gad notes list --help has them all
   task_id, title        optional; the slug is derived (log_task_1.2)
+  --user-asked "<words>"
+                        the user's words asking for it: an agent's change to the plan's
+                        Agent Instructions (kind instructions) is refused without them
   --dry-run             run every check and print the result; save nothing
 Prints the note as get does.
 

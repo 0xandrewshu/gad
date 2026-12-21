@@ -73,7 +73,8 @@ SELECT s.id, CAST(COALESCE(s.plan_id, '') AS TEXT) AS plan_id, s.row_id, s.sessi
   CAST(EXISTS (SELECT 1 FROM runs e WHERE e.entity = 'blockers' AND e.row_id = b.id AND e.id > s.id) AS INTEGER) AS ended
 FROM blockers b
 JOIN runs s ON s.id = (SELECT max(l.id) FROM runs l WHERE l.entity = 'blockers' AND l.row_id = b.id AND l.action = 'started')
-WHERE b.status = 'review' AND b.updated_at <= s.created_at AND s.session LIKE 'serve-%' AND s.created_at < ?
+WHERE b.status = 'review' AND NOT EXISTS (SELECT 1 FROM copied_work w WHERE w.row_id = b.id AND w.row_updated_at = b.updated_at)
+  AND b.updated_at <= s.created_at AND s.session LIKE 'serve-%' AND s.created_at < ?
   AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.entity = 'blockers' AND o.row_id = b.id AND o.id > s.id
     AND (o.session <> s.session OR o.action <> 'ended'))
 ORDER BY s.id
@@ -93,7 +94,8 @@ type ListCutOffServeRunsRow struct {
 // (status review) and unchanged since the last start on them, which a gad serve's agent made ("serve-...") before a time,
 // and with nothing after it but its own end. ended is 1 when the server that stopped logged that end, and 0 when it
 // didn't: it crashed, or it's another server that's still running it. Driven by the questions in review, which are few.
-// since is when the stage it's in began, for a run that has gone on to another one after its start.
+// since is when the stage it's in began, for a run that has gone on to another one after its start. In a copy, one that was
+// at work in the shared database is that server's still (copied_work).
 func (q *Queries) ListCutOffServeRuns(ctx context.Context, createdAt string) ([]ListCutOffServeRunsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCutOffServeRuns, createdAt)
 	if err != nil {

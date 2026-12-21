@@ -12,15 +12,19 @@ A plan lives directly in the project's plans directory (`plans/` by default) as
 ("Plans in gad"): that name, without `.md`, is its slug in gad.
 
 A plan has these sections: an objective and header (**Created**, **Origin**, **Related Plans**),
-**Task Update Workflow**, **Task List**, **Artifacts** (the plan's files and web pages),
+**Task Update Workflow**, **Agent Instructions**, **Task List**, **Artifacts** (the plan's files and web pages),
 **Project Background**, **Task Breakdown**, **Work Log**,
-**Additional Notes**, **Future to-dos**, and last the two appendices, **Blockers** (what each
+**Future to-dos**, and last the two appendices, **Blockers** (what each
 task waits on, and the questions and actions for the user) and **Links** (origin, related plans, where a skipped task's work went). The
 appendices keep their header rows when empty; gad refuses a plan without them.
 
 Every plan **embeds its own maintenance rules** (the `## Task Update Workflow` and
 `## Future to-dos` blocks), so it stays self-describing after it moves to the archive, where no
-project conventions are loaded.
+project conventions are loaded. In gad, the Task Update Workflow isn't part of the plan's text: gad writes it, the same in
+every plan. A rule for one plan goes in its **Agent Instructions** (in gad, `gad notes create <plan>` with
+`## Agent Instructions` first and `--user-asked "<their words>"`, which gad requires of an agent), only when the user
+asks for one, and in their words: agents follow what's there, and it never approves what only the user can. A plan has no notes section: notes are
+artifacts ("Notes", under Plan artifacts).
 
 ## Status legend
 
@@ -294,6 +298,7 @@ outside the repo. `gad help markdown` has the format, and every command takes `-
 | Add tasks to it               | `gad tasks create <plan>:<phase> < tasks.md`                                  |
 | Change tasks                  | `gad tasks get <task>… --markdown`, edit, `gad tasks update < tasks.md`       |
 | Add to a section              | `gad notes create <plan> < text.md`, with the section's heading first         |
+| Make a note                   | `gad artifacts create` with kind `note` and its `text` ("Notes", below)       |
 | Change a section              | `gad plans render <plan> --section "<title>"`, edit, `gad notes update < section.md` |
 | Change a few words            | `gad plans replace <plan> '{"old": "…", "new": "…"}'`                         |
 | File a question or an action  | `gad blockers create` ("Questions and actions")                               |
@@ -377,13 +382,28 @@ that belongs in it, move the detail to the matching folder under the plans direc
 | `plans/research/` | Project Background  | Research write-ups, comparisons, evidence gathered up front | `-research-<topic>`                                                |
 | `plans/tasks/`    | Task Breakdown      | Long task designs, decision records, manual playbooks       | `-task-<number>-<topic>`, `-decision-<topic>`, `-playbook-<topic>` |
 | `plans/logs/`     | Work Log            | Long execution logs, run logs, captured command output      | `-log-<topic>`, or a skill's fixed suffix (`-run`)                 |
-| `plans/notes/`    | Additional Notes    | Findings and evidence surfaced during the work              | `-notes-<topic>`                                                   |
+| `plans/notes/`    | (notes)             | Findings and evidence surfaced during the work              | `-notes-<topic>`                                                   |
 | `plans/todos/`    | Future to-dos       | Deferred work too long for a checklist item                 | `-todos-<topic>`                                                   |
 | `plans/mocks/`    | Task Breakdown (UI) | HTML mockups of UI changes                                  | `-mock-<topic>`                                                    |
 
 **A mockup of a UI change is a standalone HTML page** in `plans/mocks/`: one page per surface, with static sample
 data, openable in a browser. In a project that uses gad, save it to the plan with `gad artifacts create`, naming the
 tasks it's for (below): a path in a task's text isn't enough. Without gad, link it from those tasks.
+
+### Notes
+
+When the user says to make a note in a plan, or you find something worth keeping (a finding, evidence, a link, a
+measurement), it's a **note artifact**, never text in a section:
+
+```bash
+gad artifacts create '{"plan_id": "<plan>", "title": "Why the cache is per user", "target": "notes/<plan>-notes-cache.md", "kind": "note", "text": "…", "task_ids": ["2.1"]}'
+```
+
+- **Not `gad notes`.** Those commands change the plan's own sections (Project Background, the Work Log and so on).
+- **One note a topic.** To add to one, update its `text` (`gad artifacts get <plan>:note-1 --text`, then
+  `gad artifacts update` with the `file_version` it printed).
+- **Without gad**, it's a file in `plans/notes/` with its row in `## Artifacts`.
+- **A rule for agents isn't a note.** It goes in the plan's Agent Instructions, and only when the user asks.
 
 ### Naming
 

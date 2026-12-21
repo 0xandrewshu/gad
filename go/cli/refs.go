@@ -75,7 +75,7 @@ func updateArgs(env Env, pos []string, noun, one string) (ops.BulkInput, string,
 		return in, "", usageError(env, "%s on stdin", usage)
 	}
 	if err != nil {
-		return in, "", fail(env, "%v", err)
+		return in, "", failInput(env, err, wantFields)
 	}
 	id, err = ops.UpdateItems(&in, id, noun, one)
 	if err != nil {
@@ -212,7 +212,7 @@ func runCreateBlocker(env Env, args []string) int {
 	}
 	in, err := readItems(env, argAt(pos, 0), "blockers", "blocker")
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	if len(in.Items) > 0 {
 		if _, ok := in.Items[0]["request_id"]; ok {
@@ -350,7 +350,7 @@ func runCreateLink(env Env, args []string) int {
 	}
 	in, err := readItems(env, argAt(pos, 0), "links", "link")
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	id := ""
 	if len(in.Items) > 0 {

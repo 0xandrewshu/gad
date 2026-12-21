@@ -12,6 +12,7 @@ raw.githubusercontent.com.
 | `bin/publish_release.sh`        | Copies a release from a private repo to the public one, as one commit ("Publish a release") |
 | `utils/release/internal/public-paths.txt` | The paths that copy takes; anything else stays private           |
 | `utils/release/internal/strip-private.sh` | Takes the private blocks out of `AGENTS.md` in the copy          |
+| `utils/release/internal/changed-migrations.sh` | Lists the migrations a build changed since earlier prereleases shipped them, for the two scripts above to warn |
 | `utils/release/external/install.sh` | Downloads a release, checks its SHA-256 and installs it                    |
 | `utils/release/external/action.yml` | The same for a GitHub Actions job, built from source                       |
 | `utils/release/internal/release-build.sh` | Builds the archives: linux and darwin, amd64 and arm64                     |
@@ -75,8 +76,9 @@ bin/release_cli.sh --wait                             # also watches the release
 
 It tags the tip of `origin/main`, whatever you have checked out, and needs `gh` logged in. It fetches
 `main` and reads the remote's tags first, and stops if the version isn't higher than the last release, if
-`main` has no commits since then, or if the Check workflow hasn't passed on that code (a run on `main` at that commit, or else the merged PR's
-run, if it tested the current `main`). It asks before it pushes the tag, which is what
+`main` has no commits since then, or if the Check workflow hasn't passed on that code (a run on `main` at that commit that
+passed, also when a newer one is still going, or else the merged PR's run, if it tested the current `main`). A dev build
+needs a run at that commit itself, as its release workflow does: start one with `gh workflow run check.yml --ref main`. It asks before it pushes the tag, which is what
 publishes the release; `--yes` skips only that question, not the checks. It returns once the tag is pushed, so a failure in the release workflow shows
 only on GitHub. With `--wait` it watches the workflow, fails if that does, and lists what was published.
 
@@ -99,7 +101,19 @@ A prerelease puts a build of `main` on the machines you choose, while the others
 ```sh
 bin/release_cli.sh --publish-version v0.19.0-alpha.1 --yes
 gad update --version 0.19.0-alpha.1    # on the machine that should have it
+gad db migrate                         # if it says so: apply its migrations, after a backup
 gad update --version 0.18.0            # and back
+```
+
+A machine can also follow the prereleases: with `channel = "rc"` (or `"dev"`) under `[update]` in its global config,
+`gad update` installs the newest rc (or dev) build, and gad says when a newer one is out. The prereleases can be in
+another repo, such as the private one they're tried in, named by `rc_repo` or `dev_repo` there; gad asks it with a
+token (`docs/cli.md`, "Updates", and `docs/release_migrations.md`). A new machine gets one with the public
+`install.sh` and `GAD_RC_REPO` (or `GAD_DEV_REPO`) after the pipe:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh |
+  GAD_RC_REPO=acme/gad-dev GAD_VERSION=v0.19.0-rc.1 sh
 ```
 
 | Version             | For                                                                                  |
@@ -114,15 +128,23 @@ gad update --version 0.18.0            # and back
 - **It's as strict as for a release:** the tip of `main` (or a dev build's branch, below), with Check passed. It needs commits since the last one of
   its stage; going on to the next stage, or to `vX.Y.Z`, can be on the same commit.
 - **No machine gets one by itself.** A machine that has one updates itself to the next release (`vX.Y.Z`), but not to
-  another prerelease.
-- **It doesn't create or upgrade the shared database,** as its migration could still change, and the other gads would
-  refuse the database. So with a new migration it stops at the first command that needs the database. Try it on a
-  copy of a backup (`gad db backup-ls` names them):
+  another prerelease, also on the rc or dev channel: there, gad says a newer one is out, and `gad update` installs it.
+- **It creates or upgrades the shared database only with `gad db migrate`,** as its migration could still change, and
+  the other gads would then refuse the database. So with a new migration, every command that needs the database
+  stops and says so, and the daemon's `gad serve` stays down until `gad db migrate` and `gad daemon restart`. To try it
+  without touching the shared database, use a copy of a backup (`gad db backup-ls` names them):
 
   ```sh
   cp ~/.config/gad/gad.db.bak-day-20261212 /tmp/try.db
   GAD_DB=/tmp/try.db gad plans list
   ```
+- **A migration may change until the release,** but a machine that ran `gad db migrate` on an earlier prerelease keeps
+  it as it was, with no error. So `bin/release_cli.sh` lists each migration a new prerelease edited, deleted or renamed
+  since an earlier prerelease of the same version shipped it, and asks before it goes on (with `--yes`, it stops unless
+  `--allow-migration-change`). Such a machine, once it has the new prerelease, restores the backup `gad db migrate`
+  made (`gad db backup-ls`, then `gad db backup-restore <name>`): the restore applies the new prerelease's migrations to
+  it. It replaces every plan and change saved since that backup. The database as it was is kept first, as a
+  `<database>.bak-prerestore-*` backup of its own, so they can still be found there.
 
 **A dev build of a branch that isn't merged:**
 
@@ -151,7 +173,26 @@ public commit does.
 1. **Try it privately:** `bin/release_cli.sh --publish-version vX.Y.Z-rc.1` in the private repo.
 2. **Prepare the copy**, in a checkout of the private repo. Write the commit message first: a line
    `gad vX.Y.Z: <summary>`, then the release notes, from the titles of the changes since the last public release.
-   Don't name pull requests by number (`#12`): on the public repo, that number is another one.
+   Don't name pull requests by number (`#12`): on the public repo, that number is another one. The notes:
+
+   - **Four sections,** in this order, each left out when it's empty: `New:`, `Changed:`, `Breaking:` and `Fixed:`.
+   - **The user's problem first.** Each item says, in a user's words, what it solves or what's now different for
+     them. The commands, settings and files that changed go in an indented list under it.
+   - **A prefix for what isn't a user's feature.** An item about how gad is built, tried or released, rather than how
+     it's used, starts with a prefix that says so, such as `(Release process)`, and goes at the end of its section.
+
+   ```text
+   gad v0.23.0: agents take requests when you ask, and plans hold their own agent rules
+
+   New:
+   - A plan can hold its own rules for the agents that work on it, so you don't repeat them in every prompt.
+     - A plan's `## Agent Instructions` section, which `gad tasks start` prints.
+   - (Release process) Try a build before it's released, without moving every machine to it.
+     - `update.channel` (`release`, `rc` or `dev`) says which builds `gad update` installs.
+
+   Breaking:
+   - The database goes from version 1 to 2, and a gad before v0.23.0 then refuses it.
+   ```
 
    ```sh
    bin/publish_release.sh prepare --version vX.Y.Z --private origin --public <public repo URL> \
@@ -159,9 +200,11 @@ public commit does.
    bin/publish_release.sh prepare … --yes                       # pushes it for review
    ```
 
-   It takes the commit that has the `vX.Y.Z-*` tag (the tip of the private `main` by default), keeps only the
-   paths in `public-paths.txt`, takes out `AGENTS.md`'s private blocks, and stops on a private name from the
-   `--names` file (kept outside the repo), a private marker left anywhere, a secret (gitleaks, default rules), or a
+   It takes the commit that has the `vX.Y.Z-*` tag (the tip of the private `main` by default), warns when it changed a
+   migration that one of the version's prereleases shipped (with `--yes`, it stops unless `--allow-migration-change`),
+   keeps only the paths in `public-paths.txt`, takes out `AGENTS.md`'s private blocks, and stops on a private name from the
+   `--names` file (kept outside the repo; a name of 4 characters or fewer counts only as a whole word, so a hash that
+   happens to hold it doesn't stop the copy), a private marker left anywhere, a secret (gitleaks, default rules), or a
    failing `make check` on the copy alone. It then makes one commit on top of the public `main`, by the address of
    the public repo's last commit, which must be a GitHub noreply address. With `--yes`, it pushes the public `main`
    to the private repo's `public-main`, the new commit to its `release/vX.Y.Z`, and opens a pull request between

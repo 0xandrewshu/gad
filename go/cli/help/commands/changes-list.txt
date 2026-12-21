@@ -16,7 +16,7 @@ List every change to a plan, oldest first: one per command that wrote, with wher
   --agent     only changes made by this agent ($AI_AGENT when it ran)
   --host      only changes made on this host
   --user      only changes made by this user ($USER when it ran)
-To see the plan as it was right after a change: gad plans get <plan> --as-of <change-id>.
+To see the plan as it was right after a change: gad plans render <plan> --as-of <change-id>.
 
 example:
   gad changes list 2026-12-01-demo --agent claude-code

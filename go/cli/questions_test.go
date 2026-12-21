@@ -62,7 +62,7 @@ func TestQuestions(t *testing.T) {
 func TestBlocksRefusals(t *testing.T) {
 	t.Parallel()
 	db := storedDB(t)
-	before := mustRun(t, "plans", "get", basicID, "--db", db)
+	before := mustRun(t, "plans", "get", "--json", basicID, "--db", db)
 	for _, c := range []struct{ name, blocks, want string }{
 		{"unknown", `["9.9"]`, "blocks: no task 9.9 in plan basic"},
 		{"itself", `["2B.8"]`, "blocks: 2B.8 is this task"},
@@ -80,7 +80,7 @@ func TestBlocksRefusals(t *testing.T) {
 			}
 		})
 	}
-	if after := mustRun(t, "plans", "get", basicID, "--db", db); after != before {
+	if after := mustRun(t, "plans", "get", "--json", basicID, "--db", db); after != before {
 		t.Error("a refused create changed the plan")
 	}
 }

@@ -18,7 +18,7 @@ func TestBlockedStatusRefusedAndForced(t *testing.T) {
 	if code, _, stderr := runWith(body, "tasks", "update", "--db", db, "--force"); code != ExitOK {
 		t.Fatalf("--force: exit %d: %s", code, stderr)
 	}
-	code, _, stderr = runWith("", "plans", "get", basicID, "--db", db)
+	code, _, stderr = runWith("", "plans", "get", "--json", basicID, "--db", db)
 	want := "gad: warning: tasks[1] (" + task12ID + "): 1.2: status blocked is invalid: it has no open blocker"
 	if code != ExitOK || !strings.Contains(stderr, want) {
 		t.Errorf("plans get: exit %d, stderr %q", code, stderr)

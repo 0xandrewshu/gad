@@ -22,6 +22,23 @@ func buildGad(t *testing.T) string {
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
+	// A gad in a checkout of gad (a TMPDIR inside one) would use that checkout's database when a test gives no --db.
+	cmd := exec.Command(bin, "config", "show", "--json")
+	cmd.Dir, cmd.Env = t.TempDir(), gadEnv(t)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("gad config show: %v", err)
+	}
+	var shown struct {
+		Config struct {
+			Runtime struct {
+				Mode string `json:"mode"`
+			} `json:"runtime"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(out, &shown); err != nil || shown.Config.Runtime.Mode != "global" {
+		t.Fatalf("the test's gad, %s, runs as %q, not as an installed one, %v: set TMPDIR outside a checkout of gad", bin, shown.Config.Runtime.Mode, err)
+	}
 	return bin
 }
 
@@ -42,12 +59,12 @@ func runGad(t *testing.T, bin string, stdin []byte, args ...string) []byte {
 // gadEnv is the environment the built gad runs in. It never reads the machine's global config
 // (~/.config/gad), never delegates to a repo's own build, and logs into a temporary directory.
 // Each gad also runs in a temp working directory (cmd.Dir), so this repo's .config/gad/config.toml is
-// never a repo layer for it. A command run without --db
-// gets a throwaway database, never the repo's .config/gad/gad.db.
+// never a repo layer for it. A command run without --db gets the throwaway global dir's database, never the
+// repo's .config/gad/gad.db. The deprecated env vars that set a setting are cleared, so no warning is printed.
 func gadEnv(t *testing.T) []string {
 	t.Helper()
 	dir := t.TempDir()
-	return append(os.Environ(), "GAD_DB="+filepath.Join(dir, "unused.db"), "GAD_SESSION=human", "GAD_ACTOR=", "GAD_LOG_LEVEL=", "GAD_API_PORT=", "GAD_UI_PORT=",
+	return append(noAgentEnv(), "GAD_DB=", "GAD_SERVER=", "GAD_SESSION=human", "GAD_ACTOR=", "GAD_LOG_LEVEL=", "GAD_API_PORT=", "GAD_UI_PORT=",
 		"GAD_HOME="+filepath.Join(dir, "home"), "XDG_CONFIG_HOME=", "GAD_DELEGATED=1")
 }
 
@@ -70,7 +87,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatalf("create printed something other than the stored plan:\n%s", created)
 	}
 	id := string(uuidRe.Find(converted)) // the plan's ID comes first
-	read := runGad(t, bin, nil, "plans", "get", "--db", db, id)
+	read := runGad(t, bin, nil, "plans", "get", "--json", "--db", db, id)
 	if string(read) != asStored(string(converted)) {
 		t.Fatalf("read differs from convert:\n--- convert\n%s\n--- read\n%s", converted, read)
 	}
@@ -84,7 +101,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal("second convert differs in more than IDs")
 	}
 	runGad(t, bin, again, "plans", "update", "--db", db, id)
-	if reread := runGad(t, bin, nil, "plans", "get", "--db", db, id); string(reread) != asStored(string(converted)) {
+	if reread := runGad(t, bin, nil, "plans", "get", "--json", "--db", db, id); string(reread) != asStored(string(converted)) {
 		t.Fatalf("after re-import, read isn't the first run's output:\n%s", reread)
 	}
 }
@@ -238,7 +255,7 @@ Write, push, change, push.
 	}
 
 	// 5. The file converts to the stored plan, and pushing it again changes nothing.
-	if conv, stored := runGad(t, bin, nil, "plans", "convert", md), runGad(t, bin, nil, "plans", "get", planID, "--db", db); asStored(string(conv)) != string(stored) {
+	if conv, stored := runGad(t, bin, nil, "plans", "convert", md), runGad(t, bin, nil, "plans", "get", "--json", planID, "--db", db); asStored(string(conv)) != string(stored) {
 		t.Errorf("convert of the file differs from the stored plan:\n%s\n---\n%s", conv, stored)
 	}
 	if out := runGad(t, bin, nil, "sync", "push", md, "--db", db); !bytes.Contains(out, []byte(`"created": 0,
@@ -273,7 +290,7 @@ func TestCLIOnlyPlan(t *testing.T) {
 	idOf := func(out, key string) string { return field(out, `"`+key+`": "([0-9a-f-]{36})"`) }
 
 	planID := idOf(gad("plans", "create", `{"title": "CLI only", "objective": "Built from commands."}`), "id")
-	slug := field(gad("plans", "get", planID), `"slug": "([^"]+)"`)
+	slug := field(gad("plans", "get", "--json", planID), `"slug": "([^"]+)"`)
 	phase := idOf(gad("phases", "create", `{"plan_id": "`+planID+`", "title": "Build"}`), "id")
 	t11 := idOf(gad("tasks", "create", `{"phase_id": "`+phase+`", "title": "Write the schema", "priority": "high",
 		"design": "One table.", "verification": "The migration applies."}`), "id")
@@ -304,7 +321,7 @@ func TestCLIOnlyPlan(t *testing.T) {
 	for _, want := range []string{
 		"# CLI only\n\nBuilt from commands.\n",
 		"\n- **Origin**: (none)\n- **Related Plans**: PR #4\n",
-		"its commands have the rules: `gad tasks next <plan>`", // the Task Update Workflow's text
+		"`gad tasks next <plan>` says what to work on", // the Task Update Workflow's text
 		"|| **Phase 1: Build** ||||",
 		"| 1.1 | Write the schema | ⬜ TODO | High |",
 		"| 1.2 | Build on it | 🚫 Blocked | Medium | Waits on 1.1 |",
@@ -381,7 +398,7 @@ func TestHandover(t *testing.T) {
 		write(filepath.Join(home, "config.toml"), globalConfig, 0o644)
 		cmd := exec.Command(bin, "plans", "list", "--status", "active")
 		cmd.Dir = filepath.Join(repo, "sub")
-		cmd.Env = append(os.Environ(), "HOME="+base, "GAD_HOME="+home, "GAD_DB=", "GAD_DELEGATED=", "XDG_CONFIG_HOME=", "GAD_SESSION=human")
+		cmd.Env = append(noAgentEnv(), "HOME="+base, "GAD_HOME="+home, "GAD_DB=", "GAD_DELEGATED=", "XDG_CONFIG_HOME=", "GAD_SESSION=human")
 		var out, errb bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		err := cmd.Run()
@@ -596,4 +613,17 @@ Moving tasks.
 	for _, name := range []string{"a", "b"} {
 		runGad(t, bin, nil, "sync", "push", filepath.Join(dir, name+".md"), "--db", db)
 	}
+}
+
+// noAgentEnv is this process's environment without the variables that show an agent is running
+// (CLAUDE_CODE_SESSION_ID, CLAUDECODE, AI_AGENT): a command run as GAD_SESSION=human is refused while
+// one is set, as it is when the tests run inside an agent's terminal.
+func noAgentEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "CLAUDE_CODE_SESSION_ID=") && !strings.HasPrefix(kv, "CLAUDECODE=") && !strings.HasPrefix(kv, "AI_AGENT=") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }

@@ -97,12 +97,22 @@ func lost(t *testing.T, name string, src, out []byte) {
 		}
 		return m
 	}
-	a, b := count(src), count(out)
+	a, b := count(cutWorkflow(src)), count(cutWorkflow(out))
 	for w, n := range a {
 		if b[w] < n {
 			t.Errorf("%s: lost %q (%d of %d)", name, w, n-b[w], n)
 		}
 	}
+}
+
+// cutWorkflow takes out the workflow section, which is gad's own text and not the plan's.
+func cutWorkflow(src []byte) []byte {
+	before, rest, ok := strings.Cut(string(src), "\n## Task Update Workflow")
+	if !ok {
+		return src
+	}
+	_, after, _ := strings.Cut(rest, "\n## ")
+	return []byte(before + "\n## " + after)
 }
 
 func diffDocs(t *testing.T, a, b plan.Document) {

@@ -128,6 +128,17 @@ func TestSyncArtifactsRefuses(t *testing.T) {
 	}
 }
 
+// withoutWorkflow is a pulled file as gad wrote it before it had a workflow section for every plan.
+func withoutWorkflow(t *testing.T, src string) string {
+	t.Helper()
+	before, rest, ok := strings.Cut(src, "## Task Update Workflow\n")
+	_, after, ok2 := strings.Cut(rest, "\n## ")
+	if !ok || !ok2 {
+		t.Fatalf("no workflow section:\n%s", src)
+	}
+	return before + "## " + after
+}
+
 // TestSyncArtifactsOldFile: files written before plans had an "## Artifacts" section.
 func TestSyncArtifactsOldFile(t *testing.T) {
 	t.Parallel()
@@ -136,7 +147,7 @@ func TestSyncArtifactsOldFile(t *testing.T) {
 	if !strings.Contains(src, noArtifacts+"\n## Task Breakdown") {
 		t.Fatalf("a plan with none should have an empty table under the Task List:\n%s", src)
 	}
-	old := strings.Replace(src, noArtifacts, "", 1)
+	old := strings.Replace(withoutWorkflow(t, src), noArtifacts, "", 1)
 	writeFile(t, md, old)
 
 	// It isn't an edited file: a pull takes it, and so does the push a database is loaded with.

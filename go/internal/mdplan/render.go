@@ -22,11 +22,23 @@ func Render(doc plan.Document) []byte { return RenderAt(doc, "") }
 
 // RenderAt is Render for a stored plan's file: the title's comment also says which version of the plan
 // this is, its updated_at (see Version).
-func RenderAt(doc plan.Document, version string) []byte { return render(doc, version, true) }
+func RenderAt(doc plan.Document, version string) []byte {
+	return render(doc, version, style{artifacts: true, workflow: true})
+}
+
+// RenderOwn is Render without the workflow section: only the text that is the plan's own, to look for words in.
+func RenderOwn(doc plan.Document) []byte { return render(doc, "", style{artifacts: true}) }
+
+// style is what to write besides the plan's own sections.
+type style struct {
+	artifacts bool // "## Artifacts"
+	workflow  bool // gad's "## Task Update Workflow"
+	stored    bool // the plan's own copy of that section, as gad wrote it before it had one for every plan
+}
 
 // render is RenderAt, with the "## Artifacts" section or without it.
-func render(doc plan.Document, version string, artifacts bool) []byte {
-	return newRenderer(doc).document(version, artifacts)
+func render(doc plan.Document, version string, st style) []byte {
+	return newRenderer(doc).document(version, st)
 }
 
 func newRenderer(doc plan.Document) renderer {
@@ -39,7 +51,7 @@ func newRenderer(doc plan.Document) renderer {
 }
 
 // document writes the whole plan.
-func (r renderer) document(version string, artifacts bool) []byte {
+func (r renderer) document(version string, st style) []byte {
 	doc := r.doc
 	parts := []string{"# " + doc.Plan.Title + " " + planComment(doc.Plan.ID, version)}
 	if doc.Plan.Objective != nil && strings.TrimSpace(*doc.Plan.Objective) != "" {
@@ -52,16 +64,17 @@ func (r renderer) document(version string, artifacts bool) []byte {
 	} else if items := withPlanItems("", doc.Plan); items != "" {
 		parts = append(parts, items)
 	}
-	parts = append(parts, r.sections(artifacts)...)
+	parts = append(parts, r.sections(st)...)
 	parts = append(parts, renderAppendices(doc, today()))
 	return []byte(strings.Join(parts, "\n\n") + "\n")
 }
 
-// Unedited reports whether src is doc at version as gad writes it, or as it wrote it before plans had
-// an "## Artifacts" section, for a plan with no artifacts. Files from then aren't edited files.
+// Unedited reports whether src is doc at version as gad writes it, or as it wrote it before every plan had gad's workflow
+// section, or before that, for a plan with no artifacts, an "## Artifacts" section. Files from then aren't edited files.
 func Unedited(src []byte, doc plan.Document, version string) bool {
 	return bytes.Equal(src, RenderAt(doc, version)) ||
-		len(doc.Artifacts) == 0 && bytes.Equal(src, render(doc, version, false))
+		bytes.Equal(src, render(doc, version, style{artifacts: true, stored: true})) ||
+		len(doc.Artifacts) == 0 && bytes.Equal(src, render(doc, version, style{stored: true}))
 }
 
 type renderer struct {
@@ -268,18 +281,42 @@ func EnsureSections(doc *plan.Document, gen plan.IDGen) {
 	doc.DeriveSlugs()
 }
 
-// sections renders every H2.
-// sections writes every H2 but Blockers and Links. Artifacts go right under the Task List, where they're
+// sections writes every H2 but Blockers and Links. The workflow comes first, so an agent has it before the tasks,
+// then the plan's Agent Instructions, wherever they were added. Artifacts go right under the Task List, where they're
 // seen: one that's for the whole plan shows in no task's row.
-func (r renderer) sections(artifacts bool) []string {
+func (r renderer) sections(st style) []string {
 	var out []string
-	for _, s := range r.sectionList() {
+	if st.workflow {
+		out = append(out, renderWorkflow())
+	}
+	for _, s := range instructionsFirst(r.sectionList()) {
+		if (s.kind == plan.NoteWorkflow || s.note != nil && isWorkflow(*s.note)) && !st.stored { // a second one has no kind
+			continue
+		}
 		out = append(out, r.renderSection(s))
-		if artifacts && s.kind == plan.NoteTaskList {
+		if st.artifacts && s.kind == plan.NoteTaskList {
 			out = append(out, renderArtifacts(r.doc))
 		}
 	}
 	return out
+}
+
+// instructionsFirst moves the Agent Instructions section ahead of every other but an old plan's own Task Update
+// Workflow, so it renders where an agent reads it first. The rest keep their order.
+func instructionsFirst(list []section) []section {
+	i := slices.IndexFunc(list, func(s section) bool { return s.kind == plan.NoteInstructions })
+	if i < 0 {
+		return list
+	}
+	s := list[i]
+	list = slices.Delete(slices.Clone(list), i, i+1)
+	at := slices.IndexFunc(list, func(s section) bool {
+		return s.kind != plan.NoteWorkflow && (s.note == nil || !isWorkflow(*s.note))
+	})
+	if at < 0 {
+		at = len(list)
+	}
+	return slices.Insert(list, at, s)
 }
 
 // sectionList lists every H2 to render. Section notes come in document order; a known section

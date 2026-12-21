@@ -1,9 +1,11 @@
 update (install the latest gad):
-  gad update                   install the latest release, unless this is it
+  gad update                   install the newest build, unless this is it
   gad update --check           only look; install nothing
-  gad update --version 0.2.0   install that release, an older one, or a prerelease (0.3.0-alpha.1)
-  gad update --json            print {"from", "to", "exe", "updated"}, and the outcome on stderr
-Replaces the installed gad, also from inside a repo with its own gad (binary.path). Prints what
-it did or found as text; to is the release it found. Needs no login. A build from source isn't
-replaced. An older gad refuses a database that a newer one has upgraded. Its backup from
-before that is beside it, as <database>.bak-v<version>-<time>.
+  gad update --version 0.2.0   install that one, also an older one or a prerelease
+  gad update --json            print {"from", "to", "repo", "exe", "updated"}
+
+It replaces the installed gad, also when run in a repo with its own build, and after a release
+migrates the shared database.
+
+To see the builds you can install: gad version --list
+More, with channels and going back: docs/cli.md, "Updates"

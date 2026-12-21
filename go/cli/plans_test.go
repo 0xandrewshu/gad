@@ -31,7 +31,7 @@ func TestCreateThenGet(t *testing.T) {
 	if code != ExitOK || strings.TrimSpace(stderr) != "saved basic ("+basicID+"): 2 phases, 4 tasks" || out != asStored(string(want)) {
 		t.Fatalf("create: exit %d, stderr %q, output:\n%s", code, stderr, out)
 	}
-	code, out, stderr = runWith("", "plans", "get", "--db", db, basicID)
+	code, out, stderr = runWith("", "plans", "get", "--json", "--db", db, basicID)
 	if code != ExitOK || out != asStored(string(want)) {
 		t.Fatalf("get: exit %d, stderr %q, output:\n%s", code, stderr, out)
 	}
@@ -70,7 +70,7 @@ func TestUpdateReimportKeepsIDs(t *testing.T) {
 	if code != ExitOK || !strings.Contains(stderr, "(21 existing IDs kept) (no changes)") {
 		t.Fatalf("re-import: exit %d, stderr %q", code, stderr)
 	}
-	_, out, _ := runWith("", "plans", "get", "--db", db, basicID)
+	_, out, _ := runWith("", "plans", "get", "--json", "--db", db, basicID)
 	want, _ := os.ReadFile("../testdata/plans/basic.json")
 	if out != asStored(string(want)) {
 		t.Fatalf("read after re-import isn't the original:\n%s", out)
@@ -135,7 +135,7 @@ func TestCreateInvalidJSON(t *testing.T) {
 func TestGetNotFound(t *testing.T) {
 	t.Parallel()
 	db := filepath.Join(t.TempDir(), "gad.db")
-	code, _, stderr := runWith("", "plans", "get", "--db", db, "nope")
+	code, _, stderr := runWith("", "plans", "get", "--json", "--db", db, "nope")
 	if code != ExitError || !strings.Contains(stderr, "plan not found: nope") {
 		t.Fatalf("no db: exit %d, stderr %q", code, stderr)
 	}
@@ -143,11 +143,11 @@ func TestGetNotFound(t *testing.T) {
 		t.Error("read created a database")
 	}
 	runWith(basicJSON, "plans", "create", "--db", db)
-	code, _, stderr = runWith("", "plans", "get", "--db", db, "nope")
+	code, _, stderr = runWith("", "plans", "get", "--json", "--db", db, "nope")
 	if code != ExitError || strings.TrimSpace(stderr) != "gad: plan not found: nope" {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
-	mustRun(t, "plans", "get", "--db", db, "basic") // a slug works
+	mustRun(t, "plans", "get", "--json", "--db", db, "basic") // a slug works
 }
 
 func TestDBFromEnv(t *testing.T) {
@@ -262,7 +262,11 @@ func TestCreateFromTitle(t *testing.T) {
 		}
 		return out
 	}
-	got, want := content(string(md)), content(mdplan.Template("Plan authoring, part 3!", "Try the template.", today))
+	// The template's workflow is for plans kept without gad: a stored plan has gad's.
+	tmpl := mdplan.Template("Plan authoring, part 3!", "Try the template.", today)
+	before, rest, _ := strings.Cut(tmpl, "## Task Update Workflow\n")
+	_, after, _ := strings.Cut(rest, "\n## ")
+	got, want := content(string(md)), content(before+mustRun(t, "plans", "render", doc.Plan.ID, "--section", "Task Update Workflow", "--db", db)+"## "+after)
 	if !slices.Equal(got, want) {
 		t.Errorf("pulled file differs from the template:\n%s", strings.Join(got, "\n"))
 	}
@@ -384,7 +388,7 @@ func TestRenderHeaderSlotsFromLinks(t *testing.T) {
 			t.Errorf("render has no %q:\n%s", want, md)
 		}
 	}
-	before := mustRun(t, "plans", "get", d.Plan.ID, "--db", db)
+	before := mustRun(t, "plans", "get", "--json", d.Plan.ID, "--db", db)
 	mustRun(t, "sync", "pull", d.Plan.ID, "--dir", dir, "--db", db)
 	// The header note and links come back as stored. (The push does add a note for the
 	// "## Task List" heading, which render writes without an ID for a plan with no section
@@ -397,7 +401,7 @@ func TestRenderHeaderSlotsFromLinks(t *testing.T) {
 	if err := json.Unmarshal([]byte(before), &was); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", d.Plan.ID, "--db", db)), &now); err != nil {
+	if err := json.Unmarshal([]byte(mustRun(t, "plans", "get", "--json", d.Plan.ID, "--db", db)), &now); err != nil {
 		t.Fatal(err)
 	}
 	header := func(d plan.Document) []plan.Note {
@@ -420,7 +424,7 @@ func TestRenderHeaderSlotsFromLinks(t *testing.T) {
 func TestPlanStatus(t *testing.T) {
 	md, db := syncDir(t)
 	f, _ := pushOK(t, md, db)
-	got := mustRun(t, "plans", "get", f.PlanID, "--db", db)
+	got := mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db)
 	checkSchema(t, "plan.v1.json", got)
 	if !strings.Contains(got, `"status": "active"`) {
 		t.Errorf("a new plan isn't active:\n%s", got)
@@ -460,7 +464,7 @@ func TestPlanStatus(t *testing.T) {
 	// A push of the file (which has no status line) keeps it completed.
 	editFile(t, md, "| 1.1 | First |", "| 1.1 | First, edited |")
 	pushOK(t, md, db)
-	if got := mustRun(t, "plans", "get", f.PlanID, "--db", db); !strings.Contains(got, `"status": "completed"`) {
+	if got := mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db); !strings.Contains(got, `"status": "completed"`) {
 		t.Errorf("push changed the status:\n%s", got)
 	}
 	// Pull refuses into the default plans/ directory, naming the archive; --dir writes it.

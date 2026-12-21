@@ -12,6 +12,7 @@ import (
 // the heading the renderer writes for a section the plan has no section note for.
 var knownSections = map[string]plan.NoteKind{
 	"task update workflow": plan.NoteWorkflow,
+	"agent instructions":   plan.NoteInstructions,
 	"task list":            plan.NoteTaskList,
 	"project background":   plan.NoteBackground,
 	"task breakdown":       plan.NoteBreakdown,
@@ -28,6 +29,7 @@ var sectionOrder = []struct {
 	heading string
 }{
 	{plan.NoteWorkflow, "Task Update Workflow"},
+	{plan.NoteInstructions, "Agent Instructions"},
 	{plan.NoteTaskList, "Task List"},
 	{plan.NoteBackground, "Project Background"},
 	{plan.NoteBreakdown, "Task Breakdown"},
@@ -35,6 +37,13 @@ var sectionOrder = []struct {
 	{plan.NoteAdditional, "Additional Notes"},
 	{plan.NoteTodos, "Future to-dos"},
 }
+
+// NotesAreArtifacts says where a note goes now that a plan has no Additional Notes.
+const NotesAreArtifacts = "a plan's notes are artifacts: make each one with gad artifacts create, with kind note and its text"
+
+// IsInstructions reports whether a section note's title is the Agent Instructions heading. Text under that heading (the
+// note's body) renders as part of the instructions, so it's theirs too.
+func IsInstructions(title string) bool { return sectionKind(title) == plan.NoteInstructions }
 
 // sectionKind returns the kind a section heading's contents become, or "" for a section gad
 // doesn't know.
@@ -153,6 +162,25 @@ func (p *parser) sections(lines []string, fence []bool, objEnd int, d *plan.Docu
 			}
 			continue
 		}
+		if sectionKind(title) == plan.NoteAdditional {
+			// Gone: a plan's notes are artifacts. Text that's there is kept as a section of its own, so nothing's lost.
+			body := strings.Join(trimBlank(lines[start+1:stop]), "\n")
+			if strings.TrimSpace(body) == "" {
+				p.warn(p.offsetOf(start), "## %s is gone, so this empty one isn't kept: %s", headingFor(plan.NoteAdditional), NotesAreArtifacts)
+				continue
+			}
+			p.warn(p.offsetOf(start), "## %s is gone: this one is kept as a section of its own, but %s", headingFor(plan.NoteAdditional), NotesAreArtifacts)
+			np.note(plan.NoteSection, id, title, body)
+			continue
+		}
+		if sectionKind(title) == plan.NoteWorkflow {
+			// gad's own text, which Render writes.
+			body, _ := joinLines(blockID(trimBlank(lines[start+1 : stop])))
+			if !ownWorkflow(strings.TrimSpace(body)) {
+				p.warn(p.offsetOf(start), "## %s is gad's own text, the same in every plan, so what's written there isn't kept: put this plan's own rules in ## %s", headingFor(plan.NoteWorkflow), headingFor(plan.NoteInstructions))
+			}
+			continue
+		}
 		np.section(id, title, lines[start+1:stop], fence[start+1:stop])
 	}
 }
@@ -172,10 +200,6 @@ func (np *notesParser) section(id, title string, lines []string, fence []bool) {
 	np.seen[kind] = true
 	np.note(plan.NoteSection, id, title, "")
 	switch kind {
-	case plan.NoteWorkflow:
-		if body, nid := joinLines(blockID(trimBlank(lines))); body != "" {
-			np.note(kind, nid, "", body)
-		}
 	case plan.NoteTaskList:
 		np.taskListText(lines, fence)
 	default:

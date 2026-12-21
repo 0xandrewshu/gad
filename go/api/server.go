@@ -15,6 +15,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,6 +59,8 @@ type Config struct {
 	// Machine is the ID of the machine the server runs on, "" when not known: the page marks it as this server. A func,
 	// since a server started before machine.toml existed learns it later.
 	Machine func() string
+
+	kinds *sync.Map // the activity.Kind of each entry that was looked at (kindOf); New makes it
 }
 
 // New returns the handler for the API.
@@ -68,6 +71,7 @@ func New(c Config) http.Handler {
 	if c.User.Actor == "" {
 		c.User.Actor = "user"
 	}
+	c.kinds = &sync.Map{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+versionPath, c.getVersion)
 	mux.HandleFunc("GET /api/server", c.getServer)
@@ -103,6 +107,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/requests/{number}/submit", c.submitRequest)
 	mux.HandleFunc("POST /api/requests/{number}/comments", c.postRequestComment)
 	mux.HandleFunc("GET /api/requests/{number}/artifacts/{slug}", c.getRequestArtifact)
+	mux.HandleFunc("GET /api/listeners", c.getListeners)
 	mux.HandleFunc("GET /api/blockers", c.getBlockers)
 	mux.HandleFunc("GET /api/blockers/count", c.getBlockersCount)
 	mux.HandleFunc(blockersWorkPattern, c.getBlockersWork)

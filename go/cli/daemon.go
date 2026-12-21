@@ -189,6 +189,7 @@ func (env Env) daemonStatus(ctx context.Context, m *service.Manager) (daemonStat
 		d.Status = daemonUp
 	case d.Installed:
 		d.Status = daemonError
+		d.Problem = env.whyStopped()
 	default:
 		d.Status = daemonDown
 	}
@@ -217,7 +218,10 @@ func writeDaemon(w io.Writer, d daemonStatus) error {
 		state = "installed, not running, at " + d.URL
 	}
 	status := d.Status
-	if d.Status == daemonError {
+	switch {
+	case d.Status == daemonError && d.Problem != "":
+		status += ": it stopped. " + d.Problem
+	case d.Status == daemonError:
 		status += ": its page doesn't answer. See the log"
 	}
 	return writeFields(w, "", field{"Status", status}, field{"Daemon", state}, field{"API", d.APIURL}, field{"Started", startedAt(d.StartedAt)},
@@ -383,7 +387,7 @@ func startDaemon(env Env, m *service.Manager, verb string, ports daemonPorts, ke
 		fmt.Fprintln(env.Stderr, "There was no daemon to restart, so it's started") //nolint:errcheck // stderr: nowhere left to report a failed write
 	}
 	if cwd, err := env.Getwd(); err == nil {
-		if here, err := config.Load(env.Getenv, cwd); err == nil && here.DBPath != d.DB {
+		if here, _, err := LoadConfig(env, cwd); err == nil && here.DBPath != d.DB {
 			fmt.Fprintf(env.Stderr, "The daemon shows the shared database, %s. Here, gad uses another one, %s: to see that, run gad serve\n", d.DB, here.DBPath) //nolint:errcheck // stderr: nowhere left to report a failed write
 		}
 	}

@@ -44,64 +44,82 @@ const (
 	RepoDir  = ".config/gad" // the repo layer's directory, under the repo root
 	FileName = "config.toml" // the config file in either layer
 	DBName   = "gad.db"      // the default database, in the global dir
-	EnvName  = "env"         // in RepoDir: KEY=VALUE lines for this checkout alone, gitignored (envPort)
+	EnvName  = "env"         // in RepoDir: where a checkout's ports were before its config.toml had them; no longer read
 )
 
 // Keys, as `gad config show` names them.
 const (
-	KeyDBPath       = "db.path"
-	KeyLogLevel     = "log.level"
-	KeyLogMaxSizeMB = "log.max_size_mb"
-	KeyLogBackups   = "log.max_backups"
-	KeyLogHours     = "log.rotate_hours"
-	KeyPollHours    = "log.poll_rotate_hours"
-	KeyPollBackups  = "log.poll_max_backups"
-	KeyActor        = "identity.actor"
-	KeyBinaryPath   = "binary.path"
-	KeyTrustedDirs  = "delegation.trusted_dirs"
-	KeyReadDirs     = "agents.read_dirs"
-	KeyParallel     = "agents.parallel"
-	KeyAuthorModel  = "agents.author.model"
-	KeyAuthorEffort = "agents.author.effort"
-	KeyReviewModel  = "agents.reviewer.model"
-	KeyReviewEffort = "agents.reviewer.effort"
-	KeyStaleDays    = "plans.stale_after_days"
-	KeyServePort    = "serve.port"
-	KeyServeHosts   = "serve.hosts"
-	KeyServeAgents  = "serve.agents"
-	KeyServeAPIPort = "serve.api_port"
-	KeyServer       = "server.name"
-	KeyUpdateAuto   = "update.auto"
-	KeyUpdateHours  = "update.check_hours"
+	KeyDBPath        = "db.path"
+	KeyDBUse         = "db.use"
+	KeyLogLevel      = "log.level"
+	KeyLogMaxSizeMB  = "log.max_size_mb"
+	KeyLogBackups    = "log.max_backups"
+	KeyLogHours      = "log.rotate_hours"
+	KeyPollHours     = "log.poll_rotate_hours"
+	KeyPollBackups   = "log.poll_max_backups"
+	KeyActor         = "identity.actor"
+	KeyMaxManual     = "db.max_manual_backups"
+	KeyMaxAuto       = "db.max_auto_backups"
+	KeyBackupFolder  = "db.backup_folder"
+	KeyBinaryPath    = "binary.path"
+	KeyTrustedDirs   = "delegation.trusted_dirs"
+	KeyReadDirs      = "agents.read_dirs"
+	KeyParallel      = "agents.parallel"
+	KeyAuthorModel   = "agents.author.model"
+	KeyAuthorEffort  = "agents.author.effort"
+	KeyReviewModel   = "agents.reviewer.model"
+	KeyReviewEffort  = "agents.reviewer.effort"
+	KeyStaleDays     = "plans.stale_after_days"
+	KeyServePort     = "serve.port"
+	KeyServeHosts    = "serve.hosts"
+	KeyServeAgents   = "serve.agents"
+	KeyServeAPIPort  = "serve.api_port"
+	KeyServer        = "server.name"
+	KeyUpdateAuto    = "update.auto"
+	KeyUpdateHours   = "update.check_hours"
+	KeyUpdateChannel = "update.channel"
+	KeyUpdateRCRepo  = "update.rc_repo"
+	KeyUpdateDevRepo = "update.dev_repo"
 )
 
 // Keys lists every key in the order `gad config show` prints them.
-var Keys = []string{KeyDBPath, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyLogHours, KeyPollHours, KeyPollBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyParallel, KeyAuthorModel, KeyAuthorEffort, KeyReviewModel, KeyReviewEffort, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyServeAPIPort, KeyUpdateAuto, KeyUpdateHours}
+var Keys = []string{KeyDBPath, KeyDBUse, KeyMaxManual, KeyMaxAuto, KeyBackupFolder, KeyServer, KeyLogLevel, KeyLogMaxSizeMB, KeyLogBackups, KeyLogHours, KeyPollHours, KeyPollBackups, KeyActor, KeyBinaryPath, KeyTrustedDirs, KeyReadDirs, KeyParallel, KeyAuthorModel, KeyAuthorEffort, KeyReviewModel, KeyReviewEffort, KeyStaleDays, KeyServePort, KeyServeHosts, KeyServeAgents, KeyServeAPIPort, KeyUpdateAuto, KeyUpdateHours, KeyUpdateChannel, KeyUpdateRCRepo, KeyUpdateDevRepo}
 
 // Sources of a value.
 const (
 	SourceDefault = "default"
 	SourceGlobal  = "global"
 	SourceRepo    = "repo"
-	SourceEnvFile = "repo:.config/gad/env"
 	SourceUnset   = "unset" // a key with no default that no layer set (binary.path)
 	SourceFlag    = "flag"  // server.name from --server (Pick)
+	SourceBuild   = "build" // db.path, for a gad built in a checkout: that checkout's own database
+	// SourceBuildFile is the config.toml of the checkout gad was built in, when it's run from elsewhere.
+	SourceBuildFile = "build:.config/gad/config.toml"
 )
 
 // Defaults.
 const (
-	DefaultLogLevel     = "info"
-	DefaultLogMaxSizeMB = 5
-	DefaultLogBackups   = 3
-	DefaultLogHours     = 24 // log.rotate_hours: gad.log also rotates when its first line is this old
-	DefaultPollHours    = 3  // log.poll_rotate_hours: the same for poll.log, the client daemons' polls
-	DefaultPollBackups  = 1  // log.poll_max_backups
-	DefaultActor        = "unknown"
-	DefaultStaleDays    = 14 // plans.stale_after_days: a plan untouched this many days is stale
-	DefaultServePort    = 8989
-	DefaultAPIPort      = 8990
-	DefaultUpdateAuto   = true // an installed gad installs new releases by itself
-	DefaultUpdateHours  = 24
+	DefaultLogLevel      = "info"
+	DefaultLogMaxSizeMB  = 5
+	DefaultLogBackups    = 3
+	DefaultLogHours      = 24 // log.rotate_hours: gad.log also rotates when its first line is this old
+	DefaultPollHours     = 3  // log.poll_rotate_hours: the same for poll.log, the client daemons' polls
+	DefaultPollBackups   = 1  // log.poll_max_backups
+	DefaultMaxManual     = 10 // db.max_manual_backups
+	DefaultMaxAuto       = 20 // db.max_auto_backups
+	DefaultActor         = "unknown"
+	DefaultStaleDays     = 14 // plans.stale_after_days: a plan untouched this many days is stale
+	DefaultServePort     = 8989
+	DefaultAPIPort       = 8990
+	DefaultUpdateAuto    = true // an installed gad installs new releases by itself
+	DefaultUpdateHours   = 24
+	DefaultUpdateChannel = ChannelRelease
+)
+
+// The values of db.use, as --db also takes them: the checkout's own database, or the one every checkout shares.
+const (
+	UseRepo   = "repo"
+	UseGlobal = "global"
 )
 
 // LogLevels are the accepted values of log.level, lowest first.
@@ -114,6 +132,8 @@ type file struct {
 	} `toml:"binary"`
 	DB struct {
 		Path *string `toml:"path"`
+		Use  *string `toml:"use"` // only a repo's config may have it
+		backupsTable
 	} `toml:"db"`
 	Log struct {
 		Level     *string `toml:"level"`
@@ -141,7 +161,8 @@ type file struct {
 	Serve struct {
 		Port  *int     `toml:"port"`
 		Hosts []string `toml:"hosts"` // only the global config may have it
-		// Agents false: gad serve runs no agents itself. Only the global config may have it.
+		// Agents false: gad serve runs no agents itself. The global config's is for a server on the shared database, and
+		// a checkout's for a server on that checkout's own: see Resolved.AgentsOn.
 		Agents  *bool `toml:"agents"`
 		APIPort *int  `toml:"api_port"`
 	} `toml:"serve"`
@@ -159,8 +180,18 @@ type serverTable struct {
 
 // updateTable is [update], which only the global config may have.
 type updateTable struct {
-	Auto       *bool `toml:"auto"`
-	CheckHours *int  `toml:"check_hours"`
+	Auto       *bool   `toml:"auto"`
+	CheckHours *int    `toml:"check_hours"`
+	Channel    *string `toml:"channel"`
+	RCRepo     *string `toml:"rc_repo"`
+	DevRepo    *string `toml:"dev_repo"`
+}
+
+// backupsTable is what only the global config may have of [db]: how many backups stay, and where.
+type backupsTable struct {
+	MaxManual *int    `toml:"max_manual_backups"`
+	MaxAuto   *int    `toml:"max_auto_backups"`
+	Folder    *string `toml:"backup_folder"`
 }
 
 // agentsTable is what only the global config may have of [agents]: what its agents run as, and how many at a time.
@@ -180,14 +211,19 @@ type modelTable struct {
 type Resolved struct {
 	GlobalDir string // the global layer's directory, whether or not it exists
 	RepoRoot  string // the directory holding .config/gad/config.toml; empty when there's no repo layer
+	// BuildRoot is the checkout of gad's own repo that the running gad was built in (LoadBuild); empty for an installed gad.
+	BuildRoot string
 	// RepoTrusted is true when RepoRoot is trusted (Trusted): a delegation.trusted_dirs entry, or
 	// under one and not inside another git repo there. An untrusted repo layer is cut down to a db.path inside the repo (untrustedLayer).
 	RepoTrusted bool
 	// Warnings are problems that don't stop gad, such as an untrusted repo layer, for the caller
 	// to print as "gad: warning: <text>".
-	Warnings    []string
-	DBPath      string
-	SharedDB    string // the global layer's database, whatever DBPath is
+	Warnings []string
+	DBPath   string
+	DBUse    string // db.use: UseRepo, UseGlobal, or empty when unset
+	SharedDB string // the global layer's database, whatever DBPath is
+	// Backups is the rest of [db], from the global config only.
+	Backups     Backups
 	LogLevel    string
 	LogMaxBytes int64
 	LogBackups  int           // rotated logs kept: gad.log.1 (newest) to gad.log.<LogBackups>
@@ -212,8 +248,11 @@ type Resolved struct {
 	// ServeHosts is serve.hosts: the names `gad serve` answers to besides localhost, such as the one a TLS proxy in front
 	// of it passes on, lowercase. From the global config only.
 	ServeHosts []string
-	// ServeAgents is serve.agents: whether gad serve runs agents itself. From the global config only.
+	// ServeAgents is the global config's serve.agents: whether gad serve runs agents itself. Not for a server on a
+	// checkout's own database: see AgentsOn.
 	ServeAgents bool
+	ownAgents   bool   // serve.agents in LocalRoot's config.toml, for a server on LocalDB
+	ownAgentsIn string // where it's set, a Source; SourceDefault when it isn't
 	// Update is [update]: whether and how often gad looks for a new release by itself.
 	Update Update
 	// Server is server.name: the server in [servers] that commands go to instead of a database on this machine. Empty
@@ -227,6 +266,13 @@ type Resolved struct {
 	Sources map[string]string
 	// Values holds each key's value as `gad config show` prints it.
 	Values map[string]any
+}
+
+// Backups is how many backups of a database stay, and where the shared database's go.
+type Backups struct {
+	MaxManual int    // those that `gad db backup` makes
+	MaxAuto   int    // daily ones, and those from before a restore
+	Folder    string // empty: beside the database
 }
 
 // Home returns the global layer's directory: $GAD_HOME, else $XDG_CONFIG_HOME/gad (when it's
@@ -354,15 +400,17 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 		GlobalDir: global, DBPath: db, SharedDB: db, LogLevel: DefaultLogLevel,
 		LogMaxBytes: DefaultLogMaxSizeMB << 20, LogBackups: DefaultLogBackups, Actor: DefaultActor,
 		LogWindow: DefaultLogHours * time.Hour, PollWindow: DefaultPollHours * time.Hour, PollBackups: DefaultPollBackups,
+		Backups:   Backups{MaxManual: DefaultMaxManual, MaxAuto: DefaultMaxAuto},
 		StaleDays: DefaultStaleDays, ServePort: DefaultServePort, ServeAPIPort: DefaultAPIPort,
 		Sources: map[string]string{
-			KeyDBPath: SourceDefault, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault, KeyLogHours: SourceDefault, KeyPollHours: SourceDefault, KeyPollBackups: SourceDefault,
+			KeyDBPath: SourceDefault, KeyDBUse: SourceUnset, KeyLogLevel: SourceDefault, KeyLogMaxSizeMB: SourceDefault, KeyLogBackups: SourceDefault, KeyLogHours: SourceDefault, KeyPollHours: SourceDefault, KeyPollBackups: SourceDefault,
+			KeyMaxManual: SourceDefault, KeyMaxAuto: SourceDefault, KeyBackupFolder: SourceUnset,
 			KeyActor: SourceDefault, KeyBinaryPath: SourceUnset, KeyTrustedDirs: SourceDefault, KeyReadDirs: SourceDefault, KeyStaleDays: SourceDefault,
 			KeyParallel: SourceDefault, KeyAuthorModel: SourceDefault, KeyAuthorEffort: SourceDefault, KeyReviewModel: SourceDefault, KeyReviewEffort: SourceDefault,
-			KeyServePort: SourceDefault, KeyServeAPIPort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault, KeyServer: SourceUnset,
+			KeyServePort: SourceDefault, KeyServeAPIPort: SourceDefault, KeyUpdateAuto: SourceDefault, KeyUpdateHours: SourceDefault, KeyUpdateChannel: SourceDefault, KeyUpdateRCRepo: SourceUnset, KeyUpdateDevRepo: SourceUnset, KeyServer: SourceUnset,
 			KeyServeHosts: SourceDefault, KeyServeAgents: SourceDefault,
 		},
-		TrustedDirs: []string{}, ReadDirs: []string{}, Agents: DefaultAgents, Update: defaultUpdate, Servers: map[string]string{}, ServeHosts: []string{}, ServeAgents: true,
+		TrustedDirs: []string{}, ReadDirs: []string{}, Agents: DefaultAgents, Update: defaultUpdate, Servers: map[string]string{}, ServeHosts: []string{}, ServeAgents: false,
 	}, nil
 }
 
@@ -370,6 +418,14 @@ func Defaults(getenv func(string) string) (*Resolved, error) {
 // GAD_LOG_LEVEL and GAD_API_PORT. A missing file is no error; a malformed one, or one with an
 // unknown key, is.
 func Load(getenv func(string) string, cwd string) (*Resolved, error) {
+	return LoadBuild(getenv, cwd, "")
+}
+
+// LoadBuild is Load for a gad built in build, a checkout of gad's own repo; empty for an installed gad. Unless something
+// closer to the command says otherwise, such a gad uses the checkout's own database, so that its migrations, which may
+// never be released, stay out of the one every checkout shares. It's that checkout's also when it runs in another
+// project: which database and server it uses is then read from its own checkout, not from that project.
+func LoadBuild(getenv func(string) string, cwd, build string) (*Resolved, error) {
 	home := getenv("HOME")
 	if home == "" {
 		home, _ = os.UserHomeDir() //nolint:errcheck // Home reports a missing home
@@ -388,6 +444,9 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		if g.Binary.Path != nil {
 			return nil, fmt.Errorf("%s: [binary] belongs in a repo's %s/%s, not the global config", filepath.Join(global, FileName), RepoDir, FileName)
 		}
+		if g.DB.Use != nil {
+			return nil, fmt.Errorf("%s: %s belongs in a repo's %s/%s, not the global config", filepath.Join(global, FileName), KeyDBUse, RepoDir, FileName)
+		}
 		if err := r.readServers(g.Servers); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
 		}
@@ -403,17 +462,22 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		if err := r.readAgents(g.Agents.agentsTable); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
 		}
+		if err := r.readBackups(g.DB.backupsTable, global, home); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
+		}
 		if err := r.apply(g, global, SourceGlobal, home); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Join(global, FileName), err)
 		}
 	}
 
 	r.SharedDB = r.DBPath
+	r.BuildRoot = build
 
 	root, ok, err := FindRepo(cwd, home, global)
 	if err != nil {
 		return nil, err
 	}
+	elsewhere := build != "" && (!ok || !sameDir(root, build))
 	if ok {
 		r.RepoRoot = root
 		path := filepath.Join(root, RepoDir, FileName)
@@ -430,11 +494,12 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		if f.Update != (updateTable{}) {
 			return nil, fmt.Errorf("%s: [update] is read from the global config only: a repo doesn't decide which gad is installed", path)
 		}
+		if f.DB.backupsTable != (backupsTable{}) {
+			return nil, fmt.Errorf("%s: %s, %s and %s are read from the global config only: a repo doesn't decide which of your backups are deleted, or where they go",
+				path, KeyMaxManual, KeyMaxAuto, KeyBackupFolder)
+		}
 		if f.Serve.Hosts != nil {
 			return nil, fmt.Errorf("%s: %s is read from the global config only: a repo can't open gad serve to other names", path, KeyServeHosts)
-		}
-		if f.Serve.Agents != nil {
-			return nil, fmt.Errorf("%s: %s is read from the global config only: it's about this machine, not a repo", path, KeyServeAgents)
 		}
 		if f.Agents.agentsTable != (agentsTable{}) {
 			return nil, fmt.Errorf("%s: [agents] parallel, author and reviewer are read from the global config only: "+
@@ -443,6 +508,9 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		if f.Servers != nil {
 			return nil, fmt.Errorf("%s: [servers] is read from the global config only: a repo can pick a server with [server] name, "+
 				"but not say where one is", path)
+		}
+		if elsewhere {
+			f.DB.Path, f.DB.Use, f.Server.Name = nil, nil, nil
 		}
 		var nestedIn string
 		r.RepoTrusted, nestedIn = r.trust(root)
@@ -473,10 +541,19 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 				filepath.Join(root, RepoDir), RepoDir+filepath.ToSlash(strings.TrimPrefix(r.DBPath, old)))
 		}
 		if r.RepoTrusted {
-			if err := r.applyEnvFile(filepath.Join(root, RepoDir, EnvName)); err != nil {
+			if err := r.oldEnvFile(root); err != nil {
 				return nil, err
 			}
 		}
+	}
+
+	if elsewhere {
+		if err := r.applyBuildFile(home); err != nil {
+			return nil, err
+		}
+	}
+	if build != "" && rank(r.Sources[KeyDBPath]) < rank(SourceBuild) {
+		r.DBPath, r.Sources[KeyDBPath] = r.LocalDB(), SourceBuild
 	}
 
 	if v := getenv("GAD_DB"); v != "" {
@@ -509,15 +586,132 @@ func Load(getenv func(string) string, cwd string) (*Resolved, error) {
 		}
 	}
 
+	if err := r.readOwnAgents(); err != nil {
+		return nil, err
+	}
+	r.warnDeprecatedEnv(getenv)
+	agents := r.ServeAgents
+	if r.DBPath == r.LocalDB() && r.DBPath != r.SharedDB { // what a gad serve here would do
+		agents, r.Sources[KeyServeAgents] = r.ownAgents, r.ownAgentsIn
+	}
+
 	r.Values = map[string]any{
-		KeyDBPath: r.DBPath, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
+		KeyDBPath: r.DBPath, KeyDBUse: r.DBUse, KeyLogLevel: r.LogLevel, KeyLogMaxSizeMB: r.LogMaxBytes >> 20, KeyLogBackups: r.LogBackups,
 		KeyLogHours: int(r.LogWindow.Hours()), KeyPollHours: int(r.PollWindow.Hours()), KeyPollBackups: r.PollBackups,
+		KeyMaxManual: r.Backups.MaxManual, KeyMaxAuto: r.Backups.MaxAuto, KeyBackupFolder: r.Backups.Folder,
 		KeyActor: r.Actor, KeyBinaryPath: r.BinaryPath, KeyTrustedDirs: r.TrustedDirs, KeyReadDirs: r.ReadDirs, KeyStaleDays: r.StaleDays,
 		KeyParallel: r.Agents.Parallel, KeyAuthorModel: r.Agents.Author.Name, KeyAuthorEffort: r.Agents.Author.Effort, KeyReviewModel: r.Agents.Reviewer.Name, KeyReviewEffort: r.Agents.Reviewer.Effort,
-		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyServeAgents: r.ServeAgents, KeyServeAPIPort: r.ServeAPIPort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
+		KeyServePort: r.ServePort, KeyServeHosts: r.ServeHosts, KeyServeAgents: agents, KeyServeAPIPort: r.ServeAPIPort, KeyUpdateAuto: r.Update.Auto, KeyUpdateHours: int(r.Update.Every.Hours()),
+		KeyUpdateChannel: r.Update.Channel, KeyUpdateRCRepo: r.Update.RCRepo, KeyUpdateDevRepo: r.Update.DevRepo,
 		KeyServer: r.Server,
 	}
 	return r, nil
+}
+
+// The settings AgentsOn names, for the page.
+const (
+	agentsOwnSetting    = KeyServeAgents + " in " + RepoDir + "/" + FileName
+	agentsSharedSetting = KeyServeAgents + " in the global " + FileName
+)
+
+// AgentsOn says whether a gad serve runs agents itself, and the setting that decides it. own is whether its database is
+// the checkout's own (LocalDB). That server and the one on the shared database are set apart: the global config's
+// serve.agents is the shared one's, and the checkout's config.toml's is its own, off when it leaves it out. So turning
+// one on or off leaves the other as it is, and a checkout on the shared database follows the shared one's.
+func (r *Resolved) AgentsOn(own bool) (on bool, setting string) {
+	if own {
+		return r.ownAgents, agentsOwnSetting
+	}
+	return r.ServeAgents, agentsSharedSetting
+}
+
+// readOwnAgents reads serve.agents from the config.toml of the checkout whose database LocalDB is, if the user trusts
+// it: the repo layer when gad runs in it, else the checkout this gad was built in. Unlike the other keys, it doesn't
+// fall back to the global config's.
+func (r *Resolved) readOwnAgents() error {
+	r.ownAgentsIn = SourceDefault
+	root := r.LocalRoot()
+	if root == "" || !r.Trusted(root) {
+		return nil
+	}
+	f, err := readFile(filepath.Join(root, RepoDir, FileName))
+	if err != nil || f == nil || f.Serve.Agents == nil {
+		return err
+	}
+	r.ownAgents, r.ownAgentsIn = *f.Serve.Agents, SourceRepo
+	if r.RepoRoot == "" || !sameDir(root, r.RepoRoot) {
+		r.ownAgentsIn = SourceBuildFile
+	}
+	return nil
+}
+
+// readBackups checks the global config's backup settings and keeps them.
+func (r *Resolved) readBackups(t backupsTable, global, home string) error {
+	for _, m := range []struct {
+		key string
+		set *int
+		to  *int
+	}{{KeyMaxManual, t.MaxManual, &r.Backups.MaxManual}, {KeyMaxAuto, t.MaxAuto, &r.Backups.MaxAuto}} {
+		if m.set == nil {
+			continue
+		}
+		if *m.set < 1 || *m.set > 1000 {
+			return fmt.Errorf("%s: must be 1 to 1000, not %d", m.key, *m.set)
+		}
+		*m.to, r.Sources[m.key] = *m.set, SourceGlobal
+	}
+	if t.Folder != nil {
+		p, err := resolvePath(*t.Folder, global, home)
+		if err != nil {
+			return fmt.Errorf("%s: %w", KeyBackupFolder, err)
+		}
+		r.Backups.Folder, r.Sources[KeyBackupFolder] = p, SourceGlobal
+	}
+	return nil
+}
+
+// applyBuildFile overlays which database or server the config.toml of BuildRoot picks, for a gad that runs outside it.
+func (r *Resolved) applyBuildFile(home string) error {
+	path := filepath.Join(r.BuildRoot, RepoDir, FileName)
+	f, err := readFile(path)
+	if err != nil || f == nil {
+		return err
+	}
+	if !r.Trusted(r.BuildRoot) {
+		if f, _, err = untrustedLayer(f, r.BuildRoot, home); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	picks := &file{DB: f.DB, Server: f.Server}
+	if err := r.apply(picks, r.BuildRoot, SourceBuildFile, home); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+// LocalRoot is the checkout whose own database "repo" means (--db, db.use): the one gad was built in, else the one it
+// runs in. Empty when there's neither.
+func (r *Resolved) LocalRoot() string {
+	if r.BuildRoot != "" {
+		return r.BuildRoot
+	}
+	return r.RepoRoot
+}
+
+// LocalDB is LocalRoot's own database, whether or not it exists; empty without a LocalRoot.
+func (r *Resolved) LocalDB() string {
+	if r.LocalRoot() == "" {
+		return ""
+	}
+	return filepath.Join(r.LocalRoot(), RepoDir, DBName)
+}
+
+// CopiesGlobal reports whether gad may fill a missing LocalDB with a copy of the shared database, which holds every
+// repo's plans. It's for checkouts of gad, where git ignores it: the one this gad was built in, or a trusted repo with a
+// build of its own (binary.path), which is what tells a checkout of gad here. In another project the copy could be
+// committed, and a repo that isn't trusted can name a database in itself too.
+func (r *Resolved) CopiesGlobal() bool {
+	return r.BuildRoot != "" || r.RepoTrusted && r.BinaryPath != ""
 }
 
 // hostName is what serve.hosts may list: a DNS name, such as box.example.com, with no scheme or port.
@@ -618,7 +812,7 @@ func (r *Resolved) Pick(name string) error {
 }
 
 // closest decides between a database on this machine and a server: the closer of db.path and server.name wins, an
-// env var over the repo layer over the global one. A layer that sets both is refused when it's read (apply), and so
+// env var over the repo layer over the build (SourceBuild) over the global one. A layer that sets both is refused when it's read (apply), and so
 // are both env vars, so they never tie. The default database loses to any server.name.
 func (r *Resolved) closest() {
 	if r.Server == "" || rank(r.Sources[KeyDBPath]) <= rank(r.Sources[KeyServer]) {
@@ -632,10 +826,12 @@ func (r *Resolved) closest() {
 func rank(source string) int {
 	switch {
 	case source == SourceFlag:
-		return 4
+		return 5
 	case strings.HasPrefix(source, "env:"):
+		return 4
+	case source == SourceRepo || source == SourceBuildFile:
 		return 3
-	case source == SourceRepo || source == SourceEnvFile:
+	case source == SourceBuild:
 		return 2
 	case source == SourceGlobal:
 		return 1
@@ -653,11 +849,20 @@ func (r *Resolved) BuiltIn(exe, home string) (root string, ok bool, err error) {
 }
 
 // untrustedLayer cuts an untrusted repo layer down to what it may set: a db.path that resolves
-// inside the repo root (so a cloned repo can't point gad at another database). It returns the
-// keys it dropped, in Keys order, a db.path outside the repo marked as such.
+// inside the repo root (so a cloned repo can't point gad at another database), or db.use, which names
+// only that repo's database, under the same rule, or the one gad uses anyway. It returns the
+// keys it dropped, in Keys order, a database outside the repo marked as such.
 func untrustedLayer(f *file, root, home string) (*file, []string, error) {
 	kept := &file{}
 	var ignored []string
+	if f.DB.Use != nil {
+		// A link there, or on the way there, can lead to another database as a path can.
+		if *f.DB.Use == UseRepo && !within(root, filepath.Join(root, RepoDir, DBName)) {
+			ignored = append(ignored, KeyDBUse+" (outside the repo)")
+		} else {
+			kept.DB.Use = f.DB.Use
+		}
+	}
 	if f.DB.Path != nil {
 		p, err := resolvePath(*f.DB.Path, root, home)
 		if err != nil {
@@ -674,7 +879,8 @@ func untrustedLayer(f *file, root, home string) (*file, []string, error) {
 		KeyLogLevel: f.Log.Level != nil, KeyLogMaxSizeMB: f.Log.MaxSizeMB != nil, KeyLogBackups: f.Log.Backups != nil,
 		KeyLogHours: f.Log.Hours != nil, KeyPollHours: f.Log.PollHours != nil, KeyPollBackups: f.Log.PollKeep != nil,
 		KeyActor: f.Identity.Actor != nil, KeyBinaryPath: f.Binary.Path != nil, KeyStaleDays: f.Plans.StaleAfterDays != nil,
-		KeyServePort: f.Serve.Port != nil, KeyServeAPIPort: f.Serve.APIPort != nil, KeyReadDirs: f.readDirs() != nil,
+		KeyServePort: f.Serve.Port != nil, KeyServeAPIPort: f.Serve.APIPort != nil, KeyServeAgents: f.Serve.Agents != nil,
+		KeyReadDirs: f.readDirs() != nil,
 	} {
 		if set {
 			ignored = append(ignored, key)
@@ -732,6 +938,23 @@ func readFile(path string) (*file, error) {
 func (r *Resolved) apply(f *file, root, source, home string) error {
 	if f.DB.Path != nil && f.Server.Name != nil {
 		return fmt.Errorf("%s and %s are both set: keep one. %s is a database on this machine, %s a server", KeyDBPath, KeyServer, KeyDBPath, KeyServer)
+	}
+	if f.DB.Use != nil {
+		switch {
+		case f.DB.Path != nil:
+			return fmt.Errorf("%s and %s are both set: keep one", KeyDBPath, KeyDBUse)
+		case f.Server.Name != nil:
+			return fmt.Errorf("%s and %s are both set: keep one. %s picks a database on this machine, %s a server", KeyDBUse, KeyServer, KeyDBUse, KeyServer)
+		}
+		switch *f.DB.Use {
+		case UseRepo:
+			r.DBPath = filepath.Join(root, RepoDir, DBName)
+		case UseGlobal:
+			r.DBPath = r.SharedDB
+		default:
+			return fmt.Errorf("%s: %q is not %s or %s", KeyDBUse, *f.DB.Use, UseRepo, UseGlobal)
+		}
+		r.DBUse, r.Sources[KeyDBUse], r.Sources[KeyDBPath] = *f.DB.Use, source, source
 	}
 	if f.Server.Name != nil {
 		if err := r.pick(*f.Server.Name, source); err != nil {
@@ -827,6 +1050,15 @@ func (r *Resolved) apply(f *file, root, source, home string) error {
 	if f.Update.CheckHours != nil {
 		r.Sources[KeyUpdateHours] = source
 	}
+	if f.Update.Channel != nil {
+		r.Sources[KeyUpdateChannel] = source
+	}
+	if f.Update.RCRepo != nil {
+		r.Sources[KeyUpdateRCRepo] = source
+	}
+	if f.Update.DevRepo != nil {
+		r.Sources[KeyUpdateDevRepo] = source
+	}
 	if f.Delegation.TrustedDirs != nil {
 		dirs, err := dirsOf(KeyTrustedDirs, *f.Delegation.TrustedDirs, home)
 		if err != nil {
@@ -879,10 +1111,12 @@ func dirsOf(key string, list []string, home string) ([]string, error) {
 	return dirs, nil
 }
 
-// The env vars that set serve.port and serve.api_port, also as lines in <repo>/.config/gad/env.
+// The env vars that set serve.port and serve.api_port. A checkout's .config/gad/env had them too, and envServeAgents, a
+// checkout's serve.agents, before its config.toml did.
 const (
-	envPort    = "GAD_UI_PORT"
-	envAPIPort = "GAD_API_PORT"
+	envPort        = "GAD_UI_PORT"
+	envAPIPort     = "GAD_API_PORT"
+	envServeAgents = "GAD_SERVE_AGENTS"
 )
 
 type envPortKey struct {
@@ -894,9 +1128,37 @@ func (r *Resolved) envPorts() []envPortKey {
 	return []envPortKey{{envPort, KeyServePort, &r.ServePort}, {envAPIPort, KeyServeAPIPort, &r.ServeAPIPort}}
 }
 
-// applyEnvFile reads GAD_UI_PORT and GAD_API_PORT from <repo>/.config/gad/env, the ports given to this checkout alone
-// (in gad's own repo, by bin/wt). The file's other lines are for the repo's scripts.
-func (r *Resolved) applyEnvFile(path string) error {
+// ServeAgentMark is AI_AGENT in the environment of an agent that gad serve starts. Its gad has GAD_DB, GAD_SERVER and
+// GAD_ACTOR set by that server, to keep it on the server's database, not by the user, so it gets no warning for them.
+const ServeAgentMark = "gad-serve"
+
+// deprecatedEnv is each env var that overrides a setting, and what to use in its place. They still work, with a warning,
+// until a later release removes them: a config.toml is the one place for settings.
+var deprecatedEnv = []struct{ name, instead string }{
+	{"GAD_DB", "--db, or db.path or db.use in a config.toml"},
+	{"GAD_SERVER", "server.name in a config.toml"},
+	{"GAD_ACTOR", "--actor, or identity.actor in a config.toml"},
+	{"GAD_LOG_LEVEL", "log.level in a config.toml"},
+	{envPort, "--port, or serve.port in a config.toml"},
+	{envAPIPort, "--api-port, or serve.api_port in a config.toml"},
+}
+
+// warnDeprecatedEnv adds a warning for each deprecated env var that's set.
+func (r *Resolved) warnDeprecatedEnv(getenv func(string) string) {
+	if getenv("AI_AGENT") == ServeAgentMark {
+		return
+	}
+	for _, d := range deprecatedEnv {
+		if getenv(d.name) != "" {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("%s is deprecated, and a later release won't read it: use %s", d.name, d.instead))
+		}
+	}
+}
+
+// oldEnvFile warns about a checkout's .config/gad/env that still sets what its config.toml now does: gad doesn't read
+// it any more.
+func (r *Resolved) oldEnvFile(root string) error {
+	path := filepath.Join(root, RepoDir, EnvName)
 	b, err := os.ReadFile(path) //nolint:gosec // the .config/gad/env of a repo the user trusts
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -904,17 +1166,18 @@ func (r *Resolved) applyEnvFile(path string) error {
 	if err != nil {
 		return err
 	}
+	var set []string
 	for line := range strings.Lines(string(b)) {
-		for _, p := range r.envPorts() {
-			v, ok := strings.CutPrefix(strings.TrimSpace(line), p.env+"=")
-			if !ok {
-				continue
+		for _, name := range []string{envPort, envAPIPort, envServeAgents} {
+			if strings.HasPrefix(strings.TrimSpace(line), name+"=") && !slices.Contains(set, name) {
+				set = append(set, name)
 			}
-			if *p.port, err = parsePort(v); err != nil {
-				return fmt.Errorf("%s: %s: %w", path, p.env, err)
-			}
-			r.Sources[p.key] = SourceEnvFile
 		}
+	}
+	if len(set) > 0 {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("%s sets %s, but gad doesn't read that file any more: put them in %s as "+
+			"port, api_port and agents under [serve], then delete it (in gad's own repo, ./bin/wt ports does both)",
+			path, strings.Join(set, ", "), filepath.Join(root, RepoDir, FileName)))
 	}
 	return nil
 }

@@ -444,3 +444,28 @@ func TestChain(t *testing.T) {
 		})
 	}
 }
+
+// With the server's agents turned off and no machine polling, a send stays in review for the agent session the user
+// runs themselves (gad inbox wait), instead of being handed back as failed, which that session never sees.
+func TestSendWithAgentsOffStaysInReview(t *testing.T) {
+	f := newAgentFixture(t)
+	f.agents.Off = true
+	f.clarify("1.6")
+	if w := f.send("1.6"); w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var status, step string
+	if err := f.st.DB().QueryRow(`SELECT status, COALESCE(step, '') FROM blockers WHERE outcome LIKE 'Clarify:%'`).Scan(&status, &step); err != nil {
+		t.Fatal(err)
+	}
+	if status != store.StatusReview || step == store.StepFailed {
+		t.Errorf("after the send: status %q, step %q; want it in review", status, step)
+	}
+	var jobs int
+	if err := f.st.DB().QueryRow(`SELECT count(*) FROM agent_jobs`).Scan(&jobs); err != nil || jobs != 0 {
+		t.Errorf("%d jobs, %v", jobs, err)
+	}
+	if n := len(f.runner.runs); n != 0 {
+		t.Errorf("the server started %d runs", n)
+	}
+}

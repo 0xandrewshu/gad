@@ -2,11 +2,13 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"gad/internal/release"
 	"gad/internal/release/releasetest"
 )
 
@@ -56,18 +58,48 @@ func TestVersionJSON(t *testing.T) {
 	version = "v0.1.0"
 	gh := releasetest.New(t)
 	gh.Publish(t, "v0.2.0", []byte("#!/bin/sh\n"))
-	env, out, errb := configEnv(t, t.TempDir(), t.TempDir(), map[string]string{"GAD_GITHUB_API_URL": gh.URL, "GH_TOKEN": releasetest.Token})
-	env.Executable = func() (string, error) { return "/opt/gad", nil }
-	if code := Run(env, []string{"version", "--json"}); code != ExitOK {
-		t.Fatalf("exit %d: %s", code, errb)
-	}
-	var got versionInfo
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	want := versionInfo{Exe: "/opt/gad", Version: "0.1.0", Upgrade: &upgradeCheck{Global: "0.1.0", Latest: "0.2.0", Available: true}}
-	if got.Exe != want.Exe || got.Version != want.Version || got.Upgrade == nil || *got.Upgrade != *want.Upgrade {
-		t.Errorf("got %+v %+v, want %+v %+v", got, got.Upgrade, want, want.Upgrade)
+	gh.Private("acme/gad-dev")
+	gh.PublishIn(t, "acme/gad-dev", "v0.3.0-rc.1", []byte("#!/bin/sh\n"))
+	for _, tc := range []struct {
+		name, config, token string
+		want                versionInfo
+	}{
+		{"release channel", "", releasetest.Token, versionInfo{Channel: "release", Upgrade: &upgradeCheck{Global: "0.1.0", Latest: "0.2.0", Repo: releasetest.Repo, Available: true}}},
+		{
+			"rc channel", "[update]\nchannel = \"rc\"\nrc_repo = \"acme/gad-dev\"\n", releasetest.Token,
+			versionInfo{Channel: "rc", From: "acme/gad-dev", Upgrade: &upgradeCheck{Global: "0.1.0", Latest: "0.3.0-rc.1", Repo: "acme/gad-dev", Available: true}},
+		},
+		{
+			"rc channel without a token", "[update]\nchannel = \"rc\"\nrc_repo = \"acme/gad-dev\"\n", "",
+			versionInfo{Channel: "rc", From: "acme/gad-dev", Upgrade: &upgradeCheck{
+				Global: "0.1.0", Latest: "0.2.0", Repo: releasetest.Repo, Available: true,
+				ChannelProblem: "can't list the releases of acme/gad-dev: " + release.ErrNoToken.Error(),
+			}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", t.TempDir()) // no gh, whose login would be a token
+			home := t.TempDir()
+			if tc.config != "" {
+				if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env, out, errb := configEnv(t, home, t.TempDir(), map[string]string{"GAD_GITHUB_API_URL": gh.URL, "GH_TOKEN": tc.token})
+			env.Executable = func() (string, error) { return "/opt/gad", nil }
+			if code := Run(env, []string{"version", "--json"}); code != ExitOK {
+				t.Fatalf("exit %d: %s", code, errb)
+			}
+			var got versionInfo
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			want := tc.want
+			want.Exe, want.Version = "/opt/gad", "0.1.0"
+			if got.Exe != want.Exe || got.Version != want.Version || got.Channel != want.Channel || got.From != want.From || got.Upgrade == nil || *got.Upgrade != *want.Upgrade {
+				t.Errorf("got %+v %+v, want %+v %+v", got, got.Upgrade, want, want.Upgrade)
+			}
+		})
 	}
 }
 
@@ -82,6 +114,10 @@ func TestWriteDaemon(t *testing.T) {
 			"Status:        up\nDaemon:        running at http://127.0.0.1:8989 (gad v0.4.0, pid 42)\nAPI:           http://127.0.0.1:8990\nStarted:       " + time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC).Local().Format("2006-01-02 15:04:05 MST") + " (",
 		},
 		{daemonStatus{Status: daemonError, Installed: true, URL: "http://127.0.0.1:8989"}, "Status:        error: its page doesn't answer. See the log\nDaemon:        installed, not running, at http://127.0.0.1:8989\n"},
+		{
+			daemonStatus{Status: daemonError, Installed: true, URL: "http://127.0.0.1:8989", Problem: "serve: … gad db migrate. Then start it again: gad daemon restart"},
+			"Status:        error: it stopped. serve: … gad db migrate. Then start it again: gad daemon restart\n",
+		},
 	} {
 		var b strings.Builder
 		if err := writeDaemon(&b, tc.d); err != nil || !strings.HasPrefix(b.String(), tc.want) {

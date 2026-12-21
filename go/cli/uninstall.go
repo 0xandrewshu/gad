@@ -28,6 +28,7 @@ type uninstallResult struct {
 	ConfigDir     string   `json:"config_dir"`     // the global directory; "" when there's none
 	ConfigRemoved bool     `json:"config_removed"` // false: it's still there
 	DB            string   `json:"db"`             // the shared database that's still there; "" when none is
+	Backups       string   `json:"backups"`        // db.backup_folder, when it's there and stays; "" otherwise
 	DryRun        bool     `json:"dry_run"`
 	Outcome       []string `json:"-"` // the text
 }
@@ -122,6 +123,11 @@ func runUninstall(env Env, args []string) int {
 	if db := env.Config.SharedDB; !r.ConfigRemoved || !within(dir, db) {
 		if ok, err := anythingAt(db); err == nil && ok {
 			r.DB = db
+		}
+	}
+	if b := env.Config.Backups.Folder; b != "" && (!r.ConfigRemoved || !within(dir, b)) {
+		if ok, err := anythingAt(b); err == nil && ok {
+			r.Backups = b
 		}
 	}
 	if !*dryRun {
@@ -283,6 +289,9 @@ func (r uninstallResult) lines() []string {
 	}
 	if r.DB != "" && !within(r.ConfigDir, r.DB) {
 		out = append(out, left+" the database with your plans, "+r.DB)
+	}
+	if r.Backups != "" && !within(r.ConfigDir, r.Backups) {
+		out = append(out, left+" the backups in "+r.Backups)
 	}
 	if r.DryRun {
 		out = append(out, "dry run: nothing removed")

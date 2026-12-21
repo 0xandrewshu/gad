@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"gad/internal/config"
 )
 
 // envServePlain, when set, makes a local gad serve as an installed one does. ui/dev.js sets it on the
@@ -26,7 +28,12 @@ func (env Env) builtIn() (string, error) {
 	if env.Config == nil {
 		return "", nil
 	}
-	root, ok, err := env.Config.BuiltIn(env.exe(), env.Getenv("HOME"))
+	return env.builtInFor(env.Config)
+}
+
+// builtInFor is builtIn with the config given: only its GlobalDir is used.
+func (env Env) builtInFor(c *config.Resolved) (string, error) {
+	root, ok, err := c.BuiltIn(env.exe(), env.Getenv("HOME"))
 	if err != nil || !ok {
 		return "", err
 	}
@@ -37,6 +44,22 @@ func (env Env) builtIn() (string, error) {
 		}
 	}
 	return root, nil
+}
+
+// LoadConfig loads the config for cwd, for this gad: one built in a checkout of gad's repo uses that checkout's own database
+// unless told otherwise (config.LoadBuild). When gad can't tell where it was built, it goes on as an installed one, and the
+// warning says so: mayUpgrade still keeps it from upgrading the shared database.
+func LoadConfig(env Env, cwd string) (c *config.Resolved, warning string, err error) {
+	d, err := config.Defaults(env.Getenv)
+	if err != nil {
+		return nil, "", err
+	}
+	build, err := env.builtInFor(d)
+	if err != nil {
+		warning = fmt.Sprintf("can't tell whether this gad was built in a checkout, so it uses the database an installed one would: %v", err)
+	}
+	c, err = config.LoadBuild(env.Getenv, cwd, build)
+	return c, warning, err
 }
 
 // devRoot is the checkout that `gad serve` runs in dev mode for: the one this gad was built in, if any.

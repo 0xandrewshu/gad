@@ -136,6 +136,19 @@ func TestUninstall(t *testing.T) {
 		}
 		f.there(false, false, false)
 	})
+	t.Run("backups elsewhere", func(t *testing.T) {
+		f := newInstalled(t)
+		folder := t.TempDir()
+		writeCfg(t, filepath.Join(f.global, "config.toml"), "[db]\nbackup_folder = \""+folder+"\"\n"+f.ports)
+		code, out, stderr := f.uninstall("--all", "--yes")
+		if code != ExitOK || !strings.Contains(out, "left the backups in "+folder) {
+			t.Errorf("exit %d\n%s%s", code, out, stderr)
+		}
+		if ok, err := anythingAt(folder); !ok {
+			t.Errorf("the backups are gone: %v", err)
+		}
+		f.there(false, false, false)
+	})
 }
 
 // TestUninstallRefuses: whatever it refuses, everything is still there.

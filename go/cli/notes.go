@@ -24,7 +24,7 @@ import (
 func runListNotes(env Env, args []string) int {
 	fs := newFlagSet(env, "gad notes list")
 	dbPath := dbFlag(env, fs)
-	kind := fs.String("kind", "", "only notes of this kind (section, header, workflow, task_list_intro, task_list, background, breakdown, log, additional, todos)")
+	kind := fs.String("kind", "", "only notes of this kind (section, header, workflow, instructions, task_list_intro, task_list, background, breakdown, log, todos)")
 	task := fs.String("task", "", "only notes about the task with this ID")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
@@ -119,7 +119,7 @@ func runCreateNote(env Env, args []string) int {
 	}
 	in, err := readItems(env, argAt(pos, 0), "notes", "note")
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantJSON)
 	}
 	id := ""
 	if len(in.Items) > 0 {
@@ -174,7 +174,7 @@ func runUpdateNote(env Env, args []string) int {
 		return usageError(env, "notes update: want <note-id> [json], or a body with several notes on stdin")
 	}
 	if err != nil {
-		return fail(env, "%v", err)
+		return failInput(env, err, wantFields)
 	}
 	first, err := ops.UpdateItems(&in, id, "notes", "note")
 	if err != nil {

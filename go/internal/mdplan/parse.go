@@ -1,7 +1,7 @@
 // Package mdplan converts between a markdown plan (the plan-create template) and a
 // plan.Document, both ways. Parse reads the header (title, objective, Created) and the Task List
 // into the plan, phases and tasks, and every other line into notes and to-dos, so no text is
-// lost. Render writes a document back as markdown. Each item's ID rides in an HTML comment
+// lost but that of the Task Update Workflow, which is gad's own (workflow.go). Render writes a document back as markdown. Each item's ID rides in an HTML comment
 // (<!-- gad:<type>:<id> -->), so markdown -> JSON -> markdown keeps every ID.
 package mdplan
 

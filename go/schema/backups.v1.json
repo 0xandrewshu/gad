@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gad.local/schema/backups.v1.json",
-  "title": "gad backups list, version 1",
-  "description": "Output of `gad backups list`: the backups beside the database, newest first.",
+  "title": "gad db backup-ls, version 1",
+  "description": "Output of `gad db backup-ls`: the database's backups, newest first.",
   "type": "object",
   "additionalProperties": false,
   "required": ["backups"],
@@ -14,8 +14,8 @@
         "additionalProperties": false,
         "required": ["name", "kind", "path", "size", "created_at"],
         "properties": {
-          "name": {"type": "string", "description": "What `gad backups restore` takes, such as day-20261204."},
-          "kind": {"enum": ["daily", "version"], "description": "daily: made before the day's first write. version: made before an upgrade or a restore."},
+          "name": {"type": "string", "description": "What `gad db backup-restore` takes, such as day-20261204."},
+          "kind": {"enum": ["daily", "migration", "prerestore", "manual", "version"], "description": "daily: made before the day's first write. migration: made before an upgrade; the name has the day and the version it upgraded from. prerestore: made before a restore. manual: made with `gad db backup`. version: made by an older gad, before an upgrade or a restore."},
           "path": {"type": "string", "description": "The file."},
           "size": {"type": "integer", "description": "In bytes."},
           "created_at": {"type": "string", "format": "date-time"}

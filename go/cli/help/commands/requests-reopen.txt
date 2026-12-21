@@ -1,0 +1,11 @@
+usage: gad requests reopen <number> [--dry-run]
+
+Give a finished request back to the user, as the page's Reopen does. Nothing checks it again until
+gad requests retry.
+  --dry-run   run every check and print the result; save nothing
+Prints {"request": {…}}.
+
+example:
+  gad requests reopen 12
+
+see also: gad requests retry --help

@@ -1,0 +1,29 @@
+# The template for this checkout's own gad config, .config/gad/config.toml, which git ignores, as it does the rest of
+# .config/gad/ (gad.db and logs/). ./bin/wt writes it from this when it gives a checkout its ports (`./bin/wt ports`,
+# which `make dev` runs), then leaves it to you: change it as you like, and it stays this checkout's.
+#
+# This layer sits on top of the global ~/.config/gad/config.toml: each key set here replaces the
+# global one, and any key left out comes from the global file. Relative paths are resolved
+# against the repo root. See go/internal/config/repo.example.toml for every key.
+
+[binary]
+# The gad on your PATH execs this build (`make gad`) whenever you run gad inside this repo, but
+# only if the global [delegation] trusted_dirs lists this repo or a parent of it. GAD_DELEGATED=1
+# stops it from delegating again. If the file is missing (a fresh clone, or CI), gad warns and runs itself.
+path = "bin/gad"
+
+# No [db]: a gad built here uses this checkout's own database, .config/gad/gad.db, which starts as a copy of
+# the one every other repo shares, in the global config dir. To use the shared one for a while, add
+#   [db]
+#   use = "global"
+# (gad db set-config global).
+
+[log]
+# The repo build logs to .config/gad/logs/ because the binary is in this repo. This key only sets the level.
+level = "debug"
+
+# port and api_port are this checkout's 10 ports from ./bin/wt (port is the first): bin/gad serve shows the page on
+# port, with gad's API on api_port. agents: whether bin/gad serve, on this checkout's own database, runs agents itself.
+# It's off when left out, whatever the global config says, and a server on the shared database goes by the global one's.
+[serve]
+# agents = true

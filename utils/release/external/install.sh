@@ -6,6 +6,9 @@
 # Settings, all optional (put them after the pipe: `| GAD_VERSION=… sh`):
 #   GAD_VERSION       the release to install, such as v0.1.0 or v0.2.0-alpha.1 (default: the latest)
 #   GAD_INSTALL_DIR   where to put gad (default: ~/.local/bin)
+#   GAD_RC_REPO       the GitHub repo, as owner/name, that an alpha, beta or rc GAD_VERSION comes from, such as a
+#                     private one (default: gad's own). It's asked with a token from the first request
+#   GAD_DEV_REPO      the same, for a dev GAD_VERSION. A release (vX.Y.Z) comes only from gad's own repo
 #   GH_TOKEN          used only when GitHub's hourly limit for downloads without a login is reached,
 #                     else $GITHUB_TOKEN, else `gh auth token`
 #   GAD_GITHUB_API_URL  another address for GitHub's API: https, or http on this machine, since a token
@@ -30,7 +33,18 @@ case "$API_URL" in
   https://?* | http://localhost | http://localhost[:/]* | http://127.0.0.1 | http://127.0.0.1[:/]* | 'http://[::1]' | 'http://[::1]'[:/]*) ;;
   *) die "GAD_GITHUB_API_URL must be an https address, or http on this machine: a token may be sent there" ;;
 esac
-API="$API_URL/repos/$REPO/releases"
+# The repo GAD_VERSION comes from: gad's own for a release or the latest, else the one named for its kind.
+from=$REPO
+case "${GAD_VERSION:-}" in
+  *-dev.*) from=${GAD_DEV_REPO:-$REPO} ;;
+  *-alpha.* | *-beta.* | *-rc.*) from=${GAD_RC_REPO:-$REPO} ;;
+esac
+case "$from" in
+  */*/* | /* | */ | *[!A-Za-z0-9._/-]* | -* | .* | */. | */..) die "$from isn't a GitHub repo as owner/name" ;;
+  */*) ;;
+  *) die "$from isn't a GitHub repo as owner/name" ;;
+esac
+API="$API_URL/repos/$from/releases"
 
 # get <token> <accept> <url> <file>: prints the HTTP status, and fails when it's an error. The token goes to
 # curl on stdin, so it's never in `ps`. curl drops the header when GitHub redirects a download to its storage host.
@@ -83,6 +97,14 @@ main() {
   esac
 
   token=
+  # Another repo, such as a private one, answers 404 without a token, so it gets one from the start.
+  if [ "$(printf '%s' "$from" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')" ]; then
+    token=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+    if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
+      token=$(gh auth token 2>/dev/null </dev/null) || token=
+    fi
+    [ -n "$token" ] || die "$from is read with a token, and none was found: run 'gh auth login', or set GH_TOKEN"
+  fi
   tmp=$(mktemp -d)
   new=
   trap 'rm -rf "$tmp"; [ -z "$new" ] || rm -f "$new"' EXIT
@@ -91,7 +113,7 @@ main() {
   release=latest
   [ -z "${GAD_VERSION:-}" ] || release="tags/v${GAD_VERSION#v}"
   fetch application/vnd.github+json "$API/$release" "$tmp/release.json" ||
-    die "can't read release ${GAD_VERSION:-latest} of $REPO. A 404 means there's no such release. A 403 or 429 means GitHub's hourly limit for your network is reached: try again later, run 'gh auth login', or set GH_TOKEN"
+    die "can't read release ${GAD_VERSION:-latest} of $from. A 404 means there's no such release, or that the token can't read $from. A 403 or 429 means GitHub's hourly limit for your network is reached: try again later, run 'gh auth login', or set GH_TOKEN"
   tag=$(tr ',{}' '[\n*]' <"$tmp/release.json" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
   [ -n "$tag" ] || die "can't find the version in GitHub's answer"
   if [ -z "${GAD_VERSION:-}" ]; then

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from './components/Button'
 import { DataTable, type Column as TableColumn } from './components/DataTable'
+import { PickPage, PickRest, usePicked, type Pick } from './components/PickPage'
 import { get, setBlockerPriority, setRequestBlockerPriority, useGet } from './api'
 import {
   blockerRows,
@@ -27,6 +28,7 @@ import {
 } from './blockersData'
 import { useLatest } from './latest'
 import { tagsOf } from './planOrder'
+import type { Noun } from './paging'
 import { BulkPriority, PriorityControl } from './Priority'
 import type { Priority } from './priority'
 import { eachPlan } from './requestsData'
@@ -51,7 +53,7 @@ export function BlockersPage() {
       <TopBar at="blockers" waiting={data} />
       <main className="page">
         <h1>Blockers</h1>
-        <p className="soft">Questions and actions only you can clear, on plans and requests. Each one holds up what’s listed beside it.</p>
+        <p className="soft">Questions and actions only you can clear, on plans and requests.</p>
         {data ? <BlockersView data={data} savePriority={savePriority} /> : error ? <p role="alert">Can't load the blockers: {error}</p> : <p>Loading…</p>}
         {data && <Stale error={error} />}
       </main>
@@ -66,9 +68,11 @@ type SavePriority = (r: Row, p: Priority) => Promise<void>
 function BlockersView({ data, savePriority }: { data: BlockersData; savePriority: SavePriority }) {
   const { plans, requests } = data
   const [view, setView] = useState(() => readView(location.search))
+  const { picked, setPicked, pick, rest, forget } = usePicked()
   function change(to: Partial<View>) {
     const next = { ...view, ...to }
     setView(next)
+    forget()
     history.replaceState(null, '', writeView(next))
   }
   const all = blockerRows(data)
@@ -77,17 +81,11 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
   const repos = [...new Set([...plans.map((p) => p.repo), ...requests.flatMap((r) => r.repos ?? [])].filter((r) => r !== null))].sort()
   const filtered = view.q || view.plan || view.repo || view.tags.length > 0
   const tags = tagsOf(plans)
-  const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState('')
   const [queue] = useState(inOrder) // a row's change waits for a change of many, and so stays when it was made later
   // Only what's in sight: the bar leaves alone a picked row that the filters hide, until it shows again.
   const chosen = rows.filter((r) => picked.has(r.key))
-  function pick(keys: string[], on: boolean) {
-    const next = new Set(picked)
-    for (const k of keys) (on ? next.add(k) : next.delete(k))
-    setPicked(next)
-  }
   /** One call for each blocker, in turn. One that fails doesn't stop the rest, and the pick stays, so it can be tried again. */
   async function saveAll(p: Priority) {
     setBusy(true)
@@ -149,6 +147,7 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
       {chosen.length > 0 && (
         <div className="action-bar" role="toolbar" aria-label="Act on the blockers you picked">
           <b>{chosen.length} selected</b>
+          <PickRest rest={rest} pick={pick} />
           <BulkPriority
             of="the picked blockers"
             values={chosen.map((r) => r.priority)}
@@ -180,7 +179,7 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
           )}
         </p>
       ) : (
-        <RowTable {...table} rows={rows} of="questions and actions" />
+        <RowTable {...table} rows={rows} of="the blockers" />
       )}
       {filed.length > 0 && <Filed rows={filed} />}
     </>
@@ -225,7 +224,8 @@ function Filed({ rows }: { rows: ReturnType<typeof filedRows> }) {
       </summary>
       <p className="soft">An agent filed {rows.length === 1 ? 'this' : 'these'}, and another one is making sure {rows.length === 1 ? 'it’s' : 'they’re'} clear. You can open and answer one now, which ends its review.</p>
       <DataTable
-        className="blockers-table"
+        className="blockers-table titled"
+        of={['blocker', 'blockers']}
         rowKey={(r) => r.key}
         rows={rows}
         columns={[
@@ -275,13 +275,12 @@ function RowTable({ rows, of, view, sortBy, savePriority, picked, pick }: {
   sortBy: (c: Column) => void
   savePriority: SavePriority
   picked: Set<string>
-  pick: (keys: string[], on: boolean) => void
+  pick: Pick
 }) {
   const grouped = view.group === 'plan'
   const cells: Record<Shown, Omit<TableColumn<Row>, 'key' | 'label'>> = {
     title: { primary: true, cell: (r) => <Title row={r} named={!grouped} /> },
     kind: { cell: kindLabel },
-    holds: { cell: (r) => r.holds.join(', ') },
     priority: { cell: (r) => <PriorityControl value={r.priority} of={`${r.kind} ${r.number}`} foot={r.resource.type === 'request' ? 'Saved at once.' : undefined} save={(p) => savePriority(r, p)} /> },
     at: {
       cell: (r) => (
@@ -294,12 +293,14 @@ function RowTable({ rows, of, view, sortBy, savePriority, picked, pick }: {
   }
   const check: TableColumn<Row, Column | 'pick'> = {
     key: 'pick',
-    label: <input type="checkbox" aria-label={`Select all ${of}`} checked={rows.every((r) => picked.has(r.key))} onChange={(e) => pick(rows.map((r) => r.key), e.target.checked)} />,
+    label: (shown) => <PickPage of={of} shown={shown.map((r) => r.key)} keys={rows.map((r) => r.key)} picked={picked} pick={pick} />,
     cell: (r) => <input type="checkbox" aria-label={`Select ${r.kind} ${r.number} of ${r.resource.title}`} checked={picked.has(r.key)} onChange={(e) => pick([r.key], e.target.checked)} />,
   }
   const columns: TableColumn<Row, Column | 'pick'>[] = [check, ...COLUMNS.map(({ column, label }) => ({ key: column, label, sortable: true, ...cells[column] }))]
   const table = {
-    className: 'blockers-table',
+    className: 'blockers-table titled',
+    of: ['blocker', 'blockers'] as Noun,
+    view,
     columns,
     rowKey: (r: Row) => r.key,
     rowProps: (r: Row) => ({ className: picked.has(r.key) ? 'on' : undefined }),

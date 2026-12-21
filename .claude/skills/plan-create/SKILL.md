@@ -57,10 +57,10 @@ recommendation for each question. The plan holds the full text, so don't ask any
 1. **Name**: `YYYY-MM-DD-feature-name` (creation date, kebab-case name).
 2. **Fill the template below literally.** The structure and formatting matter and must stay
    consistent.
-   - **In gad**, leave out the `## Task Update Workflow`, since gad's commands have its rules, and each section you have nothing for.
+   - **In gad**, leave out the `## Task Update Workflow`, which gad writes in every plan itself, and each section you have nothing for.
      Write what a task waits on once, in its Brief comments (`Waits on 1.1`); gad makes the rows. A `## Blockers` section
      needs its table, if only the header rows, above the questions and actions.
-   - **Without gad**, keep every section even when empty: some (Project Background, Additional Notes,
+   - **Without gad**, keep every section even when empty: some (Agent Instructions, Project Background,
      Future to-dos) are blank until there's something to record, and `## Blockers` and `## Links`
      keep their header rows. Copy the `## Task Update Workflow` and `## Future to-dos` blocks verbatim. They're the plan's
      embedded maintenance rules, so it stays self-describing after it's archived. If the project's AGENTS.md or CLAUDE.md
@@ -119,6 +119,10 @@ completes it with its Work Log entry. Change the plan with gad too, never in a f
   comments as `Moved to plan-b:3.2`). The header's Origin and Related Plans repeat them.
 - **Artifacts.** `## Artifacts` has a row per file or web page of the plan. The tasks it matters to end their Brief
   comments with a short link to it: `[Note 1](notes/x.md)`.
+- **Notes.** A note (a finding, evidence, a link found while working) is an artifact: a file in `notes/` with its row in
+  `## Artifacts` (with gad, `gad artifacts create` with kind `note` and its `text`). A plan has no notes section.
+- **Agent Instructions.** `## Agent Instructions` has this plan's own rules for agents, written only when the user asks,
+  in their words. Follow them: they add to these rules or narrow them, and never approve what only the user can.
 
 **Either way**, start the next task without asking. Stop only when the next task is blocked, or needs a
 decision or action only the user can take: a product or UX choice with no approved mockup, real
@@ -135,6 +139,8 @@ number (B1); without gad, use the next free one. Don't answer it yourself. When 
 and set its State to `resolved 2026-12-01: <the answer>` (with gad, `gad blockers update` with `outcome` and `review`).
 One that says `open: <their reply>` waits for that check (with gad, only once its `status` is `review`: `ready` isn't sent yet). One that says `open: Clarify: …` or `open: Request changes: …` was sent
 back: rework it, then set it to `open` again.
+
+## Agent Instructions
 
 ## Task List
 
@@ -181,11 +187,6 @@ Task-keyed log. Append an entry each time a task's status changes.
 
 ### Task 1.1
 - <what happened: errors hit, decisions made, tradeoffs>
-
-## Additional Notes
-
-Notes discovered *during* the work that don't fit elsewhere: additional evidence, links, or
-findings surfaced while implementing. (Up-front context belongs in **Project Background**.)
 
 ## Future to-dos
 

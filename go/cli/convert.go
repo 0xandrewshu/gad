@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -41,9 +42,12 @@ func runConvertPlan(env Env, args []string) int {
 		if *slug == "" {
 			return usageError(env, "plans convert: --slug is required when reading stdin")
 		}
-		src, err = io.ReadAll(env.Stdin)
+		src, err = readStdin(env, argAt(pos, 0))
 		if err != nil {
 			return fail(env, "read stdin: %v", err)
+		}
+		if len(bytes.TrimSpace(src)) == 0 {
+			return usageError(env, "plans convert: want a markdown plan: a file, or on stdin")
 		}
 	}
 

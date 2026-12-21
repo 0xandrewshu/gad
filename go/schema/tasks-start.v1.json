@@ -5,7 +5,7 @@
   "description": "Output of `gad tasks start`: the task, now in progress, and what to do.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["task", "notes", "artifacts", "waited_on", "steps"],
+  "required": ["task", "notes", "artifacts", "waited_on", "plan_instructions", "steps"],
   "properties": {
     "task": {"$ref": "plan.v1.json#/$defs/storedTask"},
     "notes": {
@@ -33,6 +33,10 @@
         },
         "unevaluatedProperties": false
       }
+    },
+    "plan_instructions": {
+      "description": "The plan's Agent Instructions, as markdown: its own rules for agents, which add to gad's or narrow them and never approve what only the user can. Empty when it has none; when it has some, the first step says to follow them.",
+      "type": "string"
     },
     "steps": {
       "description": "What to do now, in order. The last is the command that finishes the task.",

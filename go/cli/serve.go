@@ -66,6 +66,8 @@ func runServe(env Env, args []string) int {
 		return fail(env, "serve: %v", err)
 	}
 	if root != "" {
+		// Here and not in the gad serve that dev mode runs, which starts again after each rebuild.
+		refreshLocal(env, *dbPath)
 		if hasNode() {
 			return serveDev(env, fs, root)
 		}
@@ -140,21 +142,27 @@ const whyDatabaseIsChecked = "gad serve runs agents on your computer for the wor
 //   - One that a repo's config chose must also be in that repo (CheckChosenBy): a downloaded copy of a repo inside a
 //     folder that another repo ignores would pass the check above.
 //   - A database outside every git repo is allowed, unless a repo's config file is what chose it: that's how a
-//     downloaded copy of a repo, without its .git, would look.
+//     downloaded copy of a repo, without its .git, would look. The database of the checkout this gad was built in
+//     isn't a config's choice: whoever runs a checkout's build already runs its code.
 func (env Env) checkDatabaseSource(db string) error {
-	chosenByRepo := false
+	chosenBy := "" // the repo whose config chose it
 	if c := env.Config; c != nil {
 		if filepath.Clean(db) == filepath.Clean(c.SharedDB) || sameFile(db, c.SharedDB) {
 			return nil
 		}
-		chosenByRepo = db == c.DBPath && c.Sources[config.KeyDBPath] == config.SourceRepo
+		if src := c.Sources[config.KeyDBPath]; db == c.DBPath && (src == config.SourceRepo || src == config.SourceBuildFile) {
+			chosenBy = c.RepoRoot
+			if src == config.SourceBuildFile {
+				chosenBy = c.BuildRoot
+			}
+		}
 	}
 	err := gitrepo.CheckNeverCommitted(context.Background(), db)
-	if errors.Is(err, gitrepo.ErrNotInRepo) && !chosenByRepo {
+	if errors.Is(err, gitrepo.ErrNotInRepo) && chosenBy == "" {
 		return nil
 	}
-	if err == nil && chosenByRepo {
-		err = gitrepo.CheckChosenBy(context.Background(), db, filepath.Join(env.Config.RepoRoot, config.RepoDir, config.FileName))
+	if err == nil && chosenBy != "" {
+		err = gitrepo.CheckChosenBy(context.Background(), db, filepath.Join(chosenBy, config.RepoDir, config.FileName))
 	}
 	if err != nil {
 		return fmt.Errorf("%s. Not using the database %s: %w", whyDatabaseIsChecked, db, err)
@@ -210,10 +218,15 @@ func (env Env) serve(ln, apiLn net.Listener, files api.Files, dbPath string, day
 		return fail(env, "serve: %v", err), ""
 	}
 	st, err := openStore(env, dbPath)
+	var unmigrated *PrereleaseMigrationError
+	if errors.As(err, &unmigrated) {
+		return env.stayDown(err), ""
+	}
 	if err != nil {
 		return fail(env, "serve: %v", err), ""
 	}
 	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
+	env.cleared()
 	if m, err := env.machine(); err != nil {
 		fmt.Fprintf(env.Stderr, "gad: warning: %v; the page's changes won't name this machine\n", err) //nolint:errcheck // stderr: nowhere left to report a failed write
 	} else {
@@ -406,8 +419,9 @@ func (env Env) agents(files api.Files, dbPath string) *api.Agents {
 		c.ReadDirs = env.Config.ReadDirs
 		c.Parallel = env.Config.Agents.Parallel
 		c.Author, c.Reviewer = agent.Model(env.Config.Agents.Author), agent.Model(env.Config.Agents.Reviewer)
-		if !env.Config.ServeAgents {
-			c.Off, c.Runner = true, noAgents{}
+		own := samePath(dbPath, env.Config.LocalDB()) && !samePath(dbPath, env.Config.SharedDB)
+		if on, setting := env.Config.AgentsOn(own); !on {
+			c.Off, c.OffBy, c.Runner = true, setting, noAgents{}
 		}
 	}
 	if repo.Name != "" {
@@ -434,7 +448,7 @@ type noAgents struct{}
 func (noAgents) Installed() bool { return false }
 
 func (noAgents) Run(context.Context, agent.Request) (agent.Reply, error) {
-	return agent.Reply{}, &agent.Error{Problem: agent.NotInstalled, Detail: "agents are turned off (serve.agents)"}
+	return agent.Reply{}, &agent.Error{Problem: agent.NotInstalled, Detail: "this server's agents are turned off"}
 }
 
 // userChange is who the page's answers are recorded as: the user. An agent may have started the
@@ -488,4 +502,43 @@ func (env Env) checkoutOf() func(ctx context.Context, tx *store.Tx, origin plan.
 		}
 		return ""
 	}
+}
+
+// stoppedFile, in the global directory, says why the daemon's gad serve stopped by itself, for gad daemon status. The
+// next gad serve that opens its database deletes it.
+const stoppedFile = "serve.stopped"
+
+// stayDown ends a gad serve whose prerelease is refused the shared database until gad db migrate. Run by the daemon, it
+// exits 0, which systemd (Restart=on-failure) and launchd (KeepAlive with SuccessfulExit false) both take for stopped:
+// so it isn't started again every few seconds, and it leaves why for gad daemon status. In a terminal it fails, as
+// any command does.
+func (env Env) stayDown(err error) int {
+	msg := fmt.Sprintf("serve: %v. Then start it again: gad daemon restart", err)
+	if env.Getenv(service.EnvDaemon) == "" || env.Config == nil {
+		return fail(env, "%s", msg)
+	}
+	fail(env, "%s", msg) // to the service's log
+	if werr := os.WriteFile(filepath.Join(env.Config.GlobalDir, stoppedFile), []byte(msg), 0o600); werr != nil {
+		fmt.Fprintf(env.Stderr, "gad: warning: can't save why it stopped, for gad daemon status: %v\n", werr) //nolint:errcheck // stderr: nowhere left to report a failed write
+	}
+	return ExitOK
+}
+
+// cleared deletes what the daemon's last gad serve left about why it stopped.
+func (env Env) cleared() {
+	if env.Config != nil && env.Getenv(service.EnvDaemon) != "" {
+		_ = os.Remove(filepath.Join(env.Config.GlobalDir, stoppedFile))
+	}
+}
+
+// whyStopped is what the daemon's gad serve left about why it stopped, or "".
+func (env Env) whyStopped() string {
+	if env.Config == nil {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(env.Config.GlobalDir, stoppedFile)) //nolint:gosec // gad's own global directory
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }

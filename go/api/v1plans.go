@@ -98,12 +98,15 @@ func (c Config) v1SearchPlans(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
-// GET /api/v1/plans/{plan}/markdown?section=: gad plans render, for a stored plan.
+// GET /api/v1/plans/{plan}/markdown?section=&as_of=<change>: gad plans render, for a stored plan.
 func (c Config) v1RenderPlan(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	if asOf := r.FormValue("as_of"); asOf != "" {
+		w.Header().Set(AsOfHeader, asOf)
+	}
 	viewV1(c, w, r, func(lk *ops.Lookup) (ops.RenderInput, error) {
 		id, err := lk.Ref("plan", r.PathValue("plan"))
-		return ops.RenderInput{ID: id, Section: r.FormValue("section")}, err
+		return ops.RenderInput{ID: id, Section: r.FormValue("section"), AsOf: r.FormValue("as_of")}, err
 	}, ops.RenderPlan, func(out io.Writer, md []byte) error { _, err := out.Write(md); return err })
 }
 

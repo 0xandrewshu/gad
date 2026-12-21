@@ -57,7 +57,8 @@ const EVERY = 2000 // ms between checks for changes
 export type SetData<T> = (data: T, how?: 'saved' | 'loaded' | 'part') => void
 
 /** What GET path answered, kept up to date while the page can be seen: it asks gad for the version of its
- * data, and for path again when that differs. error is why the last try failed, and data is then the last
+ * data, and for path again when that differs. A page opened in a background tab loads once there, so that its
+ * tab has its title, and then waits to be seen. error is why the last try failed, and data is then the last
  * that worked. A null path asks for nothing. changed is called before newer data shows. set replaces the data with a newer answer, and
  * hold keeps what a check finds from showing until a save is over. */
 export function useGet<T>(path: string | null, changed?: (was: T, now: T) => void): { data?: T; error?: string; set: SetData<T>; hold: (save: Promise<unknown>) => void } {
@@ -78,7 +79,7 @@ export function useGet<T>(path: string | null, changed?: (was: T, now: T) => voi
     const l = live.current
     let busy = false
     async function check() {
-      if (busy || document.hidden) return
+      if (busy || (document.hidden && l.seen !== undefined)) return
       busy = true
       let version: string | undefined
       try {

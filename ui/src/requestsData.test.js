@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canReopen, cancellable, dropCall, holdsDrafts, inFlight, reopenable, agentLine, answerCall, CLARIFY, NEW, OTHER, otherNote, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, requestsOfPlan, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, sidebarOrder, REVIEW, conversationOf, nextSort, readSort, sortOf, sortRequests, writeSort } from './requestsData.ts'
+import { isOpen, readFolds, toggleFold } from './planOrder.ts'
+import { leadParts, standingOf, canReopen, cancellable, dropCall, holdsDrafts, inFlight, reopenable, agentLine, answerCall, CLARIFY, NEW, OTHER, otherNote, autoLabel, eachPlan, cards, fitsAction, kindOfAction, onePerPlan, requestsOfPlan, turning, outsideHref, planMatches, changeText, groups, lastChecks, parseAnswer, parseIssue, statusOf, turnOf, yours, blockerStatus, sidebarOrder, REVIEW, conversationOf, nextSort, readSort, sortOf, sortRequests, writeQuery } from './requestsData.ts'
 
 const r = (slug, state, more = {}) => ({
   slug,
@@ -29,7 +30,7 @@ test('whose turn, and the status line', () => {
 test('groups: the user first, the finished ones newest first, and empty ones left out', () => {
   const g = groups([r('3', 'done'), r('9', 'dropped'), r('5', 'review/queued'), r('6', 'ready/answers'), r('4', 'open/failed'), r('2', 'open/questions', { issues: 1, open: 1 })])
   assert.deepEqual(
-    g.map(([t, rs]) => [t, rs.map((x) => x.slug)]),
+    g.map((x) => [x.title, x.requests.map((y) => y.slug)]),
     [
       ['Ready for you', ['2', '4']],
       ['Needs review', ['6']],
@@ -53,8 +54,21 @@ test('the sort: highest first, the finished ones newest first, and the same for 
   const asked = [at('2', 'open/questions', 'medium', 1), at('4', 'open/questions', 'low', 2)].map((x, i) => ({ ...x, open_blockers: i + 1 }))
   assert.deepEqual(order(asked, nextSort(sortOf(asked), 'blockers')), ['4', '2'], 'the most blockers first')
   for (const bad of ['', '?sort=', '?sort=-title', '?sort=toString']) assert.equal(readSort(bad), undefined, bad)
-  assert.equal(writeSort(nextSort({ column: 'number', down: true }, 'priority')), '?sort=-priority')
-  assert.equal(writeSort(nextSort({ column: 'priority', down: true }, 'priority')), '?sort=priority')
+  assert.deepEqual(nextSort({ column: 'number', down: true }, 'priority'), { column: 'priority', down: true })
+  assert.deepEqual(nextSort({ column: 'priority', down: true }, 'priority'), { column: 'priority', down: false })
+})
+
+test('the finished ones start folded, and the address keeps the folds and the sort', () => {
+  const keys = groups([r('3', 'done'), r('4', 'open/failed')]).map((g) => g.key)
+  let f = readFolds(new URLSearchParams(''))
+  assert.deepEqual(keys.map((k) => [k, isOpen(k, f)]), [['you', true], ['closed', false]])
+  assert.equal(writeQuery(undefined, f), '')
+  for (const k of ['closed', 'you', 'review']) f = toggleFold(k, f)
+  assert.deepEqual(keys.map((k) => isOpen(k, f)), [false, true])
+  const search = writeQuery({ column: 'priority', down: true }, f)
+  assert.equal(search, '?sort=-priority&folded=you,review&opened=closed')
+  assert.deepEqual(readFolds(new URLSearchParams(search)), f)
+  assert.deepEqual(readSort(search), { column: 'priority', down: true })
 })
 
 test('an issue, and an answer to it', () => {
@@ -98,10 +112,17 @@ test('a draft is the user\'s turn, and the Summary cards', () => {
   const d = r('1', 'open/draft')
   assert.equal(turnOf(d), 'you')
   assert.deepEqual(statusOf(d), ['you', 'Ready for you · draft ready'])
-  assert.deepEqual(
-    cards({ draft_plans: 1, blockers: 3, messages: 4, artifacts: 0 }).map((c) => `${c.n} ${c.text} ${c.href}`),
-    ['1 plan with a draft #artifacts', '3 blockers #blockers', '4 messages #conversation', '0 artifacts #artifacts'],
-  )
+  assert.deepEqual(standingOf(d), { mark: 'you', state: 'Ready for you', more: 'draft ready' })
+  assert.deepEqual(standingOf(r('1', 'done'), '14'), { mark: 'undone', state: 'Undone by 14', more: '' })
+  const shown = (counts) => cards({ messages: 4, artifacts: 0, ...counts }).map((c) => `${c.n} ${c.text} ${c.href}`)
+  assert.deepEqual(shown({ draft_plans: 1, blockers: 3 }), ['3 blockers #blockers', '1 plan with a draft #artifacts'])
+  assert.deepEqual(shown({ draft_plans: 0, blockers: 1 }), ['1 blocker #blockers'], 'no card for no drafts')
+})
+
+test('the line on what happens next', () => {
+  assert.deepEqual(leadParts('Reopened: try again to have an agent check it, or close it.'), { head: 'Reopened:', rest: 'try again to have an agent check it, or close it.' })
+  assert.deepEqual(leadParts('An agent is working on it.'), { head: '', rest: 'An agent is working on it.' })
+  assert.equal(leadParts('Done.'), undefined, 'the status says so')
 })
 
 test('the request form\'s button, from the action', () => {
@@ -137,6 +158,7 @@ test('agentLine: the run under way, one waiting, one that failed, or a queued re
   // The stages say more, also of a run on another server.
   const stage = (stage) => ({ work: [{ task: 'check', kind: 'check', live: true, ahead: 0, stages: [{ stage, started_at: 't' }] }] })
   assert.equal(agentLine('review', a([], stage('drafting'))).text, 'An agent is writing the changes')
+  for (const st of ['review', 'open']) assert.match(agentLine(st, a([], { off: 'copied' })).text, /^Waits in the shared gad/)
   assert.equal(agentLine('review', a([], stage('checking'))).text, 'Another agent is reviewing the drafts')
   assert.equal(agentLine('review', a([], stage('rewriting'))).text, 'The agent is fixing its drafts')
   assert.deepEqual(agentLine('open', a([], stage('queued'))), { kind: 'wait', text: 'Waiting for an agent to be free' })
@@ -270,6 +292,16 @@ test('a plan lists the requests about it, newest first, and counts the ones wait
   const mine = requestsOfPlan(all, 'a')
   assert.deepEqual(mine.map((r) => r.slug), ['10', '9', '2'])
   assert.equal(yours(mine), 2)
+})
+
+test('the request that closes or reopens a plan is an unfinished one that isn’t a draft', () => {
+  const r = (slug, kind, status, more) => ({ slug, kind, status, check_only: false, plans: [{ plan_id: 'a' }], ...more })
+  const of = (rs, to = 'close') => turning(rs, 'a', to)?.slug
+  assert.equal(of([r('1', 'close', 'done'), r('2', 'update', 'review'), r('3', 'close', 'open')]), '3')
+  assert.equal(of([r('1', 'archive', 'review')]), '1')
+  assert.equal(of([r('1', 'close', 'open', { check_only: true }), r('2', 'close', 'dropped'), r('3', 'reopen', 'review')]), undefined)
+  assert.equal(of([r('3', 'reopen', 'review')], 'reopen'), '3')
+  assert.equal(of([r('1', 'close', 'review', { plans: [{ plan_id: 'b' }] })]), undefined)
 })
 
 test('a request’s closed blockers say when, and the last closed comes first', () => {

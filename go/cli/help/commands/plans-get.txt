@@ -1,10 +1,12 @@
-usage: gad plans get <plan> [--as-of <change>]
+usage: gad plans get <plan> --json [--as-of <change>]
 
 Print a stored plan as JSON: {"plan", "phases", "tasks", "notes", "blockers", "waits", "links"}.
+For scripts and jq. To read a plan, use gad plans render: markdown, and fewer tokens.
+  --json    required: without it, plans get refuses and names gad plans render
   --as-of   the plan as it was right after that change (an id from gad changes list)
 
 example:
-  gad plans get 2026-12-01-demo
-  gad plans get 2026-12-01-demo --as-of <change-id>
+  gad plans get 2026-12-01-demo --json | jq '.tasks[] | select(.status == "todo")'
+  gad plans get 2026-12-01-demo --json --as-of <change-id>
 
-see also: gad help refs
+see also: gad plans render --help · gad help refs

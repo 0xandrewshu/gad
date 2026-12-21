@@ -128,7 +128,10 @@ func TestPlanPriorityCreateAndFile(t *testing.T) {
 	}
 
 	f, _ := pushOK(t, md, db)
-	stored := func() plan.Priority { t.Helper(); return priority(mustRun(t, "plans", "get", f.PlanID, "--db", db)) }
+	stored := func() plan.Priority {
+		t.Helper()
+		return priority(mustRun(t, "plans", "get", "--json", f.PlanID, "--db", db))
+	}
 	doc := mustRun(t, "plans", "update", f.PlanID, `{"priority": "low"}`, "--db", db)
 	mustRunIn(t, strings.Replace(doc, `"priority": "low"`, `"status": "active"`, 1), "plans", "update", f.PlanID, "--db", db)
 	if got := stored(); got != plan.PriorityLow {

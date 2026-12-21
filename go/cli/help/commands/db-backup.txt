@@ -1,0 +1,14 @@
+usage: gad db backup [<suffix>] [--dry-run]
+
+Back up the database as it is now: every plan of every repo, with its history and comments. The
+file is <database>.bak-manual-<time>[-<suffix>], beside the database or in db.backup_folder.
+  <suffix>    a few words on why, such as before-import: letters, digits, - and _, at most 64
+  --dry-run   say what it would make and delete, and change nothing
+Prints {"backup", "count", "limit", "deleted"}. Other gads, and gad serve, can stay open.
+The newest 10 manual backups stay (db.max_manual_backups), and a new one past that deletes the
+oldest. gad warns from 60% of that. Each is as large as the database, so don't make them routinely:
+gad makes one a day by itself.
+
+example:
+  gad db backup before-import
+see also: gad db backup-ls --help · gad db backup-restore --help
