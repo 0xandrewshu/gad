@@ -11,11 +11,8 @@ import (
 	"gad/internal/plan"
 )
 
-// Notes in testdata/plans/basic.json.
-const (
-	breakdown1ID = "00000000-0000-7000-8000-000000000012" // breakdown-6, about task 1.1 (1 to 5 are the section intro)
-	workflow1ID  = "00000000-0000-7000-8000-00000000000a"
-)
+// backgroundID is the note that holds the Project Background of testdata/plans/basic.json, as stored.
+var backgroundID = plan.SectionNoteID(basicID, plan.NoteBackground)
 
 func storedDB(t *testing.T) string {
 	t.Helper()
@@ -49,14 +46,17 @@ func TestNotesSingle(t *testing.T) {
 	// list, with filters.
 	out := mustRun(t, "notes", "list", basicID, "--db", db)
 	checkSchema(t, "notes.v1.json", out)
-	if n := len(notesOf(t, out)); n != 15 {
-		t.Fatalf("%d notes", n)
+	if got := notesOf(t, out); len(got) != 1 || got[0].ID != backgroundID || got[0].Slug != "background" { // Project Background, as one text
+		t.Fatalf("notes: %+v", got)
 	}
-	if got := notesOf(t, mustRun(t, "notes", "list", basicID, "--kind", "breakdown", "--db", db)); len(got) != 6 || got[5].ID != breakdown1ID {
-		t.Errorf("--kind breakdown: %+v", got)
+	if n := noteOf(t, mustRun(t, "notes", "get", "basic:background", "--db", db)); n.ID != backgroundID { // named by its section
+		t.Errorf("basic:background: %+v", n)
 	}
-	if got := notesOf(t, mustRun(t, "notes", "list", basicID, "--task", "00000000-0000-7000-8000-000000000003", "--db", db)); len(got) != 1 {
-		t.Errorf("--task: %+v", got)
+	if got := notesOf(t, mustRun(t, "notes", "list", basicID, "--kind", "log", "--db", db)); len(got) != 0 {
+		t.Errorf("--kind log: %+v", got)
+	}
+	if code, _, stderr := runWith("", "notes", "list", basicID, "--kind", "breakdown", "--db", db); code != ExitUsage || !strings.Contains(stderr, "isn't kept") {
+		t.Errorf("--kind breakdown: exit %d, %s", code, stderr)
 	}
 
 	// create: a log note about a task, log_task_1.2, last in its section.
@@ -68,25 +68,28 @@ func TestNotesSingle(t *testing.T) {
 	}
 	mustRun(t, "notes", "create", `{"plan_id": "`+basicID+`", "kind": "log", "body": "- second"}`, "--db", db)
 	logs := notesOf(t, mustRun(t, "notes", "list", basicID, "--kind", "log", "--db", db))
-	if len(logs) != 3 || logs[1].ID != n.ID || logs[2].Slug != "log_2" {
+	if len(logs) != 2 || logs[0].ID != n.ID || logs[1].Slug != "log_1" {
 		t.Fatalf("log order: %+v", logs)
+	}
+	if got := notesOf(t, mustRun(t, "notes", "list", basicID, "--task", task12ID, "--db", db)); len(got) != 1 || got[0].ID != n.ID {
+		t.Errorf("--task: %+v", got)
 	}
 
 	// The note shows up in the rendered markdown, under Work Log.
-	if md := mustRun(t, "plans", "render", basicID, "--db", db); !strings.Contains(md, "## Work Log\n\n<!-- gad:note:"+n.ID+" -->\n- **1.2**: reviewed") &&
-		!strings.Contains(md, "- **1.2**: reviewed <!-- gad:note:"+n.ID+" -->") {
+	if md := mustRun(t, "plans", "render", basicID, "--db", db); !strings.Contains(md, "## Work Log\n\n<!-- gad:log:"+n.ID+" -->\n- **1.2**: reviewed") &&
+		!strings.Contains(md, "- **1.2**: reviewed <!-- gad:log:"+n.ID+" -->") {
 		t.Errorf("render:\n%s", md)
 	}
 
-	// get output goes back into update; unlink the task; move it to Project Background, which
-	// renames it. Additional Notes are gone: a note is an artifact.
+	// get output goes back into update; unlink the task; move it to Project Background, whose text it joins. Additional
+	// Notes are gone: a note is an artifact.
 	got := mustRun(t, "notes", "get", n.ID, "--db", db)
 	mustRunIn(t, got, "notes", "update", n.ID, "--db", db)
 	if code, _, stderr := runWith("", "notes", "update", n.ID, `{"kind": "additional"}`, "--db", db); code != ExitError || !strings.Contains(stderr, "gad artifacts create") {
 		t.Errorf("update to kind additional: exit %d, %s", code, stderr)
 	}
 	n = noteOf(t, mustRun(t, "notes", "update", n.ID, `{"task_id": null, "kind": "background"}`, "--db", db))
-	if n.TaskID != "" || n.Kind != plan.NoteBackground || !strings.HasPrefix(n.Slug, "background_") {
+	if n.ID != backgroundID || n.TaskID != "" || n.Kind != plan.NoteBackground || !strings.HasSuffix(n.Body, "- **1.2**: reviewed") {
 		t.Errorf("updated: %+v", n)
 	}
 
@@ -99,7 +102,7 @@ func TestNotesSingle(t *testing.T) {
 		{[]string{"notes", "update", n.ID, `{"updated_at": "2000-01-01T00:00:00Z"}`}, "changed since you read it"},
 		{[]string{"notes", "update", n.ID, `{"task_id": "` + plan.NewID() + `"}`}, "is not a task of plan"},
 		{[]string{"notes", "update", n.ID, `{"title": "", "body": " "}`}, "title and body are both empty"},
-		{[]string{"notes", "update", workflow1ID, `{"kind": "section"}`}, "a section note needs a title"},
+		{[]string{"notes", "update", n.ID, `{"kind": "section"}`}, `kind "section" isn't kept`},
 		{[]string{"notes", "update", n.ID, `{"kind": "misc"}`}, `unknown kind "misc"`},
 		{[]string{"notes", "create", `{"kind": "log", "body": "x"}`}, "plan_id is required"},
 		{[]string{"notes", "create", `{"plan_id": "` + basicID + `", "kind": "log", "title": "a\nb"}`}, "title has a line break"},
@@ -133,30 +136,35 @@ func TestNotesBulk(t *testing.T) {
 	]}`
 	out := mustRunIn(t, body, "notes", "create", "--db", db)
 	checkSchema(t, "notes.v1.json", out)
+	// Both join Project Background, which is one text.
 	made := notesOf(t, out)
-	if len(made) != 2 || made[0].Slug != "background_2" || made[1].Slug != "background_3" /* background-7 is ignored */ {
+	if len(made) != 2 || made[0].ID != backgroundID || made[1].ID != backgroundID || !strings.HasSuffix(made[1].Body, "Why we do this.\n\nAnd more.") {
 		t.Fatalf("created %+v", made)
 	}
 
 	// An error names the item, and nothing is saved.
-	code, _, stderr := runWith(`{"notes": [{"id": "`+made[0].ID+`", "body": "ok"}, {"id": "`+made[1].ID+`", "body": ""}]}`, "notes", "update", "--db", db)
-	if code != ExitError || !strings.Contains(stderr, "notes[1] ("+made[1].ID+"): title and body are both empty") {
+	log := noteOf(t, mustRun(t, "notes", "create", `{"plan_id": "`+basicID+`", "kind": "log", "body": "- did it"}`, "--db", db))
+	code, _, stderr := runWith(`{"notes": [{"id": "`+backgroundID+`", "body": "ok"}, {"id": "`+log.ID+`", "body": ""}]}`, "notes", "update", "--db", db)
+	if code != ExitError || !strings.Contains(stderr, "notes[1] ("+log.ID+"): title and body are both empty") {
 		t.Fatalf("exit %d %q", code, stderr)
 	}
-	if n := noteOf(t, mustRun(t, "notes", "get", made[0].ID, "--db", db)); n.Body != "Why we do this." {
+	if n := noteOf(t, mustRun(t, "notes", "get", backgroundID, "--db", db)); n.Body != made[1].Body {
 		t.Errorf("a failed batch saved item 0: %q", n.Body)
 	}
 
 	// --dry-run prints the result and saves nothing.
-	code, out, stderr = runWith(`{"notes": [{"id": "`+made[0].ID+`", "body": "dry"}]}`, "notes", "update", "--db", db, "--dry-run")
+	code, out, stderr = runWith(`{"notes": [{"id": "`+backgroundID+`", "body": "dry"}]}`, "notes", "update", "--db", db, "--dry-run")
 	if code != ExitOK || !strings.Contains(out, `"body": "dry"`) || !strings.Contains(stderr, "dry run") {
 		t.Fatalf("dry run: exit %d %s %s", code, out, stderr)
 	}
 
 	// list output, piped into delete, deletes them all; their history is recorded.
-	list := mustRun(t, "notes", "list", basicID, "--kind", "background", "--db", db)
-	if n := len(notesOf(t, mustRunIn(t, list, "notes", "delete", "--db", db))); n != 3 { // and the one that basic has
+	list := mustRun(t, "notes", "list", basicID, "--db", db)
+	if n := len(notesOf(t, mustRunIn(t, list, "notes", "delete", "--db", db))); n != 2 {
 		t.Fatalf("deleted %d", n)
+	}
+	if got := notesOf(t, mustRun(t, "notes", "list", basicID, "--db", db)); len(got) != 0 {
+		t.Fatalf("left %+v", got)
 	}
 	var h ChangeList
 	if err := json.Unmarshal([]byte(mustRun(t, "changes", "list", basicID, "--db", db)), &h); err != nil {

@@ -44,8 +44,8 @@
         "id": {"title": "the item's ID", "$ref": "plan.v1.json#/$defs/uuidv7"},
         "change_id": {"title": "the change it belongs to", "$ref": "plan.v1.json#/$defs/uuidv7"},
         "plan_id": {"title": "the plan it belongs to", "$ref": "plan.v1.json#/$defs/uuidv7"},
-        "entity": {"title": "the table it changed", "enum": ["plans", "phases", "tasks", "notes", "blockers", "blocker_waits", "links", "artifacts", "artifact_tasks", "comments"]},
-        "row_id": {"title": "the ID of the row it changed", "$ref": "plan.v1.json#/$defs/uuidv7"},
+        "entity": {"title": "the table it changed", "enum": ["plans", "plan_sections", "phases", "tasks", "notes", "work_log", "blockers", "blocker_waits", "links", "artifacts", "artifact_tasks", "comments"]},
+        "row_id": {"title": "the ID of the row it changed", "$ref": "plan.v1.json#/$defs/rowID"},
         "op": {"title": "what it did to the row", "enum": ["create", "update", "delete"]},
         "row": {"title": "the row after the change (before, for a delete)", "description": "Every column of the row, keyed by column name: as it was after the change, or before it for a delete.", "type": "object"},
         "created_at": {"title": "when the change was made", "type": "string", "format": "date-time"}

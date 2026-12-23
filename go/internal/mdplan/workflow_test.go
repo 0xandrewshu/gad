@@ -33,7 +33,7 @@ func TestRenderWorkflow(t *testing.T) {
 	gen := plan.SeqIDs()
 	for name, d := range map[string]plan.Document{"empty": {Plan: plan.Plan{ID: gen(), Slug: "x", Title: "X"}}, "with its own": oldCopy()} {
 		md := string(Render(d))
-		if strings.Count(md, "## Task Update Workflow") != 1 || !strings.Contains(md, renderWorkflow()+"\n\n## Task List") {
+		if strings.Count(md, "## Task Update Workflow") != 1 || !strings.Contains(md, renderWorkflow()+"\n\n## Agent Instructions <!-- gad:section:instructions -->\n\n## Task List") {
 			t.Errorf("%s: no workflow section before the Task List:\n%s", name, md)
 		}
 		if strings.Contains(md, "by hand") {
@@ -88,10 +88,11 @@ func TestParseWorkflow(t *testing.T) {
 // TestKeepWorkflow: a plan's own copy stays stored when its markdown, which doesn't have it, is read back.
 func TestKeepWorkflow(t *testing.T) {
 	d := oldCopy()
-	back, _, err := Parse(Render(d), "x", func() string { t.Fatal("parse made a new ID"); return "" })
+	back, _, err := Parse(Render(d), "x", madeIDs(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkNoMadeIDs(t, back)
 	if len(back.Notes) != len(d.Notes)-2 {
 		t.Fatalf("read back %d notes of %d", len(back.Notes), len(d.Notes))
 	}
@@ -113,10 +114,11 @@ func TestSecondWorkflow(t *testing.T) {
 	if _, titles := RenderSection(d, "no such section", ""); strings.Count(strings.Join(titles, "\n"), "Task Update Workflow") != 1 {
 		t.Errorf("titles: %q", titles)
 	}
-	back, _, err := Parse(md, "x", plan.SeqIDs())
+	back, _, err := Parse(md, "x", madeIDs(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkNoMadeIDs(t, back)
 	KeepWorkflow(&back, d)
 	back.DeriveSlugs()
 	diffDocs(t, d, back)

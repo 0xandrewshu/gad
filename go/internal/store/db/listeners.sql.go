@@ -28,7 +28,7 @@ SELECT slug, title, repo, directory, agent, seen_at FROM listeners WHERE seen_at
 type ListAllListenersRow struct {
 	Slug      string
 	Title     string
-	Repo      string
+	Repo      sql.NullString
 	Directory sql.NullString
 	Agent     sql.NullString
 	SeenAt    string
@@ -65,26 +65,55 @@ func (q *Queries) ListAllListeners(ctx context.Context, since string) ([]ListAll
 	return items, nil
 }
 
+const listFreshRepoListeners = `-- name: ListFreshRepoListeners :many
+SELECT DISTINCT repo FROM listeners WHERE seen_at >= ?1 AND repo IS NOT NULL ORDER BY repo
+`
+
+// The repos that a listener of its own waits for, seen since the cutoff: a wait on every repo leaves their replies to
+// them for a while (QueuedForAgent).
+func (q *Queries) ListFreshRepoListeners(ctx context.Context, since string) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, listFreshRepoListeners, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var repo sql.NullString
+		if err := rows.Scan(&repo); err != nil {
+			return nil, err
+		}
+		items = append(items, repo)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listListeners = `-- name: ListListeners :many
-SELECT slug, title, repo, directory, agent, seen_at FROM listeners WHERE seen_at >= ?1 AND repo IN (/*SLICE:repos*/?) ORDER BY seen_at DESC, slug
+SELECT slug, title, repo, directory, agent, seen_at FROM listeners WHERE seen_at >= ?1 AND (repo IN (/*SLICE:repos*/?) OR repo IS NULL) ORDER BY seen_at DESC, slug
 `
 
 type ListListenersParams struct {
 	Since string
-	Repos []string
+	Repos []sql.NullString
 }
 
 type ListListenersRow struct {
 	Slug      string
 	Title     string
-	Repo      string
+	Repo      sql.NullString
 	Directory sql.NullString
 	Agent     sql.NullString
 	SeenAt    string
 }
 
-// The listeners of some repos seen since the cutoff, most recently seen first (the page's indicator). The rows of older
-// ones stay until another session waits (DeleteOldListeners).
+// The listeners of some repos seen since the cutoff, with those that wait on every repo (repo NULL), most recently seen
+// first (the page's indicator). The rows of older ones stay until another session waits (DeleteOldListeners).
 func (q *Queries) ListListeners(ctx context.Context, arg ListListenersParams) ([]ListListenersRow, error) {
 	query := listListeners
 	var queryParams []interface{}
@@ -131,7 +160,7 @@ INSERT INTO listeners (id, slug, title, repo, directory, agent, seen_at, created
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7)
 ON CONFLICT (slug) DO UPDATE SET
   seen_at = excluded.seen_at,
-  updated_at = CASE WHEN listeners.title <> excluded.title OR listeners.repo <> excluded.repo
+  updated_at = CASE WHEN listeners.title <> excluded.title OR listeners.repo IS NOT excluded.repo
     OR listeners.directory IS NOT excluded.directory OR listeners.agent IS NOT excluded.agent
     THEN excluded.updated_at ELSE listeners.updated_at END,
   title = excluded.title, repo = excluded.repo, directory = excluded.directory, agent = excluded.agent
@@ -141,14 +170,14 @@ type SeeListenerParams struct {
 	ID        string
 	Slug      string
 	Title     string
-	Repo      string
+	Repo      sql.NullString
 	Directory sql.NullString
 	Agent     sql.NullString
 	SeenAt    string
 }
 
 // The wait says it is waiting (gad inbox wait): one row per session. seen_at moves every time; updated_at only when the
-// row's contents change.
+// row's contents change. repo is NULL for a wait on every repo (--scope global).
 func (q *Queries) SeeListener(ctx context.Context, arg SeeListenerParams) error {
 	_, err := q.db.ExecContext(ctx, seeListener,
 		arg.ID,

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -270,7 +271,7 @@ func (a *Agents) check(ctx context.Context, st Store, id, session string) (err e
 	if note := d.read.left.note(anything); note != "" {
 		c.Checked = append(c.Checked, store.CheckNote{Verdict: "fix", Body: "**What gad's review of this check left**\n\n" + note})
 	}
-	c.Versions, c.Agent = versions, a.Change.Agent
+	c.Versions, c.Agent, c.Model = versions, a.Change.Agent, shortModel(a.Author.Name)
 	var saved store.Request
 	err = a.update(ctx, st.Update, func(tx *store.Tx) (err error) {
 		tx.As(a.change(session))
@@ -699,7 +700,7 @@ func (a *Agents) checkPrompt(ctx context.Context, tx *store.Tx, st Store, r stor
 	if err != nil {
 		return "", err
 	}
-	if checkSteps[r.Kind] == wordsSteps {
+	if checkSteps[r.Kind] == wordsSteps || r.Kind == store.RequestReview {
 		openPlans(&b, listed)
 	}
 	if store.InWords(r.Kind) {
@@ -973,9 +974,21 @@ what waits on it. The plan they came from stays open.
 	store.RequestUpdate:  wordsSteps,
 	store.RequestNewPlan: wordsSteps,
 	store.RequestGeneral: wordsSteps,
+	store.RequestReview: `
+To review the plan, check:
+- Inconsistencies in it: task statuses, descriptions, notes, links and questions that contradict each other, or that no
+  longer match the code and git history.
+- Other plans (the open ones are below) that overlap with it, contradict it or depend on it, and are now out of date.
+Propose a fix for each thing in this plan you can settle from what you read (edit, task_status, task, todo, note,
+link): gad makes changes only to the plan the review is about, so a change to another plan would stop them all. For
+another plan that's out of date or contradicts this one, say what's wrong in your note, and ask the user whether to
+file a request for it. Ask the user about each thing only they can settle. Write a note titled "Review" that says what you checked
+and what you found, also when nothing is wrong. gad records the review on the plan, with your model, once a check of it
+asks the user nothing, and again after it makes the changes you propose.
+`,
 	store.RequestReopen: `
 To reopen a closed plan, check:
-- Why it was closed: its notes (a section on closing or archiving it), and the one about it in its parent plan.
+- Why it was closed: its notes (a note artifact or a section on closing or archiving it), and the one about it in its parent plan.
 - What changed since in the code and in other plans: tasks done elsewhere, files that moved, plans that took its work.
 - Which of its skipped tasks the user may want back: ask, unless their words say.
 Propose: plan_status active, a task_status for each task to take up again, and a note "Reopened" that says why and what
@@ -988,7 +1001,8 @@ changed since it was closed.
 const wordsSteps = `
 Work out what they ask, from their words and the plans, and do it:
 - To explain something: answer in a note (notes, below), with the files, lines and commits it rests on. Change nothing.
-- To change plans: propose the changes (task_status, task, edit, todo, note, link, blocker, move_task, plan_status).
+- To change plans: propose the changes (task_status, task_priority, task, edit, todo, note, link, blocker, move_task,
+  plan_status). A task's priority is in task (a new one) or task_priority (one there is), not an edit.
   To reword what a plan or task already says, use edit, not a new task or note that corrects it. A plan's question or
   action is dropped (drop_question), replaced (replace_question) or stops holding up a task (free_task) only when nobody
   has written on it, or the user's own note on it, or an "Other:" note of theirs that names it, asks for that.
@@ -1024,11 +1038,12 @@ the exception: it ends the plan as completed or archived, as its own steps say, 
 // changeProps are the properties of one change, in a check's reply and in every other agent's (replyChanges). The kinds
 // of change are the ones gad knows how to make.
 const changeProps = `
-          "op": {"enum": ["undo", "plan_status", "task_status", "note", "todo", "task", "edit", "new_plan", "move_task", "link", "blocker", "drop_question", "replace_question", "free_task"]},
+          "op": {"enum": ["undo", "plan_status", "task_status", "task_priority", "note", "todo", "task", "edit", "new_plan", "move_task", "link", "blocker", "drop_question", "replace_question", "free_task"]},
           "plan": {"type": "string", "description": "The plan's slug."},
-          "task": {"type": "string", "description": "task_status, move_task, blocker, free_task: a task, as <plan>:<number>. edit: the task whose text changes; leave it out to change the plan's own text."},
+          "task": {"type": "string", "description": "task_status, task_priority, move_task, blocker, free_task: a task, as <plan>:<number>. edit: the task whose text changes; leave it out to change the plan's own text."},
           "question": {"type": "string", "description": "drop_question, replace_question, free_task: a plan's open question or action, as <plan>:<number> (my-plan:B3)."},
           "status": {"type": "string", "description": "plan_status: completed, archived, paused to set an open plan aside, or active to resume a paused plan or reopen a closed one. task_status: completed, skipped, or todo to take it up again (blocked while a blocker is open). undo: later keeps the later edits, old puts the old text back over them."},
+          "priority": {"type": "string", "description": "task, todo: its priority, highest, high, medium, low or lowest; leave it out for medium. task_priority: the task's new priority."},
           "title": {"type": "string", "description": "note, todo, task, new_plan, replace_question (the new question): its title."},
           "body": {"type": "string", "description": "note, todo: its text, as markdown. todo: what to do, with the files and lines. task: its design, as markdown. new_plan: its objective. replace_question: the new question's body, with its options."},
           "slug": {"type": "string", "description": "new_plan: its slug, such as 2026-12-04-cli-follow-ups; use the same in plan and to_plan. move_task, task: the task's number, such as 1.1; leave it out to take the next number in the phase (move_task: of its old number; task: the plan's last)."},
@@ -1100,3 +1115,22 @@ const checkSchema = `{
     }
   }
 }`
+
+// shortModel is a model's name as gad records an AI review's (opus_5.5): claude-opus-5-5 is opus_5.5. Claude Code's
+// default, which has no name here, is "default".
+func shortModel(name string) string {
+	name = strings.ToLower(strings.TrimPrefix(name, "claude-"))
+	if m := modelParts.FindStringSubmatch(name); m != nil {
+		return m[1] + "_" + m[2] + "." + m[3]
+	}
+	name = strings.Trim(badModelChars.ReplaceAllString(name, "_"), "_.-")
+	if name == "" {
+		return "default"
+	}
+	return name[:min(len(name), 64)]
+}
+
+var (
+	modelParts    = regexp.MustCompile(`^([a-z]+)-(\d+)-(\d+)$`)
+	badModelChars = regexp.MustCompile(`[^a-z0-9._-]+`)
+)

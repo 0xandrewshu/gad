@@ -1,12 +1,10 @@
-import { ChevronDown, ClipboardCheck } from 'lucide-react'
-import { Menu } from '@base-ui/react/menu'
+import { ClipboardCheck, Plus } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { MarkIcon } from './components/icons'
 import { send, setRequestPriority, type SetData } from './api'
 import { Button } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
 import { LocalDay } from './components/LocalDay'
-import { MenuOption } from './components/MenuOption'
 import { RequestDrawer } from './components/RequestDrawer'
 import type { Plan } from './planOrder'
 import { useLatest } from './latest'
@@ -14,46 +12,25 @@ import { PriorityControl } from './Priority'
 import { RequestForm } from './RequestForm'
 import { requestPath, requestsOfPlan, REVIEW, statusOf, turnOf, type Listed, type Request, type RequestPage } from './requestsData'
 
-/** "+ New request" in a plan's header: the request form in a drawer, with this plan added. The arrow beside it has
- * "Review plan", which fills the form in, and then children: more items. Sending it closes the drawer and stays on the plan. */
+/** The icon buttons in a plan's header: New request, the request form in a drawer with this plan added, and Review plan,
+ * the same form filled in; then children, more icon buttons. Sending a request closes the drawer and stays on the plan. */
 export function NewRequest({ slug, plans, sent, children }: { slug: string; plans: Plan[]; sent: (r: Request) => void; children?: ReactNode }) {
   const [form, setForm] = useState<{ n: number; action?: string; text?: string }>() // each opening is a new form
-  const main = useRef<HTMLButtonElement>(null)
-  const arrow = useRef<HTMLButtonElement>(null)
-  const split = useRef<HTMLDivElement>(null) // the menu hangs from both, with no gap
-  const opener = useRef<HTMLButtonElement | null>(null) // which of the two gets the focus back
-  const picked = useRef(false) // the form takes the focus then, so the menu leaves it
-  const open = (from: HTMLButtonElement | null, filled?: { action: string; text: string }) => {
+  const opener = useRef<HTMLButtonElement | null>(null) // the button that gets the focus back
+  const open = (from: HTMLButtonElement, filled?: { action: string; text: string }) => {
     opener.current = from
     setForm({ n: Date.now(), action: filled?.action, text: filled?.text })
   }
   return (
     <>
-      <div className="split" ref={split}>
-        <Button variant="go" className="split-main" ref={main} onClick={() => open(main.current)}>
-          + New request
-        </Button>
-        <Menu.Root onOpenChange={(o) => o && (picked.current = false)}>
-          <Menu.Trigger render={<Button variant="go" className="split-more" ref={arrow} aria-label="More actions" />}>
-            <ChevronDown />
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Positioner className="menu-at" align="end" anchor={split}>
-              <Menu.Popup className="menu solid" finalFocus={() => !picked.current}>
-                <MenuOption
-                  icon={ClipboardCheck}
-                  label={REVIEW.label}
-                  hint={REVIEW.hint}
-                  onClick={() => {
-                    picked.current = true
-                    open(arrow.current, REVIEW)
-                  }}
-                />
-                {children}
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>
+      <div className="head-icons">
+        <button type="button" className="icon main" aria-label="New request" title="New request" onClick={(e) => open(e.currentTarget)}>
+          <Plus />
+        </button>
+        <button type="button" className="icon" aria-label={REVIEW.label} title={`${REVIEW.label}: ${REVIEW.hint.toLowerCase()}`} onClick={(e) => open(e.currentTarget, REVIEW)}>
+          <ClipboardCheck />
+        </button>
+        {children}
       </div>
       <RequestDrawer open={!!form} close={() => setForm(undefined)} opener={opener}>
         {form && (

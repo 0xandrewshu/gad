@@ -1,14 +1,14 @@
 usage: gad requests create <json> [--dry-run]
 
-Ask an agent to close, archive, reopen, combine, spin off or update plans, make one, or anything
-else in words, such as explaining something. The request is queued: an agent checks it, and
+Ask an agent to close, archive, reopen, combine, spin off, update or review plans, make one, or
+anything else in words, such as explaining something. The request is queued: an agent checks it, and
 proposes the changes, which gad makes. Give a JSON object, inline or on stdin:
   body        what you ask, as markdown (enough by itself: a general request about no plan)
   action      what to do, in your words ("Update", "New plan"): its first word gives the kind
-  kind        close, archive, combine, spin_off, update, new_plan, general or reopen
-              (default: the action's: archive, close, update, new, create or reopen; else general)
-  plans       the plans, by slug or ID. close and spin_off: one. combine: two or more of one
-              repo. archive and update: one or more, of any repo with a checkout here
+  kind        close, archive, combine, spin_off, update, new_plan, general, reopen or review
+              (default: the one the action's first word names, else general)
+  plans       the plans, by slug or ID. close, spin_off and review: one. combine: two or more of
+              one repo. archive and update: one or more, of any repo with a checkout here
   tasks       spin_off only: the tasks to move, by number ("3.2") or ID (required for it)
   title       what it asks, in one line (default: made from the kind and the plans, or the
               first words, until the first check names it)
@@ -16,8 +16,8 @@ proposes the changes, which gad makes. Give a JSON object, inline or on stdin:
   priority    highest, high, medium (the default), low or lowest
   new_title   combine, spin_off or new_plan: the new plan's title (default: the agent names it)
   folders     more folders for the agent to read, absolute or under ~/: the git repos in each
-Refused for a plan that has an open request already (update and general requests may be open side
-by side), or isn't active (reopen: is; update and general: any).
+Refused for a plan that has an open request already (update, general and one review may be
+open side by side), or isn't active (reopen: is; update, general, review: any).
   --dry-run   run every check and print the result; save nothing
 Prints {"request": {…}}.
 

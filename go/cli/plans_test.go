@@ -67,7 +67,7 @@ func TestUpdateReimportKeepsIDs(t *testing.T) {
 	}
 	// update keeps the plan's ID, and the phases' and tasks' by slug.
 	code, _, stderr = runWith(converted, "plans", "update", "--db", db, basicID)
-	if code != ExitOK || !strings.Contains(stderr, "(21 existing IDs kept) (no changes)") {
+	if code != ExitOK || !strings.Contains(stderr, "(6 existing IDs kept) (no changes)") {
 		t.Fatalf("re-import: exit %d, stderr %q", code, stderr)
 	}
 	_, out, _ := runWith("", "plans", "get", "--json", "--db", db, basicID)
@@ -363,9 +363,9 @@ func TestCreateFillsDocument(t *testing.T) {
 	}
 }
 
-// TestRenderHeaderSlotsFromLinks builds a plan from commands with a related link and no header
-// slots: render adds the Origin and Related Plans lines after
-// Created, and the rendered file pushes back unchanged.
+// TestRenderHeaderSlotsFromLinks builds a plan from commands, with no header: render writes the template's Created,
+// Origin and Related Plans lines, fills them from its links once it has one, and the rendered file pushes back
+// unchanged.
 func TestRenderHeaderSlotsFromLinks(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -375,12 +375,12 @@ func TestRenderHeaderSlotsFromLinks(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &d); err != nil {
 		t.Fatal(err)
 	}
-	if md := mustRun(t, "plans", "render", d.Plan.ID, "--db", db); strings.Contains(md, "**Origin**") || strings.Contains(md, "**Related Plans**") {
-		t.Errorf("a plan with no links gained header slots:\n%s", md)
+	if md := mustRun(t, "plans", "render", d.Plan.ID, "--db", db); !strings.Contains(md, "\n- **Created**: 2026-12-01\n- **Origin**: (none)\n- **Related Plans**: (none)\n") {
+		t.Errorf("a plan with no links has no header items:\n%s", md)
 	}
 	mustRun(t, "links", "create", "--db", db, `{"plan_id": "`+d.Plan.ID+`", "kind": "related", "to_ref": "PR #4"}`)
 	md := mustRun(t, "plans", "render", d.Plan.ID, "--db", db)
-	if want := "- **Created**: 2026-12-01 <!-- gad:"; !strings.Contains(md, want) {
+	if want := "- **Created**: 2026-12-01\n"; !strings.Contains(md, want) {
 		t.Errorf("render has no %q:\n%s", want, md)
 	}
 	for _, want := range []string{"\n- **Origin**: (none)\n", "\n- **Related Plans**: PR #4\n"} {
@@ -515,6 +515,12 @@ func TestPauseWarnsOfTasksInProgress(t *testing.T) {
 // asStored is a plan document as gad prints a stored plan: with the plan's status and the priority of it and its blockers,
 // which a document from markdown or a fixture leaves out.
 func asStored(doc string) string {
+	if d, err := plan.Decode(strings.NewReader(doc)); err == nil { // its notes as the store keeps them
+		var b strings.Builder
+		if err := plan.Encode(&b, mdplan.AsKept(d)); err == nil {
+			doc = b.String()
+		}
+	}
 	doc = blockerRe.ReplaceAllString(doc, "$1,\n      \"priority\": \"medium\"$2")
 	return statusRe.ReplaceAllString(doc, "$1,\n    \"status\": \"active\",\n    \"priority\": \"medium\"\n  },")
 }

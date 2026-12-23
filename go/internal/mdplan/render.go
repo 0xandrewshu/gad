@@ -60,7 +60,8 @@ func (r renderer) document(version string, st style) []byte {
 	if h := r.untitled(plan.NoteHeader); h != "" {
 		parts = append(parts, withPlanItems(fillHeader(h, doc), doc.Plan))
 	} else if doc.Plan.CreatedAt != nil {
-		parts = append(parts, withPlanItems("- **Created**: "+*doc.Plan.CreatedAt, doc.Plan))
+		// gad's own header items, as the template has them: the store keeps no header of only these (IsGadText).
+		parts = append(parts, withPlanItems(fillHeader("- **Created**: "+*doc.Plan.CreatedAt+"\n"+headerSlots, doc), doc.Plan))
 	} else if items := withPlanItems("", doc.Plan); items != "" {
 		parts = append(parts, items)
 	}
@@ -79,8 +80,9 @@ func Unedited(src []byte, doc plan.Document, version string) bool {
 
 type renderer struct {
 	doc     plan.Document
-	replace map[string]string // by note ID: text to write in place of the note, or of a section note's whole section
-	add     map[string]string // by section note ID: text to write at the end of the section
+	replace map[string]string        // by note ID: text to write in place of the note, or of a section note's whole section
+	add     map[string]string        // by section note ID or handle key: text to write at the end of the section
+	version map[plan.NoteKind]string // the version on a section's handle, when it's written as a part
 }
 
 // notes returns the notes of a kind, in document order.
@@ -134,11 +136,19 @@ func (r renderer) withFields(n plan.Note) plan.Note {
 	return n
 }
 
+// noteType is the type of n's ID comment: log for a Work Log entry, else note.
+func noteType(n plan.Note) string {
+	if n.Kind == plan.NoteLog {
+		return idLog
+	}
+	return idNote
+}
+
 func noteBlock(n plan.Note) block {
 	if n.Title != "" {
 		text := "### " + n.Title
 		if n.ID != "" {
-			text += " " + idComment(idNote, n.ID)
+			text += " " + idComment(noteType(n), n.ID)
 		}
 		if body := strings.Trim(n.Body, "\n"); body != "" {
 			text += "\n\n" + body
@@ -146,7 +156,7 @@ func noteBlock(n plan.Note) block {
 		return block{text: text}
 	}
 	body := strings.Trim(n.Body, "\n")
-	return block{text: withID(n.ID, body), list: isListItem(firstLine(body))}
+	return block{text: withID(noteType(n), n.ID, body), list: isListItem(firstLine(body))}
 }
 
 // untitled renders the untitled notes of a kind: a section's text before its first H3.
@@ -165,12 +175,21 @@ func (r renderer) untitled(kind plan.NoteKind) string {
 func (r renderer) content(kind plan.NoteKind) string {
 	var bs []block
 	var titled []block
+	own := false // the section's own opening text, which takes the template intro's place
 	for _, n := range r.notes(kind) {
 		if n.Title == "" {
 			bs = append(bs, r.block(n))
+			own = own || isIntro(n)
 			continue
 		}
 		titled = append(titled, r.block(r.withFields(n)))
+	}
+	if slices.Contains(introKinds, kind) && !own {
+		var intro []block
+		for _, body := range sectionIntros()[kind] {
+			intro = append(intro, block{text: body, list: isListItem(firstLine(body))})
+		}
+		bs = append(intro, bs...)
 	}
 	switch kind {
 	case plan.NoteTaskList:
@@ -225,6 +244,9 @@ type section struct {
 	kind plan.NoteKind // the kind its contents are; "" for a section gad doesn't know
 }
 
+// headerSlots are the header's Origin and Related Plans lines, which fillHeader fills from the plan's links.
+const headerSlots = "- **Origin**:\n- **Related Plans**:"
+
 // createdLineRe is the header's **Created** line, up to its date.
 var createdLineRe = regexp.MustCompile(`(?m)^([-*+][ \t]+\*\*Created\*\*:)[ \t]*[^ \t<\n]*`)
 
@@ -237,48 +259,6 @@ func SetCreated(doc *plan.Document, date string) {
 			doc.Notes[i].Body = createdLineRe.ReplaceAllString(n.Body, "${1} "+date)
 		}
 	}
-}
-
-// EnsureSections adds a section note, with a new ID from gen, for each known section that has
-// content but no heading of its own, where Render would put it, and a header note for the
-// **Created** line Render would otherwise write without an ID. Then every H2 Render writes
-// carries an ID, and converting the markdown back gives the same document. `sync push` runs it
-// before saving.
-func EnsureSections(doc *plan.Document, gen plan.IDGen) {
-	if doc.Plan.CreatedAt != nil && len((renderer{doc: *doc}).notes(plan.NoteHeader)) == 0 {
-		doc.Notes = append(doc.Notes, plan.Note{
-			ID: gen(), PlanID: doc.Plan.ID, Kind: plan.NoteHeader,
-			Body: "- **Created**: " + *doc.Plan.CreatedAt,
-		})
-	}
-	r := renderer{doc: *doc}
-	list := r.sectionList()
-	var sections, rest []plan.Note
-	added := false
-	for _, s := range list {
-		if s.note != nil {
-			sections = append(sections, *s.note)
-			continue
-		}
-		sections = append(sections, plan.Note{
-			ID: gen(), PlanID: doc.Plan.ID,
-			Title: headingFor(s.kind), Kind: plan.NoteSection,
-		})
-		added = true
-	}
-	if !added {
-		doc.SortNotes()
-		doc.DeriveSlugs()
-		return
-	}
-	for _, n := range doc.Notes {
-		if n.Kind != plan.NoteSection {
-			rest = append(rest, n)
-		}
-	}
-	doc.Notes = append(sections, rest...)
-	doc.SortNotes()
-	doc.DeriveSlugs()
 }
 
 // sections writes every H2 but Blockers and Links. The workflow comes first, so an agent has it before the tasks,
@@ -354,17 +334,35 @@ func (r renderer) sectionList() []section {
 	return list
 }
 
-// renderSection writes one H2 and what's under it.
-func (r renderer) renderSection(s section) string {
+// keys are the names the renderer's replace and add maps know s by: its handle, and its section note's ID.
+func (s section) keys() []string {
+	var keys []string
+	if name := handleOf(s.kind); name != "" {
+		keys = append(keys, handleKey(name))
+	}
 	if s.note != nil {
-		if text, ok := r.replace[s.note.ID]; ok {
+		keys = append(keys, s.note.ID)
+	}
+	return keys
+}
+
+// renderSection writes one H2 and what's under it. A section with a handle has it on its heading, even when a section
+// note from before handles is stored for it.
+func (r renderer) renderSection(s section) string {
+	for _, k := range s.keys() {
+		if text, ok := r.replace[k]; ok {
 			return text
 		}
 	}
 	{
 		var head, body string
-		switch s.note {
-		case nil:
+		switch {
+		case handleOf(s.kind) != "":
+			head = "## " + headingFor(s.kind) + " " + sectionComment(s.kind, r.version[s.kind])
+			if s.note != nil { // text a section note got under the heading before handles
+				body = strings.Trim(s.note.Body, "\n")
+			}
+		case s.note == nil:
 			head = "## " + headingFor(s.kind)
 		default:
 			head = "## " + s.note.Title + " " + idComment(idNote, s.note.ID)
@@ -379,8 +377,10 @@ func (r renderer) renderSection(s section) string {
 				parts = append(parts, c)
 			}
 		}
-		if s.note != nil && r.add[s.note.ID] != "" {
-			parts = append(parts, r.add[s.note.ID])
+		for _, k := range s.keys() {
+			if r.add[k] != "" {
+				parts = append(parts, r.add[k])
+			}
 		}
 		if len(parts) == 0 {
 			return head
@@ -389,9 +389,10 @@ func (r renderer) renderSection(s section) string {
 	}
 }
 
-// hasContent reports whether a known section has anything to render. The Task List always does.
+// hasContent reports whether a known section is rendered. Every section of the template is, even empty, as a plan made
+// from the template shows it; gad's workflow is written apart, and Additional Notes only when a plan still has them.
 func (r renderer) hasContent(kind plan.NoteKind) bool {
-	if kind == plan.NoteTaskList {
+	if rendersHeading(kind) {
 		return true
 	}
 	if len(r.notes(kind)) > 0 {
@@ -405,6 +406,12 @@ func (r renderer) hasContent(kind plan.NoteKind) bool {
 		}
 	}
 	return false
+}
+
+// rendersHeading reports whether Render writes the heading of a known section whatever the plan has: every section of
+// the template's but gad's workflow, which is written apart, and Additional Notes, which is gone.
+func rendersHeading(kind plan.NoteKind) bool {
+	return kind != "" && kind != plan.NoteWorkflow && kind != plan.NoteAdditional
 }
 
 func orderOf(kind plan.NoteKind) int {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -63,8 +64,10 @@ type ActivityChange struct {
 	At      string `json:"at"`
 }
 
-// getActivity is GET /api/activity?plan=&repo=&tag=&not_tag=&who=user|agent&kind=&machine=<id>&page=1&size=25.
-// tag and not_tag repeat, as on GET /api/v1/plans: the plans with any of the tags, and none of the not_tags.
+// getActivity is GET /api/activity?plan=&repo=&tag=&not_tag=&who=user|agent&kind=&machine=<id>&since=human|ai&page=1&size=25.
+// tag and not_tag repeat, as on GET /api/v1/plans: the plans with any of the tags, and none of the not_tags. since, which
+// needs plan, keeps the entries with a change the plan's review counts since the user's (human) or an AI's (ai) last
+// review of it: what the review pills' "N changes since" counts. A plan never reviewed counts every change to its text.
 func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 	p, ok := pagingOf(w, r)
 	if !ok {
@@ -87,6 +90,16 @@ func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	machine := r.FormValue("machine")
+	since := r.FormValue("since")
+	switch {
+	case since == "":
+	case since != "human" && since != "ai":
+		writeError(w, http.StatusBadRequest, "since: want human or ai")
+		return
+	case f.Plan == "":
+		writeError(w, http.StatusBadRequest, "since: needs plan")
+		return
+	}
 	page := Activity{Entries: []ActivityEntry{}}
 	err := c.Store.View(r.Context(), func(tx *store.Tx) error {
 		machines, err := machineNames(r.Context(), tx)
@@ -122,6 +135,11 @@ func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 				m := g.Changes[0].MachineID
 				return m == nil || *m != machine
 			})
+		}
+		if since != "" {
+			if groups, err = sinceReview(r.Context(), tx, f.Plan, since, groups); err != nil {
+				return err
+			}
 		}
 		if rows := kind.Rows(); rows != nil {
 			if groups, err = a.Wrote(r.Context(), groups, rows...); err != nil {
@@ -173,6 +191,36 @@ func (c Config) getActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeValue(w, http.StatusOK, page)
+}
+
+// sinceReview keeps the groups with a change made since the plan's last review by the user (since "human") or an AI that
+// counts as one: a change to its text, as the review pills count them (Tx.ChangesSince).
+func sinceReview(ctx context.Context, tx *store.Tx, slug, since string, groups []store.ActivityGroup) ([]store.ActivityGroup, error) {
+	id, err := tx.PlanIDBySlug(ctx, slug)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil // no such plan has no changes
+	} else if err != nil {
+		return nil, err
+	}
+	review, err := tx.Review(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	at := review.HumanAt
+	if since == "ai" {
+		at = review.AIAt
+	}
+	ids, err := tx.ChangesSince(ctx, id, deref(at))
+	if err != nil {
+		return nil, err
+	}
+	changed := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		changed[id] = true
+	}
+	return slices.DeleteFunc(groups, func(g store.ActivityGroup) bool {
+		return !slices.ContainsFunc(g.Changes, func(c store.ChangeRow) bool { return changed[c.ID] })
+	}), nil
 }
 
 // entryID is an entry's newest change and its plan, since one change can touch several plans.

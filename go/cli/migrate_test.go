@@ -136,7 +136,7 @@ func TestMigrateCreates(t *testing.T) {
 		t.Errorf("--check: %+v, known %d, %v, %v", check, known, err, jerr)
 	}
 	out.Reset()
-	if code := Run(env, []string{"db", "migrate"}); code != ExitOK || !strings.HasPrefix(out.String(), "created "+env.Config.SharedDB+", at version ") {
+	if code := Run(env, []string{"db", "migrate"}); code != ExitOK || !strings.HasPrefix(out.String(), "Created "+env.Config.SharedDB+", at version ") {
 		t.Errorf("db migrate: exit %d, %q, %s", code, out, errb)
 	}
 	out.Reset()

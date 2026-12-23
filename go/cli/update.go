@@ -139,6 +139,7 @@ func runUpdate(env Env, args []string) int {
 	tell := func(format string, a ...any) { outcome = append(outcome, fmt.Sprintf(format, a...)) }
 	state := release.LoadState(dir)
 	newer := r.Version.Compare(from)
+	newest := newestOn(settings.Channel)
 	install := !*check && (newer > 0 || named && newer != 0)
 	switch {
 	case install:
@@ -179,11 +180,11 @@ func runUpdate(env Env, args []string) int {
 	case newer > 0:
 		tell("gad %s%s is out, and this is %s. To install it: gad update", r.Version, fromRepo(r), from)
 	case newer < 0:
-		tell("this gad, %s, is newer than the latest release, %s", from, r.Version)
+		tell("this gad, %s, is newer than %s, %s", from, newest, r.Version)
 	case named:
 		tell("this gad already is %s", from)
 	default:
-		tell("this gad, %s, is the latest release", from)
+		tell("this gad, %s, is %s", from, newest)
 	}
 	if lockErr == nil { // a --check while another gad updates leaves this to that one
 		if !named {
@@ -243,6 +244,15 @@ func trackOf(channel string) string {
 		return release.TrackDev
 	}
 	return release.TrackRelease
+}
+
+// newestOn names what gad update looks for on channel: the latest release, or on a prerelease channel its newest
+// build, which may be a release too.
+func newestOn(channel string) string {
+	if trackOf(channel) == release.TrackRelease {
+		return "the latest release"
+	}
+	return "the newest build on the " + channel + " channel"
 }
 
 // channelNewest is the newest build of a channel, and the latest release, which it's newer than or is.

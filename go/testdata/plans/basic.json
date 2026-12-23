@@ -30,7 +30,8 @@
       "kind": "task",
       "status": "completed",
       "priority": "high",
-      "comments": "Done in `schema/`"
+      "comments": "Done in `schema/`",
+      "design": "| # | Other table | Status | Priority | Notes |\n|---|-------------|--------|----------|-------|\n| 5.5 | Also ignored | ⬜ TODO | Low | |"
     },
     {
       "id": "00000000-0000-7000-8000-000000000004",
@@ -68,11 +69,11 @@
   ],
   "notes": [
     {
-      "id": "00000000-0000-7000-8000-000000000009",
+      "id": "00000000-0000-7000-8000-00000000000a",
       "plan_id": "00000000-0000-7000-8000-000000000001",
       "task_id": null,
       "slug": "section_1",
-      "title": "Project Background",
+      "title": "Task List",
       "kind": "section",
       "body": ""
     },
@@ -81,126 +82,27 @@
       "plan_id": "00000000-0000-7000-8000-000000000001",
       "task_id": null,
       "slug": "section_2",
-      "title": "Task List",
-      "kind": "section",
-      "body": ""
-    },
-    {
-      "id": "00000000-0000-7000-8000-00000000000c",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "section_3",
       "title": "Task Breakdown",
       "kind": "section",
       "body": ""
     },
     {
-      "id": "00000000-0000-7000-8000-000000000013",
+      "id": "00000000-0000-7000-8000-000000000009",
       "plan_id": "00000000-0000-7000-8000-000000000001",
       "task_id": null,
-      "slug": "section_4",
-      "title": "Work Log",
-      "kind": "section",
-      "body": ""
-    },
-    {
-      "id": "00000000-0000-7000-8000-000000000015",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "section_5",
-      "title": "Future to-dos",
-      "kind": "section",
-      "body": ""
-    },
-    {
-      "id": "00000000-0000-7000-8000-000000000008",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "header_1",
-      "title": "",
-      "kind": "header",
-      "body": "- **Created**: 2026-11-01\n- **Origin**:\n- **Related Plans**:"
-    },
-    {
-      "id": "00000000-0000-7000-8000-00000000000a",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "background_1",
+      "slug": "background",
       "title": "",
       "kind": "background",
       "body": "| # | Task | Status | Priority | Brief comments |\n|---|------|--------|----------|----------|\n| 9.9 | Not a Task List row | ⬜ TODO | High | Ignored: outside the Task List section |"
     },
     {
-      "id": "00000000-0000-7000-8000-00000000000d",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "breakdown_1",
-      "title": "",
-      "kind": "breakdown",
-      "body": "Implementation design doc, one entry per task (or per phase). For each, capture:"
-    },
-    {
-      "id": "00000000-0000-7000-8000-00000000000e",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "breakdown_2",
-      "title": "",
-      "kind": "breakdown",
-      "body": "- **Design**: the approach taken, with decisions and tradeoffs."
-    },
-    {
-      "id": "00000000-0000-7000-8000-00000000000f",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "breakdown_3",
-      "title": "",
-      "kind": "breakdown",
-      "body": "- **Relevant files**: paths an implementer will touch or read."
-    },
-    {
-      "id": "00000000-0000-7000-8000-000000000010",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "breakdown_4",
-      "title": "",
-      "kind": "breakdown",
-      "body": "- **Unknowns / risks**: open questions and risks. A task this one waits on isn't written here: it\n  goes in the Task List as `Waits on 2.1`, with its row in `## Blockers`."
-    },
-    {
       "id": "00000000-0000-7000-8000-000000000011",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "breakdown_5",
-      "title": "",
-      "kind": "breakdown",
-      "body": "- **Verification**: how to confirm the task is done (a test, CLI command, or browser check)."
-    },
-    {
-      "id": "00000000-0000-7000-8000-000000000012",
       "plan_id": "00000000-0000-7000-8000-000000000001",
       "task_id": "00000000-0000-7000-8000-000000000003",
       "slug": "breakdown_task_1.1",
       "title": "Task 1.1 — Write the schema",
       "kind": "breakdown",
-      "body": "| # | Other table | Status | Priority | Notes |\n|---|-------------|--------|----------|-------|\n| 5.5 | Also ignored | ⬜ TODO | Low | |"
-    },
-    {
-      "id": "00000000-0000-7000-8000-000000000014",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "log_1",
-      "title": "",
-      "kind": "log",
-      "body": "Task-keyed log. Append an entry each time a task's status changes."
-    },
-    {
-      "id": "00000000-0000-7000-8000-000000000016",
-      "plan_id": "00000000-0000-7000-8000-000000000001",
-      "task_id": null,
-      "slug": "todos_1",
-      "title": "",
-      "kind": "todos",
-      "body": "When the user tells you to save a task for later (not in scope of this plan), add it here as a\nchecklist item."
+      "body": ""
     }
   ],
   "blockers": [],

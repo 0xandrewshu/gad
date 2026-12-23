@@ -54,8 +54,8 @@ curl -fsSL \
   https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/external/install.sh | sh
 
 # 2. its skills, so Claude Code knows to use gad to create and execute plans
-#    (it skips any you've changed)
-gad skills install
+#    (it skips any you've changed; without --yes it only says what it would write)
+gad skills install --yes
 ```
 
 That's it: gad works with no [configuration](#configuration).
@@ -87,6 +87,11 @@ Go to `http://localhost:8989` to view your plans and the gad app
    agents, repositories, and questions to identify the bottlenecks that are slowing your agents
    down.
 
+**Keep one session listening.** What you answer on the page waits for an agent of yours. Keep one Claude Code session
+open with `/gad-respond`: it picks up your replies for every repo, so it can run anywhere, best in a folder of its own
+(such as your notes). `/gad-respond repo` listens only for the repo it runs in. More:
+[Your replies](docs/using-gad.md#your-replies).
+
 gad's skills commit plan changes and carry on to the next task without asking. They stop only
 for what can't be undone (a push, a merge, a deploy, production access, real spend). Your
 project's `AGENTS.md` or `CLAUDE.md` can change that.
@@ -109,6 +114,7 @@ Say these to your agent in your own words.
 | Track something you agreed on in chat | "Add that to the plan" | `/update-tasks` |
 | Give a side quest its own plan | "Spin that off into a new plan" | `/plan-spinoff` |
 | Finish up | "Close the plan" | `/plan-complete` |
+| Have your replies on the page picked up | "Listen for my replies" | `/gad-respond` |
 
 ### Core concepts
 
@@ -174,9 +180,9 @@ gad update      # update gad now
 gad uninstall   # remove gad, and keep your plans and config
 ```
 
-The skills don't update themselves: run `gad skills install --replace`, which also replaces
+The skills don't update themselves: run `gad skills install --replace --yes`, which also replaces
 your own edits to them. `gad uninstall` also leaves them, so delete their folders from
-`~/.claude/skills/` (or a repo's `.claude/skills/`, for `--project`). To delete your plans and
+`~/.claude/skills/` (or a repo's `.claude/skills/`, for `--scope repo`). To delete your plans and
 backups too, for good: `gad uninstall --all --yes`.
 
 ## Security

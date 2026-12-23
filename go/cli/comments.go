@@ -20,9 +20,23 @@ func runListComments(env Env, args []string) int {
 	fs := newFlagSet(env, "gad comments list")
 	dbPath := dbFlag(env, fs)
 	request := fs.String("request", "", "list a request's conversation, by its number")
+	blocker := fs.String("blocker", "", "list one question's or action's thread, as <plan>:B2")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
+	}
+	if *blocker != "" {
+		if len(pos) != 0 || *request != "" {
+			return usageError(env, "comments list: --blocker lists one thread, and takes no <plan-id> or --request")
+		}
+		if env.remoteFor(*dbPath) {
+			return env.callServer(call{method: http.MethodGet, path: "/api/v1/blockers/" + url.PathEscape(*blocker) + "/comments"})
+		}
+		out, code, ok := viewOp(env, *dbPath, "blocker", *blocker, ops.ListBlockerComments, ops.BlockerCommentsInput{Ref: *blocker})
+		if !ok {
+			return code
+		}
+		return output(env, func(w io.Writer) error { return plan.EncodeComments(w, out, true) })
 	}
 	if *request != "" {
 		if len(pos) != 0 {

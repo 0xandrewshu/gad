@@ -40,7 +40,7 @@ var slugShapes = map[string]func(string) bool{
 	"task":     func(s string) bool { return plan.ValidTaskSlug(s) || plan.ValidTodoSlug(s) },
 	"artifact": plan.ValidArtifactSlug,
 	"comment":  func(string) bool { return false }, // named by ID only
-	"note":     plan.ValidDerivedSlug, "blocker": func(s string) bool { return plan.ValidDerivedSlug(s) || plan.ValidUserSlug(s) }, "link": plan.ValidDerivedSlug,
+	"note":     plan.ValidNoteSlug, "blocker": func(s string) bool { return plan.ValidDerivedSlug(s) || plan.ValidUserSlug(s) }, "link": plan.ValidDerivedSlug,
 }
 
 // planSlugRe is the shape of a plan slug worth looking up: a file name without .md.

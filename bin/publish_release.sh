@@ -5,7 +5,7 @@
 #
 #   prepare  exports a commit of the private main, keeps the paths in utils/release/internal/public-paths.txt,
 #            removes AGENTS.md's private blocks, checks the result, and makes one commit of it on top of the
-#            public main. With --yes it pushes the public main to the private repo's public-main, that commit
+#            public main, with the version's message from that commit's utils/release/internal/release_messages.txt. With --yes it pushes the public main to the private repo's public-main, that commit
 #            to its release/vX.Y.Z, and opens a pull request between the two for review. Nothing reaches the
 #            public repo.
 #   publish  once the review approves: pushes that same commit to the public main, moves the private repo's
@@ -15,7 +15,7 @@
 # Without --yes, each command checks everything and says what it would push, but pushes nothing.
 #
 # Usage:
-#   bin/publish_release.sh prepare --version vX.Y.Z --private <remote> --public <remote> --names <file> --notes <file> [--commit <rev>] [--yes] [--allow-migration-change]
+#   bin/publish_release.sh prepare --version vX.Y.Z --private <remote> --public <remote> --names <file> [--commit <rev>] [--yes] [--allow-migration-change]
 #   bin/publish_release.sh publish --version vX.Y.Z --private <remote> --public <remote> --names <file> --commit <sha> [--yes] [--allow-migration-change]
 #     --private  the private repo, as a remote name or URL. Its main has the commit, and a vX.Y.Z-* prerelease
 #                tag on it: every public release is tried as a private prerelease first
@@ -23,7 +23,6 @@
 #     --names    a file outside the repo: private names, one a line (# starts a comment). Any of them in the
 #                copy or its message, in any letter case, stops it: anywhere in a line, or for a name of 4
 #                characters or fewer, as a whole word, so that it doesn't match inside a hash
-#     --notes    prepare: the commit message. Its first line is `gad vX.Y.Z: <summary>`, then the release notes
 #     --commit   prepare: the private commit to release (default: the tip of the private main).
 #                publish: the commit the review approved, which release/vX.Y.Z must still be
 #     --allow-migration-change
@@ -40,6 +39,7 @@ RELEASE_PATTERN='^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})
 NET_TIMEOUT=300 # seconds for each fetch, push or GitHub call
 NOREPLY='@users\.noreply\.github\.com$'
 ALLOWLIST=utils/release/internal/public-paths.txt
+MESSAGES=utils/release/internal/release_messages.txt
 STRIP=utils/release/internal/strip-private.sh
 STRIP_TEST=go/internal/release/strip_private_test.go
 # From this script's own checkout, which may not be the one it runs in.
@@ -76,9 +76,21 @@ remote_url() {
   git remote get-url --push "$1" 2>/dev/null || printf '%s\n' "$1"
 }
 
-# version_of <commit>: the vX.Y.Z at the start of a release commit's subject, `gad vX.Y.Z: …`.
+# version_of <commit>: the vX.Y.Z at the start of a release commit's subject, `vX.Y.Z: …` (`gad vX.Y.Z: …` up to
+# v0.23.0).
 version_of() {
-  git log -1 --format=%s "$1" | sed -nE 's/^gad (v[0-9]+\.[0-9]+\.[0-9]+): .*/\1/p'
+  git log -1 --format=%s "$1" | sed -nE 's/^(gad )?(v[0-9]+\.[0-9]+\.[0-9]+): .*/\2/p'
+}
+
+# release_message <file> <vX.Y.Z>: a release's commit message from a messages file (see $MESSAGES), or nothing if
+# the file has none: the lines after `=== vX.Y.Z`, up to the next `=== ` line, without blank lines at the end.
+release_message() {
+  awk -v want="=== $2" '
+    $0 == want { on = 1; next }
+    /^=== / { on = 0 }
+    on { lines[++n] = $0 }
+    END { while (n > 0 && lines[n] == "") n--; for (i = 1; i <= n; i++) print lines[i] }
+  ' "$1"
 }
 
 # newer <a> <b>: whether vX.Y.Z a is higher than b.
@@ -248,23 +260,21 @@ check_migrations() {
   [[ -n $changed ]] || return 0
   echo "Warning: ${c:0:7} changes database migrations that prereleases of $version shipped:"
   while read -r line; do echo "  $line"; done <<<"$changed"
-  echo "A machine that ran gad db migrate on one of those keeps its schema at that version, and $version won't fix it:"
-  echo "once it has $version, it restores the backup gad db migrate made (gad db backup-ls, then gad db backup-restore <name>),"
+  echo "A machine that ran gad db migrate on one of those keeps its schema at that version, and $version won't fix it."
+  echo "Once it has $version, it restores the migration backup from before the first of those prereleases it migrated to"
+  echo "(gad db backup-ls: a migration backup's name has the version it upgraded from; then gad db backup-restore <name>),"
   echo "which applies $version's migrations to it, and replaces what was saved since (kept in a backup of its own)."
+  echo "A later backup, a daily one too, has the changed migration in it already. One at a version $version doesn't have"
+  echo "(its migration deleted or renamed) is refused as newer: renumber a copy of it by hand first, as"
+  echo "docs/guidelines/schema.md describes for v0.23.0's folded migrations."
   if $yes && ! $allow; then
     die "${c:0:7} changes a migration that a prerelease shipped. To go on anyway, add --allow-migration-change"
   fi
 }
 
 prepare() {
-  local privmain pubtip pubversion c tags pretag subject date new left body gh repo
+  local privmain pubtip pubversion c tags pretag subject date new left body gh repo notes
   local -a paths excludes
-  [[ -f $notes ]] || die "--notes: no file $notes"
-  subject=$(head -1 "$notes")
-  [[ $subject =~ ^gad\ ${version//./\\.}:\ .+ ]] || die "--notes: its first line must be \"gad $version: <summary>\", not \"$subject\""
-  ! grep -qE '(^|[^[:alnum:]&/])#[0-9]+' "$notes" ||
-    die "--notes names a pull request by number (#N), which on the public repo would point at another one"
-
   privmain=$(fetch_tip "$private" main)
   [[ -n $privmain ]] || die "$private has no main"
   pubtip=$(fetch_tip "$public" main)
@@ -274,7 +284,7 @@ prepare() {
   check_public_refs "$privmain"
 
   pubversion=$(version_of "$pubtip")
-  [[ -n $pubversion ]] || die "the public main's last commit (${pubtip:0:7}) isn't a release commit (gad vX.Y.Z: …)"
+  [[ -n $pubversion ]] || die "the public main's last commit (${pubtip:0:7}) isn't a release commit (vX.Y.Z: …)"
   newer "$version" "$pubversion" || die "$version isn't higher than the public main's $pubversion"
   check_tags
   tags=$(net git ls-remote --tags "$private" "refs/tags/$version-*") || die "can't list the tags of $private"
@@ -283,6 +293,18 @@ prepare() {
   bin/release_cli.sh --publish-version $version-rc.1"
   check_migrations "$c" "$tags"
   public_author "$pubtip"
+
+  # The notes come from the commit, like the code: they were reviewed and merged in the private repo first.
+  notes=$tmp/notes
+  git show "$c:$MESSAGES" >"$tmp/messages" 2>/dev/null || die "${c:0:7} has no $MESSAGES"
+  release_message "$tmp/messages" "$version" >"$notes"
+  [[ -s $notes ]] || die "${c:0:7} has no notes for $version in its $MESSAGES: merge them, then cut a new prerelease"
+  subject=$(head -1 "$notes")
+  [[ $subject =~ ^${version//./\\.}:\ .+ ]] ||
+    die "the notes for $version in $MESSAGES must start with \"$version: <summary>\", not \"$subject\""
+  [[ -z $(sed -n 2p "$notes") ]] || die "the notes for $version in $MESSAGES need a blank line after their subject"
+  ! grep -qE '(^|[^[:alnum:]&/])#[0-9]+' "$notes" ||
+    die "the notes for $version name a pull request by number (#N), which on the public repo would point at another one"
 
   export_tree "$c" "$tmp/tree"
   check_tree "$tmp/tree" "$notes"
@@ -386,10 +408,11 @@ main() {
   (($#)) || usage
   cmd=$1
   shift
-  version='' private='' public='' names='' notes='' commit='' yes=false allow=false
+  version='' private='' public='' names='' commit='' yes=false allow=false
   while (($#)); do
     case $1 in
-      --version | --private | --public | --names | --notes | --commit)
+      --notes) die "--notes is gone: prepare reads the notes from the commit's $MESSAGES" ;;
+      --version | --private | --public | --names | --commit)
         (($# >= 2)) || die "$1 needs a value"
         printf -v "${1#--}" '%s' "$2"
         shift 2
@@ -417,7 +440,6 @@ main() {
   git rev-parse --git-dir >/dev/null 2>&1 || die "run it in a checkout of the private repo"
   [[ -f $names ]] || die "--names: no file ${names:-given}"
   names=$(realpath "$names")
-  [[ -z $notes || $notes == /* ]] || notes=$PWD/$notes
   case $names in
     "$(git rev-parse --show-toplevel)"/*) die "--names is inside this repo: keep it outside, so it's never published" ;;
   esac

@@ -17,7 +17,7 @@ type Subject struct {
 
 // The subjects, most telling first: an entry that added a plan and its tasks is about the plan.
 var subjectOrder = []string{
-	"Plan", "Phase", "Task", "To-do", "Question", "Action", "Dependency", "Blocker", "File", "Comment", "Work log", "Note",
+	"Plan", "Phase", "Task", "To-do", "Question", "Action", "Dependency", "Blocker", "File", "Comment", "Work log", "Section", "Note",
 }
 
 // The changes, most telling first.
@@ -109,10 +109,17 @@ func subjectOf(r store.ActivityRow) (subject, change string) {
 	case "comments":
 		return "Comment", change
 	case "notes":
-		if str(row, "kind") == "log" {
+		switch str(row, "kind") { // a note before the release that gave each its own table
+		case "log":
 			return "Work log", change
+		case "background", "instructions":
+			return "Section", change
 		}
 		return "Note", change
+	case "work_log":
+		return "Work log", change
+	case "plan_sections": // Project Background or Agent Instructions
+		return "Section", change
 	}
 	return r.Entity, change
 }

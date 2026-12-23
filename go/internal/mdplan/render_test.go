@@ -3,6 +3,7 @@ package mdplan
 import (
 	"bytes"
 	"flag"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -38,10 +39,11 @@ func TestRenderGolden(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("render differs from %s (run with -update):\n%s", golden, got)
 	}
-	back, _, err := Parse(got, "basic", func() string { t.Fatal("parse made a new ID"); return "" })
+	back, _, err := Parse(got, "basic", madeIDs(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkNoMadeIDs(t, back)
 	var out bytes.Buffer
 	if err := plan.Encode(&out, back); err != nil {
 		t.Fatal(err)
@@ -51,9 +53,9 @@ func TestRenderGolden(t *testing.T) {
 	}
 }
 
-// TestRenderSynthesizesSections renders a document with no section notes, as one an agent
-// built by hand: the Task List and the sections with content get the template's headings, in
-// the template's order, and EnsureSections gives them IDs so a round trip is exact.
+// TestRenderSynthesizesSections: a document with no section notes renders the Task List and every known section in
+// the template's order, with gad's header items and intros. Once EnsureHeadings has given the sections with text a
+// heading note, it reads back to the same notes: Parse drops gad's own text, so no new note is kept.
 func TestRenderSynthesizesSections(t *testing.T) {
 	gen := plan.SeqIDs()
 	p := gen()
@@ -64,23 +66,30 @@ func TestRenderSynthesizesSections(t *testing.T) {
 			{ID: gen(), PlanID: p, Slug: "background-1", Kind: plan.NoteBackground, Body: "Why."},
 		},
 	}
-	md := string(Render(d))
-	want := "# X <!-- gad:plan:" + p + " -->\n\n- **Created**: 2026-11-29\n\n" + renderWorkflow() + "\n\n## Task List\n\n"
+	r := Render(d)
+	md := string(r)
+	want := "# X <!-- gad:plan:" + p + " -->\n\n- **Created**: 2026-11-29\n- **Origin**: (none)\n- **Related Plans**: (none)\n\n" +
+		renderWorkflow() + "\n\n## Agent Instructions <!-- gad:section:instructions -->\n\n## Task List\n\n"
 	if len(md) < len(want) || md[:len(want)] != want {
 		t.Fatalf("render:\n%s", md)
 	}
-	if i, j := bytes.Index([]byte(md), []byte("## Project Background")), bytes.Index([]byte(md), []byte("## Work Log")); i < 0 || j < i {
+	if i, j := strings.Index(md, "## Project Background"), strings.Index(md, "## Work Log"); i < 0 || j < i {
 		t.Errorf("sections out of template order:\n%s", md)
 	}
-	EnsureSections(&d, gen)
-	d.SortNotes()
-	r := Render(d)
-	back, _, err := Parse(r, "x", func() string { t.Fatal("parse made a new ID"); return "" })
+	for _, intro := range []string{"Implementation design doc, one entry per task", "When the user tells you to save a task for later"} {
+		if !strings.Contains(md, intro) {
+			t.Errorf("render lacks gad's intro %q", intro)
+		}
+	}
+	EnsureHeadings(&d, gen) // as the store does: the two sections with text get a heading note
+	r = Render(d)
+	back, _, err := Parse(r, "x", madeIDs(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkNoMadeIDs(t, back)
 	if !bytes.Equal(Render(back), r) {
-		t.Error("render after EnsureSections isn't stable")
+		t.Error("render isn't stable")
 	}
 	if len(back.Notes) != len(d.Notes) {
 		t.Errorf("notes: %d after the round trip, %d before", len(back.Notes), len(d.Notes))
@@ -179,5 +188,23 @@ func TestAdditionalNotesGone(t *testing.T) {
 	}
 	if _, err := ParseNote([]byte("## Additional Notes\n\nA finding.\n"), true); err == nil || !strings.Contains(err.Error(), "gad artifacts create") {
 		t.Errorf("as a part: %v; want it refused, naming gad artifacts create", err)
+	}
+}
+
+// madeIDs is an ID generator for parsing a render back: a line that gets a new ID must be text gad writes itself, which
+// Parse then drops, so no note with one of these IDs may be kept (checkNoMadeIDs).
+func madeIDs(t *testing.T) plan.IDGen {
+	t.Helper()
+	n := 0
+	return func() string { n++; return fmt.Sprintf("ffffffff-0000-7000-8000-%012d", n) }
+}
+
+// checkNoMadeIDs fails if back kept a note whose ID madeIDs made.
+func checkNoMadeIDs(t *testing.T, back plan.Document) {
+	t.Helper()
+	for _, n := range back.Notes {
+		if strings.HasPrefix(n.ID, "ffffffff-") {
+			t.Errorf("parse kept a note with a new ID: %+v", n)
+		}
 	}
 }

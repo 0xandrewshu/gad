@@ -747,13 +747,6 @@ func applyBreakdownFields(obj Object, doc plan.Document, t *plan.Task) error {
 			if err := mdplan.CheckField(*v); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
-			for _, n := range doc.Notes {
-				if n.Kind == plan.NoteBreakdown && string(n.TaskID) == t.ID && strings.TrimSpace(n.Body) != "" {
-					return fmt.Errorf("task %s's Task Breakdown entry is free text, not fields (note %s, %s): "+
-						"edit that note with gad notes update, or empty its body first (gad notes update %s '{\"body\": \"\"}') "+
-						"and then set the fields", t.Slug, n.Slug, n.ID, n.ID)
-				}
-			}
 		}
 		*ptrs[i] = v
 	}
@@ -915,7 +908,7 @@ func (b *TaskBatch) UpdatePart(i int) error {
 func setEntry(doc *plan.Document, k int, text string, set map[string]string) error {
 	n := mdplan.Entry(doc.Tasks[k], doc)
 	if n == nil {
-		return errors.New("**Entry** is for a task whose Task Breakdown entry has labels of its own; put the text of this one in **Design**, " +
+		return errors.New("a task's Task Breakdown entry is only its fields: put the text in **Design**, " +
 			"**Relevant files**, **Unknowns / risks** or **Verification**")
 	}
 	n.Body = text

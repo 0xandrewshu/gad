@@ -5,7 +5,8 @@ What gad records about every change, and what it does with that record. The comm
 
 Every command that writes records a change: who ran it (`--actor`, else `$GAD_ACTOR`, else
 `unknown`), which command, and every row it created, updated or deleted, with the row as it was
-afterward: plans, phases, tasks, notes, blockers, links, comments and artifacts. Nothing is ever pruned, and a plan's history outlives
+afterward: plans, their sections (Project Background and Agent Instructions, entity `plan_sections`, row
+`<plan id>/background`), phases, tasks, Work Log entries (`work_log`), blockers, links, comments and artifacts. Nothing is ever pruned, and a plan's history outlives
 the plan.
 
 Each change also records where it was made: the session, the agent (`$AI_AGENT`), the host, the
@@ -128,12 +129,21 @@ gad runs list 2026-12-01-demo --unfinished
 ### Waiting for the user's reply
 
 An agent in the user's own session runs `gad inbox wait` in the background. It changes no plan, and writes only that a
-session is listening, every 15 seconds, for the page to show. Every second it looks for something queued in this repo,
-prints one JSON pointer (ids and the commands to read it, none of the user's words) and exits, which wakes the session.
+session is listening, every 15 seconds, for the page to show. Every second it looks for something queued, in every repo
+(`--scope global`, the default) or in this folder's (`--scope repo`, or `--repo`), prints one JSON pointer (its scope, the
+item's repo, ids and the commands to read it, none of the user's words) and exits, which wakes the session.
 What is queued is a question or an action whose reply is the user's own words and waits for an agent (not an agent's
 answer waiting for its review) that no other session has started on without finishing, and a request whose newest
-message from the user has no answer. `--limit` (default 1h) ends the wait with `{"queued": false}`, exit 0 too. A
+message from the user has no answer. The user's own words are told from an agent's by the answer's comment in the thread,
+which the page writes, and so does `gad blockers update` run as the user (`GAD_SESSION=human`). A new request's text is
+its body, not a message: gad serve's agents check it, and a listener takes the messages after. `--limit` (default 50 minutes) ends the wait with `{"queued": false}` and exit 5, so a session woken by its end knows from the exit code alone that nothing came, and waits again without reading the output.
+The default stays under the hour that an agent's prompt cache lasts, so the wake that renews the wait reads the session from
+the cache instead of writing all of it again; a session whose cache lasts only minutes (as it may when a plan's usage runs
+over) writes it again at each wake, whatever the limit. A
 question is claimed with `gad runs start`; a request has no claim, and the answer is what takes it out of the queue.
+When a wait on every repo and one on the item's own repo both run, the repo's own goes first: it runs in a checkout, where
+it can do code work. For 2 minutes after a reply, while a listener of its repo was seen in the last 45 seconds, a wait on
+every repo leaves it alone; after that, the first `gad runs start` takes it, and the other's start is refused.
 
 ## A copy of a plan
 
@@ -171,15 +181,18 @@ gad requests cancel 2          # one that isn't finished
 ```
 
 `kind` is `close`, `archive`, `combine` (two or more plans of one repo), `spin_off` (one plan, with `tasks`), `update`,
-`new_plan`, `general` (anything else) or `reopen` (completed or archived plans, made active again). Left out, it's the kind
-the `action`'s first word says (archive, close, update, new, create or reopen), else general. The kind is what the user asked first, and steers what the check looks at: whatever it is, the
+`new_plan`, `general` (anything else), `reopen` (completed or archived plans, made active again) or `review` (one plan:
+its agent looks for what contradicts itself, the code or other plans, proposes fixes, asks you what only you can settle,
+and once a check of it asks nothing, it records an AI review of the plan, with the model, as `gad plans review --ai`
+does, and again after gad makes its changes, which don't count as changes since it). Left out, it's
+the kind the `action`'s first word says (archive, close, update, new, create, reopen or review), else general. The kind is what the user asked first, and steers what the check looks at: whatever it is, the
 check may propose any change gad knows, to the plans the request is about, their parent plans and the plans it makes (a
 close of a plan whose work was never done can ask, then archive it). Archive and update can be about plans of several repos, but only of a repo with a checkout on
 this machine; new_plan and general about any plans, or none. A request in words is called by its first words until the
 first check names it. `check_only` stops after the check. `folders` are more folders for its agent to read, each a folder on
 this machine (stored with the home directory as `~`); see "What an agent reads" below. A plan with an open request is refused, except that `update` and `general` requests may be open on it side by side (the
-second to apply is checked again); `reopen` refuses an
-active plan, `update` and `general` take a plan of any status, and the other kinds refuse one that isn't active. A request's `status`
+second to apply is checked again), and one `review` beside them; `reopen` refuses an
+active plan, `update`, `general` and `review` take a plan of any status, and the other kinds refuse one that isn't active. A request's `status`
 says whose turn it is, and `step` why or how far: `review` (an agent's: `queued`, `checking`, `applying`), `open` (yours:
 `questions`, `draft`, `failed`), `ready` (you replied and haven't sent it), then `done` (`changed`, `unchanged`) or
 `dropped`. It
@@ -336,7 +349,9 @@ A status that gad set by itself (🚫, or back from it) is never in the way: gad
 
 The undo is a change too, with the command `changes undo`, so it can be undone with its own ID. In `gad changes
 list`, an undone change has `undone_by`, the change that undid it. If that one is undone as well, the first is in
-effect again. The very first change of an old database, `baseline`, can't be undone. An agent undoes its own session's
+effect again. The very first change of an old database, `baseline`, can't be undone, and neither can the one that
+moved a plan's notes into its sections and Work Log; a change from before that which touched notes (entity `notes`)
+is refused too, since their shape changed: make it again by hand. An agent undoes its own session's
 changes when it needs to, and others' only when you ask.
 
 <a id="one-server"></a>

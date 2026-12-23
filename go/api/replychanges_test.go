@@ -42,7 +42,7 @@ func TestClarifyChanges(t *testing.T) {
 	f.wait("")
 	all, short := f.comments()
 	if len(all) != 4 || all[1].Body != "It's the cache." || all[2].Kind != plan.CommentChanged || !strings.HasPrefix(all[2].Body, "- demo: added the to-do") ||
-		all[3].Kind != plan.CommentProposed || !strings.HasPrefix(all[3].Body, "- Add the section “Cache” to demo\n  - Text: It's small.\n  - Why: worth noting\n") {
+		all[3].Kind != plan.CommentProposed || !strings.HasPrefix(all[3].Body, "- Add the note “Cache” to demo\n  - Text: It's small.\n  - Why: worth noting\n") {
 		t.Fatalf("comments:\n%s", short)
 	}
 	for _, c := range all[1:] {
@@ -294,5 +294,24 @@ func TestProposedLines(t *testing.T) {
 		"- Remove text in demo\n  - Removed: Old line.\n- Mark demo:1.1 completed\n"
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A change's words name a priority that isn't the default, in the words of the request page (changeText).
+func TestDescribeChangePriority(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		in   store.Proposed
+		want string
+	}{
+		{store.Proposed{Op: "task", Plan: "p", Title: "Tidy", Priority: "low"}, "Add the task “Tidy” to p, Low priority"},
+		{store.Proposed{Op: "task", Plan: "p", Title: "Tidy", Priority: "medium"}, "Add the task “Tidy” to p"},
+		{store.Proposed{Op: "todo", Plan: "p", Title: "Later"}, "Add the to-do “Later” to p"},
+		{store.Proposed{Op: "task_priority", Task: "p:1.2", Priority: "high"}, "Set p:1.2's priority to high"},
+	} {
+		in, want := tc.in, tc.want
+		if got := describeChange(in); got != want {
+			t.Errorf("%+v: %q, want %q", in, got, want)
+		}
 	}
 }

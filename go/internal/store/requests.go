@@ -28,10 +28,11 @@ const (
 	RequestNewPlan = "new_plan" // make a plan, from the body and the plans it names
 	RequestGeneral = "general"  // anything else, such as explaining something: the agent works out what's asked
 	RequestReopen  = "reopen"   // make closed plans active again
+	RequestReview  = "review"   // review a plan: ask the user what only they can settle, and record an AI review of it
 )
 
 // RequestKinds are the kinds that CreateRequest makes.
-var RequestKinds = []string{RequestClose, RequestArchive, RequestCombine, RequestSpinOff, RequestUpdate, RequestNewPlan, RequestGeneral, RequestReopen}
+var RequestKinds = []string{RequestClose, RequestArchive, RequestCombine, RequestSpinOff, RequestUpdate, RequestNewPlan, RequestGeneral, RequestReopen, RequestReview}
 
 // KindOfAction is the kind of request that the form's Action field asks for, from its first word: "Archive these" is
 // close (as is "Close"; kind archive is still made by naming it), "New plan" new_plan. Any other words make a general request.
@@ -46,6 +47,8 @@ func KindOfAction(action string) string {
 		return RequestNewPlan
 	case "reopen":
 		return RequestReopen
+	case "review":
+		return RequestReview
 	}
 	return RequestGeneral
 }
@@ -167,11 +170,11 @@ func (t *Tx) CreateRequest(ctx context.Context, in NewRequest) (Request, error) 
 		if slices.ContainsFunc(plans, func(o db.Plan) bool { return o.ID == p.ID }) {
 			return Request{}, fmt.Errorf("plan %s is given twice", p.Slug)
 		}
-		// A reopen is about closed plans; a request in words, about any; the others, about open ones (active or paused).
+		// A reopen is about closed plans; a request in words or a review, about any; the others, about open ones (active or paused).
 		switch active := !plan.PlanStatus(p.Status).Closed(); {
 		case in.Kind == RequestReopen && active:
 			return Request{}, fmt.Errorf("plan %s is %s: only a completed or archived plan is reopened", p.Slug, p.Status)
-		case !active && in.Kind != RequestReopen && in.Kind != RequestUpdate && in.Kind != RequestGeneral:
+		case !active && in.Kind != RequestReopen && in.Kind != RequestUpdate && in.Kind != RequestGeneral && in.Kind != RequestReview:
 			return Request{}, fmt.Errorf("plan %s is %s already", p.Slug, p.Status)
 		}
 		if len(plans) > 0 && p.Repo != plans[0].Repo && in.Kind == RequestCombine { // spin_off has one plan
@@ -315,6 +318,8 @@ func requestTitle(kind string, plans []db.Plan, tasks int, newTitle *string, act
 		return "Archive: " + of()
 	case RequestReopen:
 		return "Reopen: " + of()
+	case RequestReview:
+		return "Review: " + plans[0].Title
 	case RequestUpdate, RequestNewPlan, RequestGeneral:
 		return AutoTitle(action, body)
 	case RequestCombine:
@@ -637,6 +642,7 @@ type Check struct {
 	Checked  []CheckNote       // kind check: verdict fine or fix
 	Issues   []string          // kind issue: each a question, in the format of a decision's design
 	Versions map[string]string // plan ID: its updated_at when the check started
+	Model    string            // the model that checked it, as gad names it (opus_5.5): a review's is recorded on its plan
 	// Artifacts are the notes and links it wrote. A note whose title the request has already is a new text for it.
 	Artifacts []NewRequestArtifact
 }
@@ -645,6 +651,42 @@ type Check struct {
 type CheckNote struct {
 	Verdict string // fine, or fix when the agent can settle it
 	Body    string
+}
+
+// reviewed records an AI review of a review request's plan, by model, now: when its check asks nothing, and again once
+// gad has made the changes it proposed (CarryOut), so that they don't count as changes since it. model "" keeps the
+// model recorded already, else is "unknown". read is each plan's version when the check read it: a plan changed since
+// isn't marked reviewed, since the review didn't see that change (nil: CarryOut checked the versions already). Another
+// kind of request records nothing.
+func (t *Tx) reviewed(ctx context.Context, r Request, model string, read map[string]string) error {
+	if r.Kind != RequestReview {
+		return nil
+	}
+	for _, p := range r.Plans {
+		if v, ok := read[p.PlanID]; ok {
+			now, err := t.PlanVersion(ctx, p.PlanID)
+			if err != nil {
+				return err
+			}
+			if now != v {
+				continue
+			}
+		}
+		m := model
+		if m == "" {
+			review, err := t.Review(ctx, p.PlanID)
+			if err != nil {
+				return err
+			}
+			if m = deref(review.AIModel); m == "" {
+				m = "unknown"
+			}
+		}
+		if _, err := t.SetAIReview(ctx, p.PlanID, m); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SaveCheck saves what a check found, if the request is as it was when the check started (updatedAt). It closes the
@@ -707,6 +749,12 @@ func (t *Tx) SaveCheck(ctx context.Context, ref, updatedAt string, c Check) (Req
 	}
 	if err := checkMove(r, status, step); err != nil {
 		return r, err
+	}
+	// A review that asks nothing, its own blockers included, is done; one that asks is done once a later check asks nothing.
+	if step != StepQuestions {
+		if err := t.reviewed(ctx, r, c.Model, c.Versions); err != nil {
+			return r, err
+		}
 	}
 	proposal := sql.NullString{String: string(c.Proposal), Valid: len(c.Proposal) > 0}
 	if _, err := t.q.SetRequestCheck(ctx, db.SetRequestCheckParams{

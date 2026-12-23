@@ -29,7 +29,7 @@ export function UndoDialog({ changes, title, close, done }: { changes: string[];
   }
   const inWay = preview?.conflicts ?? []
   return (
-    <Dialog className="undo" title={title} close={close}>
+    <Dialog kind="undo" title={title} close={close}>
       {!preview && !error && <p>Checking what would change…</p>}
       {inWay.length > 0 && (
         <>

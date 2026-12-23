@@ -264,7 +264,7 @@ func TestUpdateChannel(t *testing.T) {
 	m.installed("v0.3.0")
 
 	m.write(filepath.Join(m.home, "config.toml"), "[update]\nchannel = \"dev\"\ndev_repo = \""+dev+"\"\n", 0o600)
-	m.update(updateOutput{From: "v0.3.0", To: "v0.3.0"}, "is the latest release") // dev.2 is older than v0.3.0
+	m.update(updateOutput{From: "v0.3.0", To: "v0.3.0"}, "is the newest build on the dev channel") // dev.2 is older than v0.3.0
 
 	// Without a token, the private repo can't be read, and gad says so.
 	m.env = append(slices.DeleteFunc(m.env, func(kv string) bool { return strings.HasPrefix(kv, "GH_TOKEN=") }), "PATH="+t.TempDir())

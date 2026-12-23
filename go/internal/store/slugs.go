@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"gad/internal/plan"
 	"gad/internal/store/db"
 )
 
@@ -39,7 +40,7 @@ func (sv *saver) setSlugs(ctx context.Context, planID, planSlug string) error {
 	type rename struct{ id, slug string }
 	var notes, blockers, links []rename
 	for _, n := range d.Notes {
-		if n.Slug != stored[n.ID] {
+		if n.Kind == plan.NoteLog && n.Slug != stored[n.ID] { // the sections' notes have no row of their own
 			notes = append(notes, rename{n.ID, n.Slug})
 		}
 	}
@@ -61,7 +62,7 @@ func (sv *saver) setSlugs(ctx context.Context, planID, planSlug string) error {
 		rows []rename
 		set  func(id, slug string) error
 	}{
-		{notes, func(id, slug string) error { return q.SetNoteSlug(ctx, db.SetNoteSlugParams{Slug: slug, ID: id}) }},
+		{notes, func(id, slug string) error { return q.SetWorkLogSlug(ctx, db.SetWorkLogSlugParams{Slug: slug, ID: id}) }},
 		{blockers, func(id, slug string) error { return q.SetBlockerSlug(ctx, db.SetBlockerSlugParams{Slug: slug, ID: id}) }},
 		{links, func(id, slug string) error { return q.SetLinkSlug(ctx, db.SetLinkSlugParams{Slug: slug, ID: id}) }},
 	}

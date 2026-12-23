@@ -2,6 +2,11 @@
 -- A plan's comments, oldest first. Ones saved by the same command are in the order of their IDs.
 SELECT * FROM comments WHERE plan_id = ? ORDER BY created_at, id;
 
+-- name: ListCommentsByBlocker :many
+-- One question's or action's thread, replies included (a reply is on its parent's blocker), oldest first, in the
+-- order ListCommentsByPlan gives them.
+SELECT * FROM comments WHERE blocker_id = ? ORDER BY created_at, id;
+
 -- name: GetCommentByID :one
 SELECT * FROM comments WHERE id = ?;
 

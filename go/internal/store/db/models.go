@@ -170,7 +170,7 @@ type Listener struct {
 	MachineID sql.NullString
 	Slug      string
 	Title     string
-	Repo      string
+	Repo      sql.NullString
 	Directory sql.NullString
 	Agent     sql.NullString
 	SeenAt    string
@@ -204,19 +204,6 @@ type MachineInvite struct {
 	ForMachineID sql.NullString
 }
 
-type Note struct {
-	ID        string
-	PlanID    string
-	TaskID    sql.NullString
-	Slug      string
-	Title     string
-	Kind      string
-	Body      string
-	Rank      string
-	CreatedAt string
-	UpdatedAt string
-}
-
 type OpenBlocker struct {
 	ID            string
 	PlanID        sql.NullString
@@ -246,19 +233,24 @@ type Phase struct {
 }
 
 type Plan struct {
-	ID         string
-	Slug       string
-	Title      string
-	Objective  sql.NullString
-	CreatedAt  sql.NullString
-	UpdatedAt  string
-	Status     string
-	Repo       sql.NullString
-	Branch     sql.NullString
-	Worktree   sql.NullString
-	InsertedAt sql.NullString
-	Tags       sql.NullString
-	Priority   string
+	ID                string
+	Slug              string
+	Title             string
+	Objective         sql.NullString
+	CreatedAt         sql.NullString
+	UpdatedAt         string
+	Status            string
+	Repo              sql.NullString
+	Branch            sql.NullString
+	Worktree          sql.NullString
+	InsertedAt        sql.NullString
+	Tags              sql.NullString
+	Priority          string
+	LastHumanReviewAt sql.NullString
+	LastAiReviewAt    sql.NullString
+	LastAiReviewModel sql.NullString
+	Background        sql.NullString
+	Instructions      sql.NullString
 }
 
 type PragmaQuickCheck struct {
@@ -372,6 +364,18 @@ type UnfinishedRun struct {
 	Session     string
 	Agent       sql.NullString
 	CreatedAt   string
+}
+
+type WorkLog struct {
+	ID        string
+	PlanID    string
+	TaskID    sql.NullString
+	Slug      string
+	Title     string
+	Body      string
+	Rank      string
+	CreatedAt string
+	UpdatedAt string
 }
 
 type Workspace struct {

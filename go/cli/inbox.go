@@ -15,7 +15,9 @@ import (
 // The inbox: what the page queues for an agent that the user's own session runs (docs/history.md, "Waiting for the user's reply").
 
 const (
-	inboxLimit    = time.Hour       // how long gad inbox wait waits by default
+	// inboxLimit is how long gad inbox wait waits by default: under the hour that a session's prompt cache lasts, so the
+	// wake that renews the wait reads the session from the cache instead of writing it again.
+	inboxLimit    = 50 * time.Minute
 	inboxInterval = 1 * time.Second // how often it looks
 )
 
@@ -38,15 +40,18 @@ func listenerTitle(cwd string) string {
 // started) takes it up again from the output alone.
 const inboxNext = "when you have handled it (or if nothing is queued), run gad inbox wait%s again in the background"
 
-// runInboxWait is `gad inbox wait`: it looks every second for something queued for an agent in this repo and prints a
-// pointer to it, or, when nothing comes within --limit, says so. Both exit 0: gad's exit 3 means something else, and the
+// runInboxWait is `gad inbox wait`: it looks every second for something queued for an agent, in every repo (--scope
+// global, the default) or in this one (--scope repo, or --repo), and prints a pointer to it, or, when nothing comes
+// within --limit, says so. A wait on every repo leaves a reply to a fresh listener of its repo's own for a while
+// (store.InboxHeadStart). Both exit 0: gad's exit 3 means something else, and the
 // JSON says which. It reads, and tells the page every inboxBeat that a session listens (the one write); the pointer holds
 // none of the user's words: the agent reads the item with an ordinary gad command, and claims it with gad runs start.
-// Those commands get the --db that the wait was given, and the next wait its --repo too.
+// Those commands get the --db that the wait was given, and the next wait its scope too.
 func runInboxWait(env Env, args []string) int {
 	fs := newFlagSet(env, "gad inbox wait")
 	dbPath := dbFlag(env, fs)
-	repo := fs.String("repo", "", "the repo to wait for, as plans store it (default: the repo of this folder)")
+	scope := fs.String("scope", "global", "global waits for every repo's plans and for requests about none; repo for this folder's repo")
+	repo := fs.String("repo", "", "the repo to wait for, as plans store it: it implies --scope repo")
 	limit := fs.Duration("limit", inboxLimit, "stop waiting after this long, such as 30m")
 	interval := fs.Duration("interval", inboxInterval, "how often to look")
 	pos, code, done := env.parseFlags(fs, args)
@@ -62,23 +67,41 @@ func runInboxWait(env Env, args []string) int {
 	if env.remoteFor(*dbPath) {
 		return usageError(env, "inbox wait: this machine uses a gad server, and the wait reads the local database; run it where the database is")
 	}
-	repos := env.repoNames(false)
-	if *repo != "" {
-		repos = []string{*repo}
+	if *scope != "global" && *scope != "repo" {
+		return usageError(env, "inbox wait: --scope is global or repo, not %q", *scope)
 	}
-	if len(repos) == 0 {
-		return usageError(env, "inbox wait: this folder isn't in a git repo; pass --repo")
-	}
+	scopeSet := false
 	var onDB, again string
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "db":
 			onDB = " --db " + ops.ShellArg(*dbPath)
-		case "repo":
-			again = " --repo " + ops.ShellArg(*repo)
+		case "scope":
+			scopeSet = true
 		}
 	})
+	if *repo != "" {
+		if scopeSet && *scope != "repo" {
+			return usageError(env, "inbox wait: --repo waits for one repo, and --scope says global")
+		}
+		*scope = "repo"
+	}
+	var repos []string // nil: every repo
+	if *scope == "repo" {
+		repos = env.repoNames(false)
+		again = " --scope repo"
+		if *repo != "" {
+			repos, again = []string{*repo}, " --repo "+ops.ShellArg(*repo)
+		}
+		if len(repos) == 0 {
+			return usageError(env, "inbox wait: --scope repo: this folder isn't in a git repo; pass --repo, or wait on every repo (--scope global)")
+		}
+	}
 	again += onDB
+	listening := "" // the listener's repo: "" for every repo
+	if repos != nil {
+		listening = repos[0]
+	}
 	st, code := openFor(env, *dbPath, "database", *dbPath)
 	if st == nil {
 		return code
@@ -99,7 +122,7 @@ func runInboxWait(env Env, args []string) int {
 			defer close(done)
 			_ = st.Update(ctx, func(tx *store.Tx) error {
 				return tx.SeeListener(ctx, store.Listener{
-					Session: env.change.Session, Title: listenerTitle(env.change.Cwd), Repo: repos[0],
+					Session: env.change.Session, Title: listenerTitle(env.change.Cwd), Repo: listening,
 					Directory: env.change.Cwd, Agent: env.change.Agent,
 				}, now())
 			})
@@ -130,7 +153,7 @@ func runInboxWait(env Env, args []string) int {
 				}
 				v["held"] = refs
 			}
-			v["waited_seconds"], v["next"] = waited, fmt.Sprintf(inboxNext, again)
+			v["scope"], v["waited_seconds"], v["next"] = *scope, waited, fmt.Sprintf(inboxNext, again)
 			return output(env, encodeIndented(v))
 		}
 		if len(queued) > 0 {
@@ -139,19 +162,25 @@ func runInboxWait(env Env, args []string) int {
 				// Nothing to claim: the answer is what takes it out of the queue.
 				ref := "r" + q.Number
 				return result(map[string]any{
-					"queued": true, "item": "request", "ref": ref, "step": "", "more": len(queued) - 1,
+					"queued": true, "item": "request", "ref": ref, "repos": q.Repos, "step": "", "more": len(queued) - 1,
 					"read": "gad requests get " + q.Number + onDB + " and gad comments list --request " + q.Number + onDB,
 				})
 			}
 			ref := q.Plan + ":" + q.Number
 			return result(map[string]any{
-				"queued": true, "item": "blocker", "ref": ref, "step": q.Step, "more": len(queued) - 1,
-				"start": "gad runs start " + ref + onDB, "read": "gad blockers get " + ref + onDB + " and gad comments list " + q.Plan + onDB,
+				"queued": true, "item": "blocker", "ref": ref, "repo": q.Repo, "step": q.Step, "more": len(queued) - 1,
+				"start": "gad runs start " + ref + onDB, "read": "gad blockers get " + ref + onDB + " and gad comments list --blocker " + ref + onDB,
 			})
 		}
 		left := *limit - now().Sub(start)
 		if left <= 0 {
-			return result(map[string]any{"queued": false})
+			// Its own code, so a session woken by the wait's end can tell from the exit code alone that nothing came,
+			// and wait again without reading the output: one model call fewer per idle wake. Not with held replies,
+			// which the session has to read to ask the user about.
+			if code := result(map[string]any{"queued": false}); code != ExitOK || len(held) > 0 {
+				return code
+			}
+			return ExitIdle
 		}
 		if !pause(ctx, min(*interval, left), beats.C, func() { beat() }) {
 			return fail(env, "inbox wait: stopped after %s", fmt.Sprint(now().Sub(start).Round(time.Second)))

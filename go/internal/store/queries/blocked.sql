@@ -26,7 +26,7 @@ SELECT CAST(plan_id AS TEXT) AS plan_id, COUNT(DISTINCT id) AS n FROM open_block
 -- name: TaskHasLog :one
 -- Whether a task has a Work Log entry: unblocking returns it to in_progress if so, else todo
 --.
-SELECT EXISTS (SELECT 1 FROM notes WHERE task_id = ? AND kind = 'log');
+SELECT EXISTS (SELECT 1 FROM work_log WHERE task_id = ?);
 
 -- name: SetTaskStatus :exec
 -- The sync's status change; updated_at moves, as for any content change. A new status clears where the task was

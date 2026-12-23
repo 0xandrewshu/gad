@@ -16,6 +16,9 @@ usage: gad plans update <plan> [json] [--force]
                      others. For you and the user to read: no task of it starts sooner
   --force            keep task statuses that disagree with their blockers
   created_at         the Created date, YYYY-MM-DD
+  background,        Project Background and Agent Instructions: each section's markdown, whole,
+  instructions       or null to clear it. An agent's change to instructions needs the user's
+                     words: --user-asked "<their words>". The Work Log: gad log create
 id and plan_id can't change. Prints the plan as get does.
 
 example:

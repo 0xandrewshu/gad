@@ -18,12 +18,13 @@ SQLite.
 
 | Command                                              | Does                                                            |
 |------------------------------------------------------|-----------------------------------------------------------------|
-| `gad plans list [--status s] [--stale] [--stale-days N] [--tag t] [--not-tag t] [--priority p]` | Lists stored plans (headers only), oldest `created_at` first, with `repo`, `branch`, `worktree`, `updated_at`, task counts, `open_blockers` and `stale`; in a git repo, only its plans (`--all-repos` for every repo's). `--tag` keeps plans with any of its tags, `--not-tag` drops plans with any of its ([below](#plan-tags)); `--priority highest,high` keeps plans with any of those ([below](#priorities)) |
+| `gad plans list [--status s] [--stale] [--stale-days N] [--tag t] [--not-tag t] [--priority p]` | Lists stored plans (headers only), oldest `created_at` first, with `repo`, `branch`, `worktree`, `updated_at`, task counts, `open_blockers` and `stale`; in a git repo, only its plans (`--all-repos` for every repo's). `--tag` keeps plans with any of its tags, `--not-tag` drops plans with any of its ([below](#plan-tags)); `--priority highest,high` keeps plans with any of those ([below](#priorities)); `--review none\|changed\|current` keeps plans by their review ([below](#reviews)) |
 | `gad plans get <plan-id> --json [--as-of <change>]`  | Prints a stored plan as JSON, for scripts and `jq`; refused without `--json` (read a plan with `plans render`) |
 | `gad plans create [json]`                            | Starts a plan from a title, or stores a plan document           |
 | `gad plans update <plan-id> [json]`                  | Re-imports a whole document, or changes the header fields given |
 | `gad plans tag <plan> <tag>… [--remove]`             | Adds tags to a plan, keeping its others, or takes them off ([below](#plan-tags)) |
 | `gad plans tags [--all-repos]`                       | Lists the tags this repo's plans carry, with how many carry each, the most used first |
+| `gad plans review <plan> [--clear] [--ai --model m]`  | Records that the user reviewed the plan now, or with `--ai` that an AI did; `--clear` takes it away ([below](#reviews)) |
 | `gad plans delete <plan-id>…`                        | Deletes plans with their phases and tasks, all or none          |
 | `gad plans create [--slug s] < plan.md`              | Stores a new plan written as markdown ([below](#writing-without-a-file-markdown-on-stdin)) |
 | `gad plans copy <plan> <new-slug>`                   | Saves a copy to try something in, when the user asks ([below](history.md#a-copy-of-a-plan)) |
@@ -38,12 +39,14 @@ SQLite.
 | `gad sync pull <plan-id> [--dir plans]`              | Writes the plan's markdown file from SQLite                     |
 | `gad sync pull --all [dir]`                          | Writes the file of every active plan of the repo you're in, all or none |
 | `gad serve [--port N] [--api-port N]`                | Shows the plans in a web page, at http://127.0.0.1:8989, until Ctrl-C |
+| `gad respond [--scope repo] [-- <claude args>]`      | Opens a Claude Code session in this folder that listens for your replies on the page (`/gad-respond`), with an auto-compact window of 200k tokens; `--dry-run` prints the command ([history](history.md#waiting-for-the-users-reply)) |
 | `gad daemon start` / `restart` / `stop` / `status`   | Keeps `gad serve` running in the background, also after a login ("Running it in the background", below) |
-| `gad skills install [--project] [--replace]`         | Writes gad's agent skills to `~/.claude/skills/`, or the repo's ("Skills", below) |
+| `gad skills install [--scope repo] [--replace] --yes` | Writes gad's agent skills to `~/.claude/skills/`, or the repo's ("Skills", below); `--check` |
 | `gad phases list <plan-id>`                          | Lists a plan's phases, in Task List order                       |
 | `gad phases get` / `create` / `update` / `delete`    | As for tasks; a new slug renumbers the phase's tasks; `delete --force` takes its tasks too |
-| `gad notes list <plan-id> [--kind k] [--task id]`    | Lists a plan's notes (every section's text), in plan order      |
-| `gad notes get` / `create` / `update` / `delete`     | As for tasks: single or bulk (`{"notes": […]}`), `--dry-run`    |
+| `gad log create <plan> [json]`                       | Adds a Work Log entry, `{"task": "1.2", "body": "…"}`, outside a task's finish |
+| `gad notes list <plan-id> [--kind k] [--task id]`    | Lists a plan's notes (Project Background, Agent Instructions, the Work Log) |
+| `gad notes get` / `create` / `update` / `delete`     | As for tasks: single or bulk (`{"notes": […]}`), `--dry-run`. The old name: each warns, and it goes in a later release |
 | `gad blockers list [<plan-id>] [--kind k] [--open]`  | Lists blockers, every plan's of the repo you're in without an ID (`--all-repos`); `--kind user --open` is what waits on you |
 | `gad blockers get` / `create` / `update` / `delete`  | As for tasks; `update` with an `outcome` records an answer (a question or action) or resolves the blocker; `review` closes it |
 | `gad links list <plan-id> [--kind k] [--task id]`    | Lists a plan's links, and related links to it from other plans  |
@@ -51,7 +54,7 @@ SQLite.
 | `gad artifacts list <plan-id> [--kind k] [--task id]` | Lists a plan's files and web pages, in label order             |
 | `gad artifacts get` / `create` / `update` / `delete` | As for tasks: single or bulk (`{"artifacts": […]}`), `--dry-run`. `create` gives the label (`note-1`, shown as Note 1); `--dir` is where files are looked for |
 | `gad artifacts import <dir>`                         | Gives gad the text of each plan file in dir it has none of ([below](#moving-off-a-plans-repo)) |
-| `gad comments list <plan-id>`, `--request <number>`  | Lists what you and agents wrote on a plan's questions and blockers, or a request's conversation, oldest first |
+| `gad comments list <plan-id>`, `--blocker <plan>:B2`, `--request <number>` | Lists what you and agents wrote on a plan's questions and blockers, one question's thread, or a request's conversation, oldest first |
 | `gad comments get` / `create` / `update` / `delete`  | As for tasks: single or bulk (`{"comments": […]}`), `--dry-run`; a comment is named by its ID. `create` with `request_id` writes on a request: an agent gives `parent_id`, the message it answers |
 | `gad changes list <plan-id>`                         | Lists every change to a plan: who, where, which command, rows   |
 | `gad changes undo <change-id>…`                      | Takes back what changes did, and keeps later work; `--of-session` for all of a session's ([below](history.md#undo)) |
@@ -77,7 +80,7 @@ SQLite.
 | `gad requests apply` / `discard <number> [<json>]`   | Makes a draft's changes (the user's: an agent's session is refused), or drops them; each takes the `updated_at` it was read at |
 | `gad requests reopen` / `retry <number>`             | Checks a finished request again, or one whose plans moved                  |
 | `gad requests unlink <number> <plan>`                | Takes a plan off a request                                      |
-| `gad inbox wait [--repo r] [--limit 1h]`             | Waits (and tells the page that it listens) until the user's reply to a question, or their message on a request, is queued for an agent in this repo, then prints where it is ([below](history.md#several-agents-on-one-plan)) |
+| `gad inbox wait [--scope repo] [--limit 50m]`        | Waits (and tells the page that it listens) until the user's reply to a question, or their message on a request, is queued for an agent in any repo (or with `--scope repo` or `--repo r`, in one), then prints where it is ([below](history.md#several-agents-on-one-plan)) |
 | `gad tasks list [<plan-id>] [--phase id] [--status s]` | Lists a plan's tasks in plan order (`--kind todo` or `all`; `--blocked`, `--ready`); with no plan, every active plan's of the repo you're in (`--plan-status` and `--all-repos` for others) |
 | `gad tasks next [<plan-id>]`                         | The task to work on next, and the ones passed over with their blockers; with no plan, one pick per active plan of the repo you're in (`--all-repos`), leaving out plans with no open tasks |
 | `gad tasks start <task>`                             | Begins a task: marks it in progress, and prints all there is on it and the steps to take ([below](history.md#working-on-a-task)) |
@@ -121,7 +124,9 @@ follows.
 - `plans update` takes either a full plan document (anything with a `plan` key), which
   replaces the plan's phases and tasks, or a partial object of header fields: `slug`, `title`,
   `objective` (`null` clears it), `created_at` (the **Created** date, which its line in the header
-  follows), `status`, `tags`, `priority`, and `repo`, `branch` and `worktree` (below). A whole document whose
+  follows), `status`, `tags`, `priority`, `repo`, `branch` and `worktree` (below), and `background` and
+  `instructions`, the two sections, each its markdown whole or `null` to clear it. Any other section, by key or
+  heading, is refused, naming where its text goes. A whole document whose
   `created_at` is `null` keeps the stored date.
 - `tasks create` takes `phase_id` and `title`, plus optional `id` (generated if left out),
   `plan_id`, `slug` (default: the phase's next number), `status` (default `todo`), `priority`
@@ -139,7 +144,7 @@ follows.
   can be edited and sent back; any other value is an error. The same goes for the fields gad works
   out: a blocker's `status`, `step`, `open` and refs, a link's `from_ref`, `orphan` and `to_ref` (to a
   stored target), an artifact's `label`, a plan's `copy_of`, and a task's `worked_in` as printed.
-  `plans list`'s `counts`, `open_blockers`, `stale` and `updated_at` are ignored instead, since they
+  `plans list`'s `counts`, `open_blockers`, `stale`, `review` and `updated_at` are ignored instead, since they
   change as agents work.
 - Task output ends with `created_at` and `updated_at`; plan documents have neither. Send
   `updated_at` back on `update` or `delete` and the command fails, changing nothing, if the task
@@ -176,21 +181,27 @@ keeps their header rows alone. `convert` refuses a plan without them: it exits 4
 and puts a draft of both on stderr, guessed from the Task List's Brief comments and the header,
 for you to check, complete and append.
 
-`convert` reads every section, not just the Task List: the rest becomes notes (Background
-paragraphs, Task Breakdown entries, Work Log entries, and so on) and Future to-dos become tasks
-of kind `todo`, so no text is lost. The one section it doesn't read is `## Task Update Workflow`: gad writes
+`convert` reads every section, not just the Task List: Project Background, Agent Instructions and the Work Log
+become notes, Task Breakdown entries become their tasks' fields, and Future to-dos become tasks of kind `todo`. That
+is all the text a plan keeps. gad writes the rest itself (the header, the headings, each section's opening lines from
+the template), and a save refuses any other text, such as a section of the plan's own, and names it, so nothing is
+dropped unseen: move it into one of those sections, or into a note artifact. The one section it doesn't read is
+`## Task Update Workflow`: gad writes
 that itself, the same in every plan (`go/internal/mdplan/workflow.md`) but not on its web page, and warns when a file's says something
-else. Plans stored before that keep their copy of it in the database, as notes of kind `workflow`, which aren't shown. A
+else. A
 plan's own rules for agents go in `## Agent Instructions`, which renders right after the workflow, wherever it was
 added, and which `gad tasks start` prints as `plan_instructions`. They're the user's: an agent's write that adds,
 changes or deletes one is refused unless it sends the user's own words asking for it, `--user-asked "<words>"` (at
 least two words; gad can't see the conversation, so it checks only that they're there, and doesn't record them). A plan has no notes section: a note is an artifact
-(`gad artifacts create` with kind `note` and its `text`). A file's `## Additional Notes`, from before, is read as a
-section of its own with a warning (dropped when empty), and `gad notes` refuses it. A Task Breakdown entry for one task that holds only the four
-labelled fields becomes that task's fields instead (below). Markdown that `render` wrote carries each item's ID in an
+(`gad artifacts create` with kind `note` and its `text`). A file's `## Additional Notes`, from before, is refused
+unless it's empty. The release that started keeping a plan's text this way moved each stored plan's other text into a
+note artifact of that plan, "Sections moved from the plan". Markdown that `render` wrote carries each item's ID in an
 HTML comment naming its type (`<!-- gad:task:<id> -->`, invisible when viewed), and `convert`
 keeps those IDs. The type is the row's: `plan` (the title), `phase`, `task`, `todo` (a Future
-to-do), `blocker`, `link`, or `note` for everything else. A comment whose type doesn't fit its
+to-do), `blocker`, `link`, `log` (a Work Log entry; `note` there, from older files, is still read), or `note` for
+everything else. `## Project Background` and `## Agent Instructions` are known by their name, not a row's ID: their
+heading ends with `<!-- gad:section:background -->` or `<!-- gad:section:instructions -->`, which belongs on that
+heading only (an older `gad:note:` comment there is still read). A comment whose type doesn't fit its
 row is an error naming the line; to move a to-do into the Task List, move its line and retype
 its comment `gad:task:` (and the reverse). The older untyped form, `<!-- gad:<id> -->`, is an
 error too: re-render such a file from the database with `gad sync pull <plan> --discard`. That
@@ -198,12 +209,12 @@ replaces the file, so first push its edits with a gad built before typed comment
 comments by hand as the error says.
 Hand-written markdown has none, so its first `convert` makes new ones. To re-import edited
 markdown, pass it to `plans update` with the stored plan's ID. It keeps that ID, matches phases
-and tasks by ID, then by slug, and notes by ID, then by content, keeping their stored IDs too.
+and tasks by ID, then by slug, and Work Log entries by ID, then by content, keeping their stored IDs too.
 Rows the markdown no longer has, including tasks added with `tasks create`, are deleted:
 
 ```sh
 gad plans convert go/testdata/plans/basic.md | gad plans update <plan-id> >/dev/null
-# saved basic (<plan-id>): 2 phases, 4 tasks (12 existing IDs kept) (no changes)
+# saved basic (<plan-id>): 2 phases, 4 tasks (6 existing IDs kept) (no changes)
 ```
 
 ## Creating and editing a plan: sync push
@@ -293,9 +304,9 @@ gad tasks get 2026-12-01-demo:1.2 --markdown > task.md     # edit it, then
 gad tasks update < task.md
 gad tasks create 2026-12-01-demo:2 < new-tasks.md          # into phase 2
 gad plans search 2026-12-01-demo "archive folder"          # which tasks and notes have it
-gad plans render 2026-12-01-demo --section "Project Background" > section.md
-gad notes update < section.md
-printf '## Work Log\n\n### Task 1.2\n\n- Done.\n' | gad notes create 2026-12-01-demo
+gad plans render 2026-12-01-demo --section "Project Background"   # then, edited, as JSON:
+gad plans update 2026-12-01-demo '{"background": "…"}'     # the whole section
+gad log create 2026-12-01-demo '{"task": "1.2", "body": "- Done."}'
 gad plans replace 2026-12-01-demo '{"old": "archive folder", "new": "archive repo"}' --all
 ```
 
@@ -321,11 +332,9 @@ A task is a heading and labelled lines, in any order. Several in one input are s
   resolve it.
 - **A new task** has no comment in its heading, and no number is needed: `### <title>` gets the
   phase's next one. **Blocks** names tasks of the plan that are to wait on it.
-- **Entry** stands for the four fields in a task whose Task Breakdown entry has labels of its own.
-  It's free text up to the end. Once it has only the four labels, it's stored as fields.
-- **Sections:** a part that starts with `## <title>` is the whole section, so a block of text that you
-  take out is deleted. `notes create` adds to the end of a section, or makes the section. Blockers,
-  Links and Artifacts have their own commands.
+- **Sections:** Project Background and Agent Instructions aren't markdown parts: each is set whole as JSON, with
+  `gad plans update <plan> '{"background": "…"}'`, so text that you take out is deleted. A Work Log entry is added
+  with `gad log create`. Blockers, Links and Artifacts have their own commands.
 - **The version** in the first line is the plan's when you read the part. gad compares with the plan
   as it was then, so only what you changed is saved, and what others changed since is kept. When you
   both changed the same field or note, nothing is saved, and the error ends with the part as it is
@@ -386,6 +395,25 @@ Reuse a tag other plans have (`gad plans tags --all-repos` lists them, with how 
 before making a near-twin of it. A change of tags is in the plan's history, and undoes, like any
 other.
 
+## Reviews
+
+A plan records when the user last reviewed it, and when an AI last did and with which model. `plans list` prints them
+in each plan's `review`, with how many changes to the plan's text came after each: a title, a task's text, a section,
+a question's text, a link or an artifact. A task's status, an answer, a comment or a Work Log entry isn't one.
+
+```sh
+gad plans review <plan> --user-asked "I read it, looks good"   # the user's review, now
+gad plans review <plan> --clear --user-asked "mark it unread"    # not reviewed again
+gad plans review <plan> --ai --model opus_5.5                    # an AI's review, by the review skill
+gad plans list --review changed                                  # none, changed or current
+```
+
+- **Shown only.** Nothing waits on a review: agents can start a plan nobody reviewed.
+- **The user's review is theirs.** An agent records it, or clears it, only when the user says so in the chat, and sends
+  their words with `--user-asked`, as for a plan's Agent Instructions.
+- `plans update` takes the same as header fields: `{"reviewed": true}`, `{"reviewed": false}`, and
+  `{"ai_review_model": "opus_5.5"}` or `null`. Setting one moves no `updated_at`; history records it, so it undoes.
+
 ## Priorities
 
 Tasks, plans, blockers (questions, actions and waits) and requests each have a `priority`: `highest`, `high`, `medium`,
@@ -430,8 +458,8 @@ gad phases update 00000000-0000-7000-8000-000000000002 '{"slug": "4"}'
 gad phases delete 00000000-0000-7000-8000-000000000005 --force
 ```
 
-Renumbering rewrites the task numbers, and the titles of notes about those tasks (Task Breakdown
-and Work Log headings); blockers and links follow by ID. Other text that names an old number
+Renumbering rewrites the task numbers, the Task Breakdown headings, and the titles of Work Log entries about those
+tasks; blockers and links follow by ID. Other text that names an old number
 isn't rewritten: a warning counts it.
 
 ## Artifacts: a plan's files and web pages
@@ -624,7 +652,7 @@ blocker, so a comment on one has its `blocker_id`. A comment may reply to anothe
 ```sh
 gad comments create '{"task_id": "basic:1.2", "body": "Option B needs a migration."}'
 gad comments create '{"parent_id": "<comment-id>", "body": "Then A."}'   # on the same task
-gad comments list basic --task 1.2
+gad comments list basic
 ```
 
 - **gad fills in who posted it and where:** actor, agent, session, host, repo and directory. Without
@@ -658,9 +686,10 @@ task (`### Task 1.2 — …`) holding only those labels, each once, in any order
 **Verification**: go test ./internal/store
 ```
 
-The heading stays a note, since it often isn't the task's title. When it is, a new title from `gad tasks update` changes it too. Any other entry (for a phase or
-several tasks, with labels of its own such as `**Decision (…)**:`, or with text before the first
-label) stays one note, word for word. If it has some of the four labels, gad warns, and says why they aren't read. A task has fields or such a note, never both. `render`
+The heading is the task's number and title, so a new title from `gad tasks update` changes it too. Any other entry (for
+a phase or several tasks, with labels of its own such as `**Decision (…)**:`, or with text before the first label) is
+refused when the plan is saved, with why its labels aren't read: put the text in the four fields, or in a note
+artifact. `render`
 writes the fields in that order, leaves out the empty ones, always says "Unknowns / risks"
 (older plans' "Unknowns / blockers" is read too), and puts a blank line before a label only when
 the value above it ends in a list, table or code block.
@@ -678,32 +707,33 @@ gad tasks list 00000000-0000-7000-8000-000000000001 --fields
 gad plans render 00000000-0000-7000-8000-000000000001
 ```
 
-Refused, with the reason: an empty value (send `null`), a field on a to-do, and a field on a task
-whose entry is free text (1.1 in `basic`); the error names the note to empty first. On a
-`sync push`, each field merges on its own.
+Refused, with the reason: an empty value (send `null`) and a field on a to-do. On a `sync push`, each field merges
+on its own.
 
-## Notes
+## Sections and the Work Log
 
-A note is one block of a plan's text: a section heading, a Task Breakdown entry, a Work Log entry,
-a paragraph of Project Background. The `notes` commands work like the `tasks` ones, single or
-bulk, and also take markdown ([above](#writing-without-a-file-markdown-on-stdin)), where a whole section can be reordered.
+A plan's text outside its tasks is its Project Background, its Agent Instructions and its Work Log. The two sections
+are set whole, each its markdown or `null` to clear it, and an entry is added last in the Work Log:
 
 ```sh
-gad notes create '{"plan_id": "<plan-id>", "kind": "log", "task_id": "<task-id>", "body": "- **1.2**: done"}'
-gad notes list <plan-id> --kind log
-gad notes update <note-id> '{"body": "- **1.2**: done, tests pass"}'
+gad plans update <plan> '{"background": "Why the plan exists."}'
+gad plans update <plan> '{"instructions": "Ask before pushing."}' --user-asked "add: ask me before you push"
+gad log create <plan> '{"task": "1.2", "body": "- **1.2**: done"}'   # task and title are optional
 ```
 
-A new note goes last in its section; changing its `kind` moves it, last in the new section. Its
-slug is derived at every save: `<kind>_task_<task>` for a note about a task (`log_task_1.2`, then
-`log_task_1.2_2`), else `<kind>_<n>` in section order (`background_1`). `notes delete` prints
-what it deleted, which `notes create` takes back, IDs and all.
+An agent's change to Agent Instructions needs the user's words (`--user-asked`). They're named by the plan and the
+section, `<plan>:background` and `<plan>:instructions`; a Work Log entry's slug is derived at every save:
+`log_task_<task>` for one about a task (`log_task_1.2`, then `log_task_1.2_2`), else `log_<n>` in order. A "note" is
+otherwise a note artifact (`gad artifacts create` with kind `note`).
 
-Task Breakdown, Work Log and Future to-dos each open with a few lines from the plan template
-saying what the section holds. A plan that has none, such as one created from a JSON document,
-gets them when it's saved: stored notes of that section's kind (`breakdown`, `log`, `todos`),
-ahead of its entries, so they render with IDs and a push of the render changes nothing. A section
-whose own opening text (a note with no title and no task) is already there keeps it.
+`gad notes` is the old name of these commands, and goes in a later release: each still runs, with a warning. Its
+commands work like the `tasks` ones, single or bulk, with kinds `background`, `instructions` and `log`. They're also
+the only way, for now, to change or delete a Work Log entry (`gad notes update <entry> '{"body": "…"}'`,
+`gad notes delete <entry>`).
+
+Task Breakdown, Work Log and Future to-dos each open with a few lines from the plan template saying what the section
+holds. gad writes them itself and doesn't store them. A Work Log whose own opening text (an entry with no title and
+no task) is there shows that instead.
 
 ## History
 
@@ -1096,21 +1126,31 @@ read, such as a private one without a token, says why in its place, and the comm
 ## Skills
 
 ```sh
-gad skills install             # write gad's skills to ~/.claude/skills/
-gad skills install --dry-run   # only say what it would write
-gad skills install --project   # to the git repo's .claude/skills/ instead
-gad skills install --replace   # also replace the skills that differ from gad's
+gad skills install                      # only say what it would write to ~/.claude/skills/
+gad skills install --yes                # write gad's skills there (--scope global, the default)
+gad skills install --scope repo --yes   # to the git repo's .claude/skills/ instead
+gad skills install --replace --yes      # also replace the skills that differ from gad's
+gad skills install --check              # are the installed skills up to date?
 ```
+
+Without `--yes` it writes nothing: it lists what it would do and ends with the command that does it. (`--dry-run`
+does the same, and wins over `--yes`.) That's unlike other commands that write, which write unless given
+`--dry-run`: this one writes into a folder of yours, where a skill you've edited could be replaced.
 
 It writes the skills this gad was built with, one folder each: the plan skills, `move-on` and `audit-friction`. A skill
 folder that's there already and the same is left alone; one that differs, by your own edits or another gad's version,
 is skipped and named, until you run it with `--replace`, which replaces those folders whole. It never touches other
 folders there. Each skill is written to a temporary folder beside it and renamed into place.
 
-The skills don't update with gad: after `gad update`, run `gad skills install` again, with `--replace` for the skills
+The skills don't update with gad: after `gad update`, run `gad skills install --yes` again, with `--replace` for the skills
 the new gad changed (it replaces your edits to those too). A script that lost its executable bit counts as changed. With `--json` it prints
 `{"dir", "skills": [{"name", "outcome"}], "dry_run"}`, each outcome `installed`, `unchanged`, `replaced` or
 `skipped`. The skills are a copy of the repo's `.claude/skills/` in `go/internal/skills/files` (`make generate`).
+
+`--check` writes nothing: it says whether each skill is `missing`, `differs` (by your edits or another gad's version)
+or `up_to_date`, and the command that installs the missing ones or replaces the others. Like `gad db migrate --check`,
+it exits 0 either way: with `--json`, `{"dir", "skills": [{"name", "state"}], "pending"}`, where `pending` is true when
+any skill isn't up to date.
 
 ## Uninstall
 

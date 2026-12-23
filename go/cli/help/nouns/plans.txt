@@ -1,16 +1,17 @@
 plans (a whole plan as one document):
-  list [--status s] [--stale] [--tag t]     headers, task counts and staleness, oldest first
-  get <plan> [--as-of <change>]             the plan as JSON; --as-of: as it was after a change
-  create [json]                             {"title", …} from the template, a document, or markdown
-  copy <plan> <new-slug>                    a copy to try something in
+  list [--status s] [--stale] [--tag t]     headers, counts, reviews, staleness
+  get <plan> [--as-of <change>]             the plan as JSON, or as it was after a change
+  create [json]                             from a title, a document or markdown
+  copy <plan> <new-slug>                    a copy to try things in
   replace <plan> [json] [--all]             a few words of its text
   update <plan> [json]                      a whole document, or header fields (status, priority)
-  tag <plan> <tag>… [--remove]              add tags to a plan, or take them off
+  tag <plan> <tag>… [--remove]              add or remove tags
   tags                                      the tags in use, with counts
+  review <plan> [--clear] [--ai --model m]  record your review, or an AI's
   delete <plan>…                            with its phases, tasks and the rest
-  convert [--slug s] [file.md]              a markdown plan as JSON on stdout
+  convert [--slug s] [file.md]              a markdown plan as JSON
   render <plan> [--section s] | [json]      a plan, or one section, as markdown
   search [<plan>] "<text>"                  the lines with a text
   validate <file.md>…                       check markdown plans round-trip
-  files [<plan>] [--dir plans]              supporting files and broken links, or orphans
+  files [<plan>] [--dir plans]              supporting files, broken links, orphans
 details: gad plans <verb> --help

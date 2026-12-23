@@ -120,7 +120,7 @@ seconds (its daemon has no free slot, say), or when its daemon goes silent befor
 
 A daemon declines a job when it has no checkout of the repo, or Claude Code isn't installed there. `serve.agents =
 false` (the default) in the server's global config stops step 3: the server then runs no agents at all, and a
-reply that no daemon takes waits for an agent session that runs `/gad-respond`. Step 3 needs no daemon
+reply that no daemon takes waits for an agent session that listens (`gad respond`, or `/gad-respond`). Step 3 needs no daemon
 anywhere: a server that none has polled runs agents itself, and a question it can't run comes back to you at once.
 
 **While it runs,** the question shows the machine, under its title and in the list, and **Stop** reaches the daemon at

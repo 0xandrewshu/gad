@@ -36,6 +36,10 @@ var noHistory = map[string]string{
 // record checking_until, which only says how far a question's check is.
 var derivedColumns = map[string][]string{"blockers": {"status", "step", "checking_until"}}
 
+// sectionColumns are the plans columns that the history records as items of their own, entity plan_sections, one per
+// column (TestHistoryHasPlanSections), so that a section's edit isn't a copy of every other.
+var sectionColumns = []string{"background", "instructions"}
+
 const addHistory = "(docs/guidelines/schema.md, Log tables)"
 
 // TestHistoryHasEveryColumn writes a row to every table, with a value in every column, and checks that the
@@ -169,7 +173,7 @@ func historyGaps(t *testing.T, s *Store) []string {
 	columnsOf, stored := map[string][]string{}, map[string]map[string]string{}
 	for _, table := range tables {
 		columns := slices.DeleteFunc(strs("SELECT name FROM pragma_table_info(?) ORDER BY cid", table), func(c string) bool {
-			return slices.Contains(derivedColumns[table], c)
+			return slices.Contains(derivedColumns[table], c) || table == "plans" && slices.Contains(sectionColumns, c)
 		})
 		row := map[string]string{}
 		var marks []string
@@ -289,4 +293,71 @@ func historyGaps(t *testing.T, s *Store) []string {
 		}
 	}
 	return gaps
+}
+
+// TestHistoryHasPlanSections: each of a plan's sections is recorded alone, as entity plan_sections with row_id
+// "<plan id>/<column>", on insert, update, delete and in the baseline, and an undo puts it back or takes it away.
+func TestHistoryHasPlanSections(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.DB().Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	items := func(from string) string {
+		t.Helper()
+		var v sql.NullString
+		q := `SELECT group_concat(row_id || ' ' || op || ' ' || coalesce(json_extract(row, '$.body'), 'null'), '; ') FROM (
+			SELECT row_id, op, row FROM ` + from + ` WHERE entity = 'plan_sections' ORDER BY row_id)`
+		if err := s.DB().QueryRow(q).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v.String
+	}
+	exec(`INSERT INTO plans (id, slug, title, background, instructions, updated_at) VALUES ('p', 'p', 'P', 'bg', 'in', 'now')`)
+	if got := items("change_pending"); got != "p/background create bg; p/instructions create in" {
+		t.Errorf("insert: %s", got)
+	}
+	exec(`DELETE FROM change_pending`)
+	exec(`UPDATE plans SET background = 'bg 2', title = 'P 2'`)
+	if got := items("change_pending"); got != "p/background update bg 2" {
+		t.Errorf("update of background: %s", got)
+	}
+	exec(`DELETE FROM change_pending`)
+	exec(`UPDATE plans SET instructions = NULL`)
+	if got := items("change_pending"); got != "p/instructions update null" {
+		t.Errorf("instructions cleared: %s", got)
+	}
+	exec(`DELETE FROM change_pending`)
+	exec(`UPDATE plans SET instructions = 'in'`)
+	exec(`DELETE FROM change_pending`)
+	exec(`DELETE FROM plans`)
+	if got := items("change_pending"); got != "p/background delete bg 2; p/instructions delete in" {
+		t.Errorf("delete: %s", got)
+	}
+	exec(`DELETE FROM change_pending`)
+	exec(`INSERT INTO plans (id, slug, title, background, updated_at) VALUES ('p', 'p', 'P', 'bg', 'now')`)
+	exec(`DELETE FROM change_pending`)
+	if err := s.Update(ctx, func(*Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := items("change_items"); got != "p/background create bg" {
+		t.Errorf("baseline: %s", got)
+	}
+	err := s.Update(ctx, func(tx *Tx) error {
+		if err := restorers(tx.q)["plan_sections"](ctx, `{"plan_id": "p", "field": "instructions", "body": "back"}`); err != nil {
+			return err
+		}
+		return deleters(tx.q)["plan_sections"](ctx, "p/background")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bg sql.NullString
+	var in string
+	if err := s.DB().QueryRow(`SELECT background, instructions FROM plans`).Scan(&bg, &in); err != nil || bg.Valid || in != "back" {
+		t.Errorf("after the undo's writes: background %v, instructions %q, %v; want none, and back", bg, in, err)
+	}
 }

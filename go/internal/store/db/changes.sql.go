@@ -23,12 +23,44 @@ func (q *Queries) AnyChange(ctx context.Context) (bool, error) {
 	return found, err
 }
 
+const changeHasEntity = `-- name: ChangeHasEntity :one
+
+SELECT EXISTS (SELECT 1 FROM change_items WHERE change_id = ? AND entity = ?)
+`
+
+type ChangeHasEntityParams struct {
+	ChangeID string
+	Entity   string
+}
+
+// the order they were written: an id from a clock that went back sorts early
+// Whether a change wrote rows of a table: an undo refuses one that wrote notes, which are gone.
+func (q *Queries) ChangeHasEntity(ctx context.Context, arg ChangeHasEntityParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, changeHasEntity, arg.ChangeID, arg.Entity)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const clearPending = `-- name: ClearPending :exec
 DELETE FROM change_pending
 `
 
 func (q *Queries) ClearPending(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, clearPending)
+	return err
+}
+
+const clearPlanSection = `-- name: ClearPlanSection :exec
+UPDATE plans SET
+  background = CASE WHEN ?1 = id || '/background' THEN NULL ELSE background END,
+  instructions = CASE WHEN ?1 = id || '/instructions' THEN NULL ELSE instructions END
+WHERE id = substr(CAST(?1 AS TEXT), 1, instr(CAST(?1 AS TEXT), '/') - 1)
+`
+
+// Takes away one of a plan's sections, named by its plan_sections row ID "<plan id>/<field>".
+func (q *Queries) ClearPlanSection(ctx context.Context, rowID string) error {
+	_, err := q.db.ExecContext(ctx, clearPlanSection, rowID)
 	return err
 }
 
@@ -244,6 +276,34 @@ func (q *Queries) LastSessionChange(ctx context.Context, arg LastSessionChangePa
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const listBaselineChanges = `-- name: ListBaselineChanges :many
+SELECT id FROM changes WHERE command = 'baseline'
+`
+
+// The store's own changes that record rows as they were (the first one of all, and an upgrade's): no one's edit.
+func (q *Queries) ListBaselineChanges(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listBaselineChanges)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listBlockerHistory = `-- name: ListBlockerHistory :many
@@ -516,6 +576,56 @@ ORDER BY change_items.change_id, change_items.id
 // The items of one workspace's changes, in change order, then write order.
 func (q *Queries) ListChangeItemsByWorkspace(ctx context.Context, workspaceID sql.NullString) ([]ChangeItem, error) {
 	rows, err := q.db.QueryContext(ctx, listChangeItemsByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChangeItem{}
+	for rows.Next() {
+		var i ChangeItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChangeID,
+			&i.PlanID,
+			&i.Entity,
+			&i.RowID,
+			&i.Op,
+			&i.Row,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChangeItemsOfRowsSince = `-- name: ListChangeItemsOfRowsSince :many
+SELECT id, change_id, plan_id, entity, row_id, op, "row", created_at FROM change_items
+WHERE change_items.plan_id = ?1
+  AND change_items.entity || '/' || change_items.row_id IN (
+    SELECT later.entity || '/' || later.row_id FROM change_items later
+    WHERE later.plan_id = ?1 AND later.created_at > ?2
+  )
+ORDER BY change_id, id
+`
+
+type ListChangeItemsOfRowsSinceParams struct {
+	PlanID string
+	Since  string
+}
+
+// Tx.ChangesSince: every item of the plan's rows that changed after a time, earlier ones too (an update is compared with
+// the row before it), in change order, then write order. The rows' keys are built once; the plan's items come from the
+// index change_items_plan_change.
+func (q *Queries) ListChangeItemsOfRowsSince(ctx context.Context, arg ListChangeItemsOfRowsSinceParams) ([]ChangeItem, error) {
+	rows, err := q.db.QueryContext(ctx, listChangeItemsOfRowsSince, arg.PlanID, arg.Since)
 	if err != nil {
 		return nil, err
 	}
@@ -1138,19 +1248,6 @@ func (q *Queries) RestoreLink(ctx context.Context, row string) error {
 	return err
 }
 
-const restoreNote = `-- name: RestoreNote :exec
-INSERT INTO notes (id, plan_id, task_id, slug, title, kind, body, rank, created_at, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.kind'), json_extract(r.value, '$.body'), json_extract(r.value, '$.rank'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
-FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, slug = excluded.slug, title = excluded.title, kind = excluded.kind, body = excluded.body, rank = excluded.rank, created_at = excluded.created_at, updated_at = excluded.updated_at
-`
-
-// Makes a notes row what an item's row says: adds it, or replaces every column of the one with its id.
-func (q *Queries) RestoreNote(ctx context.Context, row string) error {
-	_, err := q.db.ExecContext(ctx, restoreNote, row)
-	return err
-}
-
 const restorePhase = `-- name: RestorePhase :exec
 INSERT INTO phases (id, plan_id, slug, title, created_at, updated_at)
 SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
@@ -1165,15 +1262,30 @@ func (q *Queries) RestorePhase(ctx context.Context, row string) error {
 }
 
 const restorePlan = `-- name: RestorePlan :exec
-INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, inserted_at, tags, priority, updated_at)
-SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.inserted_at'), json_extract(r.value, '$.tags'), coalesce(json_extract(r.value, '$.priority'), (SELECT was.priority FROM plans was WHERE was.id = json_extract(r.value, '$.id')), 'medium'), json_extract(r.value, '$.updated_at')
+INSERT INTO plans (id, slug, title, objective, status, repo, branch, worktree, created_at, inserted_at, tags, priority, last_human_review_at, last_ai_review_at, last_ai_review_model, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.objective'), json_extract(r.value, '$.status'), json_extract(r.value, '$.repo'), json_extract(r.value, '$.branch'), json_extract(r.value, '$.worktree'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.inserted_at'), json_extract(r.value, '$.tags'), coalesce(json_extract(r.value, '$.priority'), (SELECT was.priority FROM plans was WHERE was.id = json_extract(r.value, '$.id')), 'medium'), CASE WHEN json_type(r.value, '$.last_human_review_at') IS NULL THEN (SELECT was.last_human_review_at FROM plans was WHERE was.id = json_extract(r.value, '$.id')) ELSE json_extract(r.value, '$.last_human_review_at') END, CASE WHEN json_type(r.value, '$.last_ai_review_at') IS NULL THEN (SELECT was.last_ai_review_at FROM plans was WHERE was.id = json_extract(r.value, '$.id')) ELSE json_extract(r.value, '$.last_ai_review_at') END, CASE WHEN json_type(r.value, '$.last_ai_review_model') IS NULL THEN (SELECT was.last_ai_review_model FROM plans was WHERE was.id = json_extract(r.value, '$.id')) ELSE json_extract(r.value, '$.last_ai_review_model') END, json_extract(r.value, '$.updated_at')
 FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
-ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, inserted_at = excluded.inserted_at, tags = excluded.tags, priority = excluded.priority, updated_at = excluded.updated_at
+ON CONFLICT (id) DO UPDATE SET slug = excluded.slug, title = excluded.title, objective = excluded.objective, status = excluded.status, repo = excluded.repo, branch = excluded.branch, worktree = excluded.worktree, created_at = excluded.created_at, inserted_at = excluded.inserted_at, tags = excluded.tags, priority = excluded.priority, last_human_review_at = excluded.last_human_review_at, last_ai_review_at = excluded.last_ai_review_at, last_ai_review_model = excluded.last_ai_review_model, updated_at = excluded.updated_at
 `
 
-// Makes a plans row what an item's row says: adds it, or replaces every column of the one with its id.
+// Makes a plans row what an item's row says: adds it, or replaces every column of the one with its id. A row recorded
+// before the review times keeps the plan's own: it doesn't say the plan was never reviewed.
 func (q *Queries) RestorePlan(ctx context.Context, row string) error {
 	_, err := q.db.ExecContext(ctx, restorePlan, row)
+	return err
+}
+
+const restorePlanSection = `-- name: RestorePlanSection :exec
+UPDATE plans SET
+  background = CASE WHEN json_extract(CAST(?1 AS TEXT), '$.field') = 'background' THEN json_extract(CAST(?1 AS TEXT), '$.body') ELSE background END,
+  instructions = CASE WHEN json_extract(CAST(?1 AS TEXT), '$.field') = 'instructions' THEN json_extract(CAST(?1 AS TEXT), '$.body') ELSE instructions END
+WHERE id = json_extract(CAST(?1 AS TEXT), '$.plan_id')
+`
+
+// Makes one of a plan's sections what an item's row says (entity plan_sections: plan_id, field, body). A plan that
+// isn't there has nothing to set.
+func (q *Queries) RestorePlanSection(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restorePlanSection, row)
 	return err
 }
 
@@ -1187,6 +1299,19 @@ ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, phase_id = excluded.p
 // Makes a tasks row what an item's row says: adds it, or replaces every column of the one with its id.
 func (q *Queries) RestoreTask(ctx context.Context, row string) error {
 	_, err := q.db.ExecContext(ctx, restoreTask, row)
+	return err
+}
+
+const restoreWorkLog = `-- name: RestoreWorkLog :exec
+INSERT INTO work_log (id, plan_id, task_id, slug, title, body, rank, created_at, updated_at)
+SELECT json_extract(r.value, '$.id'), json_extract(r.value, '$.plan_id'), json_extract(r.value, '$.task_id'), json_extract(r.value, '$.slug'), json_extract(r.value, '$.title'), json_extract(r.value, '$.body'), json_extract(r.value, '$.rank'), json_extract(r.value, '$.created_at'), json_extract(r.value, '$.updated_at')
+FROM (SELECT CAST(?1 AS TEXT) AS value) r WHERE true
+ON CONFLICT (id) DO UPDATE SET plan_id = excluded.plan_id, task_id = excluded.task_id, slug = excluded.slug, title = excluded.title, body = excluded.body, rank = excluded.rank, created_at = excluded.created_at, updated_at = excluded.updated_at
+`
+
+// Makes a work_log row what an item's row says: adds it, or replaces every column of the one with its id.
+func (q *Queries) RestoreWorkLog(ctx context.Context, row string) error {
+	_, err := q.db.ExecContext(ctx, restoreWorkLog, row)
 	return err
 }
 
@@ -1282,18 +1407,6 @@ func (q *Queries) StageAllLinks(ctx context.Context) error {
 	return err
 }
 
-const stageAllNotes = `-- name: StageAllNotes :exec
-INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'notes', plan_id, id, 'create', json_object('id', notes.id, 'plan_id', notes.plan_id, 'task_id', notes.task_id, 'slug', notes.slug, 'title', notes.title, 'kind', notes.kind, 'body', notes.body, 'rank', notes.rank, 'created_at', notes.created_at, 'updated_at', notes.updated_at)
-FROM notes ORDER BY id
-`
-
-// The baseline: every notes row, as a pending create (the triggers' json_object, same columns).
-func (q *Queries) StageAllNotes(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, stageAllNotes)
-	return err
-}
-
 const stageAllPhases = `-- name: StageAllPhases :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
 SELECT 'phases', plan_id, id, 'create', json_object('id', phases.id, 'plan_id', phases.plan_id, 'slug', phases.slug, 'title', phases.title, 'created_at', phases.created_at, 'updated_at', phases.updated_at)
@@ -1306,9 +1419,25 @@ func (q *Queries) StageAllPhases(ctx context.Context) error {
 	return err
 }
 
+const stageAllPlanSections = `-- name: StageAllPlanSections :exec
+INSERT INTO change_pending (entity, plan_id, row_id, op, row)
+SELECT 'plan_sections', s.plan_id, s.plan_id || '/' || s.field, 'create', json_object('plan_id', s.plan_id, 'field', s.field, 'body', s.body)
+FROM (
+  SELECT id AS plan_id, 'background' AS field, background AS body FROM plans
+  UNION ALL SELECT id, 'instructions', instructions FROM plans
+) AS s WHERE s.body IS NOT NULL ORDER BY s.plan_id, s.field
+`
+
+// The baseline: every plan's Project Background and Agent Instructions that it has, as pending creates (the plans
+// triggers' json_object for entity plan_sections).
+func (q *Queries) StageAllPlanSections(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, stageAllPlanSections)
+	return err
+}
+
 const stageAllPlans = `-- name: StageAllPlans :exec
 INSERT INTO change_pending (entity, plan_id, row_id, op, row)
-SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'inserted_at', plans.inserted_at, 'tags', plans.tags, 'priority', plans.priority, 'updated_at', plans.updated_at)
+SELECT 'plans', id, id, 'create', json_object('id', plans.id, 'slug', plans.slug, 'title', plans.title, 'objective', plans.objective, 'status', plans.status, 'repo', plans.repo, 'branch', plans.branch, 'worktree', plans.worktree, 'created_at', plans.created_at, 'inserted_at', plans.inserted_at, 'tags', plans.tags, 'priority', plans.priority, 'last_human_review_at', plans.last_human_review_at, 'last_ai_review_at', plans.last_ai_review_at, 'last_ai_review_model', plans.last_ai_review_model, 'updated_at', plans.updated_at)
 FROM plans ORDER BY id
 `
 
@@ -1327,5 +1456,17 @@ FROM tasks ORDER BY id
 // The baseline: every tasks row, as a pending create (the triggers' json_object, same columns).
 func (q *Queries) StageAllTasks(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, stageAllTasks)
+	return err
+}
+
+const stageAllWorkLog = `-- name: StageAllWorkLog :exec
+INSERT INTO change_pending (entity, plan_id, row_id, op, row)
+SELECT 'work_log', plan_id, id, 'create', json_object('id', work_log.id, 'plan_id', work_log.plan_id, 'task_id', work_log.task_id, 'slug', work_log.slug, 'title', work_log.title, 'body', work_log.body, 'rank', work_log.rank, 'created_at', work_log.created_at, 'updated_at', work_log.updated_at)
+FROM work_log ORDER BY id
+`
+
+// The baseline: every work_log row, as a pending create (the triggers' json_object, same columns).
+func (q *Queries) StageAllWorkLog(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, stageAllWorkLog)
 	return err
 }

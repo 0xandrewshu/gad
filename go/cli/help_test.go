@@ -21,10 +21,10 @@ func TestHelpCoversCommands(t *testing.T) {
 	}
 	grouped := helpNouns()
 	for noun, verbs := range commands {
-		if !slices.Contains(grouped, noun) {
+		if !slices.Contains(grouped, noun) && !oldNouns[noun] {
 			t.Errorf("noun %s is in no helpGroups entry", noun)
 		}
-		if nounDescriptions[noun] == "" {
+		if nounDescriptions[noun] == "" && !oldNouns[noun] {
 			t.Errorf("noun %s has no nounDescriptions entry", noun)
 		}
 		want[nounHelpPath(noun)] = true
@@ -102,7 +102,7 @@ func TestTopHelpVerbs(t *testing.T) {
 	t.Parallel()
 	top := topHelp()
 	for _, want := range []string{
-		"[Verbs: list get create update delete convert copy files render replace search tag tags validate]",
+		"[Verbs: list get create update delete convert copy files render replace review search tag tags validate]",
 		"[Verbs: push pull]",
 		"[Verbs: list get create update delete next start finish check move]",
 		"[Verbs: list undo]",

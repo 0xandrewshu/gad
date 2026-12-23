@@ -227,10 +227,10 @@ Then a table of the new plan's tasks (Task ID, Task name, Status, From: `new` or
 `<plan stem> 3.2`). End with Your Choices, for example: review the plan with `/plan-review`,
 or start its first task.
 
-**In a project that uses gad, the new plan is stored when you report**, with the question "Is this plan ready to start?" that holds up
-its first tasks, moved ones too. So nothing in it starts before the user says so, on its page or here. The sources' links are stored as well: they're
-under way, and only gained a link and a log entry. Moving a task needs the user's word, which Step 2 has. In replacement mode, leave that question
-out, since the work goes on as it was, and never run `gad tasks move`, which would mark the old plan's tasks ⏩.
+**In a project that uses gad, the new plan is stored when you report**, and waits for the user's review on its page, which shows it as
+not reviewed until they mark it. Don't start its tasks before they say so. The sources' links are stored as well: they're
+under way, and only gained a link and a log entry. Moving a task needs the user's word, which Step 2 has. In replacement mode the work goes on as it
+was, and never run `gad tasks move`, which would mark the old plan's tasks ⏩.
 
 **Without gad, commit without asking**, before you report, unless the project's AGENTS.md or CLAUDE.md says not to commit
 without asking, and give the short SHA in `Status:`. Commit

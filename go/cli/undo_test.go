@@ -41,6 +41,16 @@ func (u undoDB) try(session string, args ...string) (int, string, string) {
 	return code, out.String(), errOut.String()
 }
 
+// tryIn is try with stdin.
+func (u undoDB) tryIn(session, stdin string, args ...string) (int, string, string) {
+	u.t.Helper()
+	env, out, errOut := provEnv(map[string]string{"GAD_SESSION": session, "HOME": u.t.TempDir()}, u.dir)
+	env.Repo = func(string) gitrepo.Repo { return u.repo }
+	env.Stdin = strings.NewReader(stdin)
+	code := Run(env, append(args, "--db", u.db))
+	return code, out.String(), errOut.String()
+}
+
 func (u undoDB) run(session string, args ...string) string {
 	u.t.Helper()
 	code, out, errOut := u.try(session, args...)
@@ -277,7 +287,7 @@ func TestUndoAdded(t *testing.T) {
 	}{
 		"that another task waits on": {[]string{"blockers", "create", `{"task_id":"p:1.4","kind":"task","blocking_task_id":"p:1.5"}`}, "p:1.5: needed since by blocker p:task_1.5"},
 		"held by a question":         {[]string{"blockers", "create", `{"holds":["p:1.5"],"kind":"user_question","title":"Why?","body":"What made it so?"}`}, "p:1.5: needed since by the wait of p:1.5 on blocker p:B1"},
-		"with a log entry":           {[]string{"notes", "create", `{"plan_id":"p","kind":"log","task_id":"p:1.5","body":"- did it"}`}, "p:1.5: needed since by note p:log_task_1.5"},
+		"with a log entry":           {[]string{"notes", "create", `{"plan_id":"p","kind":"log","task_id":"p:1.5","body":"- did it"}`}, "p:1.5: needed since by Work Log entry p:log_task_1.5"},
 		"that was finished":          {[]string{"tasks", "update", "p:1.5", `{"status":"completed"}`}, "p:1.5 status: edited since it was added"},
 		"that another plan waits on": {[]string{"blockers", "create", `{"task_id":"q:1.1","kind":"task","blocking_task_id":"p:1.5"}`}, "p:1.5: needed since by blocker q:task_p:1.5"},
 	} {

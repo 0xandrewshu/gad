@@ -95,7 +95,7 @@ func (q *Queries) DeletePlan(ctx context.Context, id string) (int64, error) {
 }
 
 const getPlanByID = `-- name: GetPlanByID :one
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority FROM plans WHERE id = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority, last_human_review_at, last_ai_review_at, last_ai_review_model, background, instructions FROM plans WHERE id = ?
 `
 
 func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
@@ -115,12 +115,17 @@ func (q *Queries) GetPlanByID(ctx context.Context, id string) (Plan, error) {
 		&i.InsertedAt,
 		&i.Tags,
 		&i.Priority,
+		&i.LastHumanReviewAt,
+		&i.LastAiReviewAt,
+		&i.LastAiReviewModel,
+		&i.Background,
+		&i.Instructions,
 	)
 	return i, err
 }
 
 const getPlanBySlug = `-- name: GetPlanBySlug :one
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority FROM plans WHERE slug = ?
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority, last_human_review_at, last_ai_review_at, last_ai_review_model, background, instructions FROM plans WHERE slug = ?
 `
 
 func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) {
@@ -140,6 +145,11 @@ func (q *Queries) GetPlanBySlug(ctx context.Context, slug string) (Plan, error) 
 		&i.InsertedAt,
 		&i.Tags,
 		&i.Priority,
+		&i.LastHumanReviewAt,
+		&i.LastAiReviewAt,
+		&i.LastAiReviewModel,
+		&i.Background,
+		&i.Instructions,
 	)
 	return i, err
 }
@@ -258,7 +268,7 @@ func (q *Queries) ListPlanWorkspaces(ctx context.Context) ([]ListPlanWorkspacesR
 }
 
 const listPlans = `-- name: ListPlans :many
-SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority FROM plans ORDER BY created_at IS NULL, created_at, slug
+SELECT id, slug, title, objective, created_at, updated_at, status, repo, branch, worktree, inserted_at, tags, priority, last_human_review_at, last_ai_review_at, last_ai_review_model, background, instructions FROM plans ORDER BY created_at IS NULL, created_at, slug
 `
 
 // Oldest first by the **Created** date (YYYY-MM-DD sorts correctly as text); plans without one
@@ -286,6 +296,11 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.InsertedAt,
 			&i.Tags,
 			&i.Priority,
+			&i.LastHumanReviewAt,
+			&i.LastAiReviewAt,
+			&i.LastAiReviewModel,
+			&i.Background,
+			&i.Instructions,
 		); err != nil {
 			return nil, err
 		}
@@ -348,6 +363,39 @@ func (q *Queries) ListYours(ctx context.Context) ([]ListYoursRow, error) {
 	return items, nil
 }
 
+const setPlanAIReview = `-- name: SetPlanAIReview :exec
+UPDATE plans SET last_ai_review_at = ?, last_ai_review_model = ? WHERE id = ?
+`
+
+type SetPlanAIReviewParams struct {
+	LastAiReviewAt    sql.NullString
+	LastAiReviewModel sql.NullString
+	ID                string
+}
+
+// Tx.SetPlanReview: when an AI review of the plan last finished, and its model; NULL clears both. updated_at stays,
+// as for SetPlanHumanReview.
+func (q *Queries) SetPlanAIReview(ctx context.Context, arg SetPlanAIReviewParams) error {
+	_, err := q.db.ExecContext(ctx, setPlanAIReview, arg.LastAiReviewAt, arg.LastAiReviewModel, arg.ID)
+	return err
+}
+
+const setPlanHumanReview = `-- name: SetPlanHumanReview :exec
+UPDATE plans SET last_human_review_at = ? WHERE id = ?
+`
+
+type SetPlanHumanReviewParams struct {
+	LastHumanReviewAt sql.NullString
+	ID                string
+}
+
+// Tx.SetPlanReview: when the user last reviewed the plan, NULL to clear it. Not a change to the plan's contents, so
+// updated_at stays; the history records it.
+func (q *Queries) SetPlanHumanReview(ctx context.Context, arg SetPlanHumanReviewParams) error {
+	_, err := q.db.ExecContext(ctx, setPlanHumanReview, arg.LastHumanReviewAt, arg.ID)
+	return err
+}
+
 const setPlanOrigin = `-- name: SetPlanOrigin :exec
 UPDATE plans SET repo = ?, branch = ?, worktree = ? WHERE id = ? AND repo IS NULL
 `
@@ -384,6 +432,23 @@ type SetPlanPriorityParams struct {
 // Tx.SetPlanPriority, for `gad plans update` with a priority and the page's control; a save never changes it.
 func (q *Queries) SetPlanPriority(ctx context.Context, arg SetPlanPriorityParams) error {
 	_, err := q.db.ExecContext(ctx, setPlanPriority, arg.Priority, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setPlanSections = `-- name: SetPlanSections :exec
+UPDATE plans SET background = ?, instructions = ? WHERE id = ?
+`
+
+type SetPlanSectionsParams struct {
+	Background   sql.NullString
+	Instructions sql.NullString
+	ID           string
+}
+
+// A save's Project Background and Agent Instructions, as markdown without their headings; NULL for none. The plan's
+// updated_at is the save's to set, with the rest of the plan.
+func (q *Queries) SetPlanSections(ctx context.Context, arg SetPlanSectionsParams) error {
+	_, err := q.db.ExecContext(ctx, setPlanSections, arg.Background, arg.Instructions, arg.ID)
 	return err
 }
 

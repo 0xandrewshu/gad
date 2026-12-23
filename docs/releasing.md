@@ -74,7 +74,8 @@ bin/release_cli.sh --publish-version v0.1.1 --yes     # headless: publishes with
 bin/release_cli.sh --wait                             # also watches the release until it's published
 ```
 
-It tags the tip of `origin/main`, whatever you have checked out, and needs `gh` logged in. It fetches
+It tags the tip of `origin/main`, whatever you have checked out, and needs `gh` logged in and `timeout` (on macOS, from
+coreutils): each fetch, push and GitHub query gives up after 5 minutes, and `--wait` after an hour. It fetches
 `main` and reads the remote's tags first, and stops if the version isn't higher than the last release, if
 `main` has no commits since then, or if the Check workflow hasn't passed on that code (a run on `main` at that commit that
 passed, also when a newer one is still going, or else the merged PR's run, if it tested the current `main`). A dev build
@@ -141,10 +142,14 @@ curl -fsSL https://raw.githubusercontent.com/0xandrewshu/gad/main/utils/release/
 - **A migration may change until the release,** but a machine that ran `gad db migrate` on an earlier prerelease keeps
   it as it was, with no error. So `bin/release_cli.sh` lists each migration a new prerelease edited, deleted or renamed
   since an earlier prerelease of the same version shipped it, and asks before it goes on (with `--yes`, it stops unless
-  `--allow-migration-change`). Such a machine, once it has the new prerelease, restores the backup `gad db migrate`
-  made (`gad db backup-ls`, then `gad db backup-restore <name>`): the restore applies the new prerelease's migrations to
-  it. It replaces every plan and change saved since that backup. The database as it was is kept first, as a
-  `<database>.bak-prerestore-*` backup of its own, so they can still be found there.
+  `--allow-migration-change`). Such a machine, once it has the new prerelease, restores the migration backup from before
+  the first of those prereleases it migrated to (`gad db backup-ls`: a migration backup's name has the version it
+  upgraded from; then `gad db backup-restore <name>`): the restore applies the new prerelease's migrations to it. It
+  replaces every plan and change saved since that backup. The database as it was is kept first, as a
+  `<database>.bak-prerestore-*` backup of its own, so they can still be found there. A later backup, a daily one too,
+  already has the changed migration. One at a version the new prerelease doesn't have, because its migration was
+  deleted or renamed, is refused as newer: renumber a copy of it by hand first, as `docs/guidelines/schema.md`
+  describes for v0.23.0's folded migrations.
 
 **A dev build of a branch that isn't merged:**
 
@@ -164,39 +169,23 @@ A plain `vX.Y.Z` is cut only in the public repo, the one `go/internal/release/re
 `bin/release_cli.sh` refuses one anywhere else. In the private repo, every release is tried as a prerelease first.
 
 **Once, before the first copy,** the public repo needs a `main` to build on. Its last commit must be titled
-`gad vX.Y.Z: <summary>`, for the last release it holds, and be by a GitHub noreply address, as author and committer:
-`prepare` reuses that author and stops otherwise. It can be one commit of the last release's files, or one commit
-for each past release, built apart from the private history (new commits, with no private commit as a parent) and
-read in full before the push. That seeding push is the only one that doesn't go through `publish`; after it, every
-public commit does.
+`vX.Y.Z: <summary>` (or `gad vX.Y.Z: <summary>`, as releases up to v0.23.0 were), for the last release it holds, and
+be by a GitHub noreply address, as author and committer: `prepare` reuses that author and stops otherwise. It can
+be one commit of the last release's files, or one commit for each past release, built apart from the private history
+(new commits, with no private commit as a parent) and read in full before the push. That seeding push is the only one
+that doesn't go through `publish`; after it, every public commit does.
 
-1. **Try it privately:** `bin/release_cli.sh --publish-version vX.Y.Z-rc.1` in the private repo.
-2. **Prepare the copy**, in a checkout of the private repo. Write the commit message first: a line
-   `gad vX.Y.Z: <summary>`, then the release notes, from the titles of the changes since the last public release.
-   Don't name pull requests by number (`#12`): on the public repo, that number is another one. The notes:
-
-   - **Four sections,** in this order, each left out when it's empty: `New:`, `Changed:`, `Breaking:` and `Fixed:`.
-   - **The user's problem first.** Each item says, in a user's words, what it solves or what's now different for
-     them. The commands, settings and files that changed go in an indented list under it.
-   - **A prefix for what isn't a user's feature.** An item about how gad is built, tried or released, rather than how
-     it's used, starts with a prefix that says so, such as `(Release process)`, and goes at the end of its section.
-
-   ```text
-   gad v0.23.0: agents take requests when you ask, and plans hold their own agent rules
-
-   New:
-   - A plan can hold its own rules for the agents that work on it, so you don't repeat them in every prompt.
-     - A plan's `## Agent Instructions` section, which `gad tasks start` prints.
-   - (Release process) Try a build before it's released, without moving every machine to it.
-     - `update.channel` (`release`, `rc` or `dev`) says which builds `gad update` installs.
-
-   Breaking:
-   - The database goes from version 1 to 2, and a gad before v0.23.0 then refuses it.
-   ```
+1. **Try it privately:** `bin/release_cli.sh --publish-version vX.Y.Z-dev.1` in the private repo, and the next
+   `-dev.N` after each fix. An alpha, beta or rc is for when others should try it first.
+2. **Write the release notes** into `utils/release/internal/release_messages.txt` ("Release notes", below),
+   through a pull request like any change, and merge it. Its diff is where you read them before they're published.
+   `prepare` reads them from the release's commit, so they must be on `main` before the prerelease you release is
+   cut, and changing them afterwards takes a new `-dev.N`.
+3. **Prepare the copy**, in a checkout of the private repo:
 
    ```sh
    bin/publish_release.sh prepare --version vX.Y.Z --private origin --public <public repo URL> \
-     --names ~/private-names.txt --notes /tmp/notes.md          # checks, and shows what it would push
+     --names ~/private-names.txt                                # checks, and shows what it would push
    bin/publish_release.sh prepare … --yes                       # pushes it for review
    ```
 
@@ -205,16 +194,21 @@ public commit does.
    keeps only the paths in `public-paths.txt`, takes out `AGENTS.md`'s private blocks, and stops on a private name from the
    `--names` file (kept outside the repo; a name of 4 characters or fewer counts only as a whole word, so a hash that
    happens to hold it doesn't stop the copy), a private marker left anywhere, a secret (gitleaks, default rules), or a
-   failing `make check` on the copy alone. It then makes one commit on top of the public `main`, by the address of
-   the public repo's last commit, which must be a GitHub noreply address. With `--yes`, it pushes the public `main`
-   to the private repo's `public-main`, the new commit to its `release/vX.Y.Z`, and opens a pull request between
-   them.
-3. **Review the pull request** in the private repo: its diff is what the public repo gets. Don't merge it.
-4. **Publish it:** `bin/publish_release.sh publish --version vX.Y.Z --private origin --public <URL> --names … --commit
+   failing `make check` on the copy alone. It also stops when the commit's notes file has no block for the version,
+   or its subject isn't `vX.Y.Z: …`. It then makes one commit on top of the public `main`, with the notes as its
+   message, by the address of the public repo's last commit, which must be a GitHub noreply address. With `--yes`,
+   it pushes the public `main` to the private repo's `public-main`, the new commit to its `release/vX.Y.Z`, and opens
+   a pull request between them.
+4. **Review the pull request** in the private repo: its diff is what the public repo gets. Don't merge it.
+5. **Publish it:** `bin/publish_release.sh publish --version vX.Y.Z --private origin --public <URL> --names … --commit
    <the reviewed commit>`, then again with `--yes`. It pushes that commit to the public `main`, moves `public-main` up
    to it, and deletes `release/vX.Y.Z`.
-5. **Cut the release** in a clone of the public repo: `gh workflow run check.yml --ref main`, and once it passes,
+6. **Cut the release** in a clone of the public repo: `gh workflow run check.yml --ref main`, and once it passes,
    `bin/release_cli.sh --publish-version vX.Y.Z`.
+7. **Check the release page** (`gh release view vX.Y.Z -R <public repo>`): `release.yml` gives it the notes' subject
+   as its title, and their body above GitHub's generated notes. If it didn't, set them from the release commit:
+   `gh release edit vX.Y.Z -R <public repo> --title "$(git log -1 --format=%s vX.Y.Z)" --notes-file <its body>`,
+   keeping the "Full Changelog" line at the end.
 
 Nothing else is pushed from the private repo to the public one: no branch, tag or private history, and never `--all`,
 `--mirror` or `--tags`. A new top-level file or folder stays private until it's added to `public-paths.txt`.
@@ -223,6 +217,37 @@ A change offered in the public repo, such as a contribution, is made in the priv
 For the same reason Dependabot opens pull requests only on the private repo: `public-paths.txt` leaves
 `.github/dependabot.yml` out of the copy with a `!` line. The public repo keeps Dependabot alerts, with automatic
 security updates off, and the fix for an alert is made in the private repo.
+
+### Release notes
+
+Each release's notes are the message of its public commit, kept in `utils/release/internal/release_messages.txt` as
+a block that starts at a line `=== vX.Y.Z`. The file stays private: `public-paths.txt` leaves it out. Write them from
+the titles of the changes since the last public release:
+
+- **The subject:** `vX.Y.Z: <summary>`, which `prepare` checks for, then a blank line. The summary names what a user
+  gets, not how it was built.
+- **Four sections,** in this order, each left out when it's empty: `New:`, `Changed:`, `Breaking:` and `Fixed:`.
+- **The user's problem first.** Each item says, in a user's words, what it solves or what's now different for them.
+  The commands, flags, settings and files that changed go in an indented list under it.
+- **A prefix for what isn't a user's feature.** An item about how gad is built, tried or released, rather than how
+  it's used, starts with a prefix that says so, such as `(Release process)`, and goes at the end of its section.
+- **Nothing private:** no private repository, person, host, plan or path, and no pull request numbers (`#12`): on
+  the public repo, that number is another one. `prepare` stops on a name from its `--names` file, and on `#12`.
+
+```text
+v0.23.0: agents take requests when you ask, and plans hold their own agent rules
+
+New:
+- A plan can hold its own rules for the agents that work on it, so you don't repeat them in every prompt.
+  - A plan's `## Agent Instructions` section, which `gad tasks start` prints.
+- (Release process) Try a build before it's released, without moving every machine to it.
+  - `update.channel` (`release`, `rc` or `dev`) says which builds `gad update` installs.
+
+Breaking:
+- The database goes from version 1 to 2, and a gad before v0.23.0 then refuses it.
+```
+
+Releases up to v0.23.0 were titled `gad vX.Y.Z: <summary>`, and written before these rules.
 
 ### After a bad push
 

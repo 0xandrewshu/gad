@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { FILTER, Input, Select } from './components/Field'
 import { Button } from './components/Button'
 import { DataTable, type Column as TableColumn } from './components/DataTable'
 import { PickPage, PickRest, usePicked, type Pick } from './components/PickPage'
@@ -98,8 +99,8 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
   return (
     <>
       <div className="filters">
-        <input type="search" placeholder="Find" aria-label="Find a blocker" value={view.q} onChange={(e) => change({ q: e.target.value })} />
-        <select aria-label="Resource" value={view.plan} onChange={(e) => change({ plan: e.target.value })}>
+        <Input className={FILTER} type="search" placeholder="Find" aria-label="Find a blocker" value={view.q} onChange={(e) => change({ q: e.target.value })} />
+        <Select className={FILTER} aria-label="Resource" value={view.plan} onChange={(e) => change({ plan: e.target.value })}>
           <option value="">All resources</option>
           <optgroup label="Plans">
             {plans.toSorted((a, b) => a.title.localeCompare(b.title)).map((p) => (
@@ -117,15 +118,15 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
               ))}
             </optgroup>
           )}
-        </select>
-        <select aria-label="Repository" value={view.repo} onChange={(e) => change({ repo: e.target.value })}>
+        </Select>
+        <Select className={FILTER} aria-label="Repository" value={view.repo} onChange={(e) => change({ repo: e.target.value })}>
           <option value="">All repositories</option>
           {repos.map((r) => (
             <option key={r} value={r}>
               {r}
             </option>
           ))}
-        </select>
+        </Select>
         {(tags.length > 0 || view.tags.length > 0) && <TagFilter all={tags} tags={view.tags} tagMode={view.tagMode} change={change} of="the blockers of" />}
         {filtered && (
           <Button variant="text" onClick={() => change(CLEAR)}>
@@ -155,7 +156,7 @@ function BlockersView({ data, savePriority }: { data: BlockersData; savePriority
             disabled={busy}
             pick={(p) => void saveAll(p)}
           />
-          <Button variant="text" className="clear" onClick={() => setPicked(new Set())}>
+          <Button variant="text" className="ml-auto" onClick={() => setPicked(new Set())}>
             Clear
           </Button>
         </div>

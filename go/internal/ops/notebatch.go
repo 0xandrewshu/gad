@@ -22,9 +22,13 @@ var noteFields = []string{"id", "plan_id", "task_id", "slug", "title", "kind", "
 
 // BadNoteKind is the error message for a note kind that isn't one.
 func BadNoteKind(k string) string {
-	names := make([]string, len(plan.NoteKinds))
-	for i, k := range plan.NoteKinds {
+	names := make([]string, len(plan.KeptNoteKinds))
+	for i, k := range plan.KeptNoteKinds {
 		names[i] = string(k)
+	}
+	if plan.NoteKind(k).Valid() {
+		return fmt.Sprintf("kind %q isn't kept: a plan keeps text only in its Agent Instructions (instructions), Project "+
+			"Background (background) and Work Log (log); for other text, %s", k, mdplan.NotesAreArtifacts)
 	}
 	return fmt.Sprintf("unknown kind %q (want %s)", k, strings.Join(names, ", "))
 }
@@ -270,6 +274,14 @@ func (b *NoteBatch) Finish() error {
 		for _, n := range res.Doc.Notes {
 			b.stored[n.ID] = StoredNote(n, stamps)
 		}
+		// A section is stored as one text, so a note added to it, or one of the notes it was read as, is that text now.
+		for _, n := range b.docs[id].Notes {
+			if _, ok := b.stored[n.ID]; !ok && (n.Kind == plan.NoteBackground || n.Kind == plan.NoteInstructions) {
+				if st, ok := b.stored[plan.SectionNoteID(id, n.Kind)]; ok {
+					b.stored[n.ID] = st
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -314,11 +326,8 @@ func applyNoteFields(obj Object, doc plan.Document, n *plan.Note) error {
 	if k, ok, err := obj.Str("kind"); err != nil {
 		return err
 	} else if ok {
-		if !plan.NoteKind(k).Valid() {
+		if !plan.NoteKind(k).Kept() {
 			return errors.New(BadNoteKind(k))
-		}
-		if plan.NoteKind(k) == plan.NoteAdditional {
-			return errors.New("kind additional (Additional Notes) is gone: " + mdplan.NotesAreArtifacts)
 		}
 		n.Kind = plan.NoteKind(k)
 	}
@@ -458,6 +467,11 @@ func ParseNotePart(data []byte, id, name string, add bool) (NotePartInput, error
 	}
 	switch {
 	case add:
+	case part.Section != "" && id == "":
+		return NotePartInput{}, fmt.Errorf("%s: which plan? A section sent by its name (## %s <!-- gad:section:%s -->) is set with gad plans update <plan> '{\"%s\": \"…\"}'", name, part.Title, part.Section, part.Section)
+	case part.Section != "":
+	case part.ID == "" && id == "" && part.Title != "" && mdplan.IsStandardSection(part.Title):
+		return NotePartInput{}, fmt.Errorf("%s: which note? The first line has no ID. Of the sections, only Project Background and Agent Instructions are sent back whole (gad plans render <plan> --section %q gives them with their handle); set them with gad plans update <plan> '{\"background\": \"…\"}', change tasks with gad tasks update, and add a Work Log entry with gad log create <plan>", name, "Project Background")
 	case part.ID == "" && id == "":
 		return NotePartInput{}, fmt.Errorf("%s: which note? The first line has no ID. Read the section or the note with gad notes get <note> --markdown, and send that back with your changes", name)
 	case id == "":
@@ -480,7 +494,14 @@ func SaveNotePart(ctx context.Context, tx *store.Tx, d Deps, in NotePartInput, n
 	id, part, add := in.ID, in.Part, in.Add
 	planID := id
 	var err error
-	if !add {
+	if part.Section != "" && !add {
+		// A section by its name: id is its plan, or one of the plan's notes.
+		if planID, err = tx.NotePlanID(ctx, id); errors.Is(err, store.ErrNotFound) {
+			planID = id
+		} else if err != nil {
+			return NotePartOut{}, err
+		}
+	} else if !add {
 		if planID, err = tx.NotePlanID(ctx, id); errors.Is(err, store.ErrNotFound) {
 			return NotePartOut{}, notFound("note not found: %s", id)
 		} else if err != nil {
@@ -506,14 +527,21 @@ func SaveNotePart(ctx context.Context, tx *store.Tx, d Deps, in NotePartInput, n
 		has := func(d plan.Document) int {
 			return slices.IndexFunc(d.Notes, func(n plan.Note) bool { return n.ID == id })
 		}
-		now = mdplan.RenderNote(before.Notes[has(before)], before, version)
-		if base, err = BaseOf(ctx, tx, planID, part.Version); err == nil && has(base) < 0 {
-			err = fmt.Errorf("the plan had no such note at version %s", part.Version)
+		key := id
+		if part.Section != "" {
+			key = mdplan.SectionKey(part.Section)
+			now, _ = mdplan.RenderSection(before, part.Title, version)
+			base, err = BaseOf(ctx, tx, planID, part.Version)
+		} else {
+			now = mdplan.RenderNote(before.Notes[has(before)], before, version)
+			if base, err = BaseOf(ctx, tx, planID, part.Version); err == nil && has(base) < 0 {
+				err = fmt.Errorf("the plan had no such note at version %s", part.Version)
+			}
 		}
 		if err != nil {
 			return NotePartOut{}, fmt.Errorf("%s: %w", name, PartError(err, now))
 		}
-		src, line = mdplan.RenderWith(base, id, part.Text)
+		src, line = mdplan.RenderWith(base, key, part.Text)
 	}
 	m, err := MergeSpliced(ctx, tx, d, src, line, base, before)
 	if errors.Is(err, ErrConflicts) {
@@ -530,4 +558,30 @@ func SaveNotePart(ctx context.Context, tx *store.Tx, d Deps, in NotePartInput, n
 		Notes:   ChangedNotes(before, m.Saved, stamps),
 		Summary: m.Saved.Plan.Slug + ": " + ChangeSummary(before, m.Saved),
 	}, nil
+}
+
+// LogItem reads the body of gad log create <plan>, {"task", "title", "body"}, as a notes create of one Work Log entry in
+// plan planRef, for the notes' batch once its references are resolved. task is the task it's about (a number in the
+// plan, a reference or an ID; null or left out for none), title its heading, and body its text, which is required.
+func LogItem(planRef string, data []byte, name string) (BulkInput, error) {
+	in := BulkInput{Noun: "notes", Name: name}
+	obj, err := DecodeObject(data)
+	if err != nil {
+		return in, fmt.Errorf(`%s: %w (want {"task": "1.2", "body": "…"})`, name, err)
+	}
+	if err := obj.CheckKeys("task", "title", "body"); err != nil {
+		return in, fmt.Errorf("%s: %w", name, err)
+	}
+	if _, ok := obj["body"]; !ok {
+		return in, fmt.Errorf(`%s: body is required: the entry's text, such as "- Tried the cache; too slow"`, name)
+	}
+	item := Object{"plan_id": jsonString(planRef), "kind": jsonString(string(plan.NoteLog)), "body": obj["body"]}
+	if title, ok := obj["title"]; ok {
+		item["title"] = title
+	}
+	if task, ok := obj["task"]; ok {
+		item["task_id"] = task
+	}
+	in.Items, in.IDs = []Object{item}, []string{""}
+	return in, nil
 }

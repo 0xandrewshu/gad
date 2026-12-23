@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"gad/internal/ops"
 	"gad/internal/plan"
@@ -68,8 +69,12 @@ func (n rowNoun[T]) routes(c Config, mux *http.ServeMux) {
 		c.writeV1(w, r, func(ctx context.Context, tx *store.Tx, lk *ops.Lookup, body []byte, out *bytes.Buffer) ([]string, error) {
 			var id string
 			if ref := r.PathValue("id"); ref != "" {
+				table := n.table
+				if n.part != nil && isMarkdown(r) && table == "note" && !strings.Contains(ref, ":") && ops.IsRef("plan", ref) {
+					table = "plan" // a section sent by its name goes to its plan: a note's ref has the plan before a colon
+				}
 				var err error
-				if id, err = lk.Ref(n.table, ref); err != nil {
+				if id, err = lk.Ref(table, ref); err != nil {
 					return nil, err
 				}
 			}
@@ -316,6 +321,23 @@ func (c Config) v1RefRoutes(mux *http.ServeMux) {
 			return saveNotePart(ctx, tx, c.deps(), id, body, true, out)
 		})
 	})
+	// POST /api/v1/plans/{plan}/log, with {"task", "title", "body"}: gad log create <plan>, a Work Log entry.
+	mux.HandleFunc("POST /api/v1/plans/{plan}/log", func(w http.ResponseWriter, r *http.Request) {
+		c.writeV1(w, r, func(ctx context.Context, tx *store.Tx, lk *ops.Lookup, body []byte, out *bytes.Buffer) ([]string, error) {
+			in, err := ops.LogItem(r.PathValue("plan"), body, inputName(r))
+			if err != nil {
+				return nil, err
+			}
+			if err := ops.ResolveItems(&in, "", func() (*ops.Lookup, error) { return lk, nil }); err != nil {
+				return nil, err
+			}
+			notes, err := ops.CreateNotes(ops.NewNoteBatch(ctx, tx, in, plan.NewID))
+			if err != nil {
+				return nil, err
+			}
+			return nil, ops.EncodeNotes(out, notes, false)
+		})
+	})
 	mux.HandleFunc("GET /api/v1/plans/{plan}/phases", func(w http.ResponseWriter, r *http.Request) {
 		viewV1(c, w, r, func(lk *ops.Lookup) (ops.PlanGetInput, error) {
 			id, err := lk.Ref("plan", r.PathValue("plan"))
@@ -341,6 +363,11 @@ func (c Config) v1RefRoutes(mux *http.ServeMux) {
 			id, err := lk.Ref("plan", r.PathValue("plan"))
 			return ops.PlanGetInput{ID: id}, err
 		}, ops.ListComments, func(w io.Writer, rows []plan.Comment) error { return plan.EncodeComments(w, rows, true) })
+	})
+	mux.HandleFunc("GET /api/v1/blockers/{blocker}/comments", func(w http.ResponseWriter, r *http.Request) {
+		viewV1(c, w, r, func(*ops.Lookup) (ops.BlockerCommentsInput, error) {
+			return ops.BlockerCommentsInput{Ref: r.PathValue("blocker")}, nil
+		}, ops.ListBlockerComments, func(w io.Writer, rows []plan.Comment) error { return plan.EncodeComments(w, rows, true) })
 	})
 }
 

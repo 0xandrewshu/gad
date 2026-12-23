@@ -3,6 +3,8 @@ package mdplan
 import (
 	"regexp"
 	"strings"
+
+	"gad/internal/plan"
 )
 
 // The line-level reading every section but the Task List table uses. A plan's text is kept
@@ -26,6 +28,8 @@ const (
 	idTask     = "task"
 	idTodo     = "todo"
 	idNote     = "note"
+	idLog      = "log"     // a Work Log entry's note; files from before it have note there, which is still read
+	idSection  = "section" // a section's handle, by name: see handleRe
 	idBlocker  = "blocker"
 	idLink     = "link"
 	idArtifact = "artifact"
@@ -40,7 +44,47 @@ var (
 	// "task2") instead of the comment going unread.
 	idSuffixRe = regexp.MustCompile(` ?<!-- gad:(?:([A-Za-z0-9_-]+):)?(` + uuidPattern + `)(?: (` + versionPattern + `))? -->$`)
 	idLineRe   = regexp.MustCompile(`^<!-- gad:(?:([A-Za-z0-9_-]+):)?(` + uuidPattern + `) -->$`)
+	// handleRe is a section's handle, which ends the heading of a section read and edited by its name rather than by a
+	// row's ID: <!-- gad:section:background -->, with the plan's version when the section is sent as a part.
+	handleRe = regexp.MustCompile(` ?<!-- gad:section:([A-Za-z0-9_-]+)(?: (` + versionPattern + `))? -->$`)
 )
+
+// sectionHandles are the sections a handle names, by the handle's name.
+var sectionHandles = map[string]plan.NoteKind{"background": plan.NoteBackground, "instructions": plan.NoteInstructions}
+
+// handleOf is the name of kind's handle, or "" for a section without one.
+func handleOf(kind plan.NoteKind) string {
+	for name, k := range sectionHandles {
+		if k == kind {
+			return name
+		}
+	}
+	return ""
+}
+
+// handleKey is how the renderer's replace and add maps name a section with a handle, in place of a note's ID.
+func handleKey(name string) string { return "section:" + name }
+
+// sectionComment is the handle that ends the heading of the section of the given kind, with version unless it's "".
+func sectionComment(kind plan.NoteKind, version string) string {
+	name := handleOf(kind)
+	if version != "" {
+		name += " " + version
+	}
+	return "<!-- gad:" + idSection + ":" + name + " -->"
+}
+
+// cutHandle removes a trailing section handle from s, returning s without it, the handle's name and its version.
+func cutHandle(s string) (rest, name, version string) {
+	m := handleRe.FindStringSubmatchIndex(s)
+	if m == nil {
+		return s, "", ""
+	}
+	if m[4] >= 0 {
+		version = s[m[4]:m[5]]
+	}
+	return strings.TrimRight(s[:m[0]], " "), s[m[2]:m[3]], version
+}
 
 // idComment returns the comment that carries a row's type and id.
 func idComment(typ, id string) string { return "<!-- gad:" + typ + ":" + id + " -->" }
@@ -69,8 +113,12 @@ func Version(src []byte) string {
 	return ""
 }
 
-// cutID removes a trailing ID comment from s, returning s without it and the ID ("" if none).
+// cutID removes a trailing ID comment from s, returning s without it and the ID ("" if none). A section's handle is
+// removed too, with no ID: the section's kind is its heading's.
 func cutID(s string) (string, string) {
+	if rest, name, _ := cutHandle(s); name != "" {
+		return rest, ""
+	}
 	m := idSuffixRe.FindStringSubmatchIndex(s)
 	if m == nil {
 		return s, ""
@@ -95,20 +143,20 @@ func blockID(lines []string) ([]string, string) {
 	return out, id
 }
 
-// withID writes a note's body with its ID: at the end of the first line of a list item (a line
-// of its own would end the list), else on a line of its own before the block.
-func withID(id, body string) string {
+// withID writes a note's body with its ID, of type typ: at the end of the first line of a list item (a line of its own
+// would end the list), else on a line of its own before the block.
+func withID(typ, id, body string) string {
 	if id == "" {
 		return body
 	}
 	first, rest, _ := strings.Cut(body, "\n")
 	if isListItem(first) {
 		if rest == "" && !strings.Contains(body, "\n") {
-			return first + " " + idComment(idNote, id)
+			return first + " " + idComment(typ, id)
 		}
-		return first + " " + idComment(idNote, id) + "\n" + rest
+		return first + " " + idComment(typ, id) + "\n" + rest
 	}
-	return idComment(idNote, id) + "\n" + body
+	return idComment(typ, id) + "\n" + body
 }
 
 var (

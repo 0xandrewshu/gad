@@ -318,13 +318,7 @@ func (c Config) requestAgent(w http.ResponseWriter, r *http.Request) {
 			at = len(doc.Tasks) - 1
 		}
 		t := &doc.Tasks[at]
-		old := "Task " + t.Slug + " — " + t.Title
 		t.Title, t.Design = title, &design
-		for i := range doc.Notes { // the heading of its Task Breakdown entry
-			if n := &doc.Notes[i]; string(n.TaskID) == t.ID && n.Title == old {
-				n.Title = "Task " + t.Slug + " — " + title
-			}
-		}
 		_, err = tx.SaveByID(r.Context(), *doc)
 		return err
 	}, nil)
@@ -384,6 +378,7 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 	var doc plan.Document
 	var dir, inserted string
 	var paused *string
+	var review plan.Review
 	var next *PageNext
 	started := []PageStarted{}
 	var away elsewhere
@@ -407,6 +402,9 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if paused, err = pausedAt(ctx, tx, doc.Plan.ID, doc.Plan.Status, origin.UpdatedAt); err != nil {
 			return err
 		}
+		if review, err = tx.Review(ctx, doc.Plan.ID); err != nil {
+			return err
+		}
 		if err := refuseClosed(doc.Plan); err != nil {
 			return err
 		}
@@ -422,6 +420,9 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		if paused, err = pausedAt(ctx, tx, doc.Plan.ID, page.Status, origin.UpdatedAt); err != nil { // page has fn's status
 			return err
 		}
+		if review, err = tx.Review(ctx, doc.Plan.ID); err != nil {
+			return err
+		}
 		if away, err = c.elsewhere(ctx, tx, doc, origin); err != nil {
 			return err
 		}
@@ -432,7 +433,7 @@ func (c Config) change(ctx context.Context, slug string, fn func(*store.Tx, *pla
 		saved()
 	}
 	p := newPage(page, away.on(c.Agents, c.Agents.page(doc, origin, dir)), started, next, doc, origin, inserted)
-	p.PausedAt, p.Reviews = paused, withReplies(away.work, planReplies(doc, page))
+	p.PausedAt, p.Reviews, p.Review = paused, withReplies(away.work, planReplies(doc, page)), review
 	return p, err
 }
 

@@ -205,7 +205,7 @@ still has open tasks, add the task to it instead of making another.
 **In a project that uses gad**, make the phase (`gad phases create`), then send all its tasks in one `gad tasks create
 <plan>:<phase>`, as `### <title>` with **Priority**, **Waits on**, **Blocks** (the open tasks that need it), **Brief comments** and the
 Task Breakdown fields below. gad numbers them, and writes the rows, the `Waits on` of the others and `## Blockers`. Then add the Work Log
-entries with `gad notes create`, and the spec changes' comments with `gad tasks update`. Run each with `--dry-run` first
+entries with `gad log create`, and the spec changes' comments with `gad tasks update`. Run each with `--dry-run` first
 (the tasks' once their phase exists), and fix what it refuses or warns of. A Future to-do is a gad to-do: `gad tasks create
 '{"kind": "todo", "plan_id": "<plan>", "title": "…"}'`. What each part says is the same:
 

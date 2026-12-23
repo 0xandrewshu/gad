@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
 )
 
@@ -107,6 +108,10 @@ func reID(d plan.Document) plan.Document {
 	return d
 }
 
+// asStored is d with its notes as a load gives them back (mdplan.Keep): each section as one note with its ID made from
+// the plan's, the Work Log entries, and none of the text gad writes itself.
+func asStored(d plan.Document) plan.Document { return mdplan.AsKept(d) }
+
 func clone(d plan.Document) plan.Document {
 	d.Phases = append([]plan.Phase(nil), d.Phases...)
 	d.Tasks = append([]plan.Task(nil), d.Tasks...)
@@ -122,6 +127,7 @@ func TestSaveThenLoadIdentical(t *testing.T) {
 	in := basic(t)
 	r := save(t, s, in)
 	in.Plan.Status, in.Plan.Priority = plan.PlanActive, plan.PriorityMedium // a new plan's; the fixture leaves them out
+	in = asStored(in)
 	if !reflect.DeepEqual(r.Doc, in) {
 		t.Fatalf("returned doc differs:\n got %+v\nwant %+v", r.Doc, in)
 	}
@@ -200,7 +206,13 @@ func TestResaveWithNewIDsKeepsStoredIDs(t *testing.T) {
 	if !reflect.DeepEqual(r.Doc, first) {
 		t.Fatalf("stored IDs changed:\n got %+v\nwant %+v", r.Doc, first)
 	}
-	if want := 1 + len(first.Phases) + len(first.Tasks) + len(first.Notes); r.KeptIDs != want {
+	logged := 0 // the Work Log entries: the sections are kept by name, not matched
+	for _, n := range first.Notes {
+		if n.Kind == plan.NoteLog {
+			logged++
+		}
+	}
+	if want := 1 + len(first.Phases) + len(first.Tasks) + logged; r.KeptIDs != want {
 		t.Errorf("KeptIDs %d, want %d", r.KeptIDs, want)
 	}
 	if r.Changed {
@@ -428,14 +440,19 @@ func TestBreakdownFieldsSaveAndLoad(t *testing.T) {
 		*got.Verification != "go test ./..." || task(first, "2B.1B").Design != nil {
 		t.Fatalf("loaded fields: %+v", got)
 	}
-	// The store added a heading note for each task with fields, in task order after 1.1's.
-	var headings []string
+	// The store keeps no Breakdown heading: Render writes one for each task with fields, in task order.
 	for _, n := range first.Notes {
-		if n.Kind == plan.NoteBreakdown && n.Title != "" { // not the section's opening text
-			headings = append(headings, n.Title)
+		if n.Kind == plan.NoteBreakdown {
+			t.Errorf("stored a Breakdown note: %+v", n)
 		}
 	}
-	want := []string{"Task 1.1 — Write the schema", "Task 1.2 — " + got.Title, "Task 2B.1B — " + task(first, "2B.1B").Title}
+	var headings []string
+	for _, l := range strings.Split(string(mdplan.Render(first)), "\n") {
+		if strings.HasPrefix(l, "### Task ") {
+			headings = append(headings, l)
+		}
+	}
+	want := []string{"### Task 1.1 — Write the schema", "### Task 1.2 — " + got.Title, "### Task 2B.1B — " + task(first, "2B.1B").Title}
 	if !reflect.DeepEqual(headings, want) {
 		t.Errorf("Breakdown headings %q, want %q", headings, want)
 	}
@@ -475,14 +492,8 @@ func TestBreakdownFieldsSaveAndLoad(t *testing.T) {
 	if task(after, "1.2").HasFields() {
 		t.Error("fields not cleared")
 	}
-	n := 0
-	for _, no := range after.Notes {
-		if no.Kind == plan.NoteBreakdown && no.TaskID == plan.NullID(got.ID) {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("%d heading notes for 1.2 after clearing its fields; want 1 (kept)", n)
+	if strings.Contains(string(mdplan.Render(after)), "### Task 1.2 ") {
+		t.Error("an entry for 1.2 after clearing its fields")
 	}
 }
 
@@ -493,12 +504,13 @@ func TestAddBreakdownHeadingsPlace(t *testing.T) {
 	var ids []string
 	gen := func() string { id := plan.NewID(); ids = append(ids, id); return id }
 	// Move 1.1's note to 2B.1, then give 1.2 fields: nothing earlier has a note, so 1.2's goes first
-	// among the entries, after the section's opening text.
+	// among the entries.
 	for i := range d.Notes {
 		if d.Notes[i].Kind == plan.NoteBreakdown && d.Notes[i].Title != "" {
 			d.Notes[i].TaskID = plan.NullID(task(d, "2B.1").ID)
 		}
 	}
+	task(d, "1.1").Design = nil // the fixture's, which would give 1.1 an entry of its own
 	task(d, "1.2").Verification = str("V")
 	d.AddBreakdownHeadings(gen)
 	var order []string
@@ -507,7 +519,7 @@ func TestAddBreakdownHeadingsPlace(t *testing.T) {
 			order = append(order, n.Title)
 		}
 	}
-	if len(ids) != 1 || len(order) != 7 || order[4] != "" || !strings.HasPrefix(order[5], "Task 1.2 — ") {
+	if len(ids) != 1 || len(order) != 2 || !strings.HasPrefix(order[0], "Task 1.2 — ") {
 		t.Errorf("Breakdown notes in order %q", order)
 	}
 	// Run again: nothing to add.

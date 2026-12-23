@@ -244,7 +244,7 @@ func TestFinishTaskBesideNotesMarkdownChanges(t *testing.T) {
 	)
 	odd := []plan.Note{
 		{ID: para, PlanID: basicPlan, Kind: plan.NoteLog, Body: "2026-12-01 — An answer came back.\n\nTask 1.2 before spend:\n- Estimate: $5."},
-		{ID: trailing, PlanID: basicPlan, Kind: plan.NoteAdditional, Title: "Backup: the old text", Body: "1. First.\n2. Second.\n"},
+		{ID: trailing, PlanID: basicPlan, Kind: plan.NoteLog, Title: "Backup: the old text", Body: "1. First.\n2. Second.\n"},
 	}
 	if err := st.Update(ctx, func(tx *store.Tx) error {
 		doc, err := ops.LoadPlan(ctx, tx, basicPlan)
@@ -284,7 +284,7 @@ func TestFinishTaskBesideNotesMarkdownChanges(t *testing.T) {
 			}
 		}
 	}
-	if logs != 3 { // the intro, the two-paragraph note and the new entry
+	if logs != 3 { // the two-paragraph note, the one ending in a newline, and the new entry
 		t.Errorf("%d Work Log notes; want 3", logs)
 	}
 }

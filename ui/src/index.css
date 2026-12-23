@@ -1,0 +1,93 @@
+/* The page's one stylesheet. Tailwind and shadcn/ui's CSS, then the hand-written main.css in a layer of its own.
+
+   Layer order: main.css (legacy) sits above the base layer and below its components and utilities. A rule in
+   a later layer wins whatever its specificity, so a component moved to Tailwind's utilities wins over main.css, and an
+   element that hasn't moved keeps main.css's look. A moved element drops its old classes and their rules leave
+   main.css in the same change: the two never style one element (docs/frontend.md, "In the code"). */
+@layer theme, base, legacy, components, utilities;
+/* Tailwind's theme and utilities, without its reset (preflight): the reset makes every svg a block and clears the
+   margins and list styles main.css relies on, which moves the icons in tables onto lines of their own. main.css has
+   its own reset (box-sizing, button), so add preflight (`@import "tailwindcss/preflight.css" layer(base)`) only once
+   main.css's element rules are gone.
+
+   Tailwind makes a utility for every class-like word it finds, so scanning all of src/ would turn the page's own class
+   names (.contents, .hidden, .table, .sticky, .running…) into utilities that beat main.css. It reads only the
+   folders that have moved to it (the @source lines below): add one when a component moves. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "tw-animate-css";
+@import "./shadcn/tailwind.css";
+@import "./main.css" layer(legacy);
+@source "./components/ui";
+/* The utilities the page's own files give a moved component (a Button's margin, say), which Tailwind doesn't scan.
+   utilities.test.js checks that each one a Button, a Tag or a field is given is here. */
+@source inline("min-h-[3.5rem] min-h-[12rem] text-md w-full px-3 text-foreground m-0 ml-1 ml-2 inline text-xs mt-1 mt-3 mb-3 w-full ml-auto max-[640px]:ml-0 px-4 py-1 bg-background text-muted-foreground underline border-link bg-pick font-strong text-link data-popup-open:border-link data-popup-open:bg-pick data-popup-open:font-strong data-popup-open:text-link");
+
+/* gad's theme follows the system, as main.css's light-dark() does: no .dark class. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+/* gad's type, corners and families are Tailwind's: text-sm is --text-sm (11.5px), rounded-md is --radius-md (6px),
+   font-code is --font-code. Tailwind's own sizes, corners and families are cleared so only gad's exist. main.css's
+   :root declares the same tokens, with the same values, and docs/design.md is where they're explained. */
+@theme static {
+  --font-*: initial;
+  --font-text: 'Commissioner', system-ui, sans-serif;
+  --font-code: 'Google Sans Code', ui-monospace, Menlo, Consolas, monospace;
+  --font-sans: var(--font-text);
+  --font-mono: var(--font-code);
+  --text-*: initial;
+  --text-xs: 10.5px;
+  --text-xs--line-height: var(--leading);
+  --text-sm: 11.5px;
+  --text-sm--line-height: var(--leading);
+  --text-md: 13px;
+  --text-md--line-height: var(--leading);
+  --text-lg: 15px;
+  --text-lg--line-height: var(--leading);
+  --text-xl: 17px;
+  --text-xl--line-height: var(--leading-tight);
+  --text-2xl: 22.5px;
+  --text-2xl--line-height: var(--leading-tight);
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  /* Tailwind's step is gad's 3px unit: p-1 is --space-2 (3px), p-2 --space-3, p-3 --space-4, p-4 --space-5,
+     p-6 --space-6 and p-8 --space-7. */
+  --spacing: 3px;
+}
+
+/* shadcn's color names, each one of gad's tokens. They're read where they're used (inline), so light-dark() and the
+   theme follow. */
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --color-card: var(--side);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--bg);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--cta);
+  --color-primary-foreground: var(--on-cta);
+  --color-secondary: var(--code);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--code);
+  --color-muted-foreground: var(--soft);
+  --color-accent: var(--hover);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--bad);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-ring: var(--focus);
+  /* gad's own, for what shadcn has no name for. */
+  --color-link: var(--link);
+  --color-cta-edge: var(--cta-edge);
+  --color-cta-button: var(--cta-button);
+  --color-on-cta-button: var(--on-cta-button);
+  --color-pick: var(--pick);
+  --color-run: var(--run);
+  --color-done: var(--done);
+  /* gad's weights: font-regular, font-strong (600) and font-bold. */
+  --font-weight-regular: var(--weight-regular);
+  --font-weight-strong: var(--weight-strong);
+  --font-weight-bold: var(--weight-bold);
+}

@@ -25,10 +25,13 @@ func TestSubjects(t *testing.T) {
 		{"a new plan is about the plan", []store.ActivityRow{
 			add("notes", "n1", row{"kind": "background"}), add("tasks", "t1", task), add("tasks", "t2", task),
 			add("phases", "ph", row{}), add("plans", "p", row{}),
-		}, []string{"Plan Create 1", "Phase Create 1", "Task Create 2", "Note Create 1"}},
+		}, []string{"Plan Create 1", "Phase Create 1", "Task Create 2", "Section Create 1"}},
 		{"finishing a task writes its log", []store.ActivityRow{
 			add("notes", "n1", row{"kind": "log"}), upd("tasks", "t1", task, "status", "completed"),
 		}, []string{"Task Update 1", "Work log Create 1"}},
+		{"the sections and the Work Log as stored now", []store.ActivityRow{
+			upd("plan_sections", "p/background", row{"field": "background", "body": "a"}, "body", "b"), add("work_log", "w1", row{}),
+		}, []string{"Work log Create 1", "Section Update 1"}},
 		{"blockers by kind", []store.ActivityRow{
 			add("blockers", "b1", row{"kind": "user_question"}), upd("blockers", "b2", row{"kind": "user_action"}, "status", "done"),
 			add("blockers", "b3", row{"kind": "task"}), del("blockers", "b4", row{"kind": "external"}),

@@ -1,4 +1,5 @@
 import { Pause } from 'lucide-react'
+import { FILTER, Input, Select } from './components/Field'
 import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type RefObject } from 'react'
 import { Band, FoldToggle } from './components/Band'
 import { LABEL, TURN } from './states'
@@ -39,7 +40,7 @@ import {
 } from './planOrder'
 import { lookupPrompt, startPrompt } from './needs'
 import { RequestForm } from './RequestForm'
-import { freshness, isoMinute } from './time'
+import { brief, dated, freshness, isoMinute } from './time'
 import { requestPath } from './requestsData'
 import { Stale } from './Stale'
 import { PlanTags, TagFilter } from './TagFilter'
@@ -115,17 +116,17 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
   const head = (
     <div className="list-head">
       <h1>Plans</h1>
-      <Button className="new" onClick={() => openForm('New plan', [])}>
+      <Button variant="go" onClick={() => openForm('New plan', [])}>
         + New plan
       </Button>
       {plans && plans.length > 0 && (
         <label>
           Group by{' '}
-          <select value={filters.group} onChange={(e) => change({ group: e.target.value as Filters['group'] })}>
+          <Select className={FILTER} value={filters.group} onChange={(e) => change({ group: e.target.value as Filters['group'] })}>
             <option value="status">Status</option>
             <option value="repo">Repository</option>
             <option value="workspace">Workspace</option>
-          </select>
+          </Select>
         </label>
       )}
     </div>
@@ -185,7 +186,7 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
       if (!failed.length) setPicked(new Set())
     }
     const shown = filterPlans(plans, filters)
-    const filtered = filters.q || filters.repo || filters.workspace || filters.machine || filters.state || filters.priority || filters.tags.length > 0
+    const filtered = filters.q || filters.repo || filters.workspace || filters.machine || filters.state || filters.priority || filters.review || filters.tags.length > 0
     const machines = machinesOf(plans)
     const tags = tagsOf(plans)
     function toggleTag(tag: string) {
@@ -194,25 +195,25 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
     return (
       <>
         <div className="filters">
-          <input type="search" placeholder="Find a plan" aria-label="Find a plan" value={filters.q} onChange={(e) => change({ q: e.target.value })} />
-          <select aria-label="Repository" value={filters.repo} onChange={(e) => change({ repo: e.target.value })}>
+          <Input className={FILTER} type="search" placeholder="Find a plan" aria-label="Find a plan" value={filters.q} onChange={(e) => change({ q: e.target.value })} />
+          <Select className={FILTER} aria-label="Repository" value={filters.repo} onChange={(e) => change({ repo: e.target.value })}>
             <option value="">All repositories</option>
             {repos.map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>
             ))}
-          </select>
-          <select aria-label="Workspace" value={filters.workspace} onChange={(e) => change({ workspace: e.target.value })}>
+          </Select>
+          <Select className={FILTER} aria-label="Workspace" value={filters.workspace} onChange={(e) => change({ workspace: e.target.value })}>
             <option value="">All workspaces</option>
             {workspacesOf(plans).map((w) => (
               <option key={w.slug} value={w.slug}>
                 {workspaceName(w)}
               </option>
             ))}
-          </select>
+          </Select>
           {machines.length > 0 && (
-            <select aria-label="Machine" value={filters.machine} onChange={(e) => change({ machine: e.target.value })}>
+            <Select className={FILTER} aria-label="Machine" value={filters.machine} onChange={(e) => change({ machine: e.target.value })}>
               <option value="">All machines</option>
               {filters.machine && !machines.some((m) => m.id === filters.machine) && <option value={filters.machine}>Another machine</option>}
               {machines.map((m) => (
@@ -220,9 +221,9 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
                   {m.name}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
-          <select aria-label="State" value={filters.state} onChange={(e) => change({ state: e.target.value as Filters['state'] })}>
+          <Select className={FILTER} aria-label="State" value={filters.state} onChange={(e) => change({ state: e.target.value as Filters['state'] })}>
             <option value="">Any state</option>
             <optgroup label="Active">
               <option value="active">All active</option>
@@ -236,15 +237,21 @@ function PlanList({ plans, error, saveTags, savePriority }: { plans?: Plan[]; er
             <optgroup label="Closed">
               <option value="closed">All closed</option>
             </optgroup>
-          </select>
-          <select aria-label="Priority" value={filters.priority} onChange={(e) => change({ priority: e.target.value as Filters['priority'] })}>
+          </Select>
+          <Select className={FILTER} aria-label="Your review" value={filters.review} onChange={(e) => change({ review: e.target.value as Filters['review'] })}>
+            <option value="">Any review</option>
+            <option value="none">Not reviewed by you</option>
+            <option value="changed">Changed since your review</option>
+            <option value="current">Up to date with your review</option>
+          </Select>
+          <Select className={FILTER} aria-label="Priority" value={filters.priority} onChange={(e) => change({ priority: e.target.value as Filters['priority'] })}>
             <option value="">Any priority</option>
             {PRIORITIES.map((p) => (
               <option key={p} value={p}>
                 {priorityLabel(p)}
               </option>
             ))}
-          </select>
+          </Select>
           {(tags.length > 0 || filters.tags.length > 0) && <TagFilter all={tags} tags={filters.tags} tagMode={filters.tagMode} change={change} />}
           {filtered && (
             <Button variant="text" onClick={() => change(NO_FILTERS)}>
@@ -412,6 +419,20 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
       }),
     },
     {
+      key: 'review',
+      label: <span title="When you last marked it reviewed, and the changes to its text since. Sorts by never reviewed, then the most changes since">Your review</span>,
+      sortable: true,
+      cell: (p) => <ReviewCell at={p.review?.human_at} changes={p.review?.changes_since_human} never="Not reviewed" />,
+      td: () => ({ className: 'nowrap' }),
+    },
+    {
+      key: 'ai_review',
+      label: <span title="When an AI review last finished, and the changes to the plan's text since">AI review</span>,
+      sortable: true,
+      cell: (p) => <ReviewCell at={p.review?.ai_at} changes={p.review?.changes_since_ai} never="None" model={p.review?.ai_model} />,
+      td: () => ({ className: 'nowrap' }),
+    },
+    {
       key: 'created',
       label: <span title={FRESH_KEY('was created')}>Created</span>,
       sortable: true,
@@ -451,6 +472,20 @@ function PlanTable({ plans, all, sort, sortBy, picked, pick, group, filters, tog
       sort={sort}
       onSort={(key) => sortBy(key as Column)} // only the sortable columns call it
     />
+  )
+}
+
+/** A review's cell: when it was, and how many changes to the plan's text came after it. A review that never happened says
+ * so: in the Your review column, where it's the user's to do, in bold. */
+function ReviewCell({ at, changes = 0, never, model }: { at?: string | null; changes?: number; never: string; model?: string | null }) {
+  if (!at) return <span className={never === 'None' ? 'soft' : 'review-none'}>{never}</span>
+  return (
+    <>
+      <time dateTime={at} title={dated(at) + (model ? ` by ${model}` : '')}>
+        {brief(at)}
+      </time>
+      <small className={changes > 0 ? 'sub review-behind' : 'sub'}>{changes > 0 ? `${changes} ${changes === 1 ? 'change' : 'changes'} since` : 'no changes since'}</small>
+    </>
   )
 }
 
@@ -557,4 +592,4 @@ function freshTd(at: string | null | undefined, now: number): HTMLAttributes<HTM
 const FRESH_KEY = (what: string) =>
   `The stronger the cell's tint, the more recently the plan ${what}: brightest within 15 minutes, a step lighter at 15 minutes, 1 hour, 4 hours, 1 day and 2 days, and none after 5 days.`
 
-const KIND_WORD: Record<string, string> = { close: 'Close', archive: 'Archive', combine: 'Combine', spin_off: 'Spin off', undo: 'Undo' }
+const KIND_WORD: Record<string, string> = { close: 'Close', archive: 'Archive', combine: 'Combine', spin_off: 'Spin off', review: 'Review', undo: 'Undo' }

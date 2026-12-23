@@ -216,8 +216,8 @@ func (sv *saver) deleteDocBlocker(ctx context.Context, b docBlocker) error {
 	return err
 }
 
-// docSlugs sets the slug of each document blocker that isn't a question or an action, as DeriveSlugs makes it. Those
-// are rows of blocker_waits, which have none. d's display refs must be filled.
+// docSlugs sets the slug of each document blocker that isn't a question or an action, and of each section's note, as
+// DeriveSlugs makes it. Those are rows of blocker_waits, and a column of the plan's row, which have none. d's display refs must be filled.
 func docSlugs(d *plan.Document) {
 	c := *d
 	c.Notes, c.Blockers, c.Links = slices.Clone(d.Notes), slices.Clone(d.Blockers), slices.Clone(d.Links)
@@ -225,6 +225,11 @@ func docSlugs(d *plan.Document) {
 	for i := range d.Blockers {
 		if !d.Blockers[i].Kind.OnUser() {
 			d.Blockers[i].Slug = c.Blockers[i].Slug
+		}
+	}
+	for i := range d.Notes { // a section's note has no row to keep a slug in
+		if k := d.Notes[i].Kind; k == plan.NoteBackground || k == plan.NoteInstructions {
+			d.Notes[i].Slug = c.Notes[i].Slug
 		}
 	}
 }

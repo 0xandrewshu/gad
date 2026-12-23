@@ -76,6 +76,31 @@ func (c Config) setPlanPriority(w http.ResponseWriter, r *http.Request) {
 	writeValue(w, http.StatusOK, page)
 }
 
+// setPlanReview is POST /api/plans/{slug}/review, {"reviewed": true}: the user's review box on the plan's page. Ticked,
+// it records that they reviewed the plan now; cleared, that they haven't. The same again changes nothing.
+func (c Config) setPlanReview(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reviewed *bool `json:"reviewed"`
+	}
+	if err := readBody(w, r, &in); err != nil {
+		writeRefusal(w, err, Page{})
+		return
+	}
+	if in.Reviewed == nil {
+		writeRefusal(w, refuse(http.StatusBadRequest, "reviewed: want true or false"), Page{})
+		return
+	}
+	page, err := c.change(r.Context(), r.PathValue("slug"), func(tx *store.Tx, doc *plan.Document, _ mdplan.Page) error {
+		_, err := tx.SetHumanReview(r.Context(), doc.Plan.ID, *in.Reviewed)
+		return err
+	}, nil)
+	if err != nil {
+		writeRefusal(w, err, page)
+		return
+	}
+	writeValue(w, http.StatusOK, page)
+}
+
 // setBlockerPriority is POST /api/plans/{slug}/blockers/{id}/priority, {"priority": "high"}, for a blocker of any kind, by
 // its ID, or a question's or an action's number. Two tasks that wait on the same thing outside gad have a blocker each,
 // which the page shows as one, so they're set together. It needs no updated_at, and leaves the blocker's alone, so that ranking

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { FILTER, Input, Select } from './components/Field'
 import { get, useGet } from './api'
 import { DataTable, Table, type Column } from './components/DataTable'
 import { Paged } from './components/Paged'
@@ -109,21 +110,21 @@ function LogView({ s }: { s: Server }) {
   return (
     <>
       <div className="filters">
-        <input type="search" placeholder="Find" aria-label="Find in the log" value={f.q} onChange={(e) => change({ q: e.target.value })} />
-        <select aria-label="Level" value={f.level} onChange={(e) => change({ level: e.target.value as LogFilters['level'] })}>
+        <Input className={FILTER} type="search" placeholder="Find" aria-label="Find in the log" value={f.q} onChange={(e) => change({ q: e.target.value })} />
+        <Select className={FILTER} aria-label="Level" value={f.level} onChange={(e) => change({ level: e.target.value as LogFilters['level'] })}>
           {LEVELS.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
             </option>
           ))}
-        </select>
-        <select aria-label="Source" value={f.source} onChange={(e) => change({ source: e.target.value as LogFilters['source'] })}>
+        </Select>
+        <Select className={FILTER} aria-label="Source" value={f.source} onChange={(e) => change({ source: e.target.value as LogFilters['source'] })}>
           {SOURCES.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
             </option>
           ))}
-        </select>
+        </Select>
         <label>
           <input type="checkbox" checked={f.mine} onChange={(e) => change({ mine: e.target.checked })} /> Only this server (process {s.pid})
         </label>

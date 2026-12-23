@@ -10,6 +10,16 @@ export function when(at: string, now = new Date()): string {
   return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year })}, ${time}`
 }
 
+/** A moment in few characters, for a narrow column: its time today ("1:10 PM"), else its day ("Dec 11", or "Dec 11, 2025"
+ * in another year). */
+export function brief(at: string, now = new Date()): string {
+  if (!at) return ''
+  const d = new Date(at)
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ')
+  const year = d.getFullYear() === now.getFullYear() ? undefined : 'numeric'
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year })
+}
+
 /** A moment with its date, also today: "Dec 11 at 3:02 PM". */
 export function dated(at: string, now = new Date()): string {
   if (!at) return ''

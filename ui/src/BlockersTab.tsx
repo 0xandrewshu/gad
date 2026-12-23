@@ -293,7 +293,7 @@ function Banner({ live, b }: { live: Live; b: Yours }) {
           </b>
           , since {dated(proposals[0].created_at)}: an agent proposed {proposals.length === 1 ? 'it' : 'them'} in a reply, and nothing changes until you apply {proposals.length === 1 ? 'it' : 'them'}.
         </span>
-        <Button onClick={conv}>Review {proposals.length === 1 ? 'it' : 'them'}</Button>
+        <Button variant="banner" onClick={conv}>Review {proposals.length === 1 ? 'it' : 'them'}</Button>
       </div>
     )
   if (turn === 'you' && came?.kind === 'unchanged')

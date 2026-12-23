@@ -105,6 +105,18 @@ func (o Object) Str(key string) (v string, ok bool, err error) {
 	return v, true, nil
 }
 
+// Bool reads a required true or false field. ok is false when the field is absent.
+func (o Object) Bool(key string) (v, ok bool, err error) {
+	raw, ok := o[key]
+	if !ok {
+		return false, false, nil
+	}
+	if err := json.Unmarshal(raw, &v); err != nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return false, true, fmt.Errorf("%s: want true or false", key)
+	}
+	return v, true, nil
+}
+
 // Nullable reads a string-or-null field. ok is false when the field is absent.
 func (o Object) Nullable(key string) (v *string, ok bool, err error) {
 	raw, ok := o[key]

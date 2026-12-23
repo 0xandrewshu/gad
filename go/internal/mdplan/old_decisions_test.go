@@ -105,10 +105,11 @@ func TestOldDecisions(t *testing.T) {
 	if strings.Contains(string(out), "Decision:") || !strings.Contains(string(out), "**State**: open: Clarify: what?") {
 		t.Errorf("rendered:\n%s", out)
 	}
-	again, _, err := Parse(out, "demo", func() string { t.Fatal("a new ID"); return "" })
+	again, _, err := Parse(out, "demo", madeIDs(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkNoMadeIDs(t, again)
 	if r := Render(again); !bytes.Equal(r, out) {
 		t.Errorf("read back as\n%s", r)
 	}

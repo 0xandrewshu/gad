@@ -3,8 +3,11 @@ usage: gad plans render <plan> [--section "<title>"] [--as-of <change>]
 
 Print a stored plan, or a plan document (inline or on stdin), as markdown: how to read a plan.
 Saves nothing. To write a plan's file with its ID comments and hidden files, use gad sync pull.
-  --section   only that section (Project Background, Work Log, Blockers…), to edit and send back to
-              gad notes update. One task: gad tasks get <task> --markdown
+Without --section, its first line ends <!-- gad:plan:<id> <updated_at> -->: the plan's updated_at
+as read, which gad requests propose takes in versions.
+  --section   only that section (Project Background, Work Log, Blockers…). Set Project Background
+              and Agent Instructions with gad plans update <plan> '{"background": "…"}', and add a
+              Work Log entry with gad log create. One task: gad tasks get <task> --markdown
   --as-of     the plan as it was right after that change (an id from gad changes list)
 
 example:

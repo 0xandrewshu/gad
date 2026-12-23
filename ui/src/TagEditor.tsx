@@ -1,7 +1,9 @@
 import { Popover } from '@base-ui/react/popover'
+import { Input } from './components/Field'
 import { useRef, useState, type KeyboardEvent } from 'react'
 import { Caret } from './components/icons'
 import { Button } from './components/Button'
+import { cn } from './lib/utils'
 import type { Tagged } from './api'
 import type { Plan } from './planOrder'
 import { asTag, changes, cycle, picked, shareOf, shown, summary, tagProblem, type Pending, type Share } from './tagEdit'
@@ -35,7 +37,7 @@ export function BulkTagEditor({ plans, all, save }: { plans: Plan[]; all: { tag:
   const [open, setOpen] = useState(false)
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger render={<Button className={open ? 'on' : undefined} />}>
+      <Popover.Trigger render={<Button className={cn(open && 'border-link bg-pick font-strong text-link', 'data-popup-open:border-link data-popup-open:bg-pick data-popup-open:font-strong data-popup-open:text-link')} />}>
         Tags{' '}
         <Caret />
       </Popover.Trigger>
@@ -127,7 +129,7 @@ function TagPicker({ plans, all, save, close, live = false }: { plans: Plan[]; a
       <label className="soft" htmlFor="tag-editor-q">
         {n === 1 ? 'Tags of this plan' : `Tags of the ${n} picked plans`}
       </label>
-      <input id="tag-editor-q" type="text" autoComplete="off" spellCheck={false} placeholder="Find or add a tag" value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={onKey} autoFocus />
+      <Input className="w-full text-foreground" id="tag-editor-q" type="text" autoComplete="off" spellCheck={false} placeholder="Find or add a tag" value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={onKey} autoFocus />
       {problem && <p className="tag-problem">{problem}</p>}
       {error && (
         <p role="alert" className="tag-problem">
@@ -168,7 +170,7 @@ function TagPicker({ plans, all, save, close, live = false }: { plans: Plan[]; a
         {live ? (
           <>
             <span className="soft">{busy ? 'Saving…' : 'Saved as you tick. Undo it on Activity.'}</span>
-            <Button onClick={close}>Done</Button>
+            <Button className="px-4 py-1" onClick={close}>Done</Button>
           </>
         ) : (
           <>
@@ -177,7 +179,7 @@ function TagPicker({ plans, all, save, close, live = false }: { plans: Plan[]; a
               <Button variant="text" onClick={close}>
                 Cancel
               </Button>
-              <Button variant="go" disabled={!said || busy} onClick={() => void send(changes(pending), close)}>
+              <Button variant="go" className="px-4 py-1" disabled={!said || busy} onClick={() => void send(changes(pending), close)}>
                 {busy ? 'Applying…' : 'Apply'}
               </Button>
             </span>

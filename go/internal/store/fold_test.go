@@ -48,6 +48,21 @@ func unfoldedMigrations(t *testing.T) fs.FS {
 	return m
 }
 
+// foldedMigrations is 00001 and the folded 00002, without the migrations of later releases: what v0.23.0 shipped, which
+// the unfolded three have to match.
+func foldedMigrations(t *testing.T) fs.FS {
+	t.Helper()
+	m := fstest.MapFS{}
+	for _, f := range []string{"00001_initial_public_release.sql", foldedFile} {
+		b, err := fs.ReadFile(Migrations(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m[f] = &fstest.MapFile{Data: b}
+	}
+	return m
+}
+
 // foldDB is a new database file with its goose provider for migrations.
 func foldDB(t *testing.T, migrations fs.FS) (*sql.DB, *goose.Provider) {
 	t.Helper()
@@ -240,7 +255,7 @@ func TestFoldedMigrationMatches(t *testing.T) {
 	ctx := context.Background()
 	t.Run("from version 1 with plans", func(t *testing.T) {
 		oldDB, oldP := foldDB(t, unfoldedMigrations(t))
-		newDB, newP := foldDB(t, Migrations())
+		newDB, newP := foldDB(t, foldedMigrations(t))
 		upTo(t, oldP, 1)
 		upTo(t, newP, 1)
 		seedV1(t, oldDB)
@@ -280,7 +295,7 @@ func TestFoldedMigrationMatches(t *testing.T) {
 	})
 	t.Run("from an empty database", func(t *testing.T) {
 		oldDB, oldP := foldDB(t, unfoldedMigrations(t))
-		newDB, newP := foldDB(t, Migrations())
+		newDB, newP := foldDB(t, foldedMigrations(t))
 		if _, err := oldP.Up(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -366,7 +381,7 @@ func TestRenumberUnfolded(t *testing.T) {
 		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			want, wantP := foldDB(t, Migrations())
+			want, wantP := foldDB(t, foldedMigrations(t))
 			upTo(t, wantP, 1)
 			seedV1(t, want)
 			if _, err := wantP.Up(ctx); err != nil {
@@ -379,7 +394,7 @@ func TestRenumberUnfolded(t *testing.T) {
 			upTo(t, gotP, tc.at)
 			renumber(t, got, tc.steps(t))
 
-			p, err := NewProvider(got)
+			p, err := newProvider(got, foldedMigrations(t))
 			if err != nil {
 				t.Fatal(err)
 			}

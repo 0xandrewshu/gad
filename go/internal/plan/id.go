@@ -1,7 +1,10 @@
 package plan
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -22,4 +25,28 @@ func SeqIDs() IDGen {
 		n++
 		return fmt.Sprintf("00000000-0000-7000-8000-%012x", n)
 	}
+}
+
+// SectionNoteID is the ID of the note that holds a plan's Project Background or Agent Instructions (kind) as stored:
+// the store keeps each as one text, not as notes with IDs of their own, so the ID is made from the plan's. It's a
+// UUIDv7 with the plan's time, and it's the same at every load, so a section reads and merges by its name.
+func SectionNoteID(planID string, kind NoteKind) string {
+	sum := sha256.Sum256([]byte(planID + "/" + string(kind)))
+	h := hex.EncodeToString(sum[:])
+	ts := strings.ReplaceAll(planID, "-", "")
+	if len(ts) < 12 {
+		ts = "000000000000"
+	}
+	variant := "89ab"[sum[0]%4 : sum[0]%4+1]
+	return ts[:8] + "-" + ts[8:12] + "-7" + h[:3] + "-" + variant + h[3:6] + "-" + h[6:18]
+}
+
+// IsSectionNoteID reports whether id is the SectionNoteID of the plan, for either section, and which.
+func IsSectionNoteID(planID, id string) (NoteKind, bool) {
+	for _, k := range []NoteKind{NoteBackground, NoteInstructions} {
+		if SectionNoteID(planID, k) == id {
+			return k, true
+		}
+	}
+	return "", false
 }

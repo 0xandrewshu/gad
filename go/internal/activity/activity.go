@@ -706,20 +706,35 @@ func (d *describer) files() {
 	}
 }
 
+// noteKind is the kind of note a row of the plan's text is: a Work Log entry, one of the sections kept as one text
+// (Project Background, Agent Instructions), or a note from before those were kept apart. It's "" for any other row.
+func noteKind(entity string, row map[string]any) string {
+	switch entity {
+	case "notes":
+		return str(row, "kind")
+	case "work_log":
+		return string(plan.NoteLog)
+	case "plan_sections":
+		return str(row, "field")
+	}
+	return ""
+}
+
 // notes handles the plan's sections. The Work Log says the most, since it's why something was done.
 func (d *describer) notes() {
 	var log []plan.Task
 	logged, edited := false, 0
 	for _, r := range d.rows {
-		if r.Entity != "notes" {
+		row := cmpRow(r)
+		kind := noteKind(r.Entity, row)
+		if kind == "" {
 			continue
 		}
-		row := cmpRow(r)
 		body, was := str(r.After, "body"), str(r.Before, "body")
 		if r.Before != nil && r.After != nil && body == was && str(r.Before, "title") == str(r.After, "title") {
 			continue // moved
 		}
-		if str(row, "kind") == string(plan.NoteLog) {
+		if kind == string(plan.NoteLog) {
 			if r.After == nil || body == "" && r.Before == nil {
 				if r.After == nil {
 					d.detail("Work Log, removed", was)
@@ -736,11 +751,11 @@ func (d *describer) notes() {
 			}
 			continue
 		}
-		if str(row, "kind") == string(plan.NoteBreakdown) && str(row, "task_id") != "" && body == "" && was == "" {
+		if kind == string(plan.NoteBreakdown) && str(row, "task_id") != "" && body == "" && was == "" {
 			continue // a task's heading, which comes and goes with the task
 		}
 		edited++
-		switch section := sectionName(str(row, "kind")); {
+		switch section := sectionName(kind); {
 		case r.Before == nil:
 			d.detail(section+", added", body)
 		case r.After == nil:

@@ -102,18 +102,12 @@ func TestAppendicesParse(t *testing.T) {
 			t.Errorf("task %s comments = %q, want %q", tk.Slug, got, want)
 		}
 	}
-	// The header's Origin and Related values are slots.
-	header := false
+	// The header's Origin and Related values are summaries of the links, and with the Created line they're gad's own
+	// items, which Render writes: no header note is kept for them.
 	for _, n := range d.Notes {
 		if n.Kind == plan.NoteHeader {
-			header = true
-			if !strings.Contains(n.Body, "- **Origin**:\n- **Related Plans**:") {
-				t.Errorf("header = %q", n.Body)
-			}
+			t.Errorf("header note kept: %q", n.Body)
 		}
-	}
-	if !header {
-		t.Error("no header note")
 	}
 }
 

@@ -56,6 +56,9 @@ export const KINDS: Record<Kind, string> = { plan: 'Plan', task: 'Task', answer:
 /** The page's filters and layout, as kept in the address. The tags are the plans', as on the Plans page. */
 export type View = { who: '' | 'user' | 'agent'; kind: '' | Kind; plan: string; repo: string; machine: string; as: 'sessions' | 'timeline' | 'commands' } & TagFilters
 
+/** A plan's History tab can show only the changes since its last review by you (human) or an AI. */
+export type Since = '' | 'human' | 'ai'
+
 /** The filters with none of them set, for Clear: the layout stays. */
 export const NO_FILTERS = { who: '', kind: '', plan: '', repo: '', machine: '', tags: [] } satisfies Partial<View>
 
@@ -88,7 +91,7 @@ export function writeView(v: View): string {
 }
 
 /** GET /api/activity's address for a page, with the filters the server applies: the tags as tag or not_tag, one a tag. */
-export function activityPath(v: View, page: number, size: number): string {
+export function activityPath(v: View, page: number, size: number, since: Since = ''): string {
   const q = new URLSearchParams()
   if (v.who) q.set('who', v.who)
   if (v.kind) q.set('kind', v.kind)
@@ -96,6 +99,7 @@ export function activityPath(v: View, page: number, size: number): string {
   if (v.repo) q.set('repo', v.repo)
   for (const t of v.tags) q.append(v.tagMode === 'only' ? 'tag' : 'not_tag', t)
   if (v.machine) q.set('machine', v.machine)
+  if (since) q.set('since', since)
   q.set('page', String(page))
   q.set('size', String(size))
   return `/api/activity?${q}`

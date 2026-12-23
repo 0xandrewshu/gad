@@ -1,7 +1,7 @@
 # Skills
 
-Each skill lives in `.claude/skills/<name>/SKILL.md`. To use them elsewhere, `gad skills install` writes them to
-`~/.claude/skills/` (or a repo's, with `--project`); for another agent, copy the folders into its skills directory.
+Each skill lives in `.claude/skills/<name>/SKILL.md`. To use them elsewhere, `gad skills install --yes` writes them to
+`~/.claude/skills/` (or a repo's, with `--scope repo`); for another agent, copy the folders into its skills directory.
 gad embeds a copy, `go/internal/skills/files`: run `make generate` after changing a skill.
 
 The plan skills call one another (for example, `plans-clean` runs `plan-complete`), so install the
@@ -42,7 +42,7 @@ user answers on the plan's Blockers page.
 | Skill | What it does |
 |---|---|
 | [`move-on`](move-on/SKILL.md) | File the questions the agent is waiting on, open up more unblocked work, schedule checks for waits, then start the next task. |
-| [`gad-respond`](gad-respond/SKILL.md) | Listen in the user's own session for their replies and messages on the page (`gad inbox wait`, plus an optional cron check), and handle each with the command line. |
+| [`gad-respond`](gad-respond/SKILL.md) | Listen in the user's own session for their replies and messages on the page (`gad inbox wait`, renewed every 50 minutes; `gad respond` opens a session that runs it), and handle each with the command line. |
 
 ## Improving how agents work with the user
 

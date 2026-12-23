@@ -4,8 +4,6 @@ import (
 	"context"
 	"regexp"
 	"testing"
-
-	"gad/internal/plan"
 )
 
 // TestMigrateAdditionalNotes: migration 2 moves each plan's Additional Notes into one note artifact, numbered after
@@ -53,7 +51,8 @@ func TestMigrateAdditionalNotes(t *testing.T) {
 		VALUES ('ci1', 'c1', '01a20000-0000-7000-8000-000000000001', 'artifacts', 'a2', 'delete', '{"slug": "note-2"}', 'now')`)
 	exec(`DELETE FROM change_pending`)
 
-	if _, err := p.Up(ctx); err != nil {
+	// Up to this migration alone: the next one moves the rest of the notes.
+	if _, err := p.UpTo(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
 	type art struct{ id, slug, title, kind, target, text string }
@@ -118,16 +117,6 @@ func TestMigrateAdditionalNotes(t *testing.T) {
 	if n := count(`SELECT count(*) FROM change_pending WHERE entity = 'artifacts' AND op = 'create'`); n != 1 {
 		t.Errorf("pending history of the new artifact: %d rows; want 1", n)
 	}
-	doc, err := s.LoadByID(ctx, "01a20000-0000-7000-8000-000000000001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range doc.Notes {
-		if n.Kind == plan.NoteAdditional {
-			t.Errorf("loaded plan still has %+v", n)
-		}
-	}
-
 	// Down puts the text back as one entry, about the artifact's one task, and Up moves it again.
 	if _, err := p.DownTo(ctx, 1); err != nil {
 		t.Fatal(err)
@@ -139,7 +128,7 @@ func TestMigrateAdditionalNotes(t *testing.T) {
 	if n := count(`SELECT count(*) FROM artifacts WHERE title = 'Additional Notes (moved from the plan)'`); n != 0 {
 		t.Errorf("after Down: %d moved artifacts left", n)
 	}
-	if _, err := p.Up(ctx); err != nil {
+	if _, err := p.UpTo(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
 	if got := arts("01a20000-0000-7000-8000-000000000001"); len(got) != 2 || got[1].text != want || got[1].slug != "note-4" {

@@ -112,6 +112,8 @@ func TestDescribe(t *testing.T) {
 		{"log alone", []store.ActivityRow{add("notes", "n", row{"kind": "log", "task_id": "t1", "body": "- Tried it"})}, KindTask, "Wrote in the Work Log about *1.1* Build it"},
 		{"log with the task", []store.ActivityRow{add("notes", "n", row{"kind": "log", "task_id": "t1", "body": "- Did it"}), upd("tasks", "t1", t1, "status", "completed")}, KindTask, "Completed *1.1* Build it"},
 		{"section", []store.ActivityRow{upd("notes", "n", row{"kind": "background", "body": "a"}, "body", "b")}, KindTask, "Edited the plan's text"},
+		{"section as stored now", []store.ActivityRow{upd("plan_sections", "p/background", row{"field": "background", "body": "a"}, "body", "b")}, KindTask, "Edited the plan's text"},
+		{"log as stored now", []store.ActivityRow{add("work_log", "w", row{"task_id": "t1", "body": "- Tried it"})}, KindTask, "Wrote in the Work Log about *1.1* Build it"},
 		{"blocker", []store.ActivityRow{add("blockers", "b", row{"watched_task_id": "t1", "kind": "task"}), add("blocker_waits", "w", row{"task_id": "t2", "blocker_id": "b"})}, KindTask, "Changed what *1.2* Ship it waits on"},
 		{"action filed", []store.ActivityRow{add("blockers", "b1", b1), add("blocker_waits", "w", row{"task_id": "t2", "blocker_id": "b1"})}, KindAnswer, "Filed for the user: *B1* Merge it"},
 		{"action resolved", []store.ActivityRow{upd("blockers", "b1", b1, "resolved_at", "now", "outcome", "done"), add("comments", "c", row{"kind": "answer", "blocker_id": "b1", "body": "done"})}, KindAnswer, "Resolved *B1* Merge it"},

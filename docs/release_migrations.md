@@ -108,6 +108,12 @@ accepted, and the backup `gad db migrate` took is the way back: restored with th
 backup-restore`), it gets the new migrations, and loses what was saved since, which the restore keeps in a backup
 of its own.
 
+It has to be the backup from before the first prerelease that applied the changed migration: `gad db migrate` names
+its backups by the version they upgraded from, and a later backup (a daily one, or one from migrating to a later
+prerelease) already has that migration. If the migration was deleted or renamed, a backup that has it is at a
+version the new prerelease doesn't know, and `gad db backup-restore` refuses it as newer. Then renumber a copy of it by
+hand first, as `docs/guidelines/schema.md` describes for v0.23.0's folded migrations.
+
 So it's never a surprise, `bin/release_cli.sh`, before it cuts a prerelease, and `bin/publish_release.sh
 prepare`, before it copies a release, compare the migrations with those of every earlier prerelease of the same
 version (`utils/release/internal/changed-migrations.sh`). When one was edited, deleted or renamed, they say which,

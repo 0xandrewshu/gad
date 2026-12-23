@@ -21,9 +21,9 @@ test('the machines of some workspaces', () => {
 
 test('a machine\'s state and link', () => {
   const m = { this_server: false, revoked_at: null, joined_at: '2026-12-02T00:00:00Z' }
-  assert.deepEqual(machineState({ ...m, this_server: true }), { text: 'This server', cls: 'server' })
-  assert.deepEqual(machineState(m), { text: 'Joined', cls: '' })
-  assert.deepEqual(machineState({ ...m, joined_at: null }), { text: 'Not joined', cls: '' }) // the backfill's, say
+  assert.deepEqual(machineState({ ...m, this_server: true }), { text: 'This server', tone: 'server' })
+  assert.deepEqual(machineState(m), { text: 'Joined', tone: 'plain' })
+  assert.deepEqual(machineState({ ...m, joined_at: null }), { text: 'Not joined', tone: 'plain' }) // the backfill's, say
   assert.deepEqual(machineState({ ...m, this_server: true, revoked_at: '2026-12-03T00:00:00Z' }).text, 'Revoked')
   assert.equal(machineHref({ id: 'a b', name: 'x' }), '/admin/machines#m-a%20b')
   assert.equal(repoName('github.com/acme/shop'), 'shop')

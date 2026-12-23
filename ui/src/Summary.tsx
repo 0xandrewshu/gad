@@ -1,12 +1,9 @@
-import { useRef, type ReactNode } from 'react'
-import { setPlanPriority } from './api'
+import type { ReactNode } from 'react'
 import { CopyText } from './components/CopyText'
-import { stateOf, workOf } from './needs'
-import { saveNow, type Live } from './live'
-import { isClosed, isDone, isPaused, isStartable, type Page, type Task } from './plan'
-import { percentDone } from './planOrder'
-import { PriorityControl, PriorityMark } from './Priority'
-import { StatusCard, TurningNote, type Turning } from './StatusCard'
+import { workOf } from './needs'
+import type { Live } from './live'
+import { isPaused, type Page, type Task } from './plan'
+import { TurningNote, type Turning } from './StatusCard'
 import { isoMinute } from './time'
 
 /** The plan's slug and ID under its title, each copied by a click, and its tags. */
@@ -28,7 +25,7 @@ export const PlanNames = ({ page }: { page: Page }) => (
   </>
 )
 
-/** When the plan was made and last changed, under "+ New request". */
+/** When the plan was made and last changed, in the plan's panel. */
 export const PlanDates = ({ page }: { page: Page }) => (
   <dl className="pairs plan-dates">
     {page.created_at && (
@@ -46,44 +43,15 @@ export const PlanDates = ({ page }: { page: Page }) => (
   </dl>
 )
 
-/** Where the plan stands: how far it is, its status and priority, each changed here, and what can start, unless agents don't start its
- * tasks. */
+/** Above the Summary's text, what's happening to the plan: a request closing or reopening it, or that it's paused or
+ * closed. Its numbers, status and priority are in the plan's panel (PlanPanel.tsx). */
 export function Summary({ live, turning }: { live: Live; turning: Turning }) {
   const { page } = live
-  const tasks = workOf(page)
-  const done = tasks.filter(isDone).length
-  const ready = tasks.filter((t) => stateOf(t) === 'ready').length
-  const list = page.sections.find((s) => s.kind === 'task_list')?.anchor
-  const percent = percentDone({ done, total: tasks.length })
   return (
     <>
-      <div className={isStartable(page) ? 'cards' : 'cards three'}>
-        <Card n={percent === undefined ? '0' : `${percent}%`} label={percent === undefined ? 'tasks yet' : `${done} of ${tasks.length} ${plural(tasks.length, 'task')} completed`} to={list} title="Completed or skipped" />
-        <StatusCard live={live} turning={turning} />
-        <PriorityCard live={live} />
-        {isStartable(page) && <Card n={ready} label={`${plural(ready, 'task')} ready`} to={list} title="To do, with nothing holding them up" />}
-      </div>
       {turning.request && <TurningNote page={page} request={turning.request} />}
-      <Standing page={page} doing={tasks.filter((t) => t.status === 'in_progress')} />
+      <Standing page={page} doing={workOf(page).filter((t) => t.status === 'in_progress')} />
     </>
-  )
-}
-
-/** The plan's priority. A closed plan keeps the one it has. */
-function PriorityCard({ live }: { live: Live }) {
-  const { page } = live
-  const card = useRef<HTMLDivElement>(null)
-  return (
-    <div className="card" ref={card}>
-      {isClosed(page) ? (
-        <strong>
-          <PriorityMark value={page.priority} />
-        </strong>
-      ) : (
-        <PriorityControl value={page.priority} of="this plan" save={(p) => saveNow(live, () => setPlanPriority(page.slug, p))} card={card} />
-      )}
-      <span>priority</span>
-    </div>
   )
 }
 
@@ -119,12 +87,3 @@ export const GoesOn = ({ page: { next } }: { page: Page }) =>
     </>
   )
 
-const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`)
-
-/** A count that links to its section. */
-const Card = ({ n, label, to, title }: { n: number | string; label: string; to?: string; title: string }) => (
-  <a className="card" href={to && `#${to}`} title={title}>
-    <strong>{n}</strong>
-    <span>{label}</span>
-  </a>
-)

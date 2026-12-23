@@ -22,3 +22,5 @@ docs/
 go/
 ui/
 utils/
+# The release notes reach the public repo only as each release's commit message.
+!utils/release/internal/release_messages.txt

@@ -161,6 +161,9 @@ export const save = (slug: string, path: string, body: object) => post<Page>(slu
 /** Pauses a plan, or resumes a paused one, and returns it as it is afterwards. */
 export const setPlanStatus = (slug: string, status: 'paused' | 'active') => post<Page>(slug, 'status', { status })
 
+/** Ticks the user's review box on a plan (reviewed now) or clears it, and returns the plan as it is afterwards. */
+export const setPlanReview = (slug: string, reviewed: boolean) => post<Page>(slug, 'review', { reviewed })
+
 /** Changes a plan's priority, and returns the plan as it is afterwards. */
 export const setPlanPriority = (slug: string, priority: Priority) => post<Page>(slug, 'priority', { priority })
 

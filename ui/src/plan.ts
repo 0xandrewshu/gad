@@ -3,6 +3,16 @@
 
 import type { Priority } from './priority.ts'
 
+/** When the user and an AI last reviewed a plan (RFC 3339, UTC; null if never), with the changes to its text since each:
+ * 0 when that review never happened. Shown only: nothing waits on a review. */
+export type PlanReview = {
+  human_at: string | null
+  changes_since_human: number
+  ai_at: string | null
+  ai_model: string | null
+  changes_since_ai: number
+}
+
 export type Page = {
   id: string
   slug: string
@@ -29,6 +39,7 @@ export type Page = {
   updated_at: string // when it or any of its rows last changed
   workspaces: PlanWorkspace[] // where agents worked on it, the latest first
   paused_at: string | null // when a paused plan was paused; null for one that isn't
+  review?: PlanReview // when you and an AI last reviewed the plan; an older server leaves it out
 }
 
 /** A file or a web page of the plan (PageArtifact in go/internal/mdplan). away is a web page, and here is false for a file

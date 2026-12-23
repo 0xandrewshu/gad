@@ -1,0 +1,14 @@
+usage: gad log create <plan> [json] [--dry-run]
+
+Add an entry to the plan's Work Log, last in it, outside a task's finish (gad tasks finish --log
+writes that one). Prints the entry.
+  task        the task it's about: its number in the plan (1.2), a reference or an ID; null or
+              left out for none
+  title       its heading; an entry about a task without one is headed "Task 1.2"
+  body        its text, required
+  --dry-run   run every check and print the result; save nothing
+
+example:
+  gad log create 2026-12-01-demo '{"task": "1.2", "body": "- Tried the cache: too slow."}'
+
+see also: gad tasks finish --help · gad help json-input · session

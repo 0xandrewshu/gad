@@ -1,6 +1,7 @@
 package release_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,7 +126,9 @@ func newPublishWorld(t *testing.T) *publishWorld {
 		t.Fatal(err)
 	}
 	w.write(w.work, "utils/release/internal/strip-private.sh", string(strip))
-	w.write(w.work, "utils/release/internal/public-paths.txt", "# public\n.github/\n!.github/dependabot.yml\nAGENTS.md\nREADME.md\ngo/\nutils/\n")
+	w.write(w.work, "utils/release/internal/public-paths.txt",
+		"# public\n.github/\n!.github/dependabot.yml\nAGENTS.md\nREADME.md\ngo/\nutils/\n!"+messagesFile+"\n")
+	w.write(w.work, messagesFile, testMessages)
 	w.write(w.work, "AGENTS.md", "# Agents\n- public\n"+openMarker+"- release by hand\n"+closeMarker)
 	w.write(w.work, "README.md", "# Gad\n")
 	w.write(w.work, ".github/dependabot.yml", "version: 2\n")
@@ -151,16 +154,16 @@ func (w *publishWorld) run(check string, args ...string) (string, bool) {
 	return string(out), err == nil
 }
 
-// notes writes a commit message for version and returns its file.
-func (w *publishWorld) notes(version, body string) string {
-	w.write(w.root, "notes-"+version, "gad "+version+": a release\n\n"+body+"\n")
-	return filepath.Join(w.root, "notes-"+version)
-}
+const messagesFile = "utils/release/internal/release_messages.txt"
+
+// The release notes of the private repo, as utils/release/internal/release_messages.txt holds them.
+const testMessages = "# release notes\n=== v0.2.0\nv0.2.0: a release\n\nNew:\n- something new\n\n" +
+	"=== v0.3.0\nv0.3.0: another\n\nFixed:\n- a bug\n"
 
 func (w *publishWorld) prepare(version, check string, yes bool, extra ...string) (string, bool) {
 	args := append([]string{
 		"prepare", "--version", version, "--private", "origin", "--public", w.pub,
-		"--names", w.names, "--notes", w.notes(version, "- something new"),
+		"--names", w.names,
 	}, extra...)
 	if yes {
 		args = append(args, "--yes")
@@ -228,6 +231,13 @@ func (w *publishWorld) release(version string) string {
 	}
 	if w.ref(w.pub, "main") != rel || w.ref(w.priv, "public-main") != rel || w.ref(w.priv, "release/"+version) != "" {
 		w.t.Fatal("after publish, the public main and public-main aren't the release, or its branch is left")
+	}
+	// The commit's message is the version's block of the notes file, which the preview showed.
+	_, block, _ := strings.Cut(testMessages, "=== "+version+"\n")
+	block, _, _ = strings.Cut(block, "\n=== ")
+	block = strings.TrimSpace(block)
+	if got := w.git(w.pub, "log", "-1", "--format=%B", rel); got != block || !strings.Contains(preview, "    "+strings.SplitN(block, "\n", 2)[0]) {
+		w.t.Fatalf("the release's message:\n%s\nwant:\n%s", got, block)
 	}
 	return rel
 }
@@ -330,13 +340,26 @@ func TestPublishReleaseRefuses(t *testing.T) {
 	out, ok = w.prepare("v0.1.0", "true", true)
 	refused("a version that isn't higher", "v0.1.0 isn't higher than the public main's v0.1.0", out, ok)
 
-	out, ok = w.run("true", "prepare", "--version", "v0.2.0", "--private", "origin", "--public", w.pub,
-		"--names", w.names, "--notes", w.notes("v0.2.0", "- fixes the bug in #12"), "--yes")
-	refused("a pull request number", "names a pull request by number", out, ok)
+	// The notes, read from the commit: each of these needs a new prerelease tag on it.
+	for i, c := range []struct{ name, messages, want string }{
+		{"a pull request number", "=== v0.2.0\nv0.2.0: a release\n\n- fixes the bug in #12\n", "name a pull request by number"},
+		{"no notes for the version", "=== v0.3.0\nv0.3.0: later\n", "has no notes for v0.2.0 in its " + messagesFile},
+		{"the old subject", "=== v0.2.0\ngad v0.2.0: a release\n", `must start with "v0.2.0: <summary>"`},
+		{"no blank line after the subject", "=== v0.2.0\nv0.2.0: a release\nNew:\n", "need a blank line after their subject"},
+	} {
+		w.write(w.work, messagesFile, c.messages)
+		w.commit("chore: notes", fmt.Sprintf("v0.2.0-rc.%d", 10+i))
+		out, ok = w.prepare("v0.2.0", "true", true)
+		refused(c.name, c.want, out, ok)
+	}
+	w.write(w.work, messagesFile, testMessages)
+	w.commit("chore: fix the notes", "v0.2.0-rc.20")
+	out, ok = w.prepare("v0.2.0", "true", true, "--notes", "notes.md")
+	refused("--notes", "--notes is gone", out, ok)
 
 	w.write(w.work, "names.txt", "Acme Secret\n")
 	out, ok = w.run("true", "prepare", "--version", "v0.2.0", "--private", "origin", "--public", w.pub,
-		"--names", filepath.Join(w.work, "names.txt"), "--notes", w.notes("v0.2.0", "- x"), "--yes")
+		"--names", filepath.Join(w.work, "names.txt"), "--yes")
 	refused("a names file in the repo", "--names is inside this repo", out, ok)
 	if err := os.Remove(filepath.Join(w.work, "names.txt")); err != nil {
 		t.Fatal(err)

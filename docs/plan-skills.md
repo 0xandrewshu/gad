@@ -24,7 +24,7 @@ folders, size) live with the skill that writes plans: `.claude/skills/plan-creat
 
 | Stage | Skill | What it does |
 |---|---|---|
-| Create | `/plan-create` | Researches the task, then writes the plan from the standard template, and stores it in gad with the question "Is this plan ready to start?". Without gad, writes and commits `YYYY-MM-DD-<name>.md` in the plans directory (often `plans/`). Stops there. |
+| Create | `/plan-create` | Researches the task, then writes the plan from the standard template, and stores it in gad, where it waits for your review. Without gad, writes and commits `YYYY-MM-DD-<name>.md` in the plans directory (often `plans/`). Stops there. |
 | Review | `/plan-review` | Briefs the user on a plan as a design doc and an implementation plan: status, what it touches, risks, a privacy audit, missing mockups or migration sketches, open questions and the recommended task order. Needs gad. |
 | Work | (gad, or the plan itself) | `gad tasks start` and `finish` print the rules, and gad writes them in every plan it prints, as its Task Update Workflow. Without gad, each plan's embedded Task Update Workflow says how to update statuses, when a task counts as done (its verification passes), what goes in the Work Log, and how to pick the next task without asking. |
 | Track drift | `/update-tasks` | Adds work the conversation proposed or agreed that the plan doesn't track yet, placed and prioritized by the conventions. |
@@ -92,15 +92,15 @@ In a project that uses gad (a `gad` binary on PATH or in the repo, a `gad.db`, o
 part at a time. There's no file to edit, push or commit.
 
 ```text
-  markdown on stdin ──► gad plans create ──► "Is this plan ready to start?" ──► gad tasks start ──► gad tasks finish
-                                                │            ▲                        (an agent, task by task)
-                                                └─ Request ──┘
-                                                   changes
+  markdown on stdin ──► gad plans create ──► your review ──► gad tasks start ──► gad tasks finish
+                                                │       ▲               (an agent, task by task)
+                                                └───────┘
+                                              changes you ask for
 ```
 
-- **A new plan is stored at once, and waits for you.** The question "Is this plan ready to start?" holds up its first tasks. You read the plan on the
-  page of `gad serve`, and approve it there or in the conversation. `Request changes` sends it back to an agent, which changes the plan and asks again. That's
-  why a draft has no status of its own: to agents it's a plan where nothing can start yet. When you already told the agent to do the work, there's no question.
+- **A new plan is stored at once, and waits for your review.** You read it on the page of `gad serve`, which shows it as not reviewed, and how much
+  changed since your last review, until you mark it reviewed there or say so in the conversation (the agent records it with `gad plans review`).
+  Nothing waits on a review: the agent starts the plan's tasks when you ask it to. Changes you ask for are made in the plan itself.
 - **A plan that's under way is changed at once.** Every agent reads the one live plan, so a redesign belongs there too, and not in a copy. `gad changes undo`
   takes a change back.
 - **Several agents can write.** When two changed the same text, the second is refused, with the text as it is now, and makes its change again.

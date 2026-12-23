@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Input, Textarea } from './components/Field'
 import { Button } from './components/Button'
 import { Dialog } from './components/Dialog'
 import { get, send, setPlanStatus } from './api'
@@ -83,7 +84,7 @@ export function ActionBar({
           {asked}
         </small>
       )}
-      <Button variant="text" className="clear" onClick={clear}>
+      <Button variant="text" className="ml-auto" onClick={clear}>
         Clear
       </Button>
     </div>
@@ -137,7 +138,7 @@ export function PauseDialog({ picked, close, pause }: { picked: Plan[]; close: (
   }, [])
   const n = picked.length
   return (
-    <Dialog className="ask" title={n === 1 ? `Pause ${picked[0].title}?` : `Pause ${n} plans?`} close={close}>
+    <Dialog kind="ask" title={n === 1 ? `Pause ${picked[0].title}?` : `Pause ${n} plans?`} close={close}>
       <p>{n === 1 ? 'It leaves' : 'They leave'} the Blockers page, and agents don’t start {n === 1 ? 'its' : 'their'} tasks. Their questions and comments still go to agents as usual.</p>
       {working?.map(({ plan, tasks }) => (
         <p key={plan.id} className="in-progress">
@@ -255,7 +256,7 @@ export function RequestDialog({
     else done(made)
   }
   return (
-    <Dialog className="ask" title={title} close={close}>
+    <Dialog kind="ask" title={title} close={close}>
       <p>{w.why}</p>
       {n > 1 && (
         <details open={n < 5}>
@@ -278,7 +279,7 @@ export function RequestDialog({
           <h3>
             <label htmlFor="ask-name">Name of the new plan</label>
           </h3>
-          <input id="ask-name" className="wide" value={name} onChange={(e) => setName(e.target.value)} placeholder="Left empty, the agent names it" />
+          <Input id="ask-name" className="w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder="Left empty, the agent names it" />
         </>
       )}
       {action === 'spin_off' && <PickTasks slug={picked[0].slug} picked={tasks} set={setTasks} />}
@@ -304,7 +305,7 @@ export function RequestDialog({
           Anything the agent should know? <small className="soft">Optional</small>
         </label>
       </h3>
-      <textarea id="ask-note" value={note} onChange={(e) => setNote(e.target.value)} />
+      <Textarea id="ask-note" value={note} onChange={(e) => setNote(e.target.value)} />
       {error && <p className="failed">{error}</p>}
       <div className="actions">
         <Button variant="go" disabled={busy || (action === 'spin_off' && !tasks.size)} onClick={go}>

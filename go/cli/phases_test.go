@@ -147,7 +147,7 @@ func TestPhasesUpdateRenumbers(t *testing.T) {
 		t.Errorf("title: %+v", p)
 	}
 
-	// A new label renumbers the phase's tasks and the headings of notes about them, and warns.
+	// A new label renumbers the phase's tasks, and warns.
 	code, out, stderr := runWithIDs("", plan.NewID, "phases", "update", phase1ID, `{"slug": "3"}`, "--db", db)
 	if code != ExitOK {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -164,8 +164,8 @@ func TestPhasesUpdateRenumbers(t *testing.T) {
 	if slugs[task11ID] != "3.1" || slugs[task12ID] != "3.2" || slugs["00000000-0000-7000-8000-000000000006"] != "2B.1" {
 		t.Errorf("task slugs: %v", slugs)
 	}
-	if n := noteOf(t, mustRun(t, "notes", "get", breakdown1ID, "--db", db)); n.Title != "Task 3.1 — Write the schema" {
-		t.Errorf("heading: %q", n.Title)
+	if md := mustRun(t, "plans", "render", basicID, "--db", db); !strings.Contains(md, "### Task 3.1 — Write the schema") {
+		t.Errorf("no Task Breakdown heading for 3.1:\n%s", md)
 	}
 
 	// Two phases swap labels in one body; each one's tasks follow.

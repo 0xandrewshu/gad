@@ -262,6 +262,11 @@ func decodePropose(raw string) (proposal, error) {
 		if len(in.planOf(c)) == 0 {
 			return in, fmt.Errorf("requests propose: changes[%d] (%s): name the plan it's about (plan, or question, as <plan>:<number>)", i, c.Op)
 		}
+		if c.Priority != "" || c.Op == "task_priority" {
+			if _, err := store.ProposedPriority(c.Priority, c.Op != "task_priority"); err != nil {
+				return in, fmt.Errorf("requests propose: changes[%d] (%s): %w", i, c.Op, err)
+			}
+		}
 	}
 	if strings.TrimSpace(in.Title) == "" {
 		in.Title = fmt.Sprintf("Proposed by an agent: %d %s", len(in.Changes), map[bool]string{true: "change", false: "changes"}[len(in.Changes) == 1])

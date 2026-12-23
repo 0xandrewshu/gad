@@ -6,7 +6,8 @@ the same. Covers everything that gad stores: tasks, notes, blockers, links and t
   --plan-status s  with no <plan>: plans with this status, or all
   --all-repos      with no <plan>: every repo's plans
 Prints each line that has the text, with its entity (task, note, blocker…), ref and field. To read
-the whole of it: gad tasks get <ref> --markdown, gad notes get <ref> --markdown.
+the whole of it: gad tasks get <ref> --markdown, or for a note (a section, or a Work Log entry)
+gad plans render <plan> --section "<its section>".
 
 example:
   gad plans search 2026-12-01-demo "archive folder"

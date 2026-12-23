@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 
-	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/store/db"
 )
@@ -218,9 +217,7 @@ func (t *Tx) Save(ctx context.Context, doc plan.Document) (SaveResult, error) {
 		return SaveResult{}, err
 	}
 	doc.AddBreakdownHeadings(t.newID)
-	doc.AddHeaderSlots(t.newID)
 	doc.TitleLogEntries()
-	mdplan.AddSectionIntros(&doc, t.newID)
 	sv := &saver{q: t.q, tx: t, now: t.now, newID: t.newID, warn: t.warnf}
 	slug, err := sv.save(ctx, doc)
 	if err != nil {
@@ -256,9 +253,7 @@ func (t *Tx) SaveByID(ctx context.Context, doc plan.Document) (SaveResult, error
 		return SaveResult{}, err
 	}
 	doc.AddBreakdownHeadings(t.newID)
-	doc.AddHeaderSlots(t.newID)
 	doc.TitleLogEntries()
-	mdplan.AddSectionIntros(&doc, t.newID)
 	sv := &saver{q: t.q, tx: t, now: t.now, newID: t.newID, byID: true, warn: t.warnf}
 	slug, err := sv.save(ctx, doc)
 	if err != nil {
@@ -399,24 +394,41 @@ func (t *Tx) PhaseStamps(ctx context.Context, planID string) (map[string]Stamps,
 	return m, nil
 }
 
-// NoteStamps returns the timestamps of every note of a plan, by note ID.
+// NoteStamps returns the timestamps of every note of a plan, by note ID: its Work Log entries', and its sections',
+// which are the plan's own.
 func (t *Tx) NoteStamps(ctx context.Context, planID string) (map[string]Stamps, error) {
-	rows, err := t.q.ListNotesByPlan(ctx, planID)
+	rows, err := t.q.ListWorkLogByPlan(ctx, planID)
 	if err != nil {
 		return nil, err
 	}
-	m := make(map[string]Stamps, len(rows))
+	m := make(map[string]Stamps, len(rows)+2)
 	for _, r := range rows {
 		m[r.ID] = Stamps{CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 	}
+	p, err := t.q.GetPlanByID(ctx, planID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	sectionStamps(p, m)
 	return m, nil
 }
 
-// NotePlanID returns the ID of the plan the note with the given ID belongs to.
+// NotePlanID returns the ID of the plan the note with the given ID belongs to: a Work Log entry, or one of a plan's
+// sections.
 func (t *Tx) NotePlanID(ctx context.Context, noteID string) (string, error) {
-	n, err := t.q.GetNoteByID(ctx, noteID)
+	n, err := t.q.GetWorkLogByID(ctx, noteID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		id, ok, err := planOfSectionNote(ctx, t.q, noteID)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", ErrNotFound
+		}
+		return id, nil
 	}
 	return n.PlanID, err
 }

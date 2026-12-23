@@ -1,4 +1,5 @@
 import { ArrowRight } from 'lucide-react'
+import { FILTER, Select } from './components/Field'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Button } from './components/Button'
 import { Table, type Column } from './components/DataTable'
@@ -22,6 +23,7 @@ import {
   type ActivityPage,
   type Day,
   type Entry,
+  type Since,
   type Undone,
   type View,
 } from './activityData'
@@ -32,12 +34,18 @@ import { SIZES } from './paging'
 import { Stale } from './Stale'
 import { TagFilter } from './TagFilter'
 
-/** What agents and the user changed in the plans, newest first, with Undo. */
-export function Activity() {
-  const [view, setView] = useState(() => readView(location.search))
+/** What a plan's History tab shows: the plan, and whether only the changes since a review. */
+export type OnePlan = { slug: string; since: Since; filters?: ReactNode; under?: ReactNode }
+
+/** What agents and the user changed in the plans, newest first, with Undo. With one, it's that plan's History tab: no
+ * Plan filter or column, its filters out of the address (which is the tab's), and the plan's own filters and actions. */
+export function Activity({ one }: { one?: OnePlan }) {
+  const [view, setView] = useState(() => (one ? { ...readView(''), plan: one.slug } : readView(location.search)))
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(SIZES[0])
-  const path = activityPath(view, page, size)
+  const since = one?.since ?? ''
+  useEffect(() => setPage(1), [since])
+  const path = activityPath(view, page, size, since)
   const { data, error, set } = useGet<ActivityPage>(path)
   const [plans, setPlans] = useState<ListedPlan[]>([])
   const [machines, setMachines] = useState<PageMachine[]>([])
@@ -64,11 +72,11 @@ export function Activity() {
     const next = { ...view, ...to }
     setView(next)
     if (!('as' in to)) setPage(1) // the layout shows the same entries another way
-    history.replaceState(null, '', location.pathname + writeView(next))
+    if (!one) history.replaceState(null, '', location.pathname + writeView(next))
   }
   const repos = [...new Set(plans.map((p) => p.repo).filter((r) => r !== null))].sort()
   const tags = tagsOf(plans)
-  const filtered = view.who || view.kind || view.plan || view.repo || view.machine || view.tags.length > 0
+  const filtered = view.who || view.kind || (!one && view.plan) || view.repo || view.machine || view.tags.length > 0
   function toggle(id: string) {
     const o = new Set(open)
     if (o.has(id)) o.delete(id)
@@ -79,7 +87,7 @@ export function Activity() {
     setAsking(undefined)
     setSaid(`Undone, as request ${request}. You can undo that too.`)
     void loadPlans() // it may have put back a plan or a tag that the filters offer
-    const now = await get<ActivityPage>(activityPath(view, 1, size)).catch(() => undefined) // the undo is the newest
+    const now = await get<ActivityPage>(activityPath(view, 1, size, since)).catch(() => undefined) // the undo is the newest
     if (now) {
       setPage(1)
       set(now, 'loaded')
@@ -88,35 +96,38 @@ export function Activity() {
   }
 
   return (
-    <div className="activity">
+    <div className={one ? 'activity page' : 'activity'}>
       <p className="soft">
-        What agents and you changed in the plans, newest first. You can undo a change, or all of a session’s that show under its name, and later work stays. Each undo is a request of its own, with a
-        number.
+        What agents and you changed in {one ? 'this plan' : 'the plans'}, newest first. You can undo a change, or all of a session’s that show under its name, and later work stays. Each undo is a request
+        of its own, with a number.
       </p>
       <div className="filters">
-        <select aria-label="Who" value={view.who} onChange={(e) => change({ who: e.target.value as View['who'] })}>
+        {one?.filters}
+        <Select className={FILTER} aria-label="Who" value={view.who} onChange={(e) => change({ who: e.target.value as View['who'] })}>
           <option value="">Everyone</option>
           <option value="agent">Agents</option>
           <option value="user">You</option>
-        </select>
-        <select aria-label="Kind of change" value={view.kind} onChange={(e) => change({ kind: e.target.value as View['kind'] })}>
+        </Select>
+        <Select className={FILTER} aria-label="Kind of change" value={view.kind} onChange={(e) => change({ kind: e.target.value as View['kind'] })}>
           <option value="">Every change</option>
           <option value="plan">Plans</option>
           <option value="task">Tasks</option>
           <option value="answer">Questions and answers</option>
           <option value="file">Files</option>
-        </select>
-        <select aria-label="Plan" value={view.plan} onChange={(e) => change({ plan: e.target.value })}>
-          <option value="">All plans</option>
-          {view.plan && !plans.some((p) => p.slug === view.plan) && <option value={view.plan}>{view.plan}</option>}
-          {plans.map((p) => (
-            <option key={p.slug} value={p.slug}>
-              {p.title}
-            </option>
-          ))}
-        </select>
-        {(repos.length > 0 || view.repo) && (
-          <select aria-label="Repository" value={view.repo} onChange={(e) => change({ repo: e.target.value })}>
+        </Select>
+        {!one && (
+          <Select className={FILTER} aria-label="Plan" value={view.plan} onChange={(e) => change({ plan: e.target.value })}>
+            <option value="">All plans</option>
+            {view.plan && !plans.some((p) => p.slug === view.plan) && <option value={view.plan}>{view.plan}</option>}
+            {plans.map((p) => (
+              <option key={p.slug} value={p.slug}>
+                {p.title}
+              </option>
+            ))}
+          </Select>
+        )}
+        {!one && (repos.length > 0 || view.repo) && (
+          <Select className={FILTER} aria-label="Repository" value={view.repo} onChange={(e) => change({ repo: e.target.value })}>
             <option value="">All repositories</option>
             {view.repo && !repos.includes(view.repo) && <option value={view.repo}>{view.repo}</option>}
             {repos.map((r) => (
@@ -124,10 +135,10 @@ export function Activity() {
                 {r}
               </option>
             ))}
-          </select>
+          </Select>
         )}
         {(machines.length > 1 || view.machine) && ( // a filter in the URL stays visible, to clear
-          <select aria-label="Machine" value={view.machine} onChange={(e) => change({ machine: e.target.value })}>
+          <Select className={FILTER} aria-label="Machine" value={view.machine} onChange={(e) => change({ machine: e.target.value })}>
             <option value="">All machines</option>
             {view.machine && !machines.some((m) => m.id === view.machine) && <option value={view.machine}>Another machine</option>}
             {machines.map((m) => (
@@ -135,22 +146,22 @@ export function Activity() {
                 {m.name}
               </option>
             ))}
-          </select>
+          </Select>
         )}
-        {(tags.length > 0 || view.tags.length > 0) && <TagFilter all={tags} tags={view.tags} tagMode={view.tagMode} change={change} of="the changes to" />}
+        {!one && (tags.length > 0 || view.tags.length > 0) && <TagFilter all={tags} tags={view.tags} tagMode={view.tagMode} change={change} of="the changes to" />}
         {filtered && (
-          <Button variant="text" onClick={() => change(NO_FILTERS)}>
+          <Button variant="text" onClick={() => change(one ? { ...NO_FILTERS, plan: one.slug } : NO_FILTERS)}>
             Clear
           </Button>
         )}
         <span className="grow" />
         <label>
           Group by{' '}
-          <select value={view.as} onChange={(e) => change({ as: e.target.value as View['as'] })}>
+          <Select className={FILTER} value={view.as} onChange={(e) => change({ as: e.target.value as View['as'] })}>
             <option value="timeline">One timeline</option>
             <option value="sessions">Sessions</option>
             <option value="commands">gad commands</option>
-          </select>
+          </Select>
         </label>
       </div>
       <p className="said" role="status">
@@ -163,7 +174,10 @@ export function Activity() {
           <p>Loading…</p>
         )
       ) : data.total === 0 ? (
-        <p>No changes match.</p>
+        <p>
+          {/* With a filter set, the review's changes may be there, only filtered out. */}
+          {since && !view.who && !view.kind && !view.machine ? `No changes to the plan's text since ${since === 'human' ? 'your' : 'the AI'} review.` : 'No changes match.'}
+        </p>
       ) : (
         <Paged
           total={data.total}
@@ -178,11 +192,12 @@ export function Activity() {
           {byDay(data.entries).map((d) => (
             <section key={d.day} aria-label={dayName(d.day)}>
               <h2>{dayName(d.day)}</h2>
-              <EntryTable day={d} as={view.as} open={open} toggle={toggle} ask={setAsking} />
+              <EntryTable day={d} as={view.as} open={open} toggle={toggle} ask={setAsking} onePlan={!!one} />
             </section>
           ))}
         </Paged>
       )}
+      {one?.under}
       {data && <Stale error={error} />}
       {asking && <UndoDialog asking={asking} close={() => setAsking(undefined)} done={undone} />}
     </div>
@@ -222,7 +237,7 @@ function SessionHead({ entries, ask }: { entries: Entry[]; ask: (a: Asking) => v
         <small key={r}>Request {r}</small>
       ))}
       {!e.by_user && e.session && n > 0 && (
-        <Button variant="text" onClick={() => ask({ entries, whole: true })}>
+        <Button variant="text" className="ml-auto max-[640px]:ml-0" onClick={() => ask({ entries, whole: true })}>
           {n > 1 ? `Undo all ${n}` : 'Undo'}
         </Button>
       )}
@@ -232,7 +247,14 @@ function SessionHead({ entries, ask }: { entries: Entry[]; ask: (a: Asking) => v
 
 /** A day's entries as a table: one row each, opening to what it changed under it. By session, each session's are under
  * its heading, which says who and where, so the Who column goes. */
-function EntryTable({ day, as, open, toggle, ask }: { day: Day; as: View['as']; open: Set<string>; toggle: (id: string) => void; ask: (a: Asking) => void }) {
+function EntryTable({ day, as, open, toggle, ask, onePlan }: {
+  day: Day
+  as: View['as']
+  open: Set<string>
+  toggle: (id: string) => void
+  ask: (a: Asking) => void
+  onePlan: boolean
+}) {
   const bySession = as === 'sessions'
   const columns: Column<Entry>[] = [
     {
@@ -256,15 +278,20 @@ function EntryTable({ day, as, open, toggle, ask }: { day: Day; as: View['as']; 
       cell: (e) => (
         <button type="button" className="what" aria-expanded={open.has(e.id)} onClick={() => toggle(e.id)}>
           <Sentence e={e} />
-          {e.undone && <Tag tone="plain">{e.undone === 'all' ? 'Undone' : 'Partly undone'}</Tag>}
+          {e.undone && <Tag tone="plain" className="ml-2">{e.undone === 'all' ? 'Undone' : 'Partly undone'}</Tag>}
         </button>
       ),
     },
-    {
-      key: 'plan',
-      label: 'Plan',
-      cell: (e) => (e.plan.deleted ? <span className="soft">{e.plan.title} (deleted)</span> : <a href={`/plans/${encodeURIComponent(e.plan.slug)}`}>{e.plan.title}</a>),
-    },
+    ...(onePlan
+      ? []
+      : [
+          {
+            key: 'plan',
+            label: 'Plan',
+            cell: (e: Entry) =>
+              e.plan.deleted ? <span className="soft">{e.plan.title} (deleted)</span> : <a href={`/plans/${encodeURIComponent(e.plan.slug)}`}>{e.plan.title}</a>,
+          },
+        ]),
     ...(bySession
       ? []
       : [
@@ -383,7 +410,7 @@ function More({ e, ask }: { e: Entry; ask: (a: Asking) => void }) {
         </p>
       ) : (
         canUndo(e) && (
-          <Button onClick={() => ask({ entries: [e], whole: false })}>
+          <Button className="mt-3" onClick={() => ask({ entries: [e], whole: false })}>
             Undo
           </Button>
         )
@@ -465,7 +492,7 @@ function UndoDialog({ asking, close, done }: { asking: Asking; close: () => void
   const r = preview?.result
   const inWay = preview?.conflicts ?? []
   return (
-    <Dialog className="undo" title={title} close={close}>
+    <Dialog kind="undo" title={title} close={close}>
       <p>
         {whole
           ? `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} in ${plans.join(', ')}: all that this session did from ${clock(entries.at(-1)!.start)} to ${clock(e.end)} on this page. Other sessions' work stays.`

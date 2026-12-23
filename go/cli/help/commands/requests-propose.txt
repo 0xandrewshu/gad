@@ -4,14 +4,17 @@ Keep changes for the user to apply or discard, as a draft request. Where their w
 change, make it yourself with the command for it; this is for the rest. Give a JSON object
 (or nothing, with the object on stdin):
   changes   required: what to propose, each {"op": …} with what that op takes. op is one of
-            task_status, edit, task, todo, note, blocker, link, move_task, new_plan, plan_status,
-            undo, drop_question, replace_question, free_task. Each names its plan (plan, to_plan,
-            or question as <plan>:<number>). relies_on lists what else you read to write it, as
-            <plan>:<number> or <plan>:<section>: versions has to have each plan it names
+            task_status, task_priority, edit, task, todo, note, blocker, link, move_task, new_plan,
+            plan_status, undo, drop_question, replace_question, free_task. Each names its plan
+            (plan, to_plan, or question as <plan>:<number>). relies_on lists what else you read
+            to write it, as <plan>:<number> or <plan>:<section>: versions has to have each plan
+            it names.
+            priority (highest, high, medium, low or lowest): a task's or todo's (default medium),
+            or the one task_priority gives task
   title     one line (default: how many changes)
   body      what the proposal says and why, as markdown
-  versions  {"<plan>": "<updated_at>"}, from gad plans list before you read it: a plan that
-            moved since asks for a check again when it is applied (default: the plan as it is now)
+  versions  {"<plan>": "<updated_at>"}, from the first line of the gad plans render you read: a
+            plan that moved since asks for a check again when it is applied (default: as it is now)
 Prints {"request": {…}}, a draft: the user applies it on the page, or discards it.
   --dry-run   run every check and print the result; save nothing
 

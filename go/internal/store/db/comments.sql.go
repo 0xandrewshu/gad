@@ -147,6 +147,54 @@ func (q *Queries) ListCommentReplies(ctx context.Context, parentID sql.NullStrin
 	return items, nil
 }
 
+const listCommentsByBlocker = `-- name: ListCommentsByBlocker :many
+SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at, machine_id FROM comments WHERE blocker_id = ? ORDER BY created_at, id
+`
+
+// One question's or action's thread, replies included (a reply is on its parent's blocker), oldest first, in the
+// order ListCommentsByPlan gives them.
+func (q *Queries) ListCommentsByBlocker(ctx context.Context, blockerID sql.NullString) ([]Comment, error) {
+	rows, err := q.db.QueryContext(ctx, listCommentsByBlocker, blockerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Comment{}
+	for rows.Next() {
+		var i Comment
+		if err := rows.Scan(
+			&i.ID,
+			&i.PlanID,
+			&i.BlockerID,
+			&i.RequestID,
+			&i.ParentID,
+			&i.Kind,
+			&i.Verdict,
+			&i.Body,
+			&i.Actor,
+			&i.Agent,
+			&i.Session,
+			&i.Host,
+			&i.Repo,
+			&i.Cwd,
+			&i.StartedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.MachineID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommentsByPlan = `-- name: ListCommentsByPlan :many
 SELECT id, plan_id, blocker_id, request_id, parent_id, kind, verdict, body, actor, agent, session, host, repo, cwd, started_at, created_at, updated_at, machine_id FROM comments WHERE plan_id = ? ORDER BY created_at, id
 `

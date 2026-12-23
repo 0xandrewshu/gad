@@ -58,8 +58,9 @@ func TestNoInput(t *testing.T) {
 				}()
 				select {
 				case code := <-done:
+					stderr := strings.TrimPrefix(errb.String(), "gad: warning: "+notesGoing+"\n") // gad notes, the old name
 					if name := args[0] + " " + args[1]; code != ExitUsage || out.Len() > 0 ||
-						!strings.HasPrefix(errb.String(), "gad: "+name+": want ") || !strings.Contains(errb.String(), tc.want) {
+						!strings.HasPrefix(stderr, "gad: "+name+": want ") || !strings.Contains(stderr, tc.want) {
 						t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 2 and %q", what, code, out.String(), errb.String(), tc.want)
 					}
 				case <-time.After(20 * time.Second):

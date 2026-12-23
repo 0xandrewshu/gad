@@ -321,6 +321,9 @@ func TestTwinRefs(t *testing.T) {
 		{`{"comments": [{"id": "` + c2 + `", "plan_id": "` + basicID + `", "parent_id": "` + c1 + `", "body": "A reply."}]}`, []string{"comments", "create"}, ExitOK},
 		{"", []string{"comments", "create", `{"plan_id": "` + basicID + `", "body": "x", "actor": "me"}`}, ExitError},
 		{"", []string{"comments", "list", "basic"}, ExitOK},
+		{"", []string{"comments", "list", "--blocker", q1}, ExitOK},
+		{"", []string{"comments", "list", "--blocker", "basic:B1"}, ExitOK},
+		{"", []string{"comments", "list", "--blocker", "basic:B9"}, ExitError},
 		{"", []string{"comments", "get", c1, c2}, ExitOK},
 		{"", []string{"comments", "update", c1, `{"body": "Thought about it."}`}, ExitOK},
 		{`{"comments": [{"id": "` + c2 + `", "body": "Edited reply."}]}`, []string{"comments", "update"}, ExitOK},
@@ -363,33 +366,43 @@ func textDiff(a, b string) string {
 func TestTwinNotesPhasesLinks(t *testing.T) {
 	tw := newTwin(t, twoPlanSeed)
 	const (
-		task11, logNote, todos = "00000000-0000-7000-8000-000000000003", "00000000-0000-7000-8000-000000000014", "00000000-0000-7000-8000-000000000016"
-		phase2B                = "00000000-0000-7000-8000-000000000005"
-		n1, n2, p1, l1         = "01980000-0000-7000-8000-00000000d001", "01980000-0000-7000-8000-00000000d002", "01980000-0000-7000-8000-00000000e001", "01980000-0000-7000-8000-00000000f001"
+		task11         = "00000000-0000-7000-8000-000000000003"
+		phase2B        = "00000000-0000-7000-8000-000000000005"
+		n1, n2, p1, l1 = "01980000-0000-7000-8000-00000000d001", "01980000-0000-7000-8000-00000000d002", "01980000-0000-7000-8000-00000000e001", "01980000-0000-7000-8000-00000000f001"
 	)
+	bgNote := plan.SectionNoteID(basicID, plan.NoteBackground)
 	for _, tc := range []struct {
 		stdin string
 		args  []string
 		exit  int
 	}{
 		{"", []string{"notes", "list", "basic"}, ExitOK},
-		{"", []string{"notes", "list", "basic", "--kind", "breakdown", "--task", task11}, ExitOK},
+		{"", []string{"notes", "list", "basic", "--kind", "log", "--task", task11}, ExitOK},
+		{"", []string{"notes", "list", "basic", "--kind", "breakdown"}, ExitUsage},
 		{"", []string{"notes", "list", "basic", "--kind", "bogus"}, ExitUsage},
-		{"", []string{"notes", "get", logNote}, ExitOK},
-		{"", []string{"notes", "get", logNote, todos}, ExitOK},
-		{"", []string{"notes", "get", logNote, "--markdown"}, ExitOK},
-		{"", []string{"notes", "create", `{"id": "` + n1 + `", "plan_id": "` + basicID + `", "kind": "todos", "body": "- Another to-do"}`}, ExitOK},
+		{"", []string{"notes", "get", bgNote}, ExitOK},
+		{"", []string{"notes", "get", bgNote, "--markdown"}, ExitOK},
+		{"", []string{"notes", "create", `{"id": "` + n1 + `", "plan_id": "` + basicID + `", "kind": "log", "body": "- Another entry"}`}, ExitOK},
+		{"", []string{"notes", "create", `{"plan_id": "` + basicID + `", "kind": "todos", "body": "- A to-do"}`}, ExitError},
 		{`{"notes": [{"id": "` + n2 + `", "plan_id": "` + basicID + `", "kind": "log", "title": "A log entry", "body": "Did a thing."}]}`, []string{"notes", "create", "--dry-run"}, ExitOK},
 		{`{"notes": [{"id": "` + n2 + `", "plan_id": "` + basicID + `", "kind": "log", "title": "A log entry", "body": "Did a thing."}]}`, []string{"notes", "create"}, ExitOK},
 		{"", []string{"notes", "create", `{"plan_id": "` + basicID + `", "kind": "bogus", "body": "x"}`}, ExitError},
-		{"## Future to-dos\n\n- Added as markdown\n", []string{"notes", "create", basicID}, ExitOK},
-		{"", []string{"notes", "update", n1, `{"body": "- Changed to-do"}`}, ExitOK},
+		{"", []string{"notes", "get", bgNote, n2}, ExitOK},
+		{"## Project Background\n\n- Added as markdown\n", []string{"notes", "create", basicID}, ExitOK},
+		{"## Future to-dos\n\n- Added as markdown\n", []string{"notes", "create", basicID}, ExitError},
+		{"", []string{"notes", "update", n1, `{"body": "- Changed entry"}`}, ExitOK},
 		{`{"notes": [{"id": "` + n2 + `", "title": "Renamed entry"}]}`, []string{"notes", "update"}, ExitOK},
 		{"", []string{"notes", "update", n1, `{"body": "x", "updated_at": "2020-01-01T00:00:00Z"}`}, ExitError},
 		{"", []string{"notes", "update"}, ExitUsage},
 		{"", []string{"notes", "delete", n1, "--dry-run"}, ExitOK},
 		{"", []string{"notes", "delete", n1}, ExitOK},
 		{"", []string{"notes", "delete", n1}, ExitError},
+		{"", []string{"log", "create", "basic", `{"task": "1.1", "body": "- Logged with log create."}`}, ExitOK},
+		{`{"title": "From stdin", "body": "- From stdin."}`, []string{"log", "create", "basic"}, ExitOK},
+		{"", []string{"log", "create", "basic", `{"body": "- Not saved."}`, "--dry-run"}, ExitOK},
+		{"", []string{"log", "create", "basic", `{"task": "9.9", "body": "x"}`}, ExitError},
+		{"", []string{"plans", "update", "basic", `{"instructions": "A rule of the plan's own."}`}, ExitOK},
+		{"", []string{"plans", "update", "basic", `{"Work Log": "x"}`}, ExitError},
 
 		{"", []string{"phases", "list", "basic"}, ExitOK},
 		{"", []string{"phases", "get", phase2B}, ExitOK},
@@ -424,6 +437,12 @@ func TestTwinNotesPhasesLinks(t *testing.T) {
 		md = strings.Replace(md, "Did a thing.", "Did two things.", 1)
 		if code, _, errb := tw.run(remote, md, "notes", "update"); code != ExitOK || !strings.Contains(errb, "1 note changed") {
 			t.Errorf("markdown note update (server %v): exit %d: %s", remote, code, errb)
+		}
+		// A section sent by its name, to its plan.
+		_, md, _ = tw.run(remote, "", "plans", "render", "basic", "--section", "Project Background")
+		md = strings.Replace(md, "Ignored: outside the Task List section", "Ignored: not in the Task List", 1)
+		if code, _, errb := tw.run(remote, md, "notes", "update", "basic"); code != ExitOK || !strings.Contains(errb, "1 note changed") {
+			t.Errorf("markdown section update (server %v): exit %d: %s", remote, code, errb)
 		}
 	}
 	for _, p := range []string{"basic", "other"} {
@@ -775,5 +794,44 @@ func TestRemoteSessionCheck(t *testing.T) {
 	tw.vars = map[string]string{"GAD_SESSION": "4f1c9a7e-no-such-session", "AI_AGENT": "claude-code", "HOME": home}
 	if code, _, stderr := tw.run(true, "", "tasks", "update", "basic:1.2", `{"title": "Sent"}`); code != ExitOK {
 		t.Errorf("with a transcript: exit %d, %s", code, stderr)
+	}
+}
+
+// TestTwinPlanReview: gad plans review records the user's review only with their words when an agent sends it, and an
+// AI's with its model, through a server as on this machine; plans list shows the review and filters by it.
+func TestTwinPlanReview(t *testing.T) {
+	tw := newTwin(t, twoPlanSeed)
+	tw.vars = map[string]string{"GAD_SESSION": "agent-1"}
+	for _, tc := range []struct {
+		args []string
+		exit int
+		want string // in stderr, or for ExitOK in stdout
+	}{
+		{[]string{"plans", "list", "--all-repos", "--review", "current"}, ExitOK, `"plans": []`},
+		{[]string{"plans", "review", basicID}, ExitError, "its review is the user's"},
+		{[]string{"plans", "review", basicID, "--ai"}, ExitUsage, "--ai needs --model"},
+		{[]string{"plans", "review", basicID, "--model", "opus_5.5"}, ExitUsage, "add --ai"},
+		{[]string{"plans", "review", basicID, "--ai", "--model", "Opus 5.5"}, ExitUsage, "want a model's short name"},
+		{[]string{"plans", "list", "--review", "soon"}, ExitUsage, "want none, changed, current"},
+		{[]string{"plans", "review", basicID, "--ai", "--model", "opus_5.5", "--dry-run"}, ExitOK, ""},
+		{[]string{"plans", "list", "--all-repos", "--review", "current"}, ExitOK, `"plans": []`}, // the dry run saved nothing
+		{[]string{"plans", "review", basicID, "--user-asked", "I read the whole plan"}, ExitOK, ""},
+		{[]string{"plans", "review", basicID, "--ai", "--model", "opus_5.5"}, ExitOK, ""},
+		{[]string{"plans", "list", "--all-repos", "--review", "current"}, ExitOK, `"ai_model": "opus_5.5"`},
+		{[]string{"plans", "list", "--all-repos", "--review", "none"}, ExitOK, `"changes_since_human": 0`},
+	} {
+		code, stdout, stderr := tw.same("", tc.args...)
+		got := stderr
+		if code == ExitOK {
+			got = stdout
+		}
+		if code != tc.exit || !strings.Contains(got, tc.want) {
+			t.Errorf("gad %s: exit %d, want %d with %q: stderr %s, stdout %.400s", strings.Join(tc.args, " "), code, tc.exit, tc.want, stderr, stdout)
+		}
+	}
+	// The reviewed plan is the only one --review current lists.
+	_, stdout, _ := tw.same("", "plans", "list", "--all-repos", "--review", "current")
+	if n := strings.Count(stdout, `"slug": `); n != 1 || !strings.Contains(stdout, basicID) {
+		t.Errorf("--review current lists %d plans: %.600s", n, stdout)
 	}
 }

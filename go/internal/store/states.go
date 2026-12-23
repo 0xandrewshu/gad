@@ -64,6 +64,12 @@ func (r Request) Holds() bool {
 // reshape a plan, need it to themselves.
 func InWords(kind string) bool { return kind == RequestGeneral || kind == RequestUpdate }
 
+// Shares reports whether a request of this kind may be open on a plan beside others: one in words beside others in
+// words, and a review beside them, though not beside another review. It changes a plan only by what it asks the user.
+func Shares(kind, other string) bool {
+	return (InWords(kind) || kind == RequestReview) && (InWords(other) || other == RequestReview) && (kind != RequestReview || other != RequestReview)
+}
+
 // inTheWay is the number of an open request that keeps a plan from taking one of this kind, or "". except is the
 // number of the request that asks, when it's made already.
 func (t *Tx) inTheWay(ctx context.Context, planID, kind, except string) (string, error) {
@@ -72,7 +78,7 @@ func (t *Tx) inTheWay(ctx context.Context, planID, kind, except string) (string,
 		return "", err
 	}
 	for _, o := range open {
-		if o.Slug != except && (!InWords(kind) || !InWords(o.Kind)) {
+		if o.Slug != except && !Shares(kind, o.Kind) {
 			return o.Slug, nil
 		}
 	}

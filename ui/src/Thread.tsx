@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { send } from './api'
-import { Button } from './components/Button'
+import { Button, buttonLink } from './components/Button'
 import { Bits, Html } from './Html'
 import type { Live } from './live'
 import { blockerHref, findTask, list, named } from './needs'
@@ -106,13 +106,13 @@ export function EntryBox({ c, reload }: { c: Comment; reload?: () => Promise<voi
       {reload && ((c.kind === 'changed' && !undone && e.id) || draft) && (
         <div className="actions">
           {c.kind === 'changed' ? (
-            <Button onClick={() => setUndoing(true)}>{e.count === 1 ? 'Undo it' : `Undo these ${e.count}`}</Button>
+            <Button className="bg-background" onClick={() => setUndoing(true)}>{e.count === 1 ? 'Undo it' : `Undo these ${e.count}`}</Button>
           ) : (
             <>
               <Button variant="go" disabled={busy} onClick={() => void act('apply')}>
                 Apply
               </Button>
-              <Button disabled={busy} onClick={() => void act('discard')}>
+              <Button className="bg-background" disabled={busy} onClick={() => void act('discard')}>
                 Discard
               </Button>
             </>
@@ -184,7 +184,7 @@ function Raised({ page, c, now }: { page: Page; c: Comment; now: boolean }) {
             )}
           </p>
           <div className="actions">
-            <a className="btn" href={blockerHref(next.slug)}>
+            <a className={buttonLink('default', 'bg-background')} href={blockerHref(next.slug)}>
               Answer {next.slug}
             </a>
           </div>

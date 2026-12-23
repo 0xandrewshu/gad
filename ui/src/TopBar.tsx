@@ -65,7 +65,7 @@ export function TopBar(props: Props) {
       <a href="/requests" aria-current={at === 'requests' ? 'page' : undefined}>
         Requests{' '}
         {n > 0 && (
-          <Tag tone="you" title={`${n} waiting on you`}>
+          <Tag tone="you" className="m-0 ml-1 inline text-xs" title={`${n} waiting on you`}>
             {n}
           </Tag>
         )}
@@ -73,7 +73,7 @@ export function TopBar(props: Props) {
       <a href="/blockers" aria-current={at === 'blockers' ? 'page' : undefined}>
         Blockers{' '}
         {blockers > 0 && (
-          <Tag tone="you" title={`${blockers} ${blockers === 1 ? 'blocker' : 'blockers'} waiting on you`}>
+          <Tag tone="you" className="m-0 ml-1 inline text-xs" title={`${blockers} ${blockers === 1 ? 'blocker' : 'blockers'} waiting on you`}>
             {blockers}
           </Tag>
         )}

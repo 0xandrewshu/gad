@@ -38,6 +38,23 @@ func (t *Tx) Comments(ctx context.Context, planID string) ([]plan.Comment, error
 	return out, nil
 }
 
+// BlockerComments returns the thread of the blocker with the given ID, oldest first: the comments on it, replies
+// included. A blocker that waits on a task has none, and says so.
+func (t *Tx) BlockerComments(ctx context.Context, blockerID string) ([]plan.Comment, error) {
+	if _, err := t.commentedPlan(ctx, plan.Comment{BlockerID: plan.NullID(blockerID)}); err != nil {
+		return nil, err
+	}
+	rows, err := t.q.ListCommentsByBlocker(ctx, nullID(blockerID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]plan.Comment, len(rows))
+	for i, r := range rows {
+		out[i] = comment(r)
+	}
+	return out, nil
+}
+
 // Comment returns the comment with the given ID, or an ErrNotFound that names it.
 func (t *Tx) Comment(ctx context.Context, id string) (plan.Comment, error) {
 	c, err := t.q.GetCommentByID(ctx, id)

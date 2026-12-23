@@ -198,7 +198,9 @@ func (np *notesParser) section(id, title string, lines []string, fence []bool) {
 		return
 	}
 	np.seen[kind] = true
-	np.note(plan.NoteSection, id, title, "")
+	if handleOf(kind) == "" { // a section with a handle is known by its name: its heading is gad's, and isn't stored
+		np.note(plan.NoteSection, id, title, "")
+	}
 	switch kind {
 	case plan.NoteTaskList:
 		np.taskListText(lines, fence)

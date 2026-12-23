@@ -1,0 +1,21 @@
+usage: gad plans review <plan> [--clear] [--user-asked "<their words>"]
+       gad plans review <plan> --ai --model <model> | --ai --clear
+
+Record a review of a plan. With no flags, the user reviewed it now; --clear takes that away, so the
+plan shows as not reviewed. With --ai, an AI's review finished now, made by --model; --ai --clear
+takes it away. gad plans list shows both times, and how many changes to the plan's text came
+after each (a task's status, an answer or a comment isn't one). Nothing waits on a review:
+agents can start a plan nobody reviewed.
+The user's review is theirs: an agent records it only when the user says in the chat that they
+reviewed the plan, and sends their words with --user-asked. Prints the plan as get does.
+  --clear   take the review away
+  --ai      an AI's review, in place of the user's
+  --model   with --ai: the model that reviewed it, as gad names it (opus_5.5)
+  --dry-run run every check and print the result; save nothing
+
+examples:
+  gad plans review 2026-12-01-search --user-asked "I read it, looks good"
+  gad plans review 2026-12-01-search --ai --model opus_5.5
+  gad plans list --review changed
+
+see also: gad plans update --help ({"reviewed": true}, {"ai_review_model": "opus_5.5"})

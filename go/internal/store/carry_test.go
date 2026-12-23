@@ -104,6 +104,40 @@ func TestCarryOutTaskNumberPastQuestions(t *testing.T) {
 	}
 }
 
+// TestCarryOutPriority: a proposed task or to-do takes a priority (medium without one), task_priority sets an existing
+// task's, and a priority gad doesn't know is refused with the ones it does.
+func TestCarryOutPriority(t *testing.T) {
+	s, d, _ := blockedFixture(t)
+	if _, err := carryOut(t, s, d, Proposed{Op: "task", Plan: "plan-b", Title: "Low one", Priority: "low"}, Proposed{Op: "task", Plan: "plan-b", Title: "Plain one"},
+		Proposed{Op: "todo", Plan: "plan-b", Title: "Later", Priority: "lowest"}); err != nil {
+		t.Fatalf("carry out: %v", err)
+	}
+	d = load(t, s, "plan-b")
+	got := map[string]plan.Priority{}
+	for _, x := range d.Tasks {
+		got[x.Title] = x.Priority
+	}
+	if got["Low one"] != plan.PriorityLow || got["Plain one"] != plan.PriorityMedium || got["Later"] != plan.PriorityLowest {
+		t.Errorf("priorities: %v", got)
+	}
+	if _, err := carryOut(t, s, d, Proposed{Op: "task_priority", Task: "plan-b:1.1", Priority: "lowest"}); err != nil {
+		t.Fatalf("task_priority: %v", err)
+	}
+	if p := task(load(t, s, "plan-b"), "1.1").Priority; p != plan.PriorityLowest {
+		t.Errorf("1.1 is %s, want lowest", p)
+	}
+	for _, bad := range []Proposed{
+		{Op: "task", Plan: "plan-b", Title: "Urgent", Priority: "urgent"},
+		{Op: "task_priority", Task: "plan-b:1.1"},
+		{Op: "task_priority", Task: "plan-b:1.1", Priority: string(task(d, "1.1").Priority)},
+	} {
+		s, d, _ := blockedFixture(t) // a refused change leaves its request open
+		if _, err := carryOut(t, s, d, bad); err == nil || !strings.Contains(err.Error(), "want highest, high, medium, low, lowest") && !strings.Contains(err.Error(), "already") {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+}
+
 // TestSpinOffMovesTasksByID: a spin-off keeps its tasks by ID. Once the plan is renumbered, its check is
 // told their numbers now, and carry-out needs the proposal to move those tasks; one deleted since fails the request.
 func TestSpinOffMovesTasksByID(t *testing.T) {

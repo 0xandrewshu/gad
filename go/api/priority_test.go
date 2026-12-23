@@ -299,3 +299,49 @@ func TestRequestPriority(t *testing.T) {
 		t.Errorf("the list: %v", got)
 	}
 }
+
+// TestPlanReviewBox: the page's review box records the user's review and clears it, the page and the Plans page read it
+// back with the changes since, an undo puts it back, and a bad body saves nothing.
+func TestPlanReviewBox(t *testing.T) {
+	f := newAgentFixture(t)
+	f.st.SetChange(store.Change{Actor: "user", Command: "serve", Session: "human"}) // as the page writes
+	set := func(body string, want int) (page Page) {
+		t.Helper()
+		w := f.post("/api/plans/demo/review", body)
+		if w.Code != want {
+			t.Fatalf("%s: %d %s; want %d", body, w.Code, w.Body, want)
+		}
+		if want == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return page
+	}
+	listed := func() plan.Review {
+		t.Helper()
+		var list struct{ Plans []ListedPlan }
+		if err := json.Unmarshal(request(f.h, "GET", "/api/plans", "127.0.0.1").Body.Bytes(), &list); err != nil || len(list.Plans) == 0 || list.Plans[0].Review == nil {
+			t.Fatalf("GET /api/plans: %+v, %v", list, err)
+		}
+		return *list.Plans[0].Review
+	}
+	if r := listed(); r.HumanAt != nil {
+		t.Errorf("at first: %+v", r)
+	}
+	page := set(`{"reviewed": true}`, http.StatusOK)
+	if page.Review.HumanAt == nil || page.Review.HumanChanges != 0 {
+		t.Errorf("the page after ticking: %+v", page.Review)
+	}
+	if r := listed(); r.HumanAt == nil || *r.HumanAt != *page.Review.HumanAt {
+		t.Errorf("the Plans page after ticking: %+v", r)
+	}
+	if page = set(`{"reviewed": false}`, http.StatusOK); page.Review.HumanAt != nil {
+		t.Errorf("the page after clearing: %+v", page.Review)
+	}
+	set(`{}`, http.StatusBadRequest)
+	set(`{"reviewed": "yes"}`, http.StatusBadRequest)
+	if r := listed(); r.HumanAt != nil {
+		t.Errorf("a bad body changed it: %+v", r)
+	}
+}

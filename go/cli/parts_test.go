@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ It was asked for twice.
 
 ### Task 2.1 — Show a saved article
 
-**Decision (from the call)**: no pictures.
+**Design**: no pictures, as decided on the call.
 
 ## Work Log
 
@@ -198,11 +199,17 @@ func TestPlanAsMarkdownLikePush(t *testing.T) {
 		a, b := filepath.Join(t.TempDir(), "a.db"), filepath.Join(t.TempDir(), "b.db")
 		md := filepath.Join(t.TempDir(), slug+".md")
 		writeFile(t, md, string(src))
-		if code, _, stderr := runIn(t, "", "sync", "push", md, "--db", a); code != ExitOK {
-			t.Fatalf("%s: push: %s", slug, stderr)
-		}
-		if code, _, stderr := runIn(t, string(src), "plans", "create", "--slug", slug, "--db", b); code != ExitOK {
-			t.Fatalf("%s: create: %s", slug, stderr)
+		pushCode, _, pushErr := runIn(t, "", "sync", "push", md, "--db", a)
+		code, _, stderr := runIn(t, string(src), "plans", "create", "--slug", slug, "--db", b)
+		if pushCode != ExitOK || code != ExitOK {
+			// A plan of the older shape, with sections of its own, is refused by both, for the same text. Only the invented
+			// plans under repo/ may be of that shape: the rendered fixture is gad's own, and must go in.
+			why := func(s string) string { _, after, _ := strings.Cut(s, "keeps text only"); return after }
+			legacy := slices.Contains(real, f)
+			if !legacy || pushCode == ExitOK || code == ExitOK || why(pushErr) == "" || why(pushErr) != why(stderr) {
+				t.Errorf("%s: push: exit %d %s\ncreate: exit %d %s", slug, pushCode, pushErr, code, stderr)
+			}
+			continue
 		}
 		// The IDs of what the file has no ID for are made anew.
 		clean := func(db string) string {
@@ -277,13 +284,11 @@ func TestTaskAsMarkdown(t *testing.T) {
 		t.Errorf("the day, named bare:\n%s", md)
 	}
 
-	// Free text is kept as it is, and becomes fields when that's all it is.
+	// A task's entry is only its fields: free text is refused, naming them.
 	entry = get("2.1")
-	if !strings.Contains(entry, "**Entry**:\n\n**Decision (from the call)**: no pictures.") {
-		t.Fatalf("2.1's entry:\n%s", entry)
-	}
-	runOK(t, edit(t, entry, "no pictures.", "no pictures, no video."), "tasks", "update", "--db", db)
-	out, _ = runOK(t, edit(t, get("2.1"), "**Decision (from the call)**: no pictures, no video.", "**Design**: No pictures."), "tasks", "update", "--db", db)
+	failsIn(t, edit(t, entry, "**Design**: no pictures, as decided on the call.", "**Entry**:\n\n**Decision (from the call)**: no pictures."),
+		[]string{"tasks", "update", "--db", db}, "**Design**")
+	out, _ = runOK(t, edit(t, entry, "**Design**: no pictures, as decided on the call.", "**Design**: No pictures."), "tasks", "update", "--db", db)
 	if got := decodeTask(t, out); got.Design == nil || *got.Design != "No pictures." {
 		t.Errorf("2.1's design: %v", got.Design)
 	}
@@ -378,19 +383,13 @@ func TestNewTasksAsMarkdown(t *testing.T) {
 func TestSectionAsMarkdown(t *testing.T) {
 	t.Parallel()
 	db, doc, _ := partsDB(t)
-	id := func(title string) string {
-		for _, n := range doc.Notes {
-			if n.Title == title {
-				return n.ID
-			}
-		}
-		t.Fatalf("no note %q", title)
-		return ""
-	}
 	get := func(id string) string { return mustRun(t, "notes", "get", id, "--markdown", "--db", db) }
-	background := id("Project Background")
-	read := get(background)
-	if !strings.HasPrefix(read, "## Project Background <!-- gad:note:"+background+" 20") || !strings.Contains(read, "on trains.") || strings.Contains(read, "## Task") {
+	// Project Background is read and sent back by its name, with the plan.
+	background := func() string {
+		return mustRun(t, "plans", "render", newPlan, "--section", "Project Background", "--db", db)
+	}
+	read := background()
+	if !strings.HasPrefix(read, "## Project Background <!-- gad:section:background 20") || !strings.Contains(read, "on trains.") || strings.Contains(read, "## Task") {
 		t.Fatalf("notes get --markdown:\n%s", read)
 	}
 	n := changes(t, db)
@@ -403,24 +402,29 @@ func TestSectionAsMarkdown(t *testing.T) {
 		t.Errorf("sending notes back recorded %d changes", got-n)
 	}
 
-	out, stderr := runOK(t, edit(t, read, "on trains.", "on trains and planes.")+"\nA third time.\n", "notes", "update", "--db", db)
+	if out, stderr := runOK(t, read, "notes", "update", newPlan, "--db", db); !strings.Contains(stderr, "no changes") || !strings.Contains(out, `"notes": []`) {
+		t.Errorf("Project Background sent back: %s%s", stderr, out)
+	}
+	out, stderr := runOK(t, edit(t, read, "on trains.", "on trains and planes.")+"\nA third time.\n", "notes", "update", newPlan, "--db", db)
 	checkSchema(t, "notes.v1.json", out)
-	if !strings.Contains(stderr, "1 note added, 1 note changed") || !strings.Contains(out, "A third time.") {
+	if !strings.Contains(stderr, "1 note changed") || !strings.Contains(out, "A third time.") {
 		t.Errorf("stderr %s stdout %s", stderr, out)
 	}
-	// The same text, changed by someone else since: refused, with the newer text.
-	failsIn(t, edit(t, read, "on trains.", "on buses."), []string{"notes", "update", "--db", db}, "someone else changed the same text", "trains and planes")
-	// Another text of the section: both are kept.
-	runOK(t, edit(t, read, "asked for twice.", "asked for often."), "notes", "update", "--db", db)
-	if now := get(background); !strings.Contains(now, "trains and planes") || !strings.Contains(now, "asked for often") || !strings.Contains(now, "A third time") {
+	// The section, changed by someone else since: refused, with the newer text. It's one text, so this holds for
+	// another paragraph of it too.
+	failsIn(t, edit(t, read, "on trains.", "on buses."), []string{"notes", "update", newPlan, "--db", db}, "someone else changed the same text", "trains and planes")
+	failsIn(t, edit(t, read, "asked for twice.", "asked for often."), []string{"notes", "update", newPlan, "--db", db}, "someone else changed the same text")
+	failsIn(t, read, []string{"notes", "update", "--db", db}, "which plan?", `gad plans update <plan> '{"background": "…"}'`)
+	runOK(t, edit(t, background(), "asked for twice.", "asked for often."), "notes", "update", newPlan, "--db", db)
+	if now := background(); !strings.Contains(now, "trains and planes") || !strings.Contains(now, "asked for often") || !strings.Contains(now, "A third time") {
 		t.Errorf("after two edits:\n%s", now)
 	}
 
-	// New text goes last in its section, which is added when there's none.
+	// New text goes last in its section. A section of the plan's own isn't kept.
 	runOK(t, "## Work Log\n\n### Task 1.2\n\n- Began.\n", "notes", "create", newPlan, "--db", db)
-	runOK(t, "## Risks\n\nFew.\n", "notes", "create", newPlan, "--db", db)
+	failsIn(t, "## Risks\n\nFew.\n", []string{"notes", "create", newPlan, "--db", db}, "## Risks", "note artifact")
 	md := mustRun(t, "plans", "render", newPlan, "--db", db)
-	if i, j, k, l := strings.Index(md, "- Not started."), strings.Index(md, "- Began."), strings.Index(md, "## Risks"), strings.Index(md, "\n## Blockers\n"); i < 0 || i > j || j > k || k > l {
+	if i, j, l := strings.Index(md, "- Not started."), strings.Index(md, "- Began."), strings.Index(md, "\n## Blockers\n"); i < 0 || i > j || j > l {
 		t.Errorf("the new text isn't in its place:\n%s", md)
 	}
 	var log plan.Note
@@ -437,6 +441,7 @@ func TestSectionAsMarkdown(t *testing.T) {
 	failsIn(t, read+"\n## Work Log\n\nMore.\n", update, "starts another part")
 	failsIn(t, read+"\n```\nopen\n", update, "never closed")
 	failsIn(t, "## Project Background\n\nX\n", update, "which note?")
+	failsIn(t, "## Future to-dos\n\nX\n", update, "which note?", `--section "Project Background"`, "gad log create <plan>")
 	failsIn(t, "## Blockers\n\nX\n", create, "gad blockers create")
 	failsIn(t, "## Task Update Workflow\n\nX\n", create, "gad's own text", "## Agent Instructions")
 	failsIn(t, "## Additional Notes\n\nX\n", create, "is gone", "gad artifacts create")
@@ -444,45 +449,6 @@ func TestSectionAsMarkdown(t *testing.T) {
 	failsIn(t, "## Work Log\n", create, "no text")
 	failsIn(t, "## Work Log\n\nX\n", []string{"notes", "create", "--db", db}, "which plan?")
 	failsIn(t, mustRun(t, "tasks", "get", newPlan+":1.1", "--markdown", "--db", db), update, "gad tasks update")
-}
-
-// TestStoredWorkflow: a plan stored with a workflow section of its own shows gad's instead, and edits to the plan as
-// markdown leave the stored one be.
-func TestStoredWorkflow(t *testing.T) {
-	t.Parallel()
-	db, doc, _ := partsDB(t)
-	body := `{"notes": [{"plan_id": "` + doc.Plan.ID + `", "kind": "section", "title": "Task Update Workflow", "body": ""},
-		{"plan_id": "` + doc.Plan.ID + `", "kind": "workflow", "body": "Edit this file by hand."}]}`
-	own := notesOf(t, mustRunIn(t, body, "notes", "create", "--db", db))
-	kept := func(after string) {
-		t.Helper()
-		for _, n := range own {
-			if got := noteOf(t, mustRun(t, "notes", "get", n.ID, "--db", db)); got.Title != n.Title || got.Body != n.Body {
-				t.Errorf("after %s: %+v, want %+v", after, got, n)
-			}
-		}
-		md := mustRun(t, "plans", "render", newPlan, "--db", db)
-		if strings.Contains(md, "by hand") || strings.Count(md, "## Task Update Workflow") != 1 || !strings.Contains(md, "`gad tasks next <plan>` says what to work on") {
-			t.Errorf("after %s: render:\n%s", after, md)
-		}
-	}
-	kept("creating it")
-
-	runOK(t, "## Work Log\n\n- More.\n", "notes", "create", newPlan, "--db", db)
-	kept("adding to the Work Log")
-	runOK(t, "", "plans", "replace", newPlan, `{"old": "on trains", "new": "on planes"}`, "--db", db)
-	kept("a replace")
-	failsIn(t, "", []string{"plans", "replace", newPlan, `{"old": "says what to work on", "new": "x"}`, "--db", db}, "doesn't have the text")
-	failsIn(t, mustRun(t, "notes", "get", own[1].ID, "--markdown", "--db", db)+"With care.\n", []string{"notes", "update", own[1].ID, "--db", db}, "isn't shown any more")
-
-	dir := t.TempDir()
-	mustRun(t, "sync", "pull", newPlan, "--dir", dir, "--db", db)
-	md := filepath.Join(dir, newPlan+".md")
-	editFile(t, md, "on planes", "on boats")
-	if f, _ := pushOK(t, md, db); f.Deleted != 0 || f.Updated != 1 {
-		t.Errorf("a push: %+v", f)
-	}
-	kept("a push")
 }
 
 func TestReplaceText(t *testing.T) {
@@ -497,7 +463,7 @@ func TestReplaceText(t *testing.T) {
 		t.Errorf("stderr %s", stderr)
 	}
 	failsIn(t, "", replace(`{"old": "Save articles", "new": "Keep articles"}`), "2 times", "Task List: | 1.2 | Save articles", "Task 1.2 — Save articles", "--all")
-	if _, stderr = runOK(t, "", replace(`{"old": "Save articles", "new": "Keep articles"}`, "--all")...); !strings.Contains(stderr, "1 task changed, 1 note changed") {
+	if _, stderr = runOK(t, "", replace(`{"old": "Save articles", "new": "Keep articles"}`, "--all")...); !strings.Contains(stderr, "replaced 2; 1 task changed\n") {
 		t.Errorf("stderr %s", stderr)
 	}
 	n := changes(t, db)
@@ -533,7 +499,7 @@ func TestSearchAndSections(t *testing.T) {
 	}
 	for text, want := range map[string]string{
 		"SAVE THE TEXT": "task 1.2 design",
-		"on trains":     "note background_1 body",
+		"on trains":     "note background body",
 		"a cloud":       "blocker B1 body",
 		"without a net": "plan " + newPlan + " objective",
 		"nowhere":       "",
@@ -560,10 +526,12 @@ func TestSearchAndSections(t *testing.T) {
 		return mustRun(t, "plans", "render", newPlan, "--section", title, "--db", db)
 	}
 	n := changes(t, db)
-	for _, title := range []string{"project background", "## Work Log", "Task List", "Task Breakdown"} {
-		if _, stderr := runOK(t, section(title), "notes", "update", "--db", db); !strings.Contains(stderr, "no changes") {
-			t.Errorf("%s sent back: %s", title, stderr)
-		}
+	// Project Background is sent back by its name, with its plan; the other sections aren't sent back whole.
+	if _, stderr := runOK(t, section("project background"), "notes", "update", newPlan, "--db", db); !strings.Contains(stderr, "no changes") {
+		t.Errorf("Project Background sent back: %s", stderr)
+	}
+	for _, title := range []string{"## Work Log", "Task List", "Task Breakdown"} {
+		failsIn(t, section(title), []string{"notes", "update", "--db", db}, "which note?", "gad plans update <plan>")
 	}
 	if got := changes(t, db); got != n {
 		t.Errorf("sending sections back recorded %d changes", got-n)
@@ -577,7 +545,7 @@ func TestSearchAndSections(t *testing.T) {
 	failsIn(t, "", []string{"plans", "render", newPlan, "--section", "Nope", "--db", db}, "Project Background", "Blockers")
 }
 
-// TestHeadingFollowsTitle: a task's new title is in its Task Breakdown heading too, unless that one differed on purpose.
+// TestHeadingFollowsTitle: a task's new title is in its Task Breakdown heading too, which is the task's own.
 func TestHeadingFollowsTitle(t *testing.T) {
 	t.Parallel()
 	u := newUndoDB(t)
@@ -592,10 +560,5 @@ func TestHeadingFollowsTitle(t *testing.T) {
 	u.run("a", "tasks", "update", "p:1.1", `{"title":"Better"}`)
 	if got := heading(); got != "### Task 1.1 — Better" {
 		t.Errorf("after a new title: %q", got)
-	}
-	u.run("a", "plans", "replace", "p", `{"old":"### Task 1.1 — Better","new":"### Task 1.1 — The long story"}`)
-	u.run("a", "tasks", "update", "p:1.1", `{"title":"Best"}`)
-	if got := heading(); got != "### Task 1.1 — The long story" {
-		t.Errorf("a heading of its own: %q", got)
 	}
 }

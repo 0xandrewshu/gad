@@ -42,7 +42,7 @@ type Files struct {
 func runRenderPlan(env Env, args []string) int {
 	fs := newFlagSet(env, "gad plans render")
 	dbPath := dbFlag(env, fs)
-	section := fs.String("section", "", "only the section with this title, to edit and send back to gad notes update")
+	section := fs.String("section", "", "only the section with this title, such as \"Project Background\" or \"Work Log\"")
 	asOf := fs.String("as-of", "", "print the plan as it was right after this change (an id from gad changes list)")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {

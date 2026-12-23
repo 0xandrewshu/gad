@@ -112,7 +112,7 @@ func ParseTasks(src []byte) ([]TaskPart, error) {
 			heads = append(heads, i)
 		case lv == 1 || lv == 2:
 			return nil, fmt.Errorf("line %d: %q is a title or a section; a task starts with ### Task 2.1 — <title> "+
-				"(a section goes to gad notes update, a whole plan to gad plans create)", i+1, clip(lines[i]))
+				"(Project Background and Agent Instructions are set with gad plans update, a whole plan with gad plans create)", i+1, clip(lines[i]))
 		case len(heads) == 0 && !isBlank(lines[i]):
 			return nil, fmt.Errorf("line %d: %q comes before the task's heading, ### Task 2.1 — <title>", i+1, clip(lines[i]))
 		}
@@ -142,7 +142,7 @@ func parseTask(lines []string, fence []bool, first int) (TaskPart, error) {
 	m := idSuffixRe.FindStringSubmatch(text)
 	if m != nil {
 		if m[1] != idTask && m[1] != idTodo {
-			return p, fmt.Errorf("line %d: this is a %s, not a task; change it with gad notes update", first, m[1])
+			return p, fmt.Errorf("line %d: this is a %s, not a task: set Project Background or Agent Instructions with gad plans update, and add to the Work Log with gad log create", first, m[1])
 		}
 		p.ID, p.Version = m[2], m[3]
 	}
@@ -351,6 +351,7 @@ type NotePart struct {
 	ID      string // "" for a new one
 	Version string
 	Title   string // a section's heading
+	Section string // the section's handle, for one known by its name (Project Background, Agent Instructions)
 	Text    string // the part without the version, or, for text to add to a section, what's under its heading
 }
 
@@ -364,14 +365,20 @@ func ParseNote(src []byte, add bool) (NotePart, error) {
 		return p, err
 	}
 	level, text := headingAt(lines, fence, 0)
-	if level == 0 {
+	if rest, name, version := cutHandle(text); name != "" && level == 2 {
+		k, ok := sectionHandles[name]
+		if title, _ := cutID(rest); !ok || sectionKind(title) != k {
+			return p, fmt.Errorf("line 1: <!-- gad:section:%s --> isn't the handle of ## %s", name, clip(rest))
+		}
+		p.Section, p.Version = name, version
+	} else if level == 0 {
 		if text = lines[0]; !idSuffixRe.MatchString(text) {
 			return p, fmt.Errorf("line 1: %q: want a section's heading (## Project Background), an entry's (### …), or a block's ID comment", clip(lines[0]))
 		}
 	}
 	if m := idSuffixRe.FindStringSubmatch(text); m != nil {
 		switch m[1] {
-		case idNote:
+		case idNote, idLog:
 		case idTask, idTodo:
 			return p, errors.New("line 1: this is a task; change it with gad tasks update")
 		default:
@@ -413,7 +420,9 @@ func ParseNote(src []byte, add bool) (NotePart, error) {
 		p.Text = strings.Join(trimBlank(lines[1:]), "\n")
 		return p, nil
 	}
-	lines[0] = strings.Replace(lines[0], " "+p.Version+" -->", " -->", 1)
+	if p.Version != "" {
+		lines[0] = strings.Replace(lines[0], " "+p.Version+" -->", " -->", 1)
+	}
 	p.Text = strings.Join(trimBlank(lines), "\n")
 	return p, nil
 }
@@ -432,7 +441,12 @@ func RenderNote(n plan.Note, d plan.Document, version string) []byte {
 		text = noteBlock(r.withFields(n)).text
 	}
 	if version != "" {
-		text = strings.Replace(text, idComment(idNote, n.ID), idComment(idNote, n.ID+" "+version), 1)
+		text = strings.Replace(text, idComment(noteType(n), n.ID), idComment(noteType(n), n.ID+" "+version), 1)
+		if n.Kind == plan.NoteSection {
+			if k := sectionKind(n.Title); handleOf(k) != "" {
+				text = strings.Replace(text, sectionComment(k, ""), sectionComment(k, version), 1)
+			}
+		}
 	}
 	return []byte(text + "\n")
 }
@@ -444,11 +458,26 @@ func RenderSection(d plan.Document, title, version string) (text []byte, titles 
 	if sectionKind(title) == plan.NoteWorkflow {
 		return []byte(renderWorkflow() + "\n"), nil
 	}
+	if k := sectionKind(title); handleOf(k) != "" {
+		r := newRenderer(d)
+		r.version = map[plan.NoteKind]string{k: version}
+		for _, s := range r.sectionList() {
+			if s.kind == k {
+				return []byte(r.renderSection(s) + "\n"), nil
+			}
+		}
+	}
 	if id := sectionID(d, title); id != "" {
 		for _, n := range d.Notes {
 			if n.ID == id {
 				return RenderNote(n, d, version), nil
 			}
+		}
+	}
+	if k := sectionKind(title); k != "" {
+		// A standard section with no section note: Render writes its heading.
+		if r := newRenderer(d); r.hasContent(k) {
+			return []byte(r.renderSection(section{kind: k}) + "\n"), nil
 		}
 	}
 	switch k := appendixKind(title); k {
@@ -464,15 +493,21 @@ func RenderSection(d plan.Document, title, version string) (text []byte, titles 
 	}
 	titles = append(titles, headingFor(plan.NoteWorkflow))
 	for _, s := range newRenderer(d).sectionList() {
-		if s.note != nil && !isWorkflow(*s.note) {
+		switch {
+		case s.note == nil:
+			titles = append(titles, headingFor(s.kind))
+		case !isWorkflow(*s.note):
 			titles = append(titles, s.note.Title)
 		}
 	}
 	return nil, append(titles, artifactsHeading, blockersHeading, linksHeading)
 }
 
-// RenderWith writes doc as markdown with text in place of the note with the given ID, and with a section note, in place of
-// its whole section. It also returns the line that text starts on.
+// SectionKey names the section with the given handle to RenderWith, as a note's ID names its note.
+func SectionKey(handle string) string { return handleKey(handle) }
+
+// RenderWith writes doc as markdown with text in place of the note with the given ID, and with a section note's ID or a
+// section's handle (SectionKey), in place of its whole section. It also returns the line that text starts on.
 func RenderWith(doc plan.Document, id, text string) (src []byte, line int) {
 	r := newRenderer(doc)
 	r.replace = map[string]string{id: text}
@@ -484,7 +519,9 @@ func RenderWith(doc plan.Document, id, text string) (src []byte, line int) {
 func RenderAdding(doc plan.Document, title, text string, gen plan.IDGen) (src []byte, line int) {
 	doc.Notes = slices.Clone(doc.Notes)
 	id := sectionID(doc, title)
-	if id == "" {
+	if name := handleOf(sectionKind(title)); name != "" {
+		id = handleKey(name)
+	} else if id == "" {
 		id = gen()
 		at, kind := len(doc.Notes), sectionKind(title)
 		for i, n := range doc.Notes {

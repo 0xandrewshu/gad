@@ -38,10 +38,10 @@ export function machineNames(ws: { machine: Machine | null }[]): string {
 
 /** A machine's state, for its tag: the one this server runs on, joined, never joined (seen before machines had
  * tokens, or in a database no other machine uses), or revoked. */
-export function machineState(m: Pick<PageMachine, 'revoked_at' | 'this_server' | 'joined_at'>): { text: string; cls: string } {
-  if (m.revoked_at) return { text: 'Revoked', cls: 'revoked' }
-  if (m.this_server) return { text: 'This server', cls: 'server' }
-  return m.joined_at ? { text: 'Joined', cls: '' } : { text: 'Not joined', cls: '' }
+export function machineState(m: Pick<PageMachine, 'revoked_at' | 'this_server' | 'joined_at'>): { text: string; tone: 'revoked' | 'server' | 'plain' } {
+  if (m.revoked_at) return { text: 'Revoked', tone: 'revoked' }
+  if (m.this_server) return { text: 'This server', tone: 'server' }
+  return m.joined_at ? { text: 'Joined', tone: 'plain' } : { text: 'Not joined', tone: 'plain' }
 }
 
 /** A repo's short name, the last part of its address. */

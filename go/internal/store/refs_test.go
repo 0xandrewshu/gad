@@ -81,6 +81,7 @@ func TestSaveLoadBlockersAndLinks(t *testing.T) {
 	save(t, s, planB())
 	in := refsFixture(t)
 	r := save(t, s, in)
+	in = asStored(in)
 	if !reflect.DeepEqual(r.Doc, in) {
 		t.Fatalf("returned doc differs:\n got %+v\nwant %+v", r.Doc, in)
 	}
@@ -402,7 +403,7 @@ func TestBlockersAndLinksHistory(t *testing.T) {
 		t.Errorf("edit change items: %v", ops)
 	}
 
-	if got := asOf(t, s, in.Plan.ID, create); !reflect.DeepEqual(got, in) {
+	if got := asOf(t, s, in.Plan.ID, create); !reflect.DeepEqual(got, asStored(in)) {
 		t.Errorf("as of the create:\n got %+v\nwant %+v", got, in)
 	}
 }

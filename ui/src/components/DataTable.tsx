@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Fragment, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { groupsOn, pageOf, placeOf, SIZES, type Noun } from '../paging'
 import { Paged } from './Paged'
+import { SORTED, SortButton } from './ui/table'
 
 export type Column<R, K extends string = string> = {
   /** Names the column: its cells have the class c-<key>, which CSS sizes and hides it by. */
@@ -116,12 +116,11 @@ export function Table<R, K extends string>({ className, columns, rows, groups, r
         <thead>
           <tr>
             {columns.map((c) => (
-              <th key={c.key} scope="col" className={`c-${c.key}`} aria-sort={!c.sortable || sort?.column !== c.key ? undefined : sort.down ? 'descending' : 'ascending'}>
+              <th key={c.key} scope="col" className={`c-${c.key} ${SORTED}`} aria-sort={!c.sortable || sort?.column !== c.key ? undefined : sort.down ? 'descending' : 'ascending'}>
                 {c.sortable ? (
-                  <button type="button" onClick={() => onSort?.(c.key)}>
+                  <SortButton by={sort?.column === c.key} down={!!sort?.down} onClick={() => onSort?.(c.key)}>
                     {labelOf(c)}
-                    {sort?.column === c.key && (sort.down ? <ArrowDown /> : <ArrowUp />)}
-                  </button>
+                  </SortButton>
                 ) : (
                   labelOf(c)
                 )}

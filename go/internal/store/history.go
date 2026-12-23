@@ -62,7 +62,7 @@ func (t *Tx) startHistory(ctx context.Context, newID plan.IDGen) error {
 	if err := t.q.ClearPending(ctx); err != nil {
 		return err
 	}
-	for _, stage := range []func(context.Context) error{t.q.StageAllPlans, t.q.StageAllPhases, t.q.StageAllTasks, t.q.StageAllNotes, t.q.StageAllBlockers, t.q.StageAllBlockerWaits, t.q.StageAllComments, t.q.StageAllLinks, t.q.StageAllArtifacts, t.q.StageAllArtifactTasks} {
+	for _, stage := range []func(context.Context) error{t.q.StageAllPlans, t.q.StageAllPhases, t.q.StageAllTasks, t.q.StageAllPlanSections, t.q.StageAllWorkLog, t.q.StageAllBlockers, t.q.StageAllBlockerWaits, t.q.StageAllComments, t.q.StageAllLinks, t.q.StageAllArtifacts, t.q.StageAllArtifactTasks} {
 		if err := stage(ctx); err != nil {
 			return err
 		}
@@ -326,7 +326,7 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 		p         *db.Plan
 		phases    []db.Phase
 		tasks     []db.Task
-		notes     []db.Note
+		notes     []noteRow
 		blockers  []db.Blocker
 		waits     []db.BlockerWait
 		links     []db.Link
@@ -365,11 +365,24 @@ func (t *Tx) PlanAsOf(ctx context.Context, planID, changeID string) (plan.Docume
 				Design: ns("design"), RelevantFiles: ns("relevant_files"), Unknowns: ns("unknowns"),
 				Verification: ns("verification"), Rank: ns("rank"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
 			})
-		case "notes":
-			notes = append(notes, db.Note{
+		case "notes": // before the release that gave the sections columns; the upgrade recorded each one's delete
+			notes = append(notes, noteRow{
 				ID: s("id"), PlanID: s("plan_id"), TaskID: ns("task_id"), Slug: s("slug"), Title: s("title"),
 				Kind: s("kind"), Body: s("body"), Rank: s("rank"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
 			})
+		case "plan_sections":
+			text := ns("body")
+			switch s("field") {
+			case string(plan.NoteBackground):
+				notes = append(notes, sectionRows(s("plan_id"), text, sql.NullString{})...)
+			case string(plan.NoteInstructions):
+				notes = append(notes, sectionRows(s("plan_id"), sql.NullString{}, text)...)
+			}
+		case "work_log":
+			notes = append(notes, logRow(db.WorkLog{
+				ID: s("id"), PlanID: s("plan_id"), TaskID: ns("task_id"), Slug: s("slug"), Title: s("title"),
+				Body: s("body"), Rank: s("rank"), CreatedAt: s("created_at"), UpdatedAt: s("updated_at"),
+			}))
 		case "blockers":
 			blockers = append(blockers, db.Blocker{
 				ID: s("id"), PlanID: ns("plan_id"), RequestID: ns("request_id"), WatchedTaskID: ns("watched_task_id"),

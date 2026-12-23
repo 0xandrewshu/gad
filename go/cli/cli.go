@@ -35,6 +35,7 @@ const (
 	ExitUsage = 2
 	ExitSaved = 3 // the change was saved, but its output couldn't be written
 	ExitFix   = 4 // the input needs a fix stderr describes (a plan without its appendices); retry after it
+	ExitIdle  = 5 // gad inbox wait's limit ended with nothing queued: its JSON is on stdout, and the caller waits again
 )
 
 // Env holds a command's streams and environment.
@@ -80,6 +81,10 @@ type Env struct {
 	Warnings []string
 	// Now is the clock for judging staleness (`plans list`). Nil means time.Now; tests fix it.
 	Now func() time.Time
+	// Exec replaces gad with another program (gad respond). Nil: syscall.Exec, so tests pass a stand-in.
+	Exec func(path string, argv, environ []string) error
+	// Terminal says whether gad runs in a terminal (gad respond). Nil: whether its stdin and stdout are one.
+	Terminal func() bool
 
 	// change is who's running which command, recorded on whatever the command writes. Run sets
 	// it; --actor (registered with --db) fills in the actor.
@@ -130,6 +135,7 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"pull":     retired("plans pull", "gad sync pull <plan-id> [--dir plans]"),
 		"render":   runRenderPlan,
 		"replace":  runReplaceText,
+		"review":   runReviewPlan,
 		"search":   runSearchPlans,
 		"tag":      runTagPlan,
 		"tags":     runPlanTags,
@@ -178,6 +184,9 @@ var commands = map[string]map[string]func(env Env, args []string) int{
 		"get":    runGetLink,
 		"list":   runListLinks,
 		"update": runUpdateLink,
+	},
+	"log": {
+		"create": runCreateLog,
 	},
 	"notes": {
 		"create": runCreateNote,
@@ -293,6 +302,9 @@ func dispatch(env Env, args []string) int {
 	if args[0] == "uninstall" {
 		return runUninstall(env, args[1:])
 	}
+	if args[0] == "respond" {
+		return runRespond(env, args[1:])
+	}
 	noun := args[0]
 	verbs, ok := commands[noun]
 	if !ok {
@@ -323,6 +335,9 @@ func dispatch(env Env, args []string) int {
 		// Before the session check: asking for help writes nothing, so it needs no session.
 		text, _ := helpText(commandHelpPath(noun, verb))
 		return printHelp(env, text, ExitOK)
+	}
+	if noun == "notes" {
+		warnf(env, "%s", notesGoing)
 	}
 	id, refuse := env.session(args[2:], writes(noun, verb, args[2:]))
 	if refuse != "" {

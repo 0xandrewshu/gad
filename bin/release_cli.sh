@@ -4,7 +4,8 @@
 # watches release.yml build and publish the release. See docs/releasing.md.
 #
 # It never touches your working tree, branches or local tags, so it runs from any checkout. Needs
-# `gh`, logged in.
+# `gh`, logged in, and `timeout` (on macOS, from coreutils): every network call is bounded, so a hung one fails
+# with a message instead of waiting for ever.
 #
 # Usage: bin/release_cli.sh [--publish-version vX.Y.Z] [--branch name] [--yes] [--allow-migration-change] [--wait]
 #   --publish-version  the version to release, higher than the last. Asks for it if you leave it out;
@@ -25,10 +26,23 @@ NUMBERS='v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})'
 RELEASE_PATTERN="^$NUMBERS\$"
 VERSION_PATTERN="^$NUMBERS(-(dev|alpha|beta|rc)\.[1-9][0-9]{0,8})?\$"
 VERSION_HELP='vX.Y.Z, or vX.Y.Z-alpha.N (or beta, rc, dev): numbers without leading zeros, and N from 1'
+NET_TIMEOUT=${RELEASE_NET_TIMEOUT:-300}       # seconds for each fetch, push or GitHub query, as bin/publish_release.sh
+WATCH_TIMEOUT=${RELEASE_WATCH_TIMEOUT:-3600}  # seconds to watch the release run build and publish (--wait)
 
 die() {
   echo "release: $*" >&2
   exit 1
+}
+
+# net <seconds> <command...>: a network call, bounded in time; on a timeout it says which call it was. Git can't
+# prompt for a password here (timeout runs it in the background, where a prompt would hang until the limit), so it
+# fails at once: use a credential helper or an SSH agent.
+net() {
+  local limit=$1 code=0
+  shift
+  GIT_TERMINAL_PROMPT=0 timeout "$limit" "$@" || code=$?
+  ((code != 124)) || echo "release: gave up after ${limit}s: $*" >&2
+  return "$code"
 }
 
 # highest: the highest of the vX.Y.Z lines on stdin, or nothing. Other lines are ignored.
@@ -53,20 +67,22 @@ next_minor() {
 # this checkout can replace.
 tag_commit() {
   local object
-  object=$(git ls-remote --tags --refs origin "refs/tags/$1" | cut -f1)
+  object=$(net "$NET_TIMEOUT" git ls-remote --tags --refs origin "refs/tags/$1") || die "can't list $1 on origin"
+  object=$(cut -f1 <<<"$object")
   [[ -n $object ]] || die "can't find $1 on origin"
-  git fetch --quiet --no-tags origin "refs/tags/$1" || die "can't fetch $1 from origin"
+  net "$NET_TIMEOUT" git fetch --quiet --no-tags origin "refs/tags/$1" || die "can't fetch $1 from origin"
   git rev-parse --verify --quiet "$object^{commit}" || die "can't read the commit of $1"
 }
 
 # check_run <branch> <sha>: the check.yml run on <sha> in <branch>, as "status conclusion url", or nothing: one that
 # passed if there's any, else the newest. A run still going, such as a scheduled one, doesn't hide one that passed.
+# Fails when GitHub can't be asked: a $(...) doesn't stop at a failure, so each query returns its own.
 check_run() {
   local run
-  run=$(gh run list --workflow check.yml --branch "$1" --commit "$2" --status success --limit 1 \
-    --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"')
-  [[ -n $run ]] || run=$(gh run list --workflow check.yml --branch "$1" --commit "$2" --limit 1 \
-    --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"')
+  run=$(net "$NET_TIMEOUT" gh run list --workflow check.yml --branch "$1" --commit "$2" --status success --limit 1 \
+    --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"') || return
+  [[ -n $run ]] || run=$(net "$NET_TIMEOUT" gh run list --workflow check.yml --branch "$1" --commit "$2" --limit 1 \
+    --json status,conclusion,url --jq '.[] | "\(.status) \(.conclusion) \(.url)"') || return
   echo "$run"
 }
 
@@ -75,11 +91,11 @@ check_run() {
 # created after <sha>'s parent was: otherwise it tested an older main.
 pr_check() {
   local head since
-  head=$(gh api "repos/{owner}/{repo}/commits/$1/pulls" \
-    --jq ".[] | select(.merge_commit_sha == \"$1\" and .merged_at != null) | .head.sha")
+  head=$(net "$NET_TIMEOUT" gh api "repos/{owner}/{repo}/commits/$1/pulls" \
+    --jq ".[] | select(.merge_commit_sha == \"$1\" and .merged_at != null) | .head.sha") || return
   [[ -n $head ]] || return 0
   since=$(git show -s --format=%ct "$1^")
-  gh run list --workflow check.yml --event pull_request --commit "$head" --limit 1 \
+  net "$NET_TIMEOUT" gh run list --workflow check.yml --event pull_request --commit "$head" --limit 1 \
     --json status,conclusion,url,createdAt \
     --jq ".[] | select((.createdAt | fromdate) > $since) | \"\(.status) \(.conclusion) \(.url)\""
 }
@@ -96,7 +112,7 @@ changed_migrations() {
 
 # release_run <tag> <sha>: the ID of the tag's release.yml run, or nothing if it hasn't started.
 release_run() {
-  gh run list --workflow release.yml --event push --branch "$1" --commit "$2" --limit 1 \
+  net "$NET_TIMEOUT" gh run list --workflow release.yml --event push --branch "$1" --commit "$2" --limit 1 \
     --json databaseId --jq '.[].databaseId'
 }
 
@@ -139,16 +155,18 @@ main() {
   if $yes && [[ -z $version ]]; then die "--yes needs --publish-version vX.Y.Z"; fi
   cd "$(dirname "${BASH_SOURCE[0]}")/.."
   command -v gh >/dev/null || die "needs the GitHub CLI, gh"
+  command -v timeout >/dev/null || die "needs timeout, to bound each network call (on macOS: brew install coreutils)"
   # Every gh call below uses the repo the tag is pushed to, not gh's default, which can differ.
   GH_REPO=$(git remote get-url --push origin)
   export GH_REPO
 
-  git fetch --quiet --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+  net "$NET_TIMEOUT" git fetch --quiet --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
     die "can't fetch $branch from origin. Is it pushed?"
   sha=$(git rev-parse "refs/remotes/origin/$branch")
 
   # The remote's tags, not the local ones, which can be stale or never pushed.
-  tags=$(git ls-remote --tags --refs origin | cut -d/ -f3-)
+  tags=$(net "$NET_TIMEOUT" git ls-remote --tags --refs origin) || die "can't list the tags on origin"
+  tags=$(cut -d/ -f3- <<<"$tags")
   latest=$(highest <<<"$tags")
   if [[ -n $latest ]]; then suggested=$(next_minor "$latest"); else suggested=v0.1.0; fi
 
@@ -212,8 +230,8 @@ main() {
   # branch it's the run of its open PR, or one started by hand. Except for a dev build: release.yml
   # builds one only after a run on the tagged commit itself, since its code may not be reviewed, so a
   # PR's run would let the tag through here and stop the build there.
-  ci=$(check_run "$branch" "$sha")
-  [[ -n $ci || $branch != main || $version == *-dev.* ]] || ci=$(pr_check "$sha")
+  ci=$(check_run "$branch" "$sha") || die "can't read check.yml's runs from GitHub"
+  [[ -n $ci || $branch != main || $version == *-dev.* ]] || ci=$(pr_check "$sha") || die "can't read the merged PR's check.yml run from GitHub"
   [[ $ci == "completed success "* ]] || die "Check hasn't passed on $branch at ${sha:0:7}: ${ci:-no run found. Start one, then release again:
   gh workflow run check.yml -R $GH_REPO --ref $branch}"
 
@@ -225,9 +243,13 @@ main() {
     echo
     echo "Warning: $version changes database migrations that earlier prereleases of $base shipped:"
     while read -r line; do echo "  $line"; done <<<"$changed"
-    echo "A machine that ran gad db migrate on one of those keeps its schema at that version, and $version won't fix it:"
-    echo "once it has $version, it restores the backup gad db migrate made (gad db backup-ls, then gad db backup-restore <name>),"
+    echo "A machine that ran gad db migrate on one of those keeps its schema at that version, and $version won't fix it."
+    echo "Once it has $version, it restores the migration backup from before the first of those prereleases it migrated to"
+    echo "(gad db backup-ls: a migration backup's name has the version it upgraded from; then gad db backup-restore <name>),"
     echo "which applies $version's migrations to it, and replaces what was saved since (kept in a backup of its own)."
+    echo "A later backup, a daily one too, has the changed migration in it already. One at a version $version doesn't have"
+    echo "(its migration deleted or renamed) is refused as newer: renumber a copy of it by hand first, as"
+    echo "docs/guidelines/schema.md describes for v0.23.0's folded migrations."
     if $yes; then
       $allow || die "$version changes a migration an earlier prerelease shipped. To release it anyway, add --allow-migration-change"
     else
@@ -260,7 +282,7 @@ main() {
 
   # Straight to the remote, so a failed push leaves no local tag behind. --no-follow-tags: with
   # push.followTags set, git would also push (and so release) other local tags.
-  git push --no-follow-tags origin "$sha:refs/tags/$version" ||
+  net "$NET_TIMEOUT" git push --no-follow-tags origin "$sha:refs/tags/$version" ||
     die "the push failed. Check whether the tag got there: git ls-remote --tags origin $version"
 
   if ! $wait; then
@@ -271,7 +293,10 @@ main() {
 
   echo "Waiting for the release workflow to start..."
   for _ in {1..24}; do
-    run=$(release_run "$version" "$sha") || run=''
+    # A failed query (a timeout too) stops here: only a query that found no run is tried again.
+    run=$(release_run "$version" "$sha") ||
+      die "$version is pushed, but asking GitHub for its release run failed. Look with
+  gh run list -R $GH_REPO --workflow release.yml --branch $version"
     [[ -z $run ]] || break
     sleep 5
   done
@@ -283,10 +308,11 @@ If there's still none, GitHub may have dropped the push. Push the tag again, at 
   git push --no-follow-tags origin $sha:refs/tags/$version"
   fi
 
-  gh run watch "$run" --exit-status --interval 10 ||
+  net "$WATCH_TIMEOUT" gh run watch "$run" --exit-status --interval 10 ||
     die "the release run failed, or watching it did: gh run view -R $GH_REPO $run --log-failed"
   echo
-  gh release view "$version" --json url,assets --jq '.url, (.assets[].name | "  " + .)'
+  net "$NET_TIMEOUT" gh release view "$version" --json url,assets --jq '.url, (.assets[].name | "  " + .)' ||
+    die "the release run passed, but reading the release failed: gh release view -R $GH_REPO $version"
 }
 
 main "$@"

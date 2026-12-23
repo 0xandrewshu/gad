@@ -131,8 +131,10 @@ shares ("Which database gad uses", below, has every case).
   on `bin/gad` migrates it when the checkout has a new migration, so one that isn't released never touches the shared one.
 - **What you store in it stays in it.** Plans, tasks, questions and answers made with `bin/gad` don't show on the page of the
   installed gad, and are deleted with the worktree.
-- **`/gad-respond` here listens to it too,** so it hears what you send on this checkout's page (`bin/gad serve`), not on the
-  installed gad's.
+- **`/gad-respond` here listens to it too,** and so does the session `bin/gad respond` opens, which runs `bin/gad`. It hears
+  what you send on this checkout's page (`bin/gad serve`), not on the installed gad's.
+  Claude Code runs your own copy of the skill, in `~/.claude/skills`, before this repo's, so `bin/gad respond` refuses
+  when that copy isn't this build's (or start it anyway with `--any-skill`).
 - **`bin/gad serve` brings it up to date first** when the shared one has writes it lacks: it backs up the copy, then replaces
   what's in it. It leaves it alone, with a warning, when another gad has it open, or when it has writes of its own. A
   few small things, such as a request's priority, don't count as a write: only the backup has those.

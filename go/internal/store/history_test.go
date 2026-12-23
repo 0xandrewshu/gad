@@ -61,7 +61,7 @@ func TestHistoryRecordsEveryWrite(t *testing.T) {
 	if len(cs) != 1 || cs[0].Actor != "tester" || cs[0].Command != "plans create" {
 		t.Fatalf("after create: %+v", cs)
 	}
-	want := map[string]int{"plans create": 1, "phases create": len(d.Phases), "tasks create": len(d.Tasks), "notes create": len(v1.Notes)} // the log entry, plus the section intros and headings the store adds
+	want := map[string]int{"plans create": 1, "phases create": len(d.Phases), "tasks create": len(d.Tasks), "work_log create": 1} // the log entry
 	if got := opsOf(is, cs[0].ID); !reflect.DeepEqual(got, want) {
 		t.Fatalf("create items %v, want %v", got, want)
 	}
@@ -91,7 +91,7 @@ func TestHistoryRecordsEveryWrite(t *testing.T) {
 	v3.Tasks = v3.Tasks[1:]
 	v3 = save(t, s, v3).Doc
 	cs, is = changeList(t, s, d.Plan.ID)
-	if got := opsOf(is, cs[2].ID); !reflect.DeepEqual(got, map[string]int{"tasks delete": 1, "notes update": 1}) {
+	if got := opsOf(is, cs[2].ID); !reflect.DeepEqual(got, map[string]int{"tasks delete": 1, "work_log update": 1}) {
 		t.Fatalf("task delete items %v", got)
 	}
 
@@ -101,7 +101,7 @@ func TestHistoryRecordsEveryWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	cs, is = changeList(t, s, d.Plan.ID)
-	want = map[string]int{"plans delete": 1, "phases delete": len(v3.Phases), "tasks delete": len(v3.Tasks), "notes delete": len(v3.Notes)}
+	want = map[string]int{"plans delete": 1, "phases delete": len(v3.Phases), "tasks delete": len(v3.Tasks), "work_log delete": len(v3.Notes)}
 	if got := opsOf(is, cs[3].ID); len(cs) != 4 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("plan delete items %v, want %v", got, want)
 	}

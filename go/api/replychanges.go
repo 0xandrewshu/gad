@@ -364,12 +364,14 @@ func describeChange(p store.Proposed) string {
 		s = "Mark " + p.Plan + " " + p.Status
 	case "task_status":
 		s = "Mark " + p.Task + " " + p.Status
+	case "task_priority":
+		s = "Set " + p.Task + "'s priority to " + p.Priority
 	case "note":
-		s = "Add the section " + title + " to " + p.Plan
+		s = "Add the note " + title + " to " + p.Plan
 	case "task":
-		s = "Add the task " + title + " to " + p.Plan
+		s = "Add the task " + title + " to " + p.Plan + priorityWords(p.Priority)
 	case "todo":
-		s = "Add the to-do " + title + " to " + p.Plan
+		s = "Add the to-do " + title + " to " + p.Plan + priorityWords(p.Priority)
 	case "edit":
 		verb := "Change"
 		if p.New == "" {
@@ -394,6 +396,14 @@ func describeChange(p store.Proposed) string {
 		s = strings.Join([]string{p.Op, p.Plan, p.Task, p.Question, p.Status, p.Title}, " ")
 	}
 	return shownAsText(entryLine(s))
+}
+
+// priorityWords names a new task's priority after what describes it, when it isn't the default.
+func priorityWords(p string) string {
+	if p == "" || p == string(plan.PriorityMedium) {
+		return ""
+	}
+	return ", " + plan.Priority(p).Label() + " priority"
 }
 
 // shownAsText keeps a "<" outside a code span from being read as HTML, which the page leaves out. As in Markdown, a code

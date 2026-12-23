@@ -13,6 +13,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gad/internal/mdplan"
+	"gad/internal/plan"
 )
 
 // buildGad builds the binary into a temporary directory.
@@ -356,6 +359,12 @@ func TestCLIOnlyPlan(t *testing.T) {
 // asStored is a plan document as gad prints a stored plan: with the plan's status and the priority of it and its blockers,
 // which a document from markdown or a fixture leaves out.
 func asStored(doc string) string {
+	if d, err := plan.Decode(strings.NewReader(doc)); err == nil { // its notes as the store keeps them
+		var b strings.Builder
+		if err := plan.Encode(&b, mdplan.AsKept(d)); err == nil {
+			doc = b.String()
+		}
+	}
 	doc = blockerRe.ReplaceAllString(doc, "$1,\n      \"priority\": \"medium\"$2")
 	return statusRe.ReplaceAllString(doc, "$1,\n    \"status\": \"active\",\n    \"priority\": \"medium\"\n  },")
 }

@@ -67,6 +67,9 @@ while read -r name; do
   notice "$name (npm)" "ui/node_modules/$name"
 done <<<"$packages"
 
+# Copied in, not installed: shadcn/ui's CSS (ui/src/shadcn/) and its components (ui/src/components/ui/).
+notice "shadcn/ui (copied into ui/src/shadcn and ui/src/components/ui)" ui/src/shadcn
+
 echo "gad is under the MIT License (LICENSE). It contains the code below, under these licenses."
 while read -r key; do
   printf '\n%s\n' "$(printf '=%.0s' {1..80})"

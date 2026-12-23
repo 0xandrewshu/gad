@@ -399,7 +399,7 @@ question is tracked. Run each write with `--dry-run` first.
    answer affects another task in this plan, and Low (an exploration) when it doesn't. Its **Design** states the
    question and why it matters; its **Verification** is "the answer is recorded in this plan and the user has seen it".
 2. **Start it**: `gad tasks start <plan>:<task>`, and follow what it prints.
-3. **Work Log**: with `gad notes create <plan>`, add an entry for the task saying the user opened
+3. **Work Log**: with `gad log create <plan>`, add an entry for the task saying the user opened
    the question during a plan review, with today's date.
 
 A question only the user can answer is a blocker instead, not a task. File it with `gad blockers create` as "Questions

@@ -1,4 +1,4 @@
-import type { Machine } from './plan'
+import type { Machine, PlanReview } from './plan'
 import { PRIORITIES, type Priority } from './priority.ts'
 
 // The fields the list of plans uses of GET /api/plans (ListedPlan in go/api/server.go).
@@ -20,6 +20,7 @@ export type Plan = {
   yours: { number: string; title: string; priority: Priority }[] // the questions and actions that wait on the user now
   substate?: Substate // an active plan's, from the server; none for a paused or closed one
   request?: { slug: string; kind: string; status: string; step?: string | null; holds: boolean; in_words?: boolean } | null // its unfinished request
+  review?: PlanReview // when the user and an AI last reviewed it; an older server leaves it out
 }
 
 /** Where an active plan stands, which the server works out (ListedPlan.Substate in go/api/server.go), in the order the
@@ -40,6 +41,9 @@ const by = {
   progress: (p: Plan) => (p.counts.total ? p.counts.done / p.counts.total : 0),
   created: (p: Plan) => p.created_time ?? p.created_at ?? '', // the moment when it's known, else the day
   updated: (p: Plan) => Date.parse(p.updated_at),
+  // A review: never first on the first click, then the most changes since.
+  review: (p: Plan) => sinceReview(p.review?.human_at, p.review?.changes_since_human),
+  ai_review: (p: Plan) => sinceReview(p.review?.ai_at, p.review?.changes_since_ai),
   // What waits on the user: the plan with the most at highest priority, then at high, then in all.
   attention: (p: Plan) => {
     const w = waiting(p)
@@ -57,6 +61,9 @@ export function readSort(search: string): Sort {
 }
 
 export const writeSort = ({ column, down }: Sort) => `?sort=${down ? '-' : ''}${column}`
+
+/** How far behind a review is, to sort by: the changes since it, and more than any for one that never happened. */
+const sinceReview = (at: string | null | undefined, changes = 0) => (at ? changes : Number.MAX_SAFE_INTEGER)
 
 /** The sort after a click on a column: the other way round, or a new column's most useful end first. */
 export const nextSort = (sort: Sort, column: Column): Sort => ({ column, down: sort.column === column ? !sort.down : column !== 'title' })
@@ -82,6 +89,8 @@ export type State = '' | 'active' | 'you' | 'progress' | 'finished' | 'paused' |
 export type Group = 'status' | 'repo' | 'workspace'
 /** What the picked tags do: let through only the plans with some of them, or every plan but those. */
 export type TagMode = 'only' | 'except'
+/** The Your review filter, as gad plans list --review has it: never reviewed by the user, changed since, or not. */
+export type ReviewFilter = '' | 'none' | 'changed' | 'current'
 /** folded and opened are the sections, by key, folded or opened by hand, away from how they start: every one starts open
  * but Closed. */
 export type Filters = {
@@ -91,6 +100,7 @@ export type Filters = {
   machine: string
   state: State
   priority: Priority | ''
+  review: ReviewFilter
   group: Group
   tags: string[]
   tagMode: TagMode
@@ -101,10 +111,11 @@ export type Filters = {
 const STATES: State[] = ['', 'active', 'you', 'progress', 'finished', 'paused', 'closed']
 const PRIORITY_FILTERS: Filters['priority'][] = ['', ...PRIORITIES]
 const GROUPS: Group[] = ['status', 'repo', 'workspace']
+const REVIEWS: ReviewFilter[] = ['', 'none', 'changed', 'current']
 const TAG_MODES: TagMode[] = ['only', 'except']
 
 /** The filters' values with none of them set, for Clear: the grouping stays. */
-export const NO_FILTERS = { q: '', repo: '', workspace: '', machine: '', state: '', priority: '', tags: [] } satisfies Partial<Filters>
+export const NO_FILTERS = { q: '', repo: '', workspace: '', machine: '', state: '', priority: '', review: '', tags: [] } satisfies Partial<Filters>
 
 export const closed = (p: Plan) => p.status === 'completed' || p.status === 'archived'
 export const paused = (p: Plan) => p.status === 'paused'
@@ -126,6 +137,7 @@ export function readFilters(search: string): Filters {
     machine: q.get('machine') ?? '',
     state: pick('state', STATES),
     priority: pick('priority', PRIORITY_FILTERS),
+    review: pick('review', REVIEWS),
     group: pick('group', GROUPS),
     ...readTags(q),
     ...readFolds(q),
@@ -203,8 +215,17 @@ export function filterPlans(plans: Plan[], f: Filters): Plan[] {
       (!f.machine || p.workspaces.some((w) => w.machine?.id === f.machine)) &&
       inState(p, f.state) &&
       (!f.priority || p.priority === f.priority) &&
+      reviewIs(p, f.review) &&
       tagged(p, f),
   )
+}
+
+/** Whether the plan passes the Your review filter: as gad plans list --review (plan.Review.Matches). A plan from a
+ * server that sends no review is never reviewed. */
+export function reviewIs(p: Plan, f: ReviewFilter): boolean {
+  if (!f) return true
+  if (!p.review?.human_at) return f === 'none'
+  return f === (p.review.changes_since_human > 0 ? 'changed' : 'current')
 }
 
 /** Whether the plan is in the State filter's state. */

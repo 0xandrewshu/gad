@@ -21,8 +21,8 @@ appendices keep their header rows when empty; gad refuses a plan without them.
 Every plan **embeds its own maintenance rules** (the `## Task Update Workflow` and
 `## Future to-dos` blocks), so it stays self-describing after it moves to the archive, where no
 project conventions are loaded. In gad, the Task Update Workflow isn't part of the plan's text: gad writes it, the same in
-every plan. A rule for one plan goes in its **Agent Instructions** (in gad, `gad notes create <plan>` with
-`## Agent Instructions` first and `--user-asked "<their words>"`, which gad requires of an agent), only when the user
+every plan. A rule for one plan goes in its **Agent Instructions** (in gad, `gad plans update <plan>
+'{"instructions": "…"}'`, the whole section, with `--user-asked "<their words>"`, which gad requires of an agent), only when the user
 asks for one, and in their words: agents follow what's there, and it never approves what only the user can. A plan has no notes section: notes are
 artifacts ("Notes", under Plan artifacts).
 
@@ -297,37 +297,24 @@ outside the repo. `gad help markdown` has the format, and every command takes `-
 | Add a phase                   | `gad phases create '{"plan_id": "<plan>", "title": "…"}'`                     |
 | Add tasks to it               | `gad tasks create <plan>:<phase> < tasks.md`                                  |
 | Change tasks                  | `gad tasks get <task>… --markdown`, edit, `gad tasks update < tasks.md`       |
-| Add to a section              | `gad notes create <plan> < text.md`, with the section's heading first         |
+| Add a Work Log entry          | `gad log create <plan> '{"task": "2.1", "body": "…"}'`                        |
 | Make a note                   | `gad artifacts create` with kind `note` and its `text` ("Notes", below)       |
-| Change a section              | `gad plans render <plan> --section "<title>"`, edit, `gad notes update < section.md` |
+| Change Project Background     | `gad plans render <plan> --section "Project Background"`, edit, `gad plans update <plan> '{"background": "…"}'` (the whole section; `instructions` for Agent Instructions) |
 | Change a few words            | `gad plans replace <plan> '{"old": "…", "new": "…"}'`                         |
 | File a question or an action  | `gad blockers create` ("Questions and actions")                               |
 
-- **A new plan starts with a question.** It's stored at once, so that the user can read it on the page of `gad serve`,
-  and it isn't started before they say so. Put this entry in its `## Blockers`, under the table:
-
-  ```markdown
-  ### Is this plan ready to start?
-
-  **Kind**: user_question
-  **State**: open
-  **Holds up**: <each task that waits on no other task, including one that waits only on a question or an action, so that answering those doesn't start it before the approval>
-
-  <The goal, the phases, and what's worth a look, in a few sentences.>
-
-  - Approve: agents start on <the first task, with its name>.
-  - Request changes: say what. An agent changes the plan and asks you again.
-
-  **Relevant files**: this plan
-  ```
-
-  Leave it out when the user already told you to do the work as well. When they approve in the conversation, save that as the
-  answer (`Approve`). When they ask for changes there, make them in gad, and leave the question open.
+- **A new plan waits for the user's review.** It's stored at once, so that the user can read it on the page of `gad serve`,
+  which shows it as not reviewed until they mark it. Nothing waits on that, so don't file a question asking the user to
+  approve the plan: tell the user the plan is there for their review, and start its tasks only when they ask you to. When
+  they say in the conversation that they reviewed or approve it, record it with their words:
+  `gad plans review <plan> --user-asked "<their words>"`. When they ask for changes, make them in gad.
 - **A plan that's under way is changed at once,** without asking first: statuses, log entries, new tasks, and what the user agreed
   to. Redesign a task in the live plan, where every agent reads it. Never make a copy of a plan to try something, unless the user asks for one.
 - **Others write to it too.** What you send back is compared with the version you read, so what others changed stays. If you both
   changed the same thing, nothing is saved, and the error has the text as it is now. Make your change in that, and send it again. Ask
-  the user only when both changes were made on purpose and can't both stand.
+  the user only when both changes were made on purpose and can't both stand. One exception: `gad plans update` with `background`
+  or `instructions` replaces the whole section, whatever it holds now. Render the section just before you send it, and for a few
+  words use `gad plans replace`, which refuses when the old words aren't there.
 - **A change that turns out wrong** can be taken back, and later work stays: `gad changes undo <change-id>`, or `--of-session <id>` for a whole
   session's. Undo another session's only when the user asks.
 - **Supporting files** (research, long designs, logs) are still files, linked with `gad artifacts create` ("Plan artifacts").
@@ -360,7 +347,6 @@ copy, and adds a Work Log entry to both plans. It refuses ✅ and ⏩ tasks. The
    Breakdown entry, which stays with the original (the move warns); update task numbers inside the
    copied text; add waits between new and moved tasks; and link the files and web pages the moved
    tasks need to the new plan ("Linking files and web pages in gad", below).
-4. **Add the new plan's question** ("Is this plan ready to start?"), if it has one, last: it holds up moved tasks too.
 
 ## Work Log discipline
 
@@ -399,7 +385,8 @@ measurement), it's a **note artifact**, never text in a section:
 gad artifacts create '{"plan_id": "<plan>", "title": "Why the cache is per user", "target": "notes/<plan>-notes-cache.md", "kind": "note", "text": "…", "task_ids": ["2.1"]}'
 ```
 
-- **Not `gad notes`.** Those commands change the plan's own sections (Project Background, the Work Log and so on).
+- **Not the plan's sections.** `gad plans update` (background, instructions) and `gad log create` change the plan's
+  own Project Background, Agent Instructions and Work Log; a note is an artifact.
 - **One note a topic.** To add to one, update its `text` (`gad artifacts get <plan>:note-1 --text`, then
   `gad artifacts update` with the `file_version` it printed).
 - **Without gad**, it's a file in `plans/notes/` with its row in `## Artifacts`.

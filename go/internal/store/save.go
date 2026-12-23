@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"gad/internal/mdplan"
 	"gad/internal/plan"
 	"gad/internal/rank"
 	"gad/internal/store/db"
@@ -229,24 +230,29 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	storedNotes, err := q.ListNotesByPlan(ctx, planID)
+	// The text a plan keeps: its two sections and its Work Log (mdplan.Keep). Any other is refused, so nothing is lost.
+	kept := mdplan.Keep(doc)
+	if len(kept.Unkept) > 0 {
+		return "", mdplan.UnkeptError(in.Slug, kept.Unkept)
+	}
+	storedLog, err := q.ListWorkLogByPlan(ctx, planID)
 	if err != nil {
 		return "", err
 	}
-	noteByID := map[string]db.Note{}
-	for _, n := range storedNotes {
-		noteByID[n.ID] = n
+	logByID := map[string]db.WorkLog{}
+	for _, l := range storedLog {
+		logByID[l.ID] = l
 	}
-	noteMatch, err := matchNotes(ctx, q, doc.Notes, storedNotes, noteByID, sv.byID)
+	logMatch, err := matchLog(ctx, q, kept.Log, storedLog, logByID, sv.byID)
 	if err != nil {
 		return "", err
 	}
 	if found {
-		if err := sv.tx.keepInstructions(stored.Slug, storedNotes, doc.Notes); err != nil {
+		if err := sv.tx.keepInstructions(stored.Slug, stored.Instructions, kept.Instructions); err != nil {
 			return "", err
 		}
 	}
-	sv.kept += phaseMatch.kept + taskMatch.kept + noteMatch.kept
+	sv.kept += phaseMatch.kept + taskMatch.kept + logMatch.kept
 	refs, err := sv.matchRefs(ctx, planID, doc)
 	if err != nil {
 		return "", err
@@ -264,7 +270,7 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	}
 
 	// 1. Delete the blockers and links the document dropped, before any task: deleting a task
-	// would first turn them external or orphan (the schema's BEFORE DELETE triggers). Then notes, which
+	// would first turn them external or orphan (the schema's BEFORE DELETE triggers). Then Work Log entries, which
 	// frees their slugs. Then tasks, before their phases can cascade to tasks that only moved to
 	// another phase.
 	refs.keptTasks = taskMatch.claimed
@@ -274,9 +280,9 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 	if err := sv.deleteDroppedArtifacts(ctx, artifacts); err != nil {
 		return "", err
 	}
-	for id := range noteByID {
-		if !noteMatch.claimed[id] {
-			if err := q.DeleteNote(ctx, id); err != nil {
+	for id := range logByID {
+		if !logMatch.claimed[id] {
+			if err := q.DeleteWorkLog(ctx, id); err != nil {
 				return "", err
 			}
 			sv.changed = true
@@ -343,7 +349,7 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 			todoRank[ids[i]] = r
 		}
 	}
-	taskID := map[string]string{} // incoming task id -> stored id, for notes' task_id
+	taskID := map[string]string{} // incoming task id -> stored id, for Work Log entries' task_id
 	sv.taskIDs, sv.touched, sv.statusFrom = taskID, map[string]bool{}, map[string]string{}
 	for _, t := range doc.Tasks {
 		id := taskMatch.storedID(t.ID)
@@ -402,8 +408,11 @@ func (sv *saver) save(ctx context.Context, doc plan.Document) (string, error) {
 		}
 	}
 
-	// 4b. Notes, after tasks so task_id can point to a new task.
-	if err := sv.saveNotes(ctx, planID, doc.Notes, noteByID, noteMatch, taskID); err != nil {
+	// 4b. The sections, and the Work Log after tasks so task_id can point to a new task.
+	if err := sv.saveSections(ctx, planID, stored, found, kept.Background, kept.Instructions); err != nil {
+		return "", err
+	}
+	if err := sv.saveLog(ctx, planID, kept.Log, logByID, logMatch, taskID); err != nil {
 		return "", err
 	}
 
@@ -596,7 +605,7 @@ func loadRow(ctx context.Context, q *db.Queries, p db.Plan, err error) (plan.Doc
 	if err != nil {
 		return plan.Document{}, err
 	}
-	notes, err := q.ListNotesByPlan(ctx, p.ID)
+	log, err := q.ListWorkLogByPlan(ctx, p.ID)
 	if err != nil {
 		return plan.Document{}, err
 	}
@@ -620,7 +629,7 @@ func loadRow(ctx context.Context, q *db.Queries, p db.Plan, err error) (plan.Doc
 	if err != nil {
 		return plan.Document{}, err
 	}
-	d := buildDoc(p, phases, tasks, notes, blockers, waits, links, artifacts, ties)
+	d := buildDoc(p, phases, tasks, planNoteRows(p, log), blockers, waits, links, artifacts, ties)
 	if err := fillRefs(ctx, q, &d); err != nil {
 		return d, err
 	}
@@ -630,12 +639,12 @@ func loadRow(ctx context.Context, q *db.Queries, p db.Plan, err error) (plan.Doc
 
 // buildDoc makes a plan document from its rows, in plan order.
 func buildDoc(
-	p db.Plan, phases []db.Phase, tasks []db.Task, notes []db.Note, blockers []db.Blocker, waits []db.BlockerWait, links []db.Link,
+	p db.Plan, phases []db.Phase, tasks []db.Task, notes []noteRow, blockers []db.Blocker, waits []db.BlockerWait, links []db.Link,
 	artifacts []db.Artifact, ties []db.ArtifactTask,
 ) plan.Document {
 	// Rank order first; Sort then groups by phase and kind, keeping it within a group.
 	slices.SortFunc(tasks, func(a, b db.Task) int { return strings.Compare(a.Rank.String, b.Rank.String) })
-	slices.SortFunc(notes, func(a, b db.Note) int { return strings.Compare(a.Rank, b.Rank) })
+	slices.SortFunc(notes, func(a, b noteRow) int { return strings.Compare(a.Rank, b.Rank) })
 	d := plan.Document{
 		Plan: plan.Plan{
 			ID: p.ID, Slug: p.Slug, Title: p.Title,
@@ -736,6 +745,11 @@ func (t *Tx) List(ctx context.Context) ([]plan.StoredPlan, error) {
 		if of, ok := copyOf[p.ID]; ok {
 			sp.CopyOf = &of
 		}
+		r, err := t.reviewOfRow(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		sp.Review = &r
 		out = append(out, sp)
 	}
 	return out, nil

@@ -182,7 +182,7 @@ func TestRestore(t *testing.T) {
 	}
 	dump := func(st *Store) string {
 		var out strings.Builder
-		for _, table := range []string{"plans", "phases", "tasks", "notes", "comments", "blockers", "changes", "change_items"} {
+		for _, table := range []string{"plans", "phases", "tasks", "work_log", "comments", "blockers", "changes", "change_items"} {
 			dumpTable(t, st, table, &out)
 		}
 		return out.String()

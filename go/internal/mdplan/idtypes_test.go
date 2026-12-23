@@ -30,7 +30,7 @@ func TestIDCommentTypes(t *testing.T) {
 		"# Basic Plan <!-- gad:plan:" + d.Plan.ID + " -->",
 		"|| **Phase 1: Contract** <!-- gad:phase:",
 		"| Done in `schema/` <!-- gad:task:",
-		"## Task List <!-- gad:note:",
+		"<!-- gad:note:",
 		"- [ ] Someday <!-- gad:todo:00000000-0000-7000-8000-0000000000ff -->",
 	} {
 		if !strings.Contains(md, want) {
@@ -43,13 +43,14 @@ func TestIDCommentTypes(t *testing.T) {
 
 	lineOf := func(s, sub string) int { return strings.Count(s[:strings.Index(s, sub)], "\n") + 1 }
 	taskRow := "| Done in `schema/` <!-- gad:task:"
+	noteID := md[strings.Index(md, "<!-- gad:note:")+len("<!-- gad:note:"):][:36] // the first note's ID
 	for _, tc := range []struct {
 		name, from, to, want string
 	}{
 		{"untyped", taskRow, "| Done in `schema/` <!-- gad:", "untyped ID comment <!-- gad:00000000-"},
 		{"wrong type", taskRow, "| Done in `schema/` <!-- gad:todo:", "a task row has a todo ID comment; to make it a task, change the comment to gad:task:"},
 		{"unknown type", taskRow, "| Done in `schema/` <!-- gad:thing:", `ID comment type "thing"`},
-		{"note as plan", "## Task List <!-- gad:note:", "## Task List <!-- gad:plan:", "a note has a plan ID comment, want gad:note"},
+		{"note as plan", "<!-- gad:note:" + noteID, "<!-- gad:plan:" + noteID, "a note has a plan ID comment, want gad:note"},
 		// a type token outside [a-z] is still read, and refused.
 		{"uppercase type", taskRow, "| Done in `schema/` <!-- gad:Task:", `ID comment type "Task"`},
 		// a phase row's comment is in its name cell, even when a later cell has text.

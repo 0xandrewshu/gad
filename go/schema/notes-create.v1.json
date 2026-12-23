@@ -54,7 +54,9 @@
           "$ref": "plan.v1.json#/$defs/noteFields/properties/title"
         },
         "kind": {
-          "$ref": "plan.v1.json#/$defs/noteFields/properties/kind"
+          "title": "the section it belongs to",
+          "description": "The section: instructions (Agent Instructions), background (Project Background) or log (Work Log). A plan keeps no other text: put it in a note artifact.",
+          "enum": ["instructions", "background", "log"]
         },
         "body": {
           "$ref": "plan.v1.json#/$defs/noteFields/properties/body"

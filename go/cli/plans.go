@@ -390,6 +390,77 @@ func runTagPlan(env Env, args []string) int {
 	return writeSaved(env, out, true, seePlan(res.Doc))
 }
 
+// runReviewPlan records a review of a plan: the user's, now, or with --clear none; or with --ai an AI's, with its model.
+// It sends the review as plans update does, so through a server it needs no call of its own.
+func runReviewPlan(env Env, args []string) int {
+	fs := newFlagSet(env, "gad plans review")
+	dbPath := dbFlag(env, fs)
+	clearIt := fs.Bool("clear", false, "take the review away: the plan shows as not reviewed")
+	ai := fs.Bool("ai", false, "an AI's review, with --model, in place of the user's")
+	model := fs.String("model", "", "with --ai: the model that reviewed it, as gad names it (opus_5.5)")
+	dryRun := dryRunFlag(fs)
+	pos, code, done := env.parseFlags(fs, args)
+	if done {
+		return code
+	}
+	if len(pos) != 1 {
+		return usageError(env, "plans review: want exactly one <plan>")
+	}
+	var body map[string]any
+	switch {
+	case *model != "" && !*ai:
+		return usageError(env, "plans review: --model is for an AI's review: add --ai")
+	case *ai && *clearIt && *model != "":
+		return usageError(env, "plans review: --clear takes no --model")
+	case *ai && *clearIt:
+		body = map[string]any{"ai_review_model": nil}
+	case *ai && *model == "":
+		return usageError(env, "plans review: --ai needs --model, the model that reviewed the plan (opus_5.5)")
+	case *ai:
+		if err := ops.CheckReviewModel(*model, "plans review: --model"); err != nil {
+			return usageError(env, "%v", err)
+		}
+		body = map[string]any{"ai_review_model": *model}
+	default:
+		body = map[string]any{"reviewed": !*clearIt}
+	}
+	data, _ := json.Marshal(body) //nolint:errcheck // a map of strings, bools and nil always marshals
+	id := pos[0]
+	if env.remoteFor(*dbPath) {
+		doc, code, ok := fetchServer[plan.Document](env, call{method: http.MethodGet, path: "/api/v1/plans/" + url.PathEscape(id)})
+		if !ok {
+			return code
+		}
+		return env.callServer(call{method: http.MethodPatch, path: "/api/v1/plans/" + url.PathEscape(doc.Plan.ID), body: data, dryRun: *dryRun, hint: ops.SeePlan(id)})
+	}
+	st, code := openFor(env, *dbPath, "plan", id)
+	if st == nil {
+		return code
+	}
+	defer st.Close() //nolint:errcheck // each write commits before Close; WAL replays on the next open
+	ctx := context.Background()
+	var res ops.NewPlanOut
+	var out *bytes.Buffer
+	err := transact(ctx, st, *dryRun, func(tx *store.Tx) error {
+		stored, err := ops.LoadPlan(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if res, err = ops.UpdatePlan(ctx, tx, env.deps(), ops.UpdatePlanInput{ID: stored.Plan.ID, Data: data, Name: "plans review"}); err != nil {
+			return err
+		}
+		out, err = encodePlan(res.Doc)
+		return err
+	})
+	if err != nil {
+		return fail(env, "%v", err)
+	}
+	if code := writeSaved(env, out, !*dryRun, seePlan(res.Doc)); code != ExitOK {
+		return code
+	}
+	return dryRunNote(env, *dryRun)
+}
+
 // runPlanTags prints every tag the plans carry, with how many carry it, the most used first, so an agent reuses a tag
 // rather than coin a near-twin. Plans of every status count; --all-repos counts every repo's, as plans list does.
 func runPlanTags(env Env, args []string) int {
@@ -461,7 +532,7 @@ func runUpdatePlan(env Env, args []string) int {
 	if md, err := markdownInput(&env, arg); err != nil {
 		return fail(env, "read stdin: %v", err)
 	} else if md != nil {
-		return fail(env, "plans update takes JSON. With markdown, change the part you mean: gad tasks update, gad notes update or gad plans replace (gad help markdown)")
+		return fail(env, "plans update takes JSON. With markdown, change the part you mean: gad tasks update, gad plans update with background or instructions (JSON), or gad plans replace (gad help markdown)")
 	}
 	data, name, err := readInput(env, arg)
 	if err != nil {
@@ -583,6 +654,7 @@ func runListPlans(env Env, args []string) int {
 	fs.Var(&priorities, "priority", "only plans with any of these priorities: "+plan.PriorityNames+" (repeat it, or a comma list)")
 	fs.Var(&tags, "tag", "only plans with any of these tags (repeat it, or a comma list)")
 	fs.Var(&notTags, "not-tag", "without plans with any of these tags (repeat it, or a comma list)")
+	review := fs.String("review", "", "only plans you never reviewed (none), changed since your review (changed), or not (current)")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
 		return code
@@ -603,6 +675,9 @@ func runListPlans(env Env, args []string) int {
 	if *status != "" && !plan.PlanStatus(*status).Valid() {
 		return usageError(env, "plans list: --status %q: want %s", *status, joinStatuses())
 	}
+	if err := ops.CheckReviewFilter(*review, "plans list: --review"); err != nil {
+		return usageError(env, "%v", err)
+	}
 	days := config.DefaultStaleDays
 	if env.Config != nil {
 		days = env.Config.StaleDays
@@ -613,11 +688,11 @@ func runListPlans(env Env, args []string) int {
 		}
 		days = *staleDays
 	}
-	in := ops.PlansListInput{Repos: env.repoNames(*allRepos), Status: *status, StaleDays: days, StaleOnly: *staleOnly, Tags: tags, NotTags: notTags, Priorities: priorities}
+	in := ops.PlansListInput{Repos: env.repoNames(*allRepos), Status: *status, StaleDays: days, StaleOnly: *staleOnly, Tags: tags, NotTags: notTags, Priorities: priorities, Review: *review}
 	if env.remoteFor(*dbPath) {
-		q := url.Values{"status": {*status}, "stale_days": {strconv.Itoa(days)}, "stale": {boolQuery(*staleOnly)}, "repo": in.Repos, "tag": tags, "not_tag": notTags, "priority": priorities}
+		q := url.Values{"status": {*status}, "stale_days": {strconv.Itoa(days)}, "stale": {boolQuery(*staleOnly)}, "repo": in.Repos, "tag": tags, "not_tag": notTags, "priority": priorities, "review": {*review}}
 		c := call{method: http.MethodGet, path: "/api/v1/plans", query: q}
-		if len(tags)+len(notTags)+len(priorities) > 0 {
+		if len(tags)+len(notTags)+len(priorities) > 0 || *review != "" {
 			// A server older than tags or priorities ignores them and lists every plan; its plans have no tags and
 			// are all medium, so filtering here again gives the right answer from either.
 			c.reshape = func(body []byte) ([]byte, error) {
@@ -625,7 +700,7 @@ func runListPlans(env Env, args []string) int {
 				if err := json.Unmarshal(body, &list); err != nil {
 					return nil, fmt.Errorf("the server's plans: %w", err)
 				}
-				list.Plans = ops.KeepPriorities(ops.KeepTagged(list.Plans, tags, notTags), priorities)
+				list.Plans = ops.KeepReviewed(ops.KeepPriorities(ops.KeepTagged(list.Plans, tags, notTags), priorities), *review)
 				var b bytes.Buffer
 				err := plan.EncodeList(&b, list)
 				return b.Bytes(), err

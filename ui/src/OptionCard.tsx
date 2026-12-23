@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { Textarea } from './components/Field'
 
 /** An option's card: a click on it picks it, and the picked one holds the box for the answer's text (answer). */
 export const OptionCard = ({ name, checked, disabled, onPick, answer, children }: {
@@ -32,7 +33,7 @@ export function AnswerBox({ label = 'Details for your answer', value, onChange, 
   return (
     <div className="option-answer">
       <label htmlFor={id}>{label}</label>
-      <textarea id={id} value={value} readOnly={readOnly} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+      <Textarea className="min-h-[3.5rem]" id={id} value={value} readOnly={readOnly} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
       <div className="actions">
         {children}
         <span className="soft" role="status">

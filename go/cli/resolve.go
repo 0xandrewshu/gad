@@ -85,6 +85,9 @@ func (r *resolver) positional(fs *flag.FlagSet, pos []string) error {
 		if _, slug, _ := strings.Cut(a, ":"); fs.Name() == "gad runs start" && plan.ValidBlockerNumber(slug) {
 			table = "blocker"
 		}
+		if fs.Name() == "gad notes update" && !strings.Contains(a, ":") && ops.IsRef("plan", a) {
+			table = "plan" // a section sent by its name goes to its plan: a note's ref has the plan before a colon
+		}
 		if table == "plan" && plan.ValidID(a) {
 			planID = a
 		}

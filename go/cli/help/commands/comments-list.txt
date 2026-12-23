@@ -1,5 +1,7 @@
 usage: gad comments list <plan>
+       gad comments list --blocker <plan>:B2
        gad comments list --request <number>
 
 List a plan's comments, oldest first. parent_id is the comment one replies to.
+  --blocker   one question's or action's thread instead, replies included
   --request   a request's conversation instead: the user's messages and the answers to them

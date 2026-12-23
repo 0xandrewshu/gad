@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu'
 import { Archive, ArchiveRestore, ArchiveX, Pause, Pencil, Play } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState, type RefObject } from 'react'
 import { send, setPlanStatus } from './api'
 import { MenuOption } from './components/MenuOption'
 import { saveNow, type Live } from './live'
@@ -10,13 +10,14 @@ import { asking, drafted, dropCall, failed, requestPath, type Listed, type Reque
 
 /** What the page knows of the plan's requests: the one that's closing or reopening the plan, if any, once the list has
  * loaded (known), and how to show a request that was just made or changed. */
-export type Turning = { request?: Listed; known: boolean; changed: (r: Request) => void }
+/** The plan's request to close or reopen it, and its unfinished review request (for the Review section); known once the
+ * requests are loaded; changed shows one the page just made or changed. */
+export type Turning = { request?: Listed; review?: Listed; known: boolean; changed: (r: Request) => void }
 
-/** The plan's status, and the menu that changes it. Pausing and resuming are done at once. Archiving and reopening ask an
- * agent, which checks the plan first, and until it has, the menu takes the request back. */
-export function StatusCard({ live, turning: { request, known, changed } }: { live: Live; turning: Turning }) {
+/** The plan's status, and the menu that changes it, hanging from anchor. Pausing and resuming are done at once. Archiving and
+ * reopening ask an agent, which checks the plan first, and until it has, the menu takes the request back. */
+export function StatusControl({ live, turning: { request, known, changed }, anchor }: { live: Live; turning: Turning; anchor: RefObject<HTMLElement | null> }) {
   const { page } = live
-  const card = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [paused, closed] = [isPaused(page), isClosed(page)]
@@ -37,14 +38,14 @@ export function StatusCard({ live, turning: { request, known, changed } }: { liv
     act('Not cancelled', async () => changed((await send<RequestPage>(`/api/requests/${encodeURIComponent(r.slug)}/${dropCall(r)}`, { updated_at: r.updated_at })).request))
   const [cls, text] = statusOf(page)
   return (
-    <div className="card" ref={card}>
+    <>
       <Menu.Root>
         <Menu.Trigger className={`card-value ${cls}`} title={closed ? 'Reopen the plan' : 'Pause or archive the plan'} aria-label={`Status of this plan: ${text}`}>
           <span>{text}</span>
           <Pencil />
         </Menu.Trigger>
         <Menu.Portal>
-          <Menu.Positioner className="menu-at" align="start" anchor={card}>
+          <Menu.Positioner className="menu-at" align="end" anchor={anchor}>
             <Menu.Popup className="menu solid status-menu" aria-label="Change the plan’s status">
               {!closed && (
                 <MenuOption
@@ -72,13 +73,12 @@ export function StatusCard({ live, turning: { request, known, changed } }: { liv
           </Menu.Positioner>
         </Menu.Portal>
       </Menu.Root>
-      <span>status</span>
       {error && (
         <span role="alert" className="card-error">
           {error}
         </span>
       )}
-    </div>
+    </>
   )
 }
 

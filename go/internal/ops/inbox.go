@@ -9,7 +9,7 @@ import (
 
 // InboxInput names what `gad inbox wait` looks at.
 type InboxInput struct {
-	Repos   []string // the repo, by each name it's stored under (see cli repoNames)
+	Repos   []string // the repo, by each name it's stored under (see cli repoNames); nil for every repo (--scope global)
 	Session string   // the session that waits: what another session started on is left to it
 }
 

@@ -1,11 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,19 +28,21 @@ const CommandCarryOut = "requests carry out"
 
 // Proposed is one change that a check proposed (api.checkSchema).
 type Proposed struct {
-	Op      string `json:"op"`
-	Plan    string `json:"plan"`
-	Task    string `json:"task"`
-	Status  string `json:"status"`
-	Title   string `json:"title"`
-	Body    string `json:"body"`
-	Slug    string `json:"slug"`
-	ToPlan  string `json:"to_plan"`
-	Kind    string `json:"kind"`
-	WaitsOn string `json:"waits_on"`
-	Old     string `json:"old"`
-	New     string `json:"new"`
-	Why     string `json:"why"`
+	Op     string `json:"op"`
+	Plan   string `json:"plan"`
+	Task   string `json:"task"`
+	Status string `json:"status"`
+	// Priority is a new task's or to-do's (task, todo; medium when left out), or the one task_priority gives a task.
+	Priority string `json:"priority,omitempty"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	Slug     string `json:"slug"`
+	ToPlan   string `json:"to_plan"`
+	Kind     string `json:"kind"`
+	WaitsOn  string `json:"waits_on"`
+	Old      string `json:"old"`
+	New      string `json:"new"`
+	Why      string `json:"why"`
 	// Question is the question or action of drop_question, replace_question and free_task, as <plan>:<number>.
 	Question string `json:"question"`
 	// Asked quotes the user's own words that ask for this change, in a reply outside a request: with them it's made,
@@ -108,6 +112,9 @@ func (t *Tx) CarryOut(ctx context.Context, ref string) (Request, error) {
 		if err != nil {
 			return r, err
 		}
+	}
+	if err := t.reviewed(ctx, r, "", nil); err != nil { // after its own changes, which are no changes since it
+		return r, err
 	}
 	done := sql.NullString{String: t.now, Valid: true}
 	if _, err := t.q.SetRequestStatus(ctx, db.SetRequestStatusParams{Status: StatusDone, Step: nullStr(nonEmpty(doneStep(changes))), FinishedAt: done, UpdatedAt: t.now, ID: r.ID}); err != nil {
@@ -315,6 +322,11 @@ func (c *carry) save() error {
 			return fmt.Errorf("saving %s: %w", slug, err)
 		}
 	}
+	for _, a := range c.texts { // once the artifacts are rows
+		if err := c.t.SetArtifactText(c.ctx, a.id, a.text); err != nil {
+			return err
+		}
+	}
 	for _, slug := range c.order {
 		if s, ok := c.status[c.docs[slug].Plan.ID]; ok {
 			if _, err := c.t.SetPlanStatus(c.ctx, c.docs[slug].Plan.ID, s); err != nil {
@@ -346,6 +358,27 @@ type carry struct {
 	steps    []string
 	made     map[string]string // the plans it made, slug to ID: where tasks may move
 	reopened []reopened        // the tasks taken up again, to set 🚫 once all the changes are made
+	texts    []artifactText    // the texts of the note artifacts the changes add, set once they're saved
+}
+
+// artifactText is a new note artifact's text.
+type artifactText struct{ id, text string }
+
+var notTargetChar = regexp.MustCompile(`[^a-z0-9]+`)
+
+// noteTarget is the file a note titled title gets in d: notes/<plan slug>-<title in lowercase words>.md, with -2, -3...
+// when another of its artifacts has it.
+func noteTarget(d plan.Document, title string) string {
+	base := strings.Trim(notTargetChar.ReplaceAllString(strings.ToLower(title), "-"), "-")
+	if len(base) > 40 {
+		base = strings.TrimRight(base[:40], "-")
+	}
+	base = "notes/" + d.Plan.Slug + "-" + cmp.Or(base, "note")
+	target := base + ".md"
+	for n := 2; slices.ContainsFunc(d.Artifacts, func(a plan.Artifact) bool { return a.Target == target }); n++ {
+		target = fmt.Sprintf("%s-%d.md", base, n)
+	}
+	return target
 }
 
 // reopened is a task that a change took up again: its plan, its ID, and the step that says so.
@@ -498,6 +531,21 @@ func (c *carry) make(p Proposed) (string, error) {
 		}
 		t.Status = to
 		return head + string(to), nil
+	case "task_priority":
+		d, t, err := c.task(p.Task, true)
+		if err != nil {
+			return "", err
+		}
+		to, err := ProposedPriority(p.Priority, false)
+		if err != nil {
+			return "", err
+		}
+		if to == t.Priority {
+			return "", fmt.Errorf("%s:%s is %s already", d.Plan.Slug, t.Slug, to)
+		}
+		head := fmt.Sprintf("%s:%s %s: priority %s → %s", d.Plan.Slug, t.Slug, t.Title, t.Priority, to)
+		t.Priority = to
+		return head, nil
 	case "note":
 		d, err := c.doc(p.Plan, false)
 		if err != nil {
@@ -509,8 +557,11 @@ func (c *carry) make(p Proposed) (string, error) {
 		if strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Body) == "" {
 			return "", errors.New("a note needs a title and a body")
 		}
-		d.Notes = append(d.Notes, plan.Note{ID: c.t.newID(), PlanID: d.Plan.ID, Title: p.Title, Kind: plan.NoteSection, Body: strings.TrimSpace(p.Body) + "\n"})
-		return fmt.Sprintf("%s: added the section %s", d.Plan.Slug, p.Title), nil
+		// A note artifact: a plan has no sections of its own any more.
+		a := plan.Artifact{ID: c.t.newID(), PlanID: d.Plan.ID, Title: p.Title, Kind: plan.ArtifactNote, Target: noteTarget(*d, p.Title)}
+		d.Artifacts = append(d.Artifacts, a)
+		c.texts = append(c.texts, artifactText{a.ID, strings.TrimSpace(p.Body) + "\n"})
+		return fmt.Sprintf("%s: added the note %s", d.Plan.Slug, p.Title), nil
 	case "task":
 		return c.addTask(p)
 	case "edit":
@@ -523,7 +574,11 @@ func (c *carry) make(p Proposed) (string, error) {
 		if strings.TrimSpace(p.Title) == "" {
 			return "", errors.New("a to-do needs a title")
 		}
-		t := plan.Task{ID: c.t.newID(), PlanID: d.Plan.ID, Slug: nextTodo(*d), Title: p.Title, Kind: plan.KindTodo, Status: plan.StatusTodo, Priority: plan.PriorityMedium}
+		priority, err := ProposedPriority(p.Priority, true)
+		if err != nil {
+			return "", err
+		}
+		t := plan.Task{ID: c.t.newID(), PlanID: d.Plan.ID, Slug: nextTodo(*d), Title: p.Title, Kind: plan.KindTodo, Status: plan.StatusTodo, Priority: priority}
 		if b := strings.Join(strings.Fields(p.Body), " "); b != "" { // a to-do has no Task Breakdown entry: its brief comments
 			t.Comments = &b
 		}
@@ -922,6 +977,22 @@ func (t *Tx) DiscardDrafts(ctx context.Context, ref string) (Request, error) {
 	return t.Request(ctx, r.ID)
 }
 
+// ProposedPriority is a change's priority, checked: with optional, "" is medium, as a new task's.
+func ProposedPriority(s string, optional bool) (plan.Priority, error) {
+	p := plan.Priority(strings.TrimSpace(s))
+	if p == "" && optional {
+		return plan.PriorityMedium, nil
+	}
+	if !p.Valid() {
+		names := make([]string, len(plan.Priorities))
+		for i, x := range plan.Priorities {
+			names[i] = string(x)
+		}
+		return "", fmt.Errorf("a priority %q: want %s", s, strings.Join(names, ", "))
+	}
+	return p, nil
+}
+
 // addTask adds a task to a plan the request is about or made: its number is p.Slug, or the next in the plan's last
 // phase. A phase that the number names and the plan hasn't is made.
 func (c *carry) addTask(p Proposed) (string, error) {
@@ -958,9 +1029,13 @@ func (c *carry) addTask(p Proposed) (string, error) {
 	if slug == "" {
 		slug = plan.NextTaskSlug(*d, phase) // past the questions' numbers too
 	}
+	priority, err := ProposedPriority(p.Priority, true)
+	if err != nil {
+		return "", err
+	}
 	t := plan.Task{
 		ID: c.t.newID(), PlanID: d.Plan.ID, PhaseID: plan.NullID(d.Phases[k].ID), Slug: slug, Title: title, Kind: plan.KindTask,
-		Status: plan.StatusTodo, Priority: plan.PriorityMedium,
+		Status: plan.StatusTodo, Priority: priority,
 	}
 	if b := strings.TrimSpace(p.Body); b != "" {
 		t.Design = &b

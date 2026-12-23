@@ -26,7 +26,7 @@ answer. Block those and no others. A task that already waits on one of them need
 
 Skip this if the current task isn't one of the blocked ones.
 
-- Add a Work Log entry for the task (`gad notes create <plan>`, with `## Work Log` and `### Task 2.1` above it): what's done, where it stopped, and what's uncommitted.
+- Add a Work Log entry for the task (`gad log create <plan> '{"task": "2.1", "body": "…"}'`): what's done, where it stopped, and what's uncommitted.
 - If the next task touches the same files, commit the unfinished work as `wip: …`, as long as the
   project's hooks pass. Otherwise leave it. Never throw it away, and don't use `git stash`.
 

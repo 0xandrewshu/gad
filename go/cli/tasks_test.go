@@ -459,8 +459,6 @@ func TestTasksBreakdownFields(t *testing.T) {
 	for _, tc := range []struct{ id, in, want string }{
 		{task12ID, `{"verification": " "}`, "verification is empty; send null to clear it"},
 		{task12ID, `{"design": 1}`, "design"},
-		// basic's 1.1 has a free-text Breakdown entry.
-		{task11ID, `{"design": "x"}`, "Task Breakdown entry is free text"},
 	} {
 		code, _, stderr := runWith("", "tasks", "update", tc.id, "--db", db, tc.in)
 		if code != ExitError || !strings.Contains(stderr, tc.want) {

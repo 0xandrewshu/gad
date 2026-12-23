@@ -106,6 +106,9 @@ test('the latest check, and changes in words', () => {
   )
   assert.equal(changeText({ op: 'task_status', task: 'p:1.2', status: 'completed' }), 'Mark p:1.2 completed')
   assert.equal(changeText({ op: 'todo', plan: 'p', title: 'Tests' }), 'Add the to-do “Tests” to p')
+  assert.equal(changeText({ op: 'task', plan: 'p', title: 'Tidy', priority: 'low' }), 'Add the task “Tidy” to p, Low priority')
+  assert.equal(changeText({ op: 'task', plan: 'p', title: 'Tidy', priority: 'medium' }), 'Add the task “Tidy” to p')
+  assert.equal(changeText({ op: 'task_priority', task: 'p:1.2', priority: 'high' }), "Set p:1.2's priority to high")
 })
 
 test('a draft is the user\'s turn, and the Summary cards', () => {
@@ -314,8 +317,8 @@ test('a request’s closed blockers say when, and the last closed comes first', 
   assert.equal(blockerStatus(own[0]).text, 'Ready for you')
 })
 
-test('Review plan is a request in words, which an open plan or a closed one can take', () => {
-  assert.equal(kindOfAction(REVIEW.action), 'general')
+test('Review plan is a review request, which an open plan or a closed one can take', () => {
+  assert.equal(kindOfAction(REVIEW.action), 'review')
   assert.ok(fitsAction({ status: 'active' }, REVIEW.action) && fitsAction({ status: 'completed' }, REVIEW.action))
   assert.match(REVIEW.text, /any plan needs to be updated/)
 })

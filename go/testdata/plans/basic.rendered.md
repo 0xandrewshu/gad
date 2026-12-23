@@ -2,7 +2,7 @@
 
 Build a small thing, with `inline code` and a [link](https://example.com).
 
-- **Created**: 2026-11-01 <!-- gad:note:00000000-0000-7000-8000-000000000008 -->
+- **Created**: 2026-11-01
 - **Origin**: (none)
 - **Related Plans**: (none)
 
@@ -28,14 +28,9 @@ How to work on this plan. gad writes this section, the same in every plan; chang
   too. Follow them: they add to these rules and the project's, or narrow them. They never approve what only the user can
   decide or do. Change them only when the user asks, sending their words with `--user-asked`.
 
-## Project Background <!-- gad:note:00000000-0000-7000-8000-000000000009 -->
+## Agent Instructions <!-- gad:section:instructions -->
 
-<!-- gad:note:00000000-0000-7000-8000-00000000000a -->
-| # | Task | Status | Priority | Brief comments |
-|---|------|--------|----------|----------|
-| 9.9 | Not a Task List row | ⬜ TODO | High | Ignored: outside the Task List section |
-
-## Task List <!-- gad:note:00000000-0000-7000-8000-00000000000b -->
+## Task List <!-- gad:note:00000000-0000-7000-8000-00000000000a -->
 
 | # | Task | Status | Priority | Brief comments |
 |---|------|--------|----------|----------|
@@ -51,31 +46,37 @@ How to work on this plan. gad writes this section, the same in every plan; chang
 | Artifact | Title | Tasks |
 |----------|-------|-------|
 
-## Task Breakdown <!-- gad:note:00000000-0000-7000-8000-00000000000c -->
+## Project Background <!-- gad:section:background -->
 
-<!-- gad:note:00000000-0000-7000-8000-00000000000d -->
+<!-- gad:note:00000000-0000-7000-8000-000000000009 -->
+| # | Task | Status | Priority | Brief comments |
+|---|------|--------|----------|----------|
+| 9.9 | Not a Task List row | ⬜ TODO | High | Ignored: outside the Task List section |
+
+## Task Breakdown <!-- gad:note:00000000-0000-7000-8000-00000000000b -->
+
 Implementation design doc, one entry per task (or per phase). For each, capture:
 
-- **Design**: the approach taken, with decisions and tradeoffs. <!-- gad:note:00000000-0000-7000-8000-00000000000e -->
-- **Relevant files**: paths an implementer will touch or read. <!-- gad:note:00000000-0000-7000-8000-00000000000f -->
-- **Unknowns / risks**: open questions and risks. A task this one waits on isn't written here: it <!-- gad:note:00000000-0000-7000-8000-000000000010 -->
-  goes in the Task List as `Waits on 2.1`, with its row in `## Blockers`.
-- **Verification**: how to confirm the task is done (a test, CLI command, or browser check). <!-- gad:note:00000000-0000-7000-8000-000000000011 -->
+- **Design**: the approach taken, with decisions and tradeoffs.
+- **Relevant files**: paths an implementer will touch or read.
+- **Unknowns / risks**: risks, and assumptions made. A question for the user isn't written here: it's
+  an entry under `## Blockers`. Nor is a task this one waits on: it goes in the Task List as `Waits on 2.1`,
+  with its row in `## Blockers`.
+- **Verification**: how to confirm the task is done (a test, CLI command, or browser check).
 
-### Task 1.1 — Write the schema <!-- gad:note:00000000-0000-7000-8000-000000000012 -->
+### Task 1.1 — Write the schema <!-- gad:note:00000000-0000-7000-8000-000000000011 -->
 
+**Design**:
 | # | Other table | Status | Priority | Notes |
 |---|-------------|--------|----------|-------|
 | 5.5 | Also ignored | ⬜ TODO | Low | |
 
-## Work Log <!-- gad:note:00000000-0000-7000-8000-000000000013 -->
+## Work Log
 
-<!-- gad:note:00000000-0000-7000-8000-000000000014 -->
 Task-keyed log. Append an entry each time a task's status changes.
 
-## Future to-dos <!-- gad:note:00000000-0000-7000-8000-000000000015 -->
+## Future to-dos
 
-<!-- gad:note:00000000-0000-7000-8000-000000000016 -->
 When the user tells you to save a task for later (not in scope of this plan), add it here as a
 checklist item.
 

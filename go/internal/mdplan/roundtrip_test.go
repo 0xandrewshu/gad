@@ -43,11 +43,12 @@ func roundTrip(t *testing.T, name string, src []byte) {
 		return
 	}
 	r1 := RenderAt(d1, Version(src))
-	d2, warns, err := Parse(r1, slug, func() string { t.Fatalf("%s: parsing the render made a new ID", name); return "" })
+	d2, warns, err := Parse(r1, slug, madeIDs(t)) // only for gad's own text, which Parse drops
 	if err != nil {
 		t.Errorf("%s: parse of render: %v\n%s", name, err, r1)
 		return
 	}
+	checkNoMadeIDs(t, d2)
 	had := map[string]bool{}
 	for _, w := range warns1 {
 		had[w.Message] = true

@@ -126,6 +126,7 @@ func New(c Config) http.Handler {
 	mux.HandleFunc("POST /api/plans/priority", c.setPlanPriorities)
 	mux.HandleFunc("POST /api/plans/{slug}/status", c.setPlanStatus)
 	mux.HandleFunc("POST /api/plans/{slug}/priority", c.setPlanPriority)
+	mux.HandleFunc("POST /api/plans/{slug}/review", c.setPlanReview)
 	mux.HandleFunc("POST /api/plans/{slug}/tasks/{number}/priority", c.setTaskPriority)
 	mux.HandleFunc("POST /api/plans/{slug}/blockers/{id}/priority", c.setBlockerPriority)
 	mux.HandleFunc("DELETE /api/plans/{slug}/agent", c.stopAgents)
@@ -304,7 +305,7 @@ func (c Config) listed(ctx context.Context, plans []plan.StoredPlan) ([]ListedPl
 			for _, p := range r.Plans {
 				// The one that holds the plan wins over drafts and failed ones, and one that needs the plan to itself over
 				// one in words.
-				words := r.Holds() && store.InWords(r.Kind)
+				words := r.Holds() && (store.InWords(r.Kind) || r.Kind == store.RequestReview) // may share the plan (store.Shares)
 				if was := open[p.PlanID]; was == nil || !was.Holds || was.InWords && r.Holds() && !words {
 					open[p.PlanID] = &ListedReq{r.Slug, r.Kind, r.Status, r.Step, r.Holds(), words}
 				}
@@ -380,6 +381,9 @@ func (c Config) pageIn(ctx context.Context, tx *store.Tx, slug string, origin pl
 	if page.PausedAt, err = pausedAt(ctx, tx, doc.Plan.ID, doc.Plan.Status, updated); err != nil {
 		return page, err
 	}
+	if page.Review, err = tx.Review(ctx, doc.Plan.ID); err != nil {
+		return page, err
+	}
 	page.Workspaces, err = planWorkspaces(ctx, tx, doc.Plan.ID)
 	return page, err
 }
@@ -403,6 +407,9 @@ type Page struct {
 	PausedAt *string `json:"paused_at"`
 	// Reviews are the runs that ended, oldest first, with what came of each one's review and the reply it left.
 	Reviews []PageWork `json:"reviews"`
+	// Review is when the user and an AI last reviewed the plan, with the changes to its text since each, as gad plans
+	// list has it. Not the runs' reviews above.
+	Review plan.Review `json:"review"`
 }
 
 // newPage puts a plan's page together. inserted is when gad inserted the plan (Tx.PlanInsertedAt), or "".
@@ -411,7 +418,7 @@ func newPage(p mdplan.Page, agent PageAgent, started []PageStarted, next *PageNe
 	if inserted == "" {
 		created = createdTime(doc.Plan, time.Local)
 	}
-	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt, []ListedWorkspace{}, nil, []PageWork{}}
+	return Page{p, agent, started, next, doc.Plan.CreatedAt, created, origin.UpdatedAt, []ListedWorkspace{}, nil, []PageWork{}, plan.Review{}}
 }
 
 // pausedAt is when a paused plan was paused, for Page.PausedAt: its history says, or in the transaction that paused it,

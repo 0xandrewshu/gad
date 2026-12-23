@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useGet, type SetData } from './api'
 import { BlockersTab } from './BlockersTab'
+import type { Since } from './activityData'
+import { HistoryTab } from './HistoryTab'
 import { startOpen } from './Columns'
 import { Html } from './Html'
 import { useLive } from './live'
@@ -9,10 +11,10 @@ import { useLatest } from './latest'
 import { HeadActions } from './HeadActions'
 import { RequestsTab } from './PlanRequests'
 import { PlanTab } from './PlanTab'
-import { PlanDates, PlanNames } from './Summary'
+import { PlanNames } from './Summary'
 import { BLOCKERS_SECTION, isClosed, sectionsOf, viewOf, type Page } from './plan'
 import type { Plan as ListedPlan } from './planOrder'
-import { requestPath, requestsOfPlan, turning, yours, type Listed, type Request } from './requestsData'
+import { requestPath, requestsOfPlan, reviewing, turning, yours, type Listed, type Request } from './requestsData'
 import { Stale } from './Stale'
 import { countOnYou } from './status'
 import { useStickyHead } from './stickyHead'
@@ -66,8 +68,9 @@ function useAnchor(): string {
   }
 }
 
-// The address says what's open: #requests is that tab, #blockers is that tab, #blockers-1.3 one question in it, and anything
-// else is a place in the Summary or the Details tab (viewOf).
+// The address says what's open: #requests is that tab, #blockers is that tab, #blockers-1.3 one question in it, #history
+// that tab (#history-human and #history-ai with only the changes since a review), and anything else is a place in the
+// Summary or the Details tab (viewOf).
 function Plan({ page, setPage, hold, drafts, setDrafts }: {
   page: Page
   setPage: SetData<Page>
@@ -86,8 +89,10 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
   const [, key] = any ? (anchor.match(/^blockers(?:-(.+))?$/) ?? []) : []
   const onBlockers = any && (anchor === BLOCKERS_SECTION || /^blockers(-|$)/.test(anchor))
   const onRequests = anchor === 'requests'
+  const [, since] = anchor.match(/^history(?:-(human|ai))?$/) ?? []
+  const onHistory = /^history(-(human|ai))?$/.test(anchor)
   const view = viewOf(page, anchor)
-  const onPlan = !onBlockers && !onRequests
+  const onPlan = !onBlockers && !onRequests && !onHistory
   const listed = useGet<{ plans: ListedPlan[] }>('/api/plans')
   const plans = listed.data?.plans
   const requests = useGet<{ requests: Listed[] }>('/api/requests')
@@ -117,7 +122,6 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
           </div>
           <div className="head-side">
             <HeadActions page={page} plans={plans ?? []} sent={onSent} />
-            <PlanDates page={page} />
           </div>
         </div>
         {sent && (
@@ -142,9 +146,14 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
               Blockers{onYou > 0 && ` (${onYou})`}
             </a>
           )}
+          <a href="#history" aria-current={onHistory ? 'page' : undefined}>
+            History
+          </a>
         </nav>
       </header>
-      {onRequests ? (
+      {onHistory ? (
+        <HistoryTab live={live} since={(since ?? '') as Since} />
+      ) : onRequests ? (
         <RequestsTab planID={planID} requests={requests.data?.requests} error={requests.error ?? listed.error} set={requests.set} />
       ) : onBlockers ? (
         <BlockersTab live={live} at={key} blockers={blockers} drafts={drafts} setDrafts={setDrafts} open={open} setOpen={setOpen} />
@@ -155,7 +164,12 @@ function Plan({ page, setPage, hold, drafts, setDrafts }: {
           anchor={anchor}
           open={open}
           setOpen={setOpen}
-          turning={{ request: turning(requests.data?.requests ?? [], page.id, isClosed(page) ? 'reopen' : 'close'), known: !!requests.data, changed: onChanged }}
+          turning={{
+            request: turning(requests.data?.requests ?? [], page.id, isClosed(page) ? 'reopen' : 'close'),
+            review: reviewing(requests.data?.requests ?? [], page.id),
+            known: !!requests.data,
+            changed: onChanged,
+          }}
         />
       )}
     </>

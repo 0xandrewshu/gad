@@ -21,9 +21,9 @@
         "slug": {"title": "its number, from 1 (\"12\")", "type": "string", "pattern": "^[1-9][0-9]*$"},
         "title": {"title": "what it asks, in one line", "type": "string"},
         "kind": {
-          "title": "close, archive, combine, spin_off, update, new_plan, general or undo",
-          "description": "general is anything else, asked in words, such as explaining something: the agent works out what's asked. undo is made by an undo, not by create.",
-          "enum": ["close", "archive", "combine", "spin_off", "update", "new_plan", "general", "reopen", "undo"]
+          "title": "what it asks for: the kinds below",
+          "description": "general is anything else, asked in words, such as explaining something: the agent works out what's asked. review reviews one plan, asks the user what only they can settle, and records an AI review of it. undo is made by an undo, not by create.",
+          "enum": ["close", "archive", "combine", "spin_off", "update", "new_plan", "general", "reopen", "review", "undo"]
         },
         "status": {
           "title": "whose turn it is: open, ready, review, done or dropped",
@@ -126,9 +126,9 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "title": "close, archive, combine, spin_off, update, new_plan or general",
-          "description": "Left out: the kind the action's first word says (archive, close, update, new or create), else general.",
-          "enum": ["close", "archive", "combine", "spin_off", "update", "new_plan", "general", "reopen"]
+          "title": "close, archive, combine, spin_off, update, new_plan, general, reopen or review",
+          "description": "Left out: the kind the action's first word says (archive, close, update, new or create, reopen, review), else general.",
+          "enum": ["close", "archive", "combine", "spin_off", "update", "new_plan", "general", "reopen", "review"]
         },
         "action": {"title": "what to do, in the user's words (\"Update\", \"New plan\")", "type": ["string", "null"]},
         "plans": {

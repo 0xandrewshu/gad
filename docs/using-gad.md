@@ -7,15 +7,16 @@ built on, tips, configuration, and updating or removing it.
 
 Say these to your agent in your own words.
 
-| When you want to...                   | Say something like                         | Skill            |
-|---------------------------------------|--------------------------------------------|------------------|
-| Plan before building                  | "Create a plan to add search autocomplete" | `/plan-create`   |
-| Understand a plan and its risks       | "Review the plan"                          | `/plan-review`   |
-| Start the work                        | "The plan's approved, start on it"         | none needed      |
-| Think about a question later          | "Move on"                                  | `/move-on`       |
-| Track something you agreed on in chat | "Add that to the plan"                     | `/update-tasks`  |
-| Give a side quest its own plan        | "Spin that off into a new plan"            | `/plan-spinoff`  |
-| Finish up                             | "Close the plan"                           | `/plan-complete` |
+| When you want to...                     | Say something like                         | Skill            |
+|-----------------------------------------|--------------------------------------------|------------------|
+| Plan before building                    | "Create a plan to add search autocomplete" | `/plan-create`   |
+| Understand a plan and its risks         | "Review the plan"                          | `/plan-review`   |
+| Start the work                          | "The plan's approved, start on it"         | none needed      |
+| Think about a question later            | "Move on"                                  | `/move-on`       |
+| Track something you agreed on in chat   | "Add that to the plan"                     | `/update-tasks`  |
+| Give a side quest its own plan          | "Spin that off into a new plan"            | `/plan-spinoff`  |
+| Finish up                               | "Close the plan"                           | `/plan-complete` |
+| Have your replies on the page picked up | `gad respond`, in a terminal, or "Listen for my replies" | `/gad-respond`   |
 
 What each skill does, and installing only some of them: [Plan skills](plan-skills.md).
 
@@ -42,6 +43,29 @@ The web page can also close, combine and split plans, and undo what an agent did
   task", or "tell me how the code does XYZ". They let you have conversations with agents outside your main sessions.
 - **Workspaces.** This is a combination of repository, worktree (branch/path) and machine. This is a loose proxy for
   which agent is working on it.
+
+## Your replies
+
+What you send on the page (an answer to a question, a reply to an action, a message on a request) is queued for an agent
+session of yours: gad starts none by default. `gad respond`, run in a terminal, opens a Claude Code session that listens;
+`/gad-respond` makes a session you already have listen. Either runs `gad inbox wait` in the session's background, which
+wakes it when something is queued, or after 50 minutes to be started again.
+
+- **One session for every repo.** By default it listens for your replies in every repo, and for requests about no plan,
+  so one session is enough. It can run in any repo or folder; one kept for it, or in your notes or knowledge base, stays
+  out of the way of your coding sessions. It acts with `gad` commands from where it is. For code work in another repo it
+  uses a checkout of that repo (`gad workspaces list --all-repos`), or tells you where to run it.
+- **One repo only.** `/gad-respond repo` listens for the repo it runs in. Where both kinds run, the repo's own session
+  gets a reply first, for 2 minutes, since it can do code work there.
+- **What it costs.** Each wake re-reads the whole session, mostly from the prompt cache, so the cost goes with how many
+  times it wakes and how large the session is. Idle, it wakes once every 50 minutes: under the hour that the cache lasts,
+  so a wake reads the cache instead of writing it again. A session whose cache lasts only minutes writes it again at each
+  wake. `gad respond` gives the session an auto-compact window of 200k tokens (`--compact`), so it compacts seldom and
+  never grows past that; in a session you already have, a `/clear` between batches of replies keeps it small.
+- **After a restart.** The wait doesn't outlive a closed terminal: run `gad respond` again, or `/gad-respond` after a
+  resume. The page's top bar says whether a session is listening.
+
+More: [Web page](web-page.md#replies-for-your-own-agent-session), and `gad inbox wait --help`.
 
 ## Tips
 
@@ -89,7 +113,7 @@ gad update      # update gad now
 gad uninstall   # remove gad, and keep your plans and config
 ```
 
-The skills don't update themselves: run `gad skills install` again. It skips a skill that differs from the new gad's,
+The skills don't update themselves: run `gad skills install --yes` again. It skips a skill that differs from the new gad's,
 so add `--replace` to take the new ones, which also replaces your own edits to them. For skills installed in a
-repo with `--project`, run it there with `--project` too. `gad uninstall` leaves them, so delete their
-folders from `~/.claude/skills/` (or from a repo's `.claude/skills/`, for `--project`). To delete your plans and backups too, for good: `gad uninstall --all --yes`.
+repo with `--scope repo`, run it there with `--scope repo` too. `gad uninstall` leaves them, so delete their
+folders from `~/.claude/skills/` (or from a repo's `.claude/skills/`, for `--scope repo`). To delete your plans and backups too, for good: `gad uninstall --all --yes`.

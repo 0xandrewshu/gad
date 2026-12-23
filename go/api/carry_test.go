@@ -62,7 +62,7 @@ func TestCarryOut(t *testing.T) {
 	f.status("1", store.StatusDone)
 	d := f.load("demo")
 	if d.Plan.Status != plan.PlanCompleted || taskStatus(d, "1.3") != plan.StatusCompleted || taskStatus(d, "todo-1") != plan.StatusTodo ||
-		!slices.ContainsFunc(d.Notes, func(n plan.Note) bool { return n.Title == "Closing" }) || len(d.Links) != 1 {
+		!slices.ContainsFunc(d.Artifacts, func(a plan.Artifact) bool { return a.Title == "Closing" && a.Kind == plan.ArtifactNote }) || len(d.Links) != 1 {
 		t.Errorf("after carrying out: %s %+v", d.Plan.Status, d.Links)
 	}
 	if _, said := f.requestNow("1"); len(said) != 6 || said[1] != "step: demo:1.3 Build it: status blocked → completed. Why: abc123 built it" {
@@ -172,8 +172,16 @@ func TestCarryOutParent(t *testing.T) {
 		change("plan_status", "plan", "kid", "status", "completed"),
 	))
 	f.status("1", store.StatusDone)
-	if d := f.load("demo"); !slices.ContainsFunc(d.Notes, func(n plan.Note) bool { return n.Title == "Child Plan: Kid" }) {
-		t.Error("no section in the parent")
+	if d := f.load("demo"); !slices.ContainsFunc(d.Artifacts, func(a plan.Artifact) bool {
+		return a.Title == "Child Plan: Kid" && a.Kind == plan.ArtifactNote && a.Target == "notes/demo-child-plan-kid.md"
+	}) {
+		t.Errorf("no note in the parent: %+v", d.Artifacts)
+	} else {
+		a := d.Artifacts[slices.IndexFunc(d.Artifacts, func(a plan.Artifact) bool { return a.Title == "Child Plan: Kid" })]
+		var text *string
+		if err := f.st.View(context.Background(), func(tx *store.Tx) (err error) { text, err = tx.ArtifactText(context.Background(), a.ID); return err }); err != nil || text == nil || *text != "It's done.\n" {
+			t.Errorf("the note's text: %v %v", text, err)
+		}
 	}
 	f.addPlan("kid2")
 	f.newRequest(store.NewRequest{Kind: store.RequestArchive}, "kid2")

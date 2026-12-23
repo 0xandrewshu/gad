@@ -385,6 +385,11 @@ func (b *pageBuilder) build() (Page, error) {
 		}
 	}
 	flush()
+	// A section of the template with nothing in it: the markdown keeps its heading, for an agent to write under, and the
+	// page leaves it out.
+	p.Sections = slices.DeleteFunc(p.Sections, func(s PageSection) bool {
+		return s.Kind != "" && s.Kind != plan.NoteTaskList && strings.TrimSpace(s.HTML+s.AfterHTML) == "" && len(s.Entries) == 0
+	})
 	return p, nil
 }
 
@@ -746,7 +751,7 @@ func (b *pageBuilder) placeIDs() []pageRow {
 				rows = append(rows, pageRow{p, typ, id})
 				return
 			case *gast.Heading, *gast.ListItem:
-				if slug := slugs[id]; typ == idNote && slug != "" && !b.anchors[slug] {
+				if slug := slugs[id]; (typ == idNote || typ == idLog) && slug != "" && !b.anchors[slug] {
 					b.setAnchor(p, slug)
 					b.placed[id] = slug
 				}
@@ -801,6 +806,34 @@ func (b *pageBuilder) anchor(h *gast.Heading) string {
 // findEntries lists each task's Task Breakdown and Work Log entries: the notes about it, and those
 // whose heading names it with others ("Task 1.2, Task 3.5 — done").
 func (b *pageBuilder) findEntries() {
+	// A task's Task Breakdown entry is its fields, under a heading that names it and has no ID comment: it gets the
+	// anchor its note had when there was one, breakdown_task_<number>.
+	var kind plan.NoteKind
+	for n := b.root.FirstChild(); n != nil; n = n.NextSibling() {
+		h, ok := n.(*gast.Heading)
+		if !ok {
+			continue
+		}
+		title := strings.TrimSpace(string(h.Lines().Value(b.src)))
+		if h.Level == 2 {
+			kind = sectionKind(title)
+		}
+		if _, has := h.AttributeString("id"); h.Level != 3 || kind != plan.NoteBreakdown || has || !titleTaskRe.MatchString(title) {
+			continue
+		}
+		slug := titleTaskRe.FindStringSubmatch(title)[1]
+		for _, t := range b.doc.Tasks {
+			if t.Slug == slug && t.Kind.InTaskList() {
+				a := "breakdown_task_" + slug
+				if b.anchors[a] {
+					a = b.anchor(h)
+				} else {
+					b.setAnchor(h, a)
+				}
+				b.breakdown[t.ID] = append(b.breakdown[t.ID], a)
+			}
+		}
+	}
 	for _, n := range b.doc.Notes {
 		a, ok := b.placed[n.ID]
 		entries := map[plan.NoteKind]map[string][]string{plan.NoteBreakdown: b.breakdown, plan.NoteLog: b.log}[n.Kind]

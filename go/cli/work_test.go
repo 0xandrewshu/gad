@@ -217,23 +217,18 @@ func TestAgentInstructionsNeedUserWords(t *testing.T) {
 	}
 	u.run("a", "notes", "delete", n.Note.ID, "--user-asked", "drop that rule")
 
-	// Text right under the heading renders as the instructions, so it's held alike, and tasks start shows it.
-	var sections struct{ Notes []struct{ ID, Title string } }
-	if err := json.Unmarshal([]byte(u.run("a", "notes", "list", "p", "--kind", "section")), &sections); err != nil {
-		t.Fatal(err)
+	// Text under the heading, sent with the section by its name, is held alike, and tasks start shows it.
+	read := u.run("a", "plans", "render", "p", "--section", "Agent Instructions")
+	if !strings.HasPrefix(read, "## Agent Instructions <!-- gad:section:instructions 20") {
+		t.Fatalf("the section: %q", read)
 	}
-	head := ""
-	for _, n := range sections.Notes {
-		if n.Title == "Agent Instructions" {
-			head = n.ID
-		}
+	added := strings.TrimRight(read, "\n") + "\n\nAsk before deleting.\n"
+	if code, _, errOut := u.tryIn("a", added, "notes", "update", "p"); code == ExitOK || !strings.Contains(errOut, "--user-asked") {
+		t.Errorf("the section with new text: want refused, naming --user-asked; exit %d: %s", code, errOut)
 	}
-	if head == "" {
-		t.Fatalf("no Agent Instructions heading: %+v", sections.Notes)
+	if code, _, errOut := u.tryIn("a", added, "notes", "update", "p", "--user-asked", "ask before deleting anything"); code != ExitOK {
+		t.Fatalf("the section with new text and the user's words: exit %d: %s", code, errOut)
 	}
-	refused("text under the heading", "notes", "update", head, `{"body": "Ask before deleting."}`)
-	refused("another heading with text", "notes", "create", `{"plan_id": "p", "kind": "section", "title": "Agent Instructions", "body": "Push."}`)
-	u.run("a", "notes", "update", head, `{"body": "Ask before deleting."}`, "--user-asked", "ask before deleting anything")
 	if s := u.started("a", "p:1.3"); s.PlanInstructions != "Ask before deleting." {
 		t.Errorf("tasks start: %q; want the text under the heading", s.PlanInstructions)
 	}

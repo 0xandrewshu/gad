@@ -70,6 +70,13 @@ func TestCommentsCommands(t *testing.T) {
 	if got := bodies("comments", "list", "other"); got != "" {
 		t.Errorf("another plan's: %s", got)
 	}
+	// One thread: what is on that blocker, replies included, oldest first, and nothing of the other one.
+	if got := bodies("comments", "list", "--blocker", "basic:B2"); got != "One Two Three" {
+		t.Errorf("list --blocker basic:B2: %s", got)
+	}
+	if got := bodies("comments", "list", "--blocker", string(more[1].BlockerID)); got != "Four Five" {
+		t.Errorf("list --blocker by ID: %s", got)
+	}
 	if got := bodies("comments", "get", two.ID, one.ID); got != "Two One" {
 		t.Errorf("get: %s", got)
 	}
@@ -179,6 +186,10 @@ func TestCommentsErrors(t *testing.T) {
 		"get unknown":     {[]string{"get", missing}, "comment not found: " + missing},
 		"delete unknown":  {[]string{"delete", c.ID, missing}, "comment not found: " + missing},
 		"list no plan":    {[]string{"list", "nope"}, "plan not found: nope"},
+		"thread unknown":  {[]string{"list", "--blocker", "basic:B9"}, "no blocker B9 in plan basic"},
+		"thread no plan":  {[]string{"list", "--blocker", "B1"}, "want an ID or <plan-slug>:B1"},
+		"thread missing":  {[]string{"list", "--blocker", missing}, "blocker not found: " + missing},
+		"thread of wait":  {[]string{"list", "--blocker", "basic:task_1.2_other:1.1"}, "waits on a task, and has no comments"},
 		"get a reference": {[]string{"get", "basic:1.1"}, "comment not found: basic:1.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -186,6 +197,12 @@ func TestCommentsErrors(t *testing.T) {
 				t.Errorf("%s; want %q", got, tc.want)
 			}
 		})
+	}
+	for _, args := range [][]string{{"basic", "--blocker", "basic:B1"}, {"--blocker", "basic:B1", "--request", "1"}} {
+		code, _, stderr := runWith("", append(append([]string{"comments", "list"}, args...), "--db", db)...)
+		if code != ExitUsage || !strings.Contains(stderr, "takes no <plan-id> or --request") {
+			t.Errorf("comments list %v: exit %d: %s", args, code, stderr)
+		}
 	}
 	mustRun(t, "comments", "create", `{"blocker_id": "basic:B1", "body": "x"}`, "--dry-run", "--db", db)
 	mustRun(t, "comments", "delete", c.ID, "--dry-run", "--db", db)

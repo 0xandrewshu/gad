@@ -9,9 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"gad/internal/mdplan"
 	"gad/internal/plan"
-	"gad/internal/store/db"
 )
 
 // A question or an action keeps the words it was filed with, so that what it's judged against can't drift. One that's
@@ -200,52 +198,30 @@ func (t *Tx) ReplaceQuestion(ctx context.Context, planID, old, next, why string)
 // needs the user's own words asking for it (Change.UserAsked), as dropping a question they wrote on does. The words
 // come from the conversation, which gad can't see, so they're checked for length alone. A new plan may have them.
 
-// instructionsOf is a plan's Agent Instructions in their order, as one text to compare: titles and bodies, spaced as
-// markdown keeps them. The text under each "## Agent Instructions" heading counts too, since it renders as theirs.
-func instructionsOf(notes []plan.Note) string {
-	var heads, entries strings.Builder
-	add := func(b *strings.Builder, n plan.Note) {
-		fmt.Fprintf(b, "%s\x00%s\x00", strings.TrimSpace(n.Title), strings.TrimSpace(strings.ReplaceAll(n.Body, "\r\n", "\n")))
-	}
-	for _, n := range notes {
-		switch {
-		case n.Kind == plan.NoteInstructions:
-			add(&entries, n)
-		case n.Kind == plan.NoteSection && mdplan.IsInstructions(n.Title) && strings.TrimSpace(n.Body) != "":
-			add(&heads, n)
-		}
-	}
-	return heads.String() + "\x01" + entries.String()
-}
-
-// storedInstructions is instructionsOf for a plan's stored notes.
-func storedInstructions(stored []db.Note) string {
-	sorted := slices.Clone(stored)
-	slices.SortFunc(sorted, func(a, b db.Note) int { return strings.Compare(a.Rank, b.Rank) })
-	notes := make([]plan.Note, len(sorted))
-	for i, n := range sorted {
-		notes[i] = plan.Note{Kind: plan.NoteKind(n.Kind), Title: n.Title, Body: n.Body}
-	}
-	return instructionsOf(notes)
+// sameInstructions reports whether two texts of a plan's Agent Instructions are the same, but for the spacing a
+// markdown file can change around them.
+func sameInstructions(a, b string) bool {
+	norm := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
+	return norm(a) == norm(b)
 }
 
 // keepInstructions refuses an agent's change to the Agent Instructions of stored plan slug, unless the change quotes
 // the user asking for it.
-func (t *Tx) keepInstructions(slug string, stored []db.Note, incoming []plan.Note) error {
-	if t.ForUser() || len(strings.Fields(t.by.UserAsked)) >= minAsked || storedInstructions(stored) == instructionsOf(incoming) {
+func (t *Tx) keepInstructions(slug string, stored sql.NullString, incoming *string) error {
+	in := ""
+	if incoming != nil {
+		in = *incoming
+	}
+	if t.ForUser() || len(strings.Fields(t.by.UserAsked)) >= minAsked || sameInstructions(stored.String, in) {
 		return nil
 	}
 	return fmt.Errorf("plan %s: its Agent Instructions are the user's: change them only when the user asks you to, "+
 		"and send their own words with --user-asked \"<their words>\" (at least %d words)", slug, minAsked)
 }
 
-// isInstructions reports whether a notes row, as history keeps it, is part of a plan's Agent Instructions.
-func isInstructions(row undoRow) bool {
-	kind, _ := row["kind"].(string)
-	title, _ := row["title"].(string)
-	body, _ := row["body"].(string)
-	return kind == string(plan.NoteInstructions) ||
-		kind == string(plan.NoteSection) && mdplan.IsInstructions(title) && strings.TrimSpace(body) != ""
+// isInstructions reports whether a row, as history keeps it, is a plan's Agent Instructions.
+func isInstructions(entity, rowID string) bool {
+	return entity == "plan_sections" && strings.HasSuffix(rowID, "/"+string(plan.NoteInstructions))
 }
 
 // keepInstructions refuses an agent's undo that would change a plan's Agent Instructions, as the save does
@@ -257,7 +233,7 @@ func (u *undo) keepInstructions(rows []UndoRow) error {
 	}
 	for _, r := range rows {
 		key := r.Entity + "/" + r.RowID
-		if r.Entity == "notes" && (isInstructions(u.orig[key]) || isInstructions(u.cur[key])) {
+		if isInstructions(r.Entity, r.RowID) {
 			row := u.cur[key]
 			if row == nil {
 				row = u.orig[key]

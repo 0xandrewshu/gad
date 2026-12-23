@@ -24,7 +24,7 @@ import (
 func runListNotes(env Env, args []string) int {
 	fs := newFlagSet(env, "gad notes list")
 	dbPath := dbFlag(env, fs)
-	kind := fs.String("kind", "", "only notes of this kind (section, header, workflow, instructions, task_list_intro, task_list, background, breakdown, log, todos)")
+	kind := fs.String("kind", "", "only notes of this kind (instructions, background, log)")
 	task := fs.String("task", "", "only notes about the task with this ID")
 	pos, code, done := env.parseFlags(fs, args)
 	if done {
@@ -33,7 +33,7 @@ func runListNotes(env Env, args []string) int {
 	if len(pos) != 1 {
 		return usageError(env, "notes list: want exactly one <plan-id>")
 	}
-	if *kind != "" && !plan.NoteKind(*kind).Valid() {
+	if *kind != "" && !plan.NoteKind(*kind).Kept() {
 		return usageError(env, "notes list: %s", ops.BadNoteKind(*kind))
 	}
 	if env.remoteFor(*dbPath) {
@@ -147,7 +147,7 @@ func runUpdateNote(env Env, args []string) int {
 	switch {
 	case len(pos) == 2:
 		id, arg = pos[0], pos[1]
-	case len(pos) == 1 && (plan.ValidID(pos[0]) || remote && ops.IsRef("note", pos[0])):
+	case len(pos) == 1 && (plan.ValidID(pos[0]) || remote && (ops.IsRef("note", pos[0]) || !strings.Contains(pos[0], ":") && ops.IsRef("plan", pos[0]))):
 		id = pos[0]
 	case len(pos) == 1:
 		arg = pos[0]

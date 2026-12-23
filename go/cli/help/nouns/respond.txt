@@ -1,0 +1,18 @@
+respond (open a Claude Code session here that listens for your replies on gad's page):
+  gad respond [--scope global|repo] [--compact 200000] [--any-skill] [--dry-run] [-- <claude args>]
+
+It becomes claude --autocompact 200000 "/gad-respond" in this terminal. Close it to stop.
+  --scope     global (default): every repo's replies; repo: this folder's repo only
+  --compact   the auto-compact window in tokens (100000 or more, or auto): each wake re-reads
+              the whole session, so a small one costs least
+  --any-skill start even when the skill the session would run isn't this gad's
+  --dry-run   print the command, and start nothing
+After --, arguments go to claude as they are, such as -- --model sonnet.
+When gad on PATH isn't this gad (a checkout's bin/gad), this gad's folder goes first on PATH, so
+the session listens on this gad's database.
+Refused: no claude on PATH, no skill (gad skills install --yes) or one that isn't this gad's
+(Claude Code takes ~/.claude/skills before the repo's), no terminal, an agent runs it, or a
+gad server.
+
+example:
+  gad respond --scope repo -- --model sonnet

@@ -1,3 +1,4 @@
 skills (agent skills that work with gad: the plan skills, move-on, audit-friction):
-  install [--project] [--replace]   write them to ~/.claude/skills, or the repo's .claude/skills
+  install [--scope repo] [--replace] --yes   write them to ~/.claude/skills, or a repo's
+  install --check [--scope repo]             are the installed ones up to date?
 details: gad skills install --help

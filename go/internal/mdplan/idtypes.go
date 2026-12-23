@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"gad/internal/plan"
 )
 
 // Typed ID comments. Before anything reads
@@ -16,7 +18,8 @@ import (
 
 var idTypes = map[string]string{ // type, how an error names its row
 	idPlan: "the title", idPhase: "a phase row", idTask: "a task row", idTodo: "a to-do",
-	idNote: "a note", idBlocker: "a Blockers row or entry", idLink: "a Links row", idArtifact: "an Artifacts row",
+	idNote: "a note", idLog: "a Work Log entry", idBlocker: "a Blockers row or entry", idLink: "a Links row",
+	idArtifact: "an Artifacts row",
 }
 
 // phaseRowRe is a Task List row with an empty first cell: a phase.
@@ -40,6 +43,13 @@ func (p *parser) checkIDTypes(lines []string, fence []bool) {
 			// cell, which the parser reads even when another cell has text.
 			ends = strings.Split(strings.Trim(l, " |"), "|")
 		}
+		if _, name, _ := cutHandle(strings.TrimSpace(l)); name != "" {
+			if k, ok := sectionHandles[name]; !ok || lv != 2 || sectionKind(section) != k {
+				p.errors = append(p.errors, Warning{i + 1, fmt.Sprintf("<!-- gad:section:%s --> belongs on the heading of its section: ## %s or ## %s",
+					name, headingFor(plan.NoteBackground), headingFor(plan.NoteInstructions))})
+			}
+			continue
+		}
 		want := lineType(section, l, lv)
 		for _, end := range ends {
 			p.checkIDType(i, strings.TrimSpace(end), want)
@@ -61,7 +71,8 @@ func (p *parser) checkIDType(i int, end, want string) {
 			"untyped ID comment <!-- gad:%s -->: write it <!-- gad:%s:%s -->, or re-render the plan from the database (gad sync pull <plan> --discard; see docs/plan-skills.md)",
 			id, want, id)})
 	case idTypes[got] == "":
-		p.errors = append(p.errors, Warning{i + 1, fmt.Sprintf("ID comment type %q isn't one of plan, phase, task, todo, note, blocker, link, artifact", got)})
+		p.errors = append(p.errors, Warning{i + 1, fmt.Sprintf("ID comment type %q isn't one of plan, phase, task, todo, note, log, blocker, link, artifact", got)})
+	case got == idNote && want == idLog: // a file from before Work Log entries had their own type
 	case got != want:
 		msg := fmt.Sprintf("%s has a %s ID comment", idTypes[want], got)
 		if (got == idTodo && want == idTask) || (got == idTask && want == idTodo) {
@@ -82,6 +93,10 @@ func lineType(section, l string, lv int) string {
 		return idPlan
 	case lv == 3 && strings.EqualFold(section, blockersHeading):
 		return idBlocker
+	case lv == 2:
+		return idNote
+	case lv > 0 && sectionKind(section) == plan.NoteLog:
+		return idLog
 	case lv > 0:
 		return idNote
 	case strings.HasPrefix(l, "|"):
@@ -100,6 +115,8 @@ func lineType(section, l string, lv int) string {
 		}
 	case sectionKind(section) == knownSections["future to-dos"] && todoRe.MatchString(l):
 		return idTodo
+	case sectionKind(section) == plan.NoteLog:
+		return idLog
 	}
 	return idNote
 }

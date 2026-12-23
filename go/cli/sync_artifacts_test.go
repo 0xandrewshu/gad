@@ -144,7 +144,7 @@ func TestSyncArtifactsOldFile(t *testing.T) {
 	t.Parallel()
 	db, md := synced(t)
 	src := readFile(t, md)
-	if !strings.Contains(src, noArtifacts+"\n## Task Breakdown") {
+	if !strings.Contains(src, noArtifacts+"\n## Project Background") {
 		t.Fatalf("a plan with none should have an empty table under the Task List:\n%s", src)
 	}
 	old := strings.Replace(withoutWorkflow(t, src), noArtifacts, "", 1)

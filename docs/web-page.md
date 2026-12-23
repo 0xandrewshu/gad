@@ -8,15 +8,30 @@ Ctrl-C. The plans are grouped by state: Active, split into Waiting on you, In pr
 then Paused; then the closed ones (completed and archived), folded until opened or searched. Each group folds, and
 the page keeps what's folded in its address. Within each, the most recently changed come first, and clicking a column's
 heading sorts them all by it (again for the other way round). **Progress** is greener the more of a plan's tasks are done. **Attention** says how many questions and actions
-wait on you now, then how many of those are at highest and high priority, and sorts by those first. Picking plans shows a bar to change their state (Pause or
+wait on you now, then how many of those are at highest and high priority, and sorts by those first. **Your review** and
+**AI review** say when you and an AI last reviewed the plan, with the changes to its text since; they sort by never
+reviewed, then the most changes since, and the Your review filter (`?review=none`, `changed` or `current`, as
+`gad plans list --review`) picks the plans you haven't reviewed, those changed since, or those up to date. Picking plans shows a bar to change their state (Pause or
 Resume, Close, Reopen) or priority, or manage their tasks (Update, Combine, Spin off). With
-a plan that has an unfinished request among them, it only pauses, resumes, tags and sets priorities. Click a plan to read it at `/plans/<slug>`, with its slug and ID under its title, each copied by a click, and tabs under those:
+a plan that has an unfinished request among them, it only pauses, resumes, tags and sets priorities. Click a plan to read it at `/plans/<slug>`, with its slug and ID under its title, each copied by a click, and icon
+buttons on the right: **New request**, **Review plan** (the request form filled in for a review), **Copy start prompt**
+(below) and **Copy URL**. Under those are its tabs. Summary and Details have the plan's Contents with its Artifacts under
+them on the left, and the plan's panel on the right: when it was created and last updated, how much is done and how many
+tasks are ready (not on a paused or closed plan, whose tasks agents don't start), its status and priority, which you
+can change there, and its **Review**: when an AI and you last reviewed it, or the changes to its text since. Your row is a
+check box: ticking it marks the plan reviewed now (`gad plans review`), and clearing it resets that. The AI's row is one
+while it wants a review: ticking it files a review request, whose agent looks for what contradicts itself, the code or
+other plans and asks you what only you can settle; it records the AI review once it has nothing left to ask. While it runs the pill says
+Reviewing, in blue, and when it asked you something, "N blockers raised" links to the request's questions. A pill in
+the green of the call-to-action buttons is something to do; a grey one is done. Nothing waits on a review. Below 1200 pixels wide the panel starts hidden, and on a phone it opens from the Plan bar at the bottom.
 
-- **Summary** (`#summary`): how much is done, the plan's status and priority, which you can change there, and how many tasks are ready (not on a paused or closed plan, whose tasks agents don't start); then its objective, related
-  plans, Task List and its other sections.
+- **Summary** (`#summary`): the plan's objective, related plans, Task List and its other sections.
 - **Details** (`#details`): the Task Breakdown and the Work Log, which the page groups by phase and the markdown doesn't. A
   plan with neither has no such tab.
 - **Requests** (`#requests`) and **Blockers** (`#blockers`, below).
+- **History** (`#history`): every change to the plan, with Undo, as on the Activity page. **Since your review**
+  (`#history-human`) and **Since the AI review** (`#history-ai`) keep the changes to its text that the Review section
+  counts, and "N changes since" in either review pill opens them. Under yours is **Mark reviewed**.
 
 The first two have their contents on the left and the plan's files and web pages on the right, each with links to its
 tasks. A link to a task, a Work Log entry or a section opens the tab it's in. The pages show the database, so an edited file shows after `gad sync push`.
@@ -56,7 +71,8 @@ one change on the Activity tab of the Admin page, which can undo it. A script sh
 "Completed 2.1 Add the endpoint", each with its `subjects`: what it changed and how, such as Task and Update, or Plan
 and Unlink for a row that ties two things together, most telling first. One session's changes to a plan, each within a minute of the next, are one entry,
 and so are the answers you save to one question within an hour. It takes `plan` and `repo` (one each), `tag` and
-`not_tag` (these two can be repeated, as on `GET /api/v1/plans`), `who` (`user` or `agent`) and `kind` (`plan`, `answer`, `task` or `file`), and sends a page of entries, `page` (from 1) of `size` (25, at most 100), with the `total` on every page.
+`not_tag` (these two can be repeated, as on `GET /api/v1/plans`), `who` (`user` or `agent`), `kind` (`plan`, `answer`, `task` or `file`) and,
+with `plan`, `since` (`human` or `ai`: only the entries with a change since that review that the review counts), and sends a page of entries, `page` (from 1) of `size` (25, at most 100), with the `total` on every page.
 A script should use `gad changes list`.
 
 The **Admin** page has five tabs, each with its own address: **Activity** (`/admin/activity`), **Machines**
@@ -81,7 +97,7 @@ logged with): `ui` for a `gad serve` in dev mode, which runs the page's dev serv
 `api` for any other `gad serve`, and `cli` for every other command. It reads `GET /api/server/logs`,
 which searches the whole file (`q`, `level`, `source`, `pid`, and `page` and `size` as for the activity), every few seconds while the page is in view; `gad config logs` prints the same in a terminal.
 
-**Copy prompt**, in the menu beside **+ New request** at the top of an active plan, copies a prompt that starts an agent on the plan's next task, to
+**Copy start prompt**, at the top of an active plan with work left, copies a prompt that starts an agent on the plan's next task, to
 paste into a new session. It saves nothing.
 
 A plan that waits on you, or on something outside it, also has a Blockers tab, with one question at a
@@ -178,12 +194,12 @@ except on a request, which has no history. [What a priority does](cli.md#priorit
 | Where | Whose | In what order |
 |-------|-------|---------------|
 | Plans page | Each plan's, and those of the plans you picked, from the bar. A filter shows one level | As you sort |
-| A plan's page | The plan's, beside its status; a task's, in the Task List | As the plan lists its tasks |
+| A plan's page | The plan's, in its panel; a task's, in the Task List | As the plan lists its tasks |
 | Blockers tab | The blocker's, beside whose turn it is | The list: highest first |
 | Blockers page | Each question's and action's, of plans and requests, and those of the ones you picked, from the bar | Highest first, then the newest asked |
 | Requests page, and a plan's Requests tab | Each request's, and on the Requests page those of the ones you picked, from the bar | Requests page: open ones highest first, finished ones newest first, until you sort |
 | A request's page | The request's, and on its Blockers tab each blocker's | Its blockers: highest first |
-| + New request | The new request's | |
+| New request | The new request's | |
 
 A closed plan's only shows, as does a done or dropped blocker's. The API has one `POST` for each, with `{"priority": "high"}`:
 `/api/plans/<slug>/priority`, `/api/plans/<slug>/tasks/<number>/priority`, `/api/plans/<slug>/blockers/<id>/priority`,
@@ -256,17 +272,18 @@ first, and a build error shows in the page while the last gad that built keeps a
 ## Replies for your own agent session
 
 By default `gad serve` starts no agent. What you send on the page (a reply to a question or an action, a message on a
-request) is queued for the agent session you already run, in that repo. The skill `/gad-respond` (`gad skills install`) starts
-`gad inbox wait` in that session's background, which wakes it when something is queued, and, unless you turn it off, a
-cron job that checks every 30 minutes (`/gad-respond cron="*/30 7-21 * * *"` for a schedule, `/gad-respond no-cron` for none) in case the
-wait died. The session reads your words and answers with the command line (`gad comments create`, `gad requests propose`, and
-so on: [History](history.md#waiting-for-the-users-reply)); it can't apply a proposal, which stays yours. Neither the wait nor
-the cron job outlives a closed terminal: run `/gad-respond` again after a resume. An agent without the skill, or a Codex
-session (it has no scheduler), finds your reply with `gad tasks next`.
+request) is queued for an agent session of yours: one that waits on every repo, or on that repo. `gad respond`, run in a
+terminal, opens a Claude Code session that listens, and the skill `/gad-respond` (`gad skills install --yes`) makes a session
+you already have listen. Either starts `gad inbox wait` in the session's background, which wakes it when something is queued,
+or after 50 minutes to be started again. The session reads your words and answers with the command line (`gad comments
+create`, `gad requests propose`, and so on: [History](history.md#waiting-for-the-users-reply)); it can't apply a proposal,
+which stays yours. The wait doesn't outlive a closed terminal: run `gad respond` again, or `/gad-respond` after a resume.
+What a listener costs: [Using gad](using-gad.md#your-replies). An agent without the skill, or a Codex session (it can't wait
+in the background), finds your reply with `gad tasks next`.
 
 The top bar says whether a session is listening: the wait tells gad every 15 seconds, and a session seen in the last 45 seconds counts
 as listening ("1 agent listening"). One seen longer ago, up to a day, is "Listener quiet", and after a day it is forgotten ("No agent
-listening"). Hover the text for the folders and times. It never says an agent will answer, only that your reply is saved.
+listening"). Hover the text for the folders and times, and which listen to every repo. It never says an agent will answer, only that your reply is saved.
 With `serve.agents = true` (below), the server's own agents take what you send within seconds, so a session that listens seldom gets any.
 The session runs unattended, so allow what it needs in its Claude Code permissions: `Bash(gad:*)`, `Bash(pgrep:*)` to see whether its wait runs, and the read-only tools it uses to check a
 reply against your code (`Bash(git log:*)`, `Bash(find:*)`, `Bash(grep:*)`, `Bash(rg:*)`, `Read`). `find` and `rg` can run commands (`-exec`, `--pre`), so

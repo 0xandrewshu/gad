@@ -3,8 +3,9 @@ usage: gad notes create [json] [--dry-run]
        gad notes create <plan> < text.md          (markdown: gad help markdown)
 
 Add a note, last in its section. As markdown, the section's heading comes first, then the text.
-  plan_id, kind, body   required; kind is the section: log (Work Log), background,
-                        breakdown, instructions, todos, …: gad notes list --help has them all
+  plan_id, kind, body   required; kind is the section: log (Work Log), background (Project
+                        Background) or instructions (Agent Instructions). Other text goes in a
+                        note artifact (gad artifacts create)
   task_id, title        optional; the slug is derived (log_task_1.2)
   --user-asked "<words>"
                         the user's words asking for it: an agent's change to the plan's

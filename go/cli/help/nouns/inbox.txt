@@ -1,7 +1,8 @@
 inbox (what the page queues for the agent in your own session):
-  wait [--repo r] [--limit 1h]    wait until the user's reply is queued for this repo
+  wait [--scope repo] [--limit 50m]   wait until the user's reply is queued, in any repo or this one
 It changes no plan, and prints a pointer to the item, never the user's words. For a question or an
-action, say you start on it (gad runs start), then read it: gad blockers get, gad comments list.
+action, say you start on it (gad runs start), then read it: gad blockers get, gad comments list
+--blocker.
 A message on a request has no start: read it with gad requests get and gad comments list
 --request, and answer it with gad comments create.
 details: gad inbox <verb> --help

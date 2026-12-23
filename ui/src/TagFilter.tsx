@@ -68,7 +68,7 @@ export function TagFilter({ all, tags, tagMode, change, of }: {
               <Button variant="text" disabled={tags.length === 0} onClick={() => change({ tags: [] })}>
                 Clear tags
               </Button>
-              <Popover.Close render={<Button />}>Done</Popover.Close>
+              <Popover.Close render={<Button className="px-4 py-1" />}>Done</Popover.Close>
             </div>
           </Popover.Popup>
         </Popover.Positioner>

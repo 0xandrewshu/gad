@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gad/internal/ops"
 	"gad/internal/store"
@@ -112,29 +113,36 @@ func runMigrate(env Env, args []string) int {
 func (env Env) writeMigrate(asJSON bool, out migrateOut) int {
 	return output(env, presented(asJSON, out, func(w io.Writer, m migrateOut) error {
 		if m.Pending && m.From == 0 {
-			_, err := fmt.Fprintf(w, "%s doesn't exist: gad db migrate would create it\n", m.DB)
+			_, err := fmt.Fprintf(w, "%s doesn't exist: gad db migrate would create it.\n", m.DB)
 			return err
 		}
 		if m.Pending {
-			_, err := fmt.Fprintf(w, "%s is at version %d, and this gad needs %d: gad db migrate would migrate it\n", m.DB, m.From, m.To)
+			_, err := fmt.Fprintf(w, "%s is at version %d, and this gad needs %d: gad db migrate would migrate it.\n", m.DB, m.From, m.To)
 			return err
 		}
 		if !m.Migrated {
-			_, err := fmt.Fprintf(w, "%s is up to date, at version %d\n", m.DB, m.From)
+			_, err := fmt.Fprintf(w, "%s is up to date, at version %d.\n", m.DB, m.From)
 			return err
 		}
 		if m.From == 0 {
-			_, err := fmt.Fprintf(w, "created %s, at version %d\n", m.DB, m.To)
+			_, err := fmt.Fprintf(w, "Created %s, at version %d.\n", m.DB, m.To)
 			return err
 		}
-		if _, err := fmt.Fprintf(w, "migrated %s from version %d to %d\n", m.DB, m.From, m.To); err != nil {
+		if _, err := fmt.Fprintf(w, "Migrated %s from version %d to %d.\n", m.DB, m.From, m.To); err != nil {
 			return err
 		}
-		if m.Backup != "" {
-			_, err := fmt.Fprintf(w, "the backup from before is %s.\nTo go back to a gad from before, which refuses this database: %s\n"+
-				"To put the backup's plans back with this gad instead, at its version: %s\n", m.Backup, m.GoBack, m.Restore)
-			return err
+		if m.Backup == "" {
+			return nil
 		}
-		return nil
+		// A section each, with a blank line between, and each command on a line of its own.
+		stop, steps, ok := strings.Cut(m.GoBack, ", then: ")
+		if !ok {
+			stop, steps = "", m.GoBack
+		} else {
+			stop = ", " + stop
+		}
+		_, err := fmt.Fprintf(w, "\nThe backup from before is %s.\n\nTo go back to a gad from before, which refuses this database%s, then run:\n  %s\n\n"+
+			"To put the backup's plans back with this gad instead, at its version, run:\n  %s\n", m.Backup, stop, steps, m.Restore)
+		return err
 	}))
 }

@@ -59,7 +59,9 @@ func MergeMarkdown(ctx context.Context, tx *store.Tx, d Deps, name string, doc *
 	if len(m.Res.Conflicts) > 0 && opts.Resolve == cache.ResolveNone {
 		return m, ErrConflicts
 	}
-	mdplan.EnsureSections(&m.Res.Doc, d.ids())
+	mdplan.EnsureHeadings(&m.Res.Doc, d.ids())
+	m.Res.Doc.SortNotes()
+	m.Res.Doc.DeriveSlugs()
 	if err := CheckSlugFree(ctx, tx, m.Res.Doc.Plan.ID, m.Res.Doc.Plan.Slug); err != nil {
 		return m, fmt.Errorf("%s: %w", name, err)
 	}

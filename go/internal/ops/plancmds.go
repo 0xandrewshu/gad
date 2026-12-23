@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,9 +82,13 @@ func SaveSummary(res store.SaveResult) string {
 
 // UpdatePlanHeader changes the header fields given in obj on the stored plan, and saves it in tx.
 func UpdatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, obj Object, name string) (store.SaveResult, error) {
-	// updated_at, counts, open_blockers and stale are `plans list`'s snapshots: accepted, so a list item goes back in,
-	// and ignored, since they change as agents work and days pass. copy_of is refused when changed.
-	if err := obj.CheckKeys("id", "slug", "title", "objective", "created_at", "status", "tags", "add_tags", "remove_tags", "priority", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree", "copy_of"); err != nil {
+	// updated_at, counts, open_blockers, stale and review are `plans list`'s snapshots: accepted, so a list item goes back
+	// in, and ignored, since they change as agents work and days pass. copy_of is refused when changed. reviewed and
+	// ai_review_model record a review (gad plans review).
+	if err := checkSectionKeys(obj); err != nil {
+		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
+	}
+	if err := obj.CheckKeys("id", "slug", "title", "objective", "created_at", "status", "tags", "add_tags", "remove_tags", "priority", "updated_at", "counts", "open_blockers", "stale", "repo", "branch", "worktree", "copy_of", "review", "reviewed", "ai_review_model", "background", "instructions"); err != nil {
 		return store.SaveResult{}, fmt.Errorf("%s: %w", name, err)
 	}
 	p := &stored.Plan
@@ -155,9 +161,45 @@ func UpdatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, o
 			return store.SaveResult{}, err
 		}
 	}
+	for _, kind := range []plan.NoteKind{plan.NoteBackground, plan.NoteInstructions} {
+		text, ok, err := obj.Nullable(string(kind))
+		if err != nil {
+			return store.SaveResult{}, fmt.Errorf("%s: %w (the section's markdown, or null to clear it)", name, err)
+		}
+		if ok {
+			setSection(&stored, kind, text)
+		}
+	}
+	reviewed, setReviewed, err := obj.Bool("reviewed")
+	if err != nil {
+		return store.SaveResult{}, Usage(fmt.Sprintf("%s: %v", name, err))
+	}
+	aiModel, setAI, err := obj.Nullable("ai_review_model")
+	if err != nil {
+		return store.SaveResult{}, Usage(fmt.Sprintf("%s: %v", name, err))
+	}
+	if aiModel != nil {
+		if err := CheckReviewModel(*aiModel, name+": ai_review_model"); err != nil {
+			return store.SaveResult{}, err
+		}
+	}
 	res, err := tx.Save(ctx, stored)
 	if err != nil {
 		return res, err
+	}
+	if setReviewed {
+		changed, err := tx.SetHumanReview(ctx, p.ID, reviewed)
+		if err != nil {
+			return res, err
+		}
+		res.Changed = res.Changed || changed
+	}
+	if setAI {
+		changed, err := tx.SetAIReview(ctx, p.ID, deref(aiModel))
+		if err != nil {
+			return res, err
+		}
+		res.Changed = res.Changed || changed
 	}
 	if setOrigin {
 		changed, err := tx.UpdatePlanOrigin(ctx, p.ID, origin.Repo, origin.Branch, origin.Worktree)
@@ -180,6 +222,53 @@ func UpdatePlanHeader(ctx context.Context, tx *store.Tx, stored plan.Document, o
 		return WithPriority(ctx, tx, res, plan.Priority(priority))
 	}
 	return res, nil
+}
+
+// sectionKeys are the sections a plans update sets by name, with their headings.
+var sectionKeys = map[string]string{string(plan.NoteBackground): "Project Background", string(plan.NoteInstructions): "Agent Instructions"}
+
+// checkSectionKeys refuses a key that names another section, or one by its heading, saying which sections a plans
+// update sets and where the rest goes.
+func checkSectionKeys(obj Object) error {
+	for _, k := range slices.Sorted(maps.Keys(obj)) {
+		norm := strings.ToLower(strings.Join(strings.Fields(strings.TrimLeft(k, "# ")), " "))
+		heading := strings.Contains(k, " ") || strings.HasPrefix(k, "#") || mdplan.IsStandardSection(norm)
+		if _, ok := sectionKeys[k]; ok || !heading && !slices.Contains([]string{"log", "work_log", "worklog", "notes", "sections"}, norm) {
+			continue
+		}
+		return fmt.Errorf("%q isn't a section a plan keeps by name: the sections are background (Project Background) and "+
+			"instructions (Agent Instructions), each its markdown or null; a Work Log entry goes to gad log create <plan>, "+
+			"a task's text to its fields (gad tasks update), and other text to a note artifact (gad artifacts create)", k)
+	}
+	return nil
+}
+
+// setSection makes text (nil, or only blank, clears it) the plan's section of the given kind: one note, as the store
+// keeps it.
+func setSection(d *plan.Document, kind plan.NoteKind, text *string) {
+	d.Notes = slices.DeleteFunc(d.Notes, func(n plan.Note) bool { return n.Kind == kind })
+	if text != nil && strings.TrimSpace(*text) != "" {
+		d.Notes = append(d.Notes, plan.Note{ID: plan.SectionNoteID(d.Plan.ID, kind), PlanID: d.Plan.ID, Kind: kind, Body: strings.Trim(*text, "\n")})
+		d.SortNotes()
+	}
+}
+
+// reviewModelRe is what an AI review's model may be called: a short name, as "opus_5.5".
+var reviewModelRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// CheckReviewModel refuses a model name for an AI's review that isn't a short name, as a usage error.
+func CheckReviewModel(model, name string) error {
+	if !reviewModelRe.MatchString(model) {
+		return Usage(fmt.Sprintf("%s %q: want a model's short name, such as opus_5.5", name, model))
+	}
+	return nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // headerTags reads a header update's tags: "tags" is the whole new list, and "add_tags" and "remove_tags" change the
@@ -474,7 +563,7 @@ func CreateNewPlan(ctx context.Context, tx *store.Tx, _ Deps, in NewPlanInput) (
 		case in.From == "title":
 			return "pass another \"slug\", or change the plan: gad plans update " + id
 		case in.From == "markdown":
-			return "pass another --slug, or change that plan: gad tasks update, gad notes update or gad plans replace (gad help markdown)"
+			return "pass another --slug, or change that plan: gad tasks update, gad plans update with background or instructions, or gad plans replace (gad help markdown)"
 		case bySlug:
 			return "to re-import it:\n  gad plans update " + id + " < plan.json"
 		}

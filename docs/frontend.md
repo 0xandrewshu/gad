@@ -70,17 +70,42 @@ What hover, picked, focus, disabled and just changed look like is in [design.md]
 | Picking rows        | `components/PickPage.tsx`                                                            |
 | Opening a row       | `primary: true` on the column with the row's link (`rowClick.ts` does the rest)      |
 | A column's width    | Its `c-<key>` class in `main.css`, not `nth-child`                                   |
-| An icon           | One of [Lucide](https://lucide.dev)'s, from `lucide-react`. See below                |
+| An icon             | One of [Lucide](https://lucide.dev)'s, from `lucide-react`. See below                |
 | An icon action      | A button with the class `icon` and an `aria-label`, as in `components/CopyIcon.tsx`  |
-| A button, a tag     | `components/Button.tsx`, `components/Tag.tsx`                                        |
+| A button, a tag     | `components/Button.tsx` (`buttonLink()` for a link), `components/Tag.tsx`             |
 | A new-item drawer   | `components/RequestDrawer.tsx`                                                       |
-| A modal dialog      | `components/Dialog.tsx`                                                              |
+| A modal dialog      | `components/Dialog.tsx`; `components/Drawer.tsx` for one beside the page             |
+| A text field, a menu | `components/Field.tsx`: `Input`, `Select`, `Textarea`                               |
+| A menu's option with help | `components/MenuOption.tsx`, in a `.menu.solid`                                |
+| A code to copy      | `components/CopyText.tsx` (`CopyDialog.tsx` when the browser won't copy)             |
+| A day in a table    | `components/LocalDay.tsx`: the day, with its time under it                           |
 
 Icons are never an emoji, a character such as ▾ or an SVG of your own. The ones several pages share, such as a
 task's or a blocker's state, are in `components/icons.tsx`.
 
-Styling stays in `ui/src/main.css`, with Base UI (`@base-ui/react`) for behaviour: no second styling
-system.
+Styling is moving from `ui/src/main.css` to Tailwind CSS and shadcn/ui, one component kind at a time, with Base UI
+(`@base-ui/react`) for behaviour throughout. `ui/src/index.css` sets it up: gad's tokens are Tailwind's theme (`text-sm`
+is `--text-sm`, `rounded-md` is `--radius-md`, `p-1` is 3px), and `main.css` sits in a layer below Tailwind's
+utilities, without Tailwind's reset. Until its kind moves, style a component in `main.css`, and never mix the two on
+one element: a moved element drops its old classes, and their rules leave `main.css` in the same commit.
+
+- Tailwind reads only the folders listed by `@source` in `index.css`, so the page's own class names (`.contents`,
+  `.hidden`) don't become utilities: add a folder when its components move.
+- Moved so far, each in `ui/src/components/ui/`, and imported from the page's own file in `components/`:
+  - buttons (`button.tsx`, from `Button.tsx`), and `buttonLink()` for a link that looks like one;
+  - tags (`badge.tsx`, from `Tag.tsx`);
+  - text fields, menus and text areas (`input.tsx`, from `Field.tsx`). Check boxes and radios are still `main.css`'s;
+  - dialogs and drawers (`dialog.tsx` and `sheet.tsx`, from `Dialog.tsx` and `Drawer.tsx`). Their boxes are utilities. What's inside a dialog keeps
+    `main.css`'s rules under `.dialog-undo` or `.dialog-ask`, a class that styles nothing of the box itself.
+  - a table's sort headings (`table.tsx`, used by `DataTable.tsx`). Its cells, stripes, hover and columns stay
+    `main.css`'s: the element rules style a plan's markdown tables too, and a page's rules for its columns and its
+    picked rows override cells. Utilities sit in a layer above `main.css`, so a utility on a cell would beat each of
+    those rules, whatever its selector: they can only move together, columns and all.
+- Where a page placed a moved component by a rule such as `.send .btn`, it now gives it that utility
+  (`className="mb-3 w-full"`). `index.css` lists each such utility in its `@source inline(...)`, since Tailwind doesn't
+  read the page's files, and `utilities.test.js` fails on one it lacks.
+- `npx shadcn@latest add <name>` copies a component into `ui/src/components/ui/` with shadcn's look, not gad's: edit
+  it to `docs/design.md`'s sizes, hover, focus ring and corners before using it.
 
 ## Checking a change
 

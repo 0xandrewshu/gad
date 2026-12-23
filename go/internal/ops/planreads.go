@@ -26,6 +26,9 @@ type PlansListInput struct {
 	NotTags   []string // without plans with any of these tags
 	// Priorities keeps only plans with any of these priorities; none for every plan.
 	Priorities []string
+	// Review keeps only plans the user never reviewed ("none"), changed since their review ("changed"), or not
+	// ("current"); "" for every plan.
+	Review string
 }
 
 // PlansListOut is the plans, and the line for stderr when the repo has none but others do.
@@ -49,6 +52,7 @@ func ListPlans(ctx context.Context, tx *store.Tx, d Deps, in PlansListInput) (Pl
 		out.List.Plans = slices.DeleteFunc(out.List.Plans, func(p plan.StoredPlan) bool { return string(p.Status) != in.Status })
 	}
 	out.List.Plans = KeepPriorities(KeepTagged(out.List.Plans, in.Tags, in.NotTags), in.Priorities)
+	out.List.Plans = KeepReviewed(out.List.Plans, in.Review)
 	now := time.Now
 	if d.Now != nil {
 		now = d.Now
@@ -60,6 +64,22 @@ func ListPlans(ctx context.Context, tx *store.Tx, d Deps, in PlansListInput) (Pl
 		out.List.Plans = slices.DeleteFunc(out.List.Plans, func(p plan.StoredPlan) bool { return !p.Stale })
 	}
 	return out, nil
+}
+
+// KeepReviewed leaves out of plans those that don't pass plans list's --review filter f (plan.ReviewFilters).
+func KeepReviewed(plans []plan.StoredPlan, f string) []plan.StoredPlan {
+	if f == "" {
+		return plans
+	}
+	return slices.DeleteFunc(plans, func(p plan.StoredPlan) bool { return !p.Review.Matches(f) })
+}
+
+// CheckReviewFilter refuses a --review value that isn't one of plan.ReviewFilters.
+func CheckReviewFilter(f, name string) error {
+	if f != "" && !slices.Contains(plan.ReviewFilters, f) {
+		return Usage(fmt.Sprintf("%s: %q: want %s", name, f, strings.Join(plan.ReviewFilters, ", ")))
+	}
+	return nil
 }
 
 // KeepTagged leaves out of plans those without any of tags, when there are some, and those with any of notTags.

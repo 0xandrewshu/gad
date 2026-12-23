@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -182,6 +183,58 @@ func TestActivityByTag(t *testing.T) {
 	for q, want := range map[string]int{"tag=ui": all, "tag=cli&tag=ui": all, "tag=cli": 0, "not_tag=ui": 0, "not_tag=cli": all} {
 		if got := len(f.activity(q).Entries); got != want || all == 0 {
 			t.Errorf("%s: %d entries, want %d of %d", q, got, want, all)
+		}
+	}
+}
+
+// since keeps the entries the review pills count: changes to the plan's text after the user's or an AI's last review.
+// A change to a task's priority isn't one, and a plan never reviewed by an AI counts every change to its text.
+func TestActivitySinceReview(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	design := func(text string) func(*plan.Document) { return func(d *plan.Document) { d.Tasks[0].Design = &text } }
+	f.as("s1", "tasks update", design("before"))
+	err := f.st.UpdateAs(ctx, store.Change{Actor: "user", Command: "plans review", Session: "human"}, func(tx *store.Tx) error {
+		id, err := tx.PlanIDBySlug(ctx, "demo")
+		if err != nil {
+			return err
+		}
+		_, err = tx.SetHumanReview(ctx, id, true)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.as("s2", "tasks update", design("after"))
+	f.as("s3", "tasks update", func(d *plan.Document) { d.Tasks[0].Priority = plan.PriorityHigh })
+	f.as("s4", "tasks update", design("later"))
+	got := func(q string) (sessions []string) {
+		for _, e := range f.activity(q).Entries {
+			sessions = append(sessions, e.Session)
+		}
+		return sessions
+	}
+	if s := got("plan=demo&since=human"); fmt.Sprint(s) != "[s4 s2]" {
+		t.Errorf("since your review: %v, want [s4 s2]", s)
+	}
+	// Never reviewed by an AI: every change to the text, the one before your review (s1) too, and not s3's, which
+	// changed only a priority. (Your review's own change counts here only because this history has no earlier state of
+	// the plan's row; a real database starts with a baseline of every row.)
+	ai := got("plan=demo&since=ai")
+	for _, s := range []string{"s1", "s2", "s4"} {
+		if !slices.Contains(ai, s) {
+			t.Errorf("since no AI review: %v, want %s in it", ai, s)
+		}
+	}
+	if slices.Contains(ai, "s3") {
+		t.Errorf("since no AI review: %v, want no s3 (a priority isn't the text)", ai)
+	}
+	if a := f.activity("plan=nope&since=human"); len(a.Entries) != 0 {
+		t.Errorf("no such plan: %d entries", len(a.Entries))
+	}
+	for _, q := range []string{"since=human", "plan=demo&since=you"} {
+		if w := request(f.h, "GET", "/api/activity?"+q, "localhost"); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, w.Code)
 		}
 	}
 }

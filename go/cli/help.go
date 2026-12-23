@@ -28,7 +28,7 @@ type helpGroup struct {
 
 var helpGroups = []helpGroup{
 	{"whole plans", []string{"plans", "requests", "sync", "changes", "workspaces", "machines", "runs", "inbox"}},
-	{"parts of a plan", []string{"phases", "tasks", "notes", "blockers", "links", "artifacts", "comments"}},
+	{"parts of a plan", []string{"phases", "tasks", "log", "blockers", "links", "artifacts", "comments"}},
 	{"gad itself", []string{"config", "db", "daemon", "skills"}},
 }
 
@@ -39,9 +39,9 @@ var nounDescriptions = map[string]string{
 	"sync":       "Plan files to and from the DB.",
 	"phases":     "Groups of tasks.",
 	"tasks":      "Work items, to-dos.",
-	"notes":      "Sections, e.g. the Work Log.",
+	"log":        "Work Log entries.",
 	"blockers":   "What a task waits on.",
-	"links":      "A plan's origin, successors.",
+	"links":      "Origins, successors.",
 	"artifacts":  "Files, web pages.",
 	"comments":   "Talk on a blocker.",
 	"changes":    "Every write, who.",
@@ -59,7 +59,11 @@ var nounDescriptions = map[string]string{
 var helpTopics = []string{"refs", "json-input", "markdown", "bulk", "session", "concurrency", "exit-codes"}
 
 // verbless are the commands that take no verb, each with a help/nouns file: not in commands.
-var verbless = []string{"schema", "serve", "uninstall", "update", "version"}
+var verbless = []string{"respond", "schema", "serve", "uninstall", "update", "version"}
+
+// oldNouns still run, each with a warning naming its replacement, but the top-level help doesn't list them: they go in
+// a later release. Their own help still works.
+var oldNouns = map[string]bool{"notes": true}
 
 // retiredCommands are registered only to name their replacement; help doesn't list them.
 var retiredCommands = map[string]string{
@@ -128,6 +132,7 @@ most used:
 	b.WriteString(`
 other commands:
   serve      The web page.
+  respond    Listen for replies.
   schema     Fields and types.
   version    Its version.
   update     Update gad.

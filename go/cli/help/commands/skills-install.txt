@@ -1,14 +1,23 @@
-usage: gad skills install [--project] [--replace] [--dry-run] [--json]
+usage: gad skills install [--scope global|repo] [--replace] [--yes] [--json]
+       gad skills install --check [--scope global|repo] [--json]
 
 Write the skills this gad was built with to Claude Code's skills folder, ~/.claude/skills, one
-folder a skill. A skill that's there already and the same is left as it is. One that differs, by
-your own changes or another gad's version, is skipped and named, unless --replace is given.
-  --project   write the git repo's .claude/skills instead
+folder a skill. Without --yes it writes nothing: it says what it would do, and the command that
+does it. A skill that's there already and the same is left as it is. One that differs, by your
+own changes or another gad's version, is skipped and named, unless --replace is given.
+  --yes       write the skills (without it, only a preview)
+  --scope     global (the default) writes ~/.claude/skills, repo the git repo's .claude/skills
+              (--project, its old name, works for one more release)
   --replace   replace the skill folders that differ
-  --dry-run   only say what it would write
+  --dry-run   only say what it would write: the default, and it wins over --yes
+  --check     only say whether each skill there is missing, differs or is up_to_date; exits 0,
+              with "pending" in the JSON when any isn't up to date. JSON: {"dir", "skills":
+              [{"name", "state"}], "pending"}
   --json      print {"dir", "skills": [{"name", "outcome"}], "dry_run"} instead of a line per skill
 Outcomes: installed, unchanged, replaced, skipped. After gad update, run it again for the new
 skills; gad uninstall leaves them in place.
 
-example:
-  gad skills install --dry-run
+examples:
+  gad skills install
+  gad skills install --yes
+  gad skills install --check

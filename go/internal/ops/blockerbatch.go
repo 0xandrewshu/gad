@@ -31,6 +31,7 @@ type reply struct {
 	verdict, review string        // "" with no review
 	state, step     string        // the status and step to set; "" to leave them to the store
 	theirs          *plan.Blocker // as the user left it, when they replied from a shell
+	was             plan.Blocker  // as it was before, with theirs: what finds the answer comment to replace
 }
 
 // BlockerBatch applies blocker items to the plans they touch, in one transaction.
@@ -474,10 +475,11 @@ func (b *BlockerBatch) reply(obj Object, doc *plan.Document, before, after plan.
 	}
 	changed := !eqStr(before.Outcome, after.Outcome)
 	r := reply{planID: doc.Plan.ID, id: after.ID, review: strings.TrimSpace(review)}
-	// Their own "Request changes:" or "Other:", from a shell: the thread keeps who said it, which is what lets an agent
-	// replace the question, or let it go (store.Tx.mayLetGo).
-	if b.person && changed && after.UserWrote() && (strings.HasPrefix(*after.Outcome, plan.MarkChanges) || plan.IsOther(*after.Outcome)) {
-		r.theirs = &after
+	// Their reply from a shell goes in the thread as the page's does (store.Tx.RecordAnswer): the thread keeps who said
+	// it, which is what queues it for a listener (gad inbox wait), and what lets an agent replace the question or let it
+	// go after their "Request changes:" or "Other:" (store.Tx.mayLetGo). An answer taken back takes back its comment.
+	if b.person && changed {
+		r.theirs, r.was = &after, before
 	}
 	switch {
 	case after.ResolvedAt != nil:
@@ -704,7 +706,7 @@ func (b *BlockerBatch) Finish(ids []string) ([]plan.StoredBlocker, error) {
 	for _, r := range b.replies {
 		if r.theirs != nil {
 			by := plan.Comment{Actor: "user"}
-			if err := b.Tx.RecordAnswer(b.Ctx, plan.Blocker{PlanID: r.planID, ID: r.id, Kind: r.theirs.Kind}, *r.theirs, by); err != nil {
+			if err := b.Tx.RecordAnswer(b.Ctx, r.was, *r.theirs, by); err != nil {
 				return nil, err
 			}
 		}

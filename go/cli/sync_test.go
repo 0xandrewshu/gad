@@ -795,30 +795,24 @@ func TestSyncFreshCheckout(t *testing.T) {
 	}
 }
 
-// TestSectionIntros: a plan stored from a JSON document with no
-// section text gets the template's intros under Task Breakdown, Work Log and Future to-dos, as
-// stored notes of each section's kind; its render pushes back with no changes; and a section that
-// has its own opening text keeps it.
+// TestSectionIntros: a plan stored from a JSON document with no section text stores none of gad's own text (the
+// header, the intros, the headings), only its own Work Log text; its render has the template's intros under Task Breakdown and Future to-dos, keeps the Work Log's own opening
+// text in place of gad's, and pushes back with no changes.
 func TestSectionIntros(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "plans")
 	db := filepath.Join(filepath.Dir(dir), "gad.db")
 	mustRunIn(t, `{"plan": {"slug": "bare", "title": "Bare"}, "notes": [{"kind": "log", "body": "Our own log intro."}]}`, "plans", "create", "--db", db)
 	notes := notesOf(t, mustRun(t, "notes", "list", "bare", "--db", db))
-	kinds := map[plan.NoteKind]int{}
-	for _, n := range notes {
-		kinds[n.Kind]++
-	}
-	// Task Breakdown's intro is a paragraph and four list items; Work Log keeps its own text.
-	if kinds[plan.NoteBreakdown] != 5 || kinds[plan.NoteLog] != 1 || kinds[plan.NoteTodos] != 1 || kinds[plan.NoteSection] != 4 { // and Task List
-		t.Fatalf("note kinds %v", kinds)
+	if len(notes) != 1 || notes[0].Kind != plan.NoteLog {
+		t.Fatalf("notes %+v", notes)
 	}
 	f := filesOf(t, mustRun(t, "sync", "pull", "bare", "--dir", dir, "--db", db))
 	md := readFile(t, f.Markdown)
 	for _, want := range []string{
-		"## Task Breakdown <!-- gad:note:", "Implementation design doc, one entry per task",
-		"## Work Log <!-- gad:note:", "Our own log intro.",
-		"## Future to-dos <!-- gad:note:", "When the user tells you to save a task for later",
+		"## Task Breakdown\n\nImplementation design doc, one entry per task",
+		"## Work Log\n\n<!-- gad:log:" + notes[0].ID + " -->\nOur own log intro.",
+		"## Future to-dos\n\nWhen the user tells you to save a task for later",
 	} {
 		if !strings.Contains(md, want) {
 			t.Errorf("render lacks %q:\n%s", want, md)

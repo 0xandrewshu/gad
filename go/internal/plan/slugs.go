@@ -55,15 +55,20 @@ func (s slugSet) take(base string) string {
 }
 
 // noteSlugs returns each note's slug by ID. notes are in section order: each kind's notes by
-// rank. A note about a task is <kind>_task_<task>; any other is <kind>_<n>, counting that kind's
+// rank. A note about a task is <kind>_task_<task>; Project Background and Agent Instructions are
+// background and instructions (stored as one text each, so a later note of either is only in a
+// document read from markdown: background_2); any other is <kind>_<n>, counting that kind's
 // notes without a task.
 func noteSlugs(notes []slugNote) map[string]string {
 	out, set, n := map[string]string{}, slugSet{}, map[string]int{}
 	for _, x := range notes {
 		var base string
-		if x.task != "" {
+		switch {
+		case x.task != "":
 			base = x.kind + "_task_" + x.task
-		} else {
+		case NoteKind(x.kind) == NoteBackground || NoteKind(x.kind) == NoteInstructions:
+			base = x.kind // one text: plan:background, plan:instructions
+		default:
 			n[x.kind]++
 			base = fmt.Sprintf("%s_%d", x.kind, n[x.kind])
 		}

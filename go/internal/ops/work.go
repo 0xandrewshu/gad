@@ -378,7 +378,7 @@ func finishTask(ctx context.Context, tx *store.Tx, d Deps, id, log string, takeO
 	case !t.Kind.InTaskList():
 		return out, "", fmt.Errorf(`%s is a to-do. To mark it done: gad tasks update %s '{"status": "completed"}'`, name, name)
 	case t.Status == plan.StatusCompleted:
-		return out, "", fmt.Errorf("%s is completed already. To add to its Work Log: gad notes create --help", name)
+		return out, "", fmt.Errorf("%s is completed already. To add to its Work Log: gad log create --help", name)
 	case t.Status == plan.StatusSkipped || t.Status == plan.StatusPaused:
 		return out, "", fmt.Errorf(`%s is %s. If the work is done after all, put it back first: gad tasks update %s '{"status": "todo"}'`, name, t.Status, name)
 	case t.Status == plan.StatusBlocked:

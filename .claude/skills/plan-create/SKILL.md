@@ -66,8 +66,7 @@ recommendation for each question. The plan holds the full text, so don't ask any
      embedded maintenance rules, so it stays self-describing after it's archived. If the project's AGENTS.md or CLAUDE.md
      lists the decisions and actions only the user can take, you may replace the list in the Workflow with it.
 3. **Store it.**
-   - **In gad**, follow "Plans in gad" in `plan-conventions.md`. Add the question "Is this plan ready to start?" that it
-     describes, unless the user already told you to do the work too. Then send the plan on stdin, first with `--dry-run`:
+   - **In gad**, follow "Plans in gad" in `plan-conventions.md`. Send the plan on stdin, first with `--dry-run`:
      ```sh
      gad plans create --slug YYYY-MM-DD-feature-name --dry-run < <scratch file outside the repo>
      ```

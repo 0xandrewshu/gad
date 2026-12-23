@@ -110,7 +110,7 @@ func TestReplaceUnclearChanges(t *testing.T) {
 		t.Errorf("1.1 is %q", got)
 	}
 	_, short := f.comments()
-	if !strings.Contains(short, "Add the section “Copies” to demo") || strings.Contains(short, "Drop the question") {
+	if !strings.Contains(short, "Add the note “Copies” to demo") || strings.Contains(short, "Drop the question") {
 		t.Errorf("comments:\n%s", short)
 	}
 }

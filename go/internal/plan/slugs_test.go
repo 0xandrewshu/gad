@@ -20,7 +20,7 @@ func TestNoteSlugs(t *testing.T) {
 		{id: "j", kind: "task_list_intro"},
 	})
 	want := map[string]string{
-		"a": "header_1", "b": "background_1", "c": "background_2", "d": "breakdown_1",
+		"a": "header_1", "b": "background", "c": "background_2", "d": "breakdown_1",
 		"e": "breakdown_task_1.1", "f": "breakdown_task_2B.1",
 		"g": "log_task_1.2", "h": "log_task_1.2_2", "i": "log_task_1.2_3", "j": "task_list_intro_1",
 	}

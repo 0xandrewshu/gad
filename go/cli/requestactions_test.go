@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"gad/internal/plan"
 )
 
 // requestOf is the request a command printed.
@@ -52,6 +54,25 @@ func TestRequestPropose(t *testing.T) {
 	u.run("human", "requests", "apply", n, `{"updated_at": "`+at+`"}`)
 	if got := u.task("p:1.1").Status; got != "skipped" {
 		t.Errorf("after the user applied it, 1.1 is %s", got)
+	}
+}
+
+// A proposal can give a new task a priority, and change an existing task's, which the user's apply makes.
+func TestRequestProposePriority(t *testing.T) {
+	t.Parallel()
+	u := newUndoDB(t)
+	const changes = `{"changes": [{"op": "task", "plan": "p", "slug": "1.9", "title": "Tidy up", "priority": "low"},
+		{"op": "task_priority", "plan": "p", "task": "p:1.1", "priority": "lowest"}]}`
+	u.refuses("agent-1", "want highest, high, medium, low, lowest", "requests", "propose",
+		`{"changes": [{"op": "task_priority", "plan": "p", "task": "p:1.1", "priority": "urgent"}]}`)
+	u.run("agent-1", "requests", "propose", changes, "--dry-run")
+	n, at, _ := requestOf(t, u.run("agent-1", "requests", "propose", changes))
+	u.run("human", "requests", "apply", n, `{"updated_at": "`+at+`"}`)
+	if got := u.task("p:1.9").Priority; got != plan.PriorityLow {
+		t.Errorf("the new task is %s, want low", got)
+	}
+	if got := u.task("p:1.1").Priority; got != plan.PriorityLowest {
+		t.Errorf("1.1 is %s, want lowest", got)
 	}
 }
 

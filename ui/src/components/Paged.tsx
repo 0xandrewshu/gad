@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Select } from './Field'
 import { useRef, type ReactNode } from 'react'
 import { pageNumbers, pageOf, placeOf, rangeText, SIZES, type Noun } from '../paging'
 import { headBottom } from '../stickyHead'
@@ -33,16 +34,16 @@ export function Paged({ total, page, size, of, change, children }: {
             <label className="soft">
               Rows{' '}
               {/* The first row that shows stays on the page. */}
-              <select value={size} onChange={(e) => change(pageOf(place.from, Number(e.target.value)), Number(e.target.value))}>
+              <Select className="text-foreground" value={size} onChange={(e) => change(pageOf(place.from, Number(e.target.value)), Number(e.target.value))}>
                 {SIZES.map((n) => (
                   <option key={n}>{n}</option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           {place.last > 1 && (
             <div className="pages">
-              <Button className="step" aria-label="Previous page" disabled={place.page === 1} focusableWhenDisabled onClick={() => go(place.page - 1)}>
+              <Button variant="bare" className="step" aria-label="Previous page" disabled={place.page === 1} focusableWhenDisabled onClick={() => go(place.page - 1)}>
                 <ChevronLeft /> <span className="wide">Previous</span>
               </Button>
               {pageNumbers(place).map((n, i) =>
@@ -59,7 +60,7 @@ export function Paged({ total, page, size, of, change, children }: {
               <span className="narrow">
                 Page {place.page} of {place.last}
               </span>
-              <Button className="step" aria-label="Next page" disabled={place.page === place.last} focusableWhenDisabled onClick={() => go(place.page + 1)}>
+              <Button variant="bare" className="step" aria-label="Next page" disabled={place.page === place.last} focusableWhenDisabled onClick={() => go(place.page + 1)}>
                 <span className="wide">Next</span> <ChevronRight />
               </Button>
             </div>

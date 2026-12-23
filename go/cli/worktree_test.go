@@ -111,7 +111,7 @@ func TestBigPlanWarns(t *testing.T) {
 	c.run(c.shop, "phases", "create", `{"plan_id":"demo","title":"One","slug":"1"}`)
 	c.quiet(c.shop, "tasks", "create", `{"phase_id":"demo:1","title":"Small","design":"Short."}`)
 	long := strings.Repeat("A line of design that goes on. ", 3500)
-	c.warns("plan demo is 110 KB, over the 100 KB", c.shop, "tasks", "create", `{"phase_id":"demo:1","title":"Big","design":"`+long+`"}`)
+	c.warns("plan demo is 109 KB, over the 100 KB", c.shop, "tasks", "create", `{"phase_id":"demo:1","title":"Big","design":"`+long+`"}`)
 	if errOut := c.run(c.shop, "tasks", "list", "demo"); strings.Contains(errOut, "KB") {
 		t.Errorf("a read: %s", errOut)
 	}

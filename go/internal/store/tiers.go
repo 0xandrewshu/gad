@@ -42,10 +42,11 @@ const (
 // question's words, edit comments, requests, machines, config) has no op, so it can't be listed at all.
 var tiers = map[string]Tier{
 	"task_status":      TierAsked, // a task's status
+	"task_priority":    TierAsked, // a task's priority
 	"edit":             TierAsked, // a task's or a plan's text
 	"task":             TierAsked, // a new task
 	"todo":             TierAsked, // a new to-do
-	"note":             TierAsked, // a plan's sections
+	"note":             TierAsked, // a note artifact in a plan
 	"blocker":          TierAsked, // waits between tasks
 	"link":             TierAsked, // links between plans and tasks
 	"move_task":        TierAsked, // a task or question to another plan

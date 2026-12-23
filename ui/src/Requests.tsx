@@ -87,7 +87,7 @@ export function Requests() {
         <div className="list-head">
           <h1>Requests</h1>
           <Button
-            className="new"
+            variant="go"
             onClick={() => {
               opener.current = document.activeElement as HTMLElement
               setAsking(true)
@@ -117,13 +117,13 @@ export function Requests() {
                 Reopen {toReopen.length < chosen.length && `${toReopen.length} finished`}
               </Button>
             )}
-            <Button variant="text" className="clear" onClick={() => setPicked(new Set())}>
+            <Button variant="text" className="ml-auto" onClick={() => setPicked(new Set())}>
               Clear
             </Button>
           </div>
         )}
         {dropping && drafts.length > 0 && (
-          <Dialog className="ask" title={toDrop.length === 1 ? `Drop request ${toDrop[0].slug}?` : `Drop ${toDrop.length} requests?`} close={() => setDropping(false)}>
+          <Dialog kind="ask" title={toDrop.length === 1 ? `Drop request ${toDrop[0].slug}?` : `Drop ${toDrop.length} requests?`} close={() => setDropping(false)}>
             <p>
               {toDrop.length === 1 ? 'It has' : drafts.length === toDrop.length ? 'They have' : `${drafts.length} of them ${drafts.length === 1 ? 'has' : 'have'}`} changes drafted for you. Dropping discards those changes, and reopening doesn’t bring them back.
             </p>

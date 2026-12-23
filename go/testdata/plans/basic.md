@@ -29,12 +29,14 @@ Implementation design doc, one entry per task (or per phase). For each, capture:
 
 - **Design**: the approach taken, with decisions and tradeoffs.
 - **Relevant files**: paths an implementer will touch or read.
-- **Unknowns / risks**: open questions and risks. A task this one waits on isn't written here: it
-  goes in the Task List as `Waits on 2.1`, with its row in `## Blockers`.
+- **Unknowns / risks**: risks, and assumptions made. A question for the user isn't written here: it's
+  an entry under `## Blockers`. Nor is a task this one waits on: it goes in the Task List as `Waits on 2.1`,
+  with its row in `## Blockers`.
 - **Verification**: how to confirm the task is done (a test, CLI command, or browser check).
 
 ### Task 1.1 — Write the schema
 
+**Design**:
 | # | Other table | Status | Priority | Notes |
 |---|-------------|--------|----------|-------|
 | 5.5 | Also ignored | ⬜ TODO | Low | |

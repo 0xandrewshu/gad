@@ -416,3 +416,99 @@ func TestSeveralRequestsInWords(t *testing.T) {
 		t.Errorf("update beside a close: %v", err)
 	}
 }
+
+// TestReviewRequest: a review is about one plan, needs no body, and may be open beside a request in words but not beside
+// another review or a close. It records an AI review of the plan, with its model, once a check asks nothing, and again
+// after gad makes the changes it proposed, which don't count as changes since it.
+func TestReviewRequest(t *testing.T) {
+	ctx := context.Background()
+	s, d, _ := blockedFixture(t)
+	body := "Add a task."
+	var review Request
+	update := func(f func(tx *Tx) error) {
+		t.Helper()
+		if err := s.Update(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reviewOf := func() (r plan.Review) {
+		t.Helper()
+		if err := s.View(ctx, func(tx *Tx) (err error) { r, err = tx.Review(ctx, d.Plan.ID); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	create := func() {
+		update(func(tx *Tx) (err error) {
+			action := "Review this"
+			review, err = tx.CreateRequest(ctx, NewRequest{Action: &action, Plans: []string{d.Plan.ID}})
+			return err
+		})
+	}
+	check := func(c Check) {
+		update(func(tx *Tx) error {
+			r, err := tx.StartCheck(ctx, review.Slug)
+			if err != nil {
+				return err
+			}
+			if c.Versions == nil {
+				v, err := tx.PlanVersion(ctx, d.Plan.ID)
+				if err != nil {
+					return err
+				}
+				c.Versions = map[string]string{d.Plan.ID: v}
+			}
+			review, err = tx.SaveCheck(ctx, r.Slug, r.UpdatedAt, c)
+			return err
+		})
+	}
+	update(func(tx *Tx) error {
+		_, err := tx.CreateRequest(ctx, NewRequest{Kind: RequestUpdate, Body: &body, Plans: []string{d.Plan.ID}})
+		return err
+	})
+	create()
+	if review.Kind != RequestReview || review.Title != "Review: "+d.Plan.Title {
+		t.Errorf("made %s %q, want a review titled after the plan", review.Kind, review.Title)
+	}
+	for _, kind := range []string{RequestReview, RequestClose} {
+		err := s.Update(ctx, func(tx *Tx) error {
+			_, err := tx.CreateRequest(ctx, NewRequest{Kind: kind, Plans: []string{d.Plan.ID}})
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "open request") {
+			t.Errorf("%s beside a review: %v", kind, err)
+		}
+	}
+	check(Check{Model: "opus_5.5", Issues: []string{"Keep 1.3?\n\n- A: Keep it. Cost: none.\n- B: Drop it. Cost: none.\n\nRecommendation: A."}})
+	if got := reviewOf(); got.AIAt != nil {
+		t.Errorf("AI review while it asks you something: %+v, want none yet", got)
+	}
+	update(func(tx *Tx) error { _, err := tx.CancelRequest(ctx, review.Slug); return err })
+
+	// A check that read the plan as it was before a change didn't review that change.
+	create()
+	check(Check{Model: "opus_5.5", Versions: map[string]string{d.Plan.ID: "2000-01-01T00:00:00Z"}})
+	if got := reviewOf(); got.AIAt != nil {
+		t.Errorf("AI review from a check of an older version of the plan: %+v, want none", got)
+	}
+	update(func(tx *Tx) error { _, err := tx.CancelRequest(ctx, review.Slug); return err })
+
+	create()
+	proposal, err := json.Marshal(map[string]any{"changes": []Proposed{{Op: "task", Plan: d.Plan.Slug, Title: "Reviewed"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(Check{Model: "opus_5.5", Proposal: proposal})
+	if got := reviewOf(); got.AIAt == nil || deref(got.AIModel) != "opus_5.5" {
+		t.Fatalf("AI review after a check that asks nothing: %+v, want one by opus_5.5", got)
+	}
+	fakeClock(s)() // gad makes the changes later
+	update(func(tx *Tx) error { _, err := tx.CarryOut(ctx, review.Slug); return err })
+	got := reviewOf()
+	if deref(got.AIModel) != "opus_5.5" || got.AIChanges != 0 {
+		t.Errorf("after gad made its changes: model %q, %d changes since, want opus_5.5 and none", deref(got.AIModel), got.AIChanges)
+	}
+	if !slices.ContainsFunc(load(t, s, d.Plan.Slug).Tasks, func(tk plan.Task) bool { return tk.Title == "Reviewed" }) {
+		t.Error("the review's task wasn't added")
+	}
+}

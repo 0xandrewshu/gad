@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// midMD is a plan with two rows of every kind that can take a mid-section insert: Background
-// paragraphs, Task Breakdown entries, Work Log entries, to-dos, blockers and links.
+// midMD is a plan with two rows of every kind that can take a mid-section insert: Task Breakdown entries, Work Log
+// entries, to-dos, blockers and links. Project Background is one text, so a paragraph added to it changes that text.
 const midMD = `# Mid
 
 Insert rows between stored ones.
@@ -34,11 +34,11 @@ Third paragraph.
 
 ### Task 1.1 — First
 
-Design one.
+**Design**: one.
 
 ### Task 1.3 — Third
 
-Design three.
+**Design**: three.
 
 ## Work Log
 
@@ -70,13 +70,13 @@ Did three.
 | plan | related | PR #3 | third |
 `
 
-// TestSyncMidSection: a row inserted between two stored rows pushes,
-// for every kind of row, and gets its natural slug.
+// TestSyncMidSection: a row inserted between two stored rows pushes, for every kind of row, and gets its natural slug.
+// A paragraph inserted in Project Background, and an entry for a task in Task Breakdown, change what's stored.
 func TestSyncMidSection(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ name, old, new, slug string }{
-		{"background", "First paragraph.", "First paragraph.\n\nSecond paragraph.", "background_2"},
-		{"breakdown", "Design one.", "Design one.\n\n### Task 1.2 — Second\n\nDesign two.", "breakdown_task_1.2"},
+		{"background", "First paragraph.", "First paragraph.\n\nSecond paragraph.", ""},
+		{"breakdown", "**Design**: one.", "**Design**: one.\n\n### Task 1.2 — Second\n\n**Design**: two.", ""},
 		{"log", "Did one.", "Did one.\n\n### Task 1.2 — Second ✅\n\nDid two.", "log_task_1.2"},
 		{"todo", "- [ ] First to-do", "- [ ] First to-do\n- [ ] Second to-do", "todo-3"},
 		{"blocker", "| first ask | resolved 2026-12-01: done", "| first ask | resolved 2026-12-01: done\n| 1.3 | — | external | second ask | resolved 2026-12-01: done", "external_1.3_3"},
@@ -99,6 +99,12 @@ func TestSyncMidSection(t *testing.T) {
 			end := i + strings.Index(s[i:], "\n")
 			writeFile(t, md, s[:end]+strings.TrimPrefix(c.new, c.old)+s[end:])
 			f, _ := pushOK(t, md, db)
+			if c.slug == "" {
+				if f.Created != 0 || f.Updated != 1 || !strings.Contains(readFile(t, f.Base), "two.") && !strings.Contains(readFile(t, f.Base), "Second paragraph.") {
+					t.Errorf("want 1 row updated: %+v", f)
+				}
+				return
+			}
 			if f.Created != 1 {
 				t.Errorf("created %d rows, want 1: %+v", f.Created, f)
 			}

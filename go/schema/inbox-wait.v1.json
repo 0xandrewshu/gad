@@ -4,12 +4,15 @@
   "title": "gad inbox wait, version 1",
   "description": "Output of `gad inbox wait`: something is queued for an agent (queued true, with a pointer and none of the user's words), or nothing came within the limit.",
   "type": "object",
-  "required": ["queued", "waited_seconds"],
+  "required": ["queued", "waited_seconds", "scope"],
   "properties": {
     "queued": {"type": "boolean"},
     "waited_seconds": {"type": "integer", "minimum": 0},
+    "scope": {"enum": ["global", "repo"], "description": "What the wait looked at: every repo's plans and requests about none (global), or one repo's (repo)"},
     "item": {"enum": ["blocker", "request"], "description": "What is queued: a question or an action (blocker), or a user's message on a request."},
     "ref": {"type": "string", "description": "<plan>:<number> for a blocker, such as 2026-12-01-demo:B2; r<number> for a request, such as r12"},
+    "repo": {"type": "string", "description": "A blocker only: its plan's repo, as plans store it, or empty when the plan has none"},
+    "repos": {"type": "array", "items": {"type": "string"}, "description": "A request only: the repos of the plans it's about, sorted; empty when it's about none"},
     "step": {"type": "string", "description": "clarify or changes when the reply sends the question back, else empty"},
     "more": {"type": "integer", "minimum": 0, "description": "How many others are queued"},
     "held": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Replies, as <plan>:<number>, that another session started on over 5 minutes ago and hasn't finished. gad runs start refuses them: the user says whether to take one over. Left out when there are none"},
@@ -22,6 +25,7 @@
   "then": {
     "required": ["item", "ref", "step", "more", "read"],
     "if": {"properties": {"item": {"const": "blocker"}}},
-    "then": {"required": ["start"]}
+    "then": {"required": ["start", "repo"]},
+    "else": {"required": ["repos"]}
   }
 }

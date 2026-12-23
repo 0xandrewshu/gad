@@ -209,7 +209,7 @@ func TestPage(t *testing.T) {
 	for _, s := range p.Sections {
 		kinds = append(kinds, string(s.Kind))
 	}
-	if got := strings.Join(kinds, " "); got != "task_list breakdown log  " {
+	if got := strings.Join(kinds, " "); got != "task_list breakdown log todos  " { // Future to-dos has gad's intro
 		t.Errorf("section kinds %q", got)
 	}
 	if e := p.Sections[1].Entries; len(e) != 1 || e[0] != (PageEntry{"breakdown_task_1.1", "Task 1.1 — add it"}) {

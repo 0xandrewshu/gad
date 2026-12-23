@@ -11,7 +11,9 @@ export type Side = 'left' | 'right'
 export type Open = Record<Side, boolean>
 export const startOpen = (): Open => ({ left: innerWidth >= BESIDE, right: innerWidth >= BOTH })
 
-type Sidebar = { label: string; content: ReactNode }
+/** A sidebar: its heading, what its Show and Hide buttons call it when that's more than its heading ("the plan panel"),
+ * and what's in it. */
+type Sidebar = { label: string; hide?: string; content: ReactNode }
 
 /** The page between two sidebars that can be hidden: both tabs have this layout. */
 export function Columns({ open, setOpen, left, right, className = '', children }: {
@@ -33,15 +35,15 @@ export function Columns({ open, setOpen, left, right, className = '', children }
   function onFollow(e: MouseEvent) {
     if (innerWidth < BESIDE && (e.target as Element).closest('a')) setOpen({ left: false, right: false })
   }
-  const sidebar = (side: Side, { label, content }: Sidebar) => (
+  const sidebar = (side: Side, { label, hide = label.toLowerCase(), content }: Sidebar) => (
     <>
-      <button type="button" className={`rail rail-${side}`} aria-label={`Show ${label.toLowerCase()}`} onClick={() => toggle(side)}>
+      <button type="button" className={`rail rail-${side}`} aria-label={`Show ${hide}`} onClick={() => toggle(side)}>
         {label}
       </button>
       <nav className={`side side-${side}`} aria-label={label} onClick={onFollow}>
         <div className="side-head">
           <strong>{label}</strong>
-          <button type="button" aria-label={`Hide ${label.toLowerCase()}`} onClick={() => toggle(side)}>
+          <button type="button" aria-label={`Hide ${hide}`} onClick={() => toggle(side)}>
             Hide
           </button>
         </div>

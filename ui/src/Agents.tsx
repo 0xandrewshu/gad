@@ -88,7 +88,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
           )}
         </p>
         <small>What you send waits for the next agent on this plan, which reviews it.</small>
-        <SubmitButton count={toSubmit(page, blockers).length} disabled={sending || toSubmit(page, blockers).length === 0} onClick={send} />
+        <SubmitButton className="mb-3 w-full" count={toSubmit(page, blockers).length} disabled={sending || toSubmit(page, blockers).length === 0} onClick={send} />
         {error && (
           <p className="failed" role="alert">
             {error}
@@ -108,7 +108,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
           <div className="batch">
             <BatchProgress batch={batch} on={on} />
             {going > 0 && (
-              <Button variant="text" onClick={halt}>
+              <Button variant="text" className="mt-1" onClick={halt}>
                 {going === 1 ? 'Stop it' : going === batch.items.length ? 'Stop all' : `Stop the other ${going}`}
               </Button>
             )}
@@ -124,7 +124,7 @@ export function Agents({ live, blockersOf }: { live: Live; blockersOf: (p: Live[
             {error}
           </p>
         )}
-        <SubmitButton count={toSubmit(page, blockers).length} disabled={sending || toSubmit(page, blockers).length === 0} onClick={send} />
+        <SubmitButton className="mb-3 w-full" count={toSubmit(page, blockers).length} disabled={sending || toSubmit(page, blockers).length === 0} onClick={send} />
         <small>{text}</small>
       </>
     )

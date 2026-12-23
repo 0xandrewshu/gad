@@ -213,12 +213,9 @@ func TestQuestionSentBack(t *testing.T) {
 		if got := getQuestion(t, f.Slug, db); got.Outcome == nil || *got.Outcome != mark || !got.Open {
 			t.Errorf("after a pull and a push: %+v", got)
 		}
-		// Sent back with blockers update, which makes no send_back comment, so the reply goes on the question. The user's
-		// own "Request changes:" is the exception: it's kept as a comment, to show who asked.
-		where := `with no comment to reply under: gad comments create '{"blocker_id": "`
-		if strings.HasPrefix(mark, plan.MarkChanges) {
-			where = `gad comments create '{"parent_id": "`
-		}
+		// Sent back by the user with blockers update: kept as a send_back comment, as the page keeps it, so the reply goes
+		// under it.
+		where := `gad comments create '{"parent_id": "`
 		if q, stderr := state(); q != "1.3" || !strings.Contains(stderr, "1.3: the user sent this question back") ||
 			!strings.Contains(stderr, where) {
 			t.Errorf("sent back: %s, %s", q, stderr)

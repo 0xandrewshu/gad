@@ -1,4 +1,6 @@
 import { X } from 'lucide-react'
+import { FIELD, Input, Textarea } from './components/Field'
+import { cn } from './lib/utils'
 import { Combobox } from '@base-ui/react/combobox'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from './components/Button'
@@ -101,15 +103,15 @@ export function RequestForm({
       <label htmlFor="rf-what" className="head">
         What should happen?
       </label>
-      <textarea id="rf-what" rows={text0 ? 14 : 8} value={text} autoFocus={autoFocus} readOnly={!!busy} onChange={(e) => setText(e.target.value)} />
+      <Textarea className="min-h-[12rem] text-md" id="rf-what" rows={text0 ? 14 : 8} value={text} autoFocus={autoFocus} readOnly={!!busy} onChange={(e) => setText(e.target.value)} />
       <div className="two">
         <div>
           <label htmlFor="rf-action" className="head">
             Action <span className="soft">Optional</span>
           </label>
-          <input
+          <Input
             id="rf-action"
-            className="wide"
+            className="w-full px-3"
             value={action}
             placeholder="Leave empty and the agent works it out"
             readOnly={!!busy}
@@ -204,7 +206,7 @@ function PlanPicker({ id, plans, pick, disabled }: { id: string; plans: Plan[]; 
       >
         <Combobox.Input
           id={id}
-          className="wide"
+          className={cn(FIELD, 'w-full px-3')}
           placeholder="+ Add a plan: type to find one"
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}

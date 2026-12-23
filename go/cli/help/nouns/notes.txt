@@ -1,4 +1,5 @@
-notes (the text of a plan's sections):
+notes, the old name (goes in a later release): gad plans update sets Project Background and Agent
+Instructions, and gad log create adds a Work Log entry. Its commands still run, each with a warning:
   list <plan> [--kind k] [--task t]  in plan order
   get <note>… [--markdown]
   create [json]                      {"plan_id", "kind": "log", "body"}; last in its section

@@ -27,9 +27,10 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   CRUD verbs of its own. The fourth is `skills`, whose `install` writes the agent skills gad was built with.
   A retired command stays registered as a
   usage error naming its replacement (`plans apply` → `gad sync push`).
-- **Six commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update`, `gad uninstall` and `gad serve`.** The
+- **Seven commands take no verb: `gad help`, `gad schema`, `gad version`, `gad update`, `gad uninstall`, `gad serve` and `gad respond`.** The
   first three describe gad itself. `gad update` replaces the installed gad, `gad uninstall` removes it, and neither opens a database. `gad serve` runs the web page and its API until interrupted, so it
-  prints no JSON: its address goes to stderr. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`), `gad update` and `gad uninstall` print text, since they're for people (see Output). `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
+  prints no JSON: its address goes to stderr. `gad respond` replaces itself with a Claude Code session, so it prints no JSON
+  either: `--dry-run` prints the command line on stdout, as text for a person. A new one goes in `verbless` in `help.go`, and in `topHelp`'s "commands with no verb". `gad version` (also `gad --version`), `gad update` and `gad uninstall` print text, since they're for people (see Output). `gad schema <name>` (plan, phase, task, note, blocker, link, artifact,
   comment, change, change_item, workspace, machine, run, request, or all) prints each field's name, type and one-line title, read from the
   JSON Schemas in `go/schema/` (the `title` of every property; `TestFieldTitles` requires one). Like
   help, its text goes to stderr; `--json` prints the definition as standalone JSON Schema on
@@ -56,8 +57,8 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   isn't a list of the active plans; `plans list` is. A flag that only makes sense inside one plan (`--phase`) still needs the plan's ID.
 
 - **Rows are named by ID or by reference.** A reference is a plan's slug (`plans render basic`),
-  or `<plan-slug>:<slug>` for anything in a plan (`tasks get basic:1.2`, `notes get
-  basic:log_task_1.2`). Where the plan is already known, a bare slug works too: a body item's
+  or `<plan-slug>:<slug>` for anything in a plan (`tasks get basic:1.2`, `phases get
+  basic:2`). Where the plan is already known, a bare slug works too: a body item's
   `phase_id`, `task_id`, `from_task_id`, `blocking_task_id` or `to_task_id` beside its `plan_id`
   (or its stored row's plan), and `--task` or `--phase` on a command that names the plan. A
   positional item argument always needs the full form. References resolve against the database
@@ -76,7 +77,9 @@ Code: `go/cli/cli.go` (dispatch, exit codes, output), `go/cli/help.go` and
   result, and `delete` prints what was removed. That way the agent never has to run a second
   command to see what happened, and a delete can be undone by sending its output to `create`.
 - **No prompts and no interactive mode.** `delete` doesn't ask first. Anyone who wants a preview
-  runs `--dry-run`. `gad uninstall --all`, which deletes every plan and backup, needs `--yes`.
+  runs `--dry-run`. `gad uninstall --all`, which deletes every plan and backup, needs `--yes`, and so does `gad skills
+  install`, which writes into the user's own skills folder: without it, it only previews (`--dry-run` is accepted as
+  that default).
 
 ## Input
 
@@ -118,8 +121,9 @@ A `[json]` argument is one of:
     from `config init`, `gad update` and `gad uninstall`, they're the only commands that write files, and the only path they take must end in `.md`, so an ID
     can't be mistaken for one. With `--all`, the argument is a directory instead (default `plans`), and
     the command covers every plan, all or none. Each write goes through a temporary file and a rename. It replaces `plans pull` and `plans apply`.
-  - `skills install` takes no path either: it writes `~/.claude/skills/`, or with `--project` the git root's
-    `.claude/skills/`, one folder a skill, replacing one that differs only with `--replace`.
+  - `skills install` takes no path either: it writes `~/.claude/skills/`, or with `--scope repo` the git root's
+    `.claude/skills/`, one folder a skill, replacing one that differs only with `--replace`, and writing only with
+    `--yes`.
   - `config init` takes no path. It writes `config.example.toml` (always) and `config.toml` (only
     when missing) in the global config dir; with `--repo` it writes `<git root>/.config/gad/config.toml`,
     refusing to replace one.
@@ -205,7 +209,7 @@ Every JSON input is a single object. Which kind of object it is depends on its k
   | `phases list`, several IDs, any bulk phases command | `{"phases": […]}` (`phases.v1.json`); `delete --force` adds `"tasks"` |   |
   | `plans render`, `tasks get --markdown`, `notes get --markdown` | **markdown**, the one exception |                                                          |
   | `plans validate`                | `{"plans": [{"file", "slug", "ok", "warnings", "errors"}]}` (`plans-validate.v1.json`), even on exit 1 or 4 | `validated N plans: …`; on exit 4, each draft |
-  | `notes get <id>`, `create`, `update` | `{"note": {…}}` (`note.v1.json`)     |                                                          |
+  | `log create`, and the old `notes get <id>`, `create`, `update` | `{"note": {…}}` (`note.v1.json`) |                                                          |
   | `notes list`, several IDs, any bulk notes command | `{"notes": […]}` (`notes.v1.json`) |                                       |
   | `changes list [<plan-id>]`      | `{"changes": […], "change_items": […]}` (`changes.v1.json`) |                        |
   | `changes undo <change-id>…`     | `{"change_id", "undone", "rows", "kept", "started"}` (`undo.v1.json`) | what was undone, what later work was kept, and the tasks started since |
@@ -247,10 +251,15 @@ Every JSON input is a single object. Which kind of object it is depends on its k
 | 2    | Usage error: unknown command, wrong arguments  | Run the `see:` command printed under the message             |
 | 3    | Saved, but the output couldn't be written      | Don't retry. Run the command stderr suggests to see the result |
 | 4    | The input needs a fix stderr describes          | Fix it as stderr says (for `plans convert`: append the drafted `## Blockers` and `## Links`, checked), then retry |
+| 5    | `gad inbox wait` only: nothing came within its limit | Wait again; stdout has its JSON, which needn't be read |
 
 Exit 4 is for input that is well formed but incomplete in a way gad can describe and partly
 draft, so an agent can tell "fix the plan and retry" from a real failure. Nothing is printed on
 stdout and nothing is saved, as for 1.
+
+Exit 5 lets a session that `gad inbox wait` woke, when the wait ended in the background, tell from the
+exit code alone that nothing came, which is all the notice of its end carries: it waits again without
+spending a model call to read the output.
 
 ### Messages
 

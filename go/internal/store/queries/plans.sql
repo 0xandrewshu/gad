@@ -14,6 +14,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 UPDATE plans SET slug = ?, title = ?, objective = ?, created_at = ?, updated_at = ?
 WHERE id = ?;
 
+-- name: SetPlanSections :exec
+-- A save's Project Background and Agent Instructions, as markdown without their headings; NULL for none. The plan's
+-- updated_at is the save's to set, with the rest of the plan.
+UPDATE plans SET background = ?, instructions = ? WHERE id = ?;
+
 -- name: SetPlanStatus :exec
 -- Tx.SetPlanStatus, for `gad plans update` with a status; a save never changes it.
 UPDATE plans SET status = ?, updated_at = ? WHERE id = ?;
@@ -25,6 +30,16 @@ UPDATE plans SET tags = ?, updated_at = ? WHERE id = ?;
 -- name: SetPlanPriority :exec
 -- Tx.SetPlanPriority, for `gad plans update` with a priority and the page's control; a save never changes it.
 UPDATE plans SET priority = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetPlanHumanReview :exec
+-- Tx.SetPlanReview: when the user last reviewed the plan, NULL to clear it. Not a change to the plan's contents, so
+-- updated_at stays; the history records it.
+UPDATE plans SET last_human_review_at = ? WHERE id = ?;
+
+-- name: SetPlanAIReview :exec
+-- Tx.SetPlanReview: when an AI review of the plan last finished, and its model; NULL clears both. updated_at stays,
+-- as for SetPlanHumanReview.
+UPDATE plans SET last_ai_review_at = ?, last_ai_review_model = ? WHERE id = ?;
 
 -- name: SetPlanOrigin :exec
 -- Where the plan was first stored: set once, so a plan that has a repo keeps it. updated_at stays, since the

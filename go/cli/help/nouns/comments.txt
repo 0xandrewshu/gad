@@ -1,5 +1,6 @@
 comments (what you and agents write to each other on a question or blocker):
-  list <plan> [--task t]   oldest first; parent_id is the comment one replies to
+  list <plan>              oldest first; parent_id is the comment one replies to
+  list --blocker <plan>:B2 one question's thread; --request <n>, a request's conversation
   get <comment>…
   create [json]            {"body"}, and task_id, blocker_id or parent_id (a reply)
   update <comment> [json]  body

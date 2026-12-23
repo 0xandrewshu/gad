@@ -266,7 +266,7 @@ func MergeWith(cache []byte, base, stored *plan.Document, newID plan.IDGen, opts
 		m.problem("plan: id %q isn't a lowercase UUIDv7", planID)
 	}
 	m.planID = planID
-	m.checkKeys("plan", c.Plan, append([]string{"id"}, planFields...))
+	m.checkKeys("plan", c.Plan, append([]string{"id", "review"}, planFields...)) // review is read-only: never merged
 	mergedPlan := m.mergeFields("plan", c.Plan, b.Plan, s.Plan, planFields, base != nil)
 	mergedPlan["id"] = jsonString(planID)
 	for _, f := range []string{"objective", "created_at"} {

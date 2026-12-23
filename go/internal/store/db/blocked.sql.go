@@ -171,7 +171,7 @@ func (q *Queries) SetTaskStatus(ctx context.Context, arg SetTaskStatusParams) er
 }
 
 const taskHasLog = `-- name: TaskHasLog :one
-SELECT EXISTS (SELECT 1 FROM notes WHERE task_id = ? AND kind = 'log')
+SELECT EXISTS (SELECT 1 FROM work_log WHERE task_id = ?)
 `
 
 // Whether a task has a Work Log entry: unblocking returns it to in_progress if so, else todo

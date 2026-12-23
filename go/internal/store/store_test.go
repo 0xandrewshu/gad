@@ -70,7 +70,7 @@ func TestOpenCreatesSchema(t *testing.T) {
 
 	var n int
 	err := s.DB().QueryRow(`SELECT count(*) FROM sqlite_schema
-		WHERE type = 'table' AND name IN ('plans', 'phases', 'tasks', 'notes', 'changes', 'change_items', 'blockers', 'links', 'workspaces', 'runs')`).Scan(&n)
+		WHERE type = 'table' AND name IN ('plans', 'phases', 'tasks', 'work_log', 'changes', 'change_items', 'blockers', 'links', 'workspaces', 'runs')`).Scan(&n)
 	if err != nil || n != 10 {
 		t.Fatalf("tables: got %d, %v; want 10", n, err)
 	}
@@ -91,8 +91,12 @@ func TestOpenCreatesSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := p.GetDBVersion(ctx); err != nil || v != 2 {
-		t.Fatalf("goose version: got %d, %v; want 2", v, err)
+	known, err := Known()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != known {
+		t.Fatalf("goose version: got %d, %v; want %d", v, err, known)
 	}
 
 	// Reopening the same file runs nothing new.
@@ -233,12 +237,12 @@ func TestTaskRowsAndHistory(t *testing.T) {
 		t.Fatalf("history of a no-op update: %d rows, %v; want 0", n, err)
 	}
 
-	exec(`INSERT INTO notes (id, plan_id, task_id, slug, title, kind, body, rank, created_at, updated_at)
-		VALUES ('n1', 'p1', 't1', 'log-1', '', 'log', '- did it', 'V', 'now', 'now')`)
+	exec(`INSERT INTO work_log (id, plan_id, task_id, slug, title, body, rank, created_at, updated_at)
+		VALUES ('n1', 'p1', 't1', 'log-1', '', '- did it', 'V', 'now', 'now')`)
 	exec(`DELETE FROM tasks WHERE id = 't1'`)
 	var tid sql.NullString
-	if err := d.QueryRow(`SELECT task_id FROM notes WHERE id = 'n1'`).Scan(&tid); err != nil || tid.Valid {
-		t.Fatalf("note after its task's delete: task_id %v, %v; want NULL", tid, err)
+	if err := d.QueryRow(`SELECT task_id FROM work_log WHERE id = 'n1'`).Scan(&tid); err != nil || tid.Valid {
+		t.Fatalf("Work Log entry after its task's delete: task_id %v, %v; want NULL", tid, err)
 	}
 }
 

@@ -1,0 +1,5 @@
+log (a plan's Work Log: what was done, and why):
+  create <plan> [json]   {"task": "1.2", "body": "- Tried it"}; title and task optional
+gad tasks finish --log adds the entry a task's finish writes. Project Background and Agent
+Instructions: gad plans update <plan> '{"background": "…"}'
+details: gad log create --help

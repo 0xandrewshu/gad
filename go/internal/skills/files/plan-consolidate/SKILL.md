@@ -234,7 +234,6 @@ Skip this phase when the project doesn't use gad.
    `Revise`. Open decisions don't stop it: they're questions in the new plan.
 2. **Store the new plan** without the carried tasks, then move them in one `gad tasks move` body, with `slug` set from the
    old-to-new map. Apply PHASE 5's rewrites to the carried tasks, and PHASE 6's links to the sources.
-3. **Add the question "Is this plan ready to start?"** to the new plan, holding up its first tasks, unless the user's `Go ahead` covered the work too.
 
 ## PHASE 7: ARCHIVE THE SOURCES MARKED ARCHIVE
 
@@ -273,8 +272,8 @@ Also check that `gad tasks list <source>` shows no task still `todo`, `in_progre
    - The new sequence as a phase table: new ID, short name, owner, status, and where it came from.
    - Then the files that were created, renamed or archived.
    - Then any tasks that were dropped, and why.
-3. **gad, when the project uses it**: say that the new plan is stored, and that its first tasks wait for the user's answer to "Is this
-   plan ready to start?".
+3. **gad, when the project uses it**: say that the new plan is stored, and waits for the user's review on its page (it shows as
+   not reviewed until they mark it). Start its tasks only when they ask you to, which the `Go ahead` may already have done.
 4. **Commit without asking**, before the report, and name the short SHAs in it, unless the project's
    AGENTS.md or CLAUDE.md says not to commit without asking. Plan-only changes go in their own
    commit (with gad there are none, unless the project still keeps a file of each plan). The archived moves are committed like any other change in the repo. Changes the user asks for after that are new

@@ -1,9 +1,10 @@
 import { ArrowLeft, ArrowRight, CircleCheck, Wrench } from 'lucide-react'
+import { Textarea } from './components/Field'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ArtifactIcon, MarkIcon } from './components/icons'
 import { CopyText } from './components/CopyText'
 import { adminHref } from './adminData'
-import { Button } from './components/Button'
+import { Button, buttonLink } from './components/Button'
 import { DataTable, type Column } from './components/DataTable'
 import { UndoDialog } from './UndoDialog'
 import { Coded, useNow } from './Agents'
@@ -310,7 +311,7 @@ function SummaryPart({ data, set }: { data: RequestPage; set: SetData<RequestPag
           </Button>
         )}
         {steps.length > 0 && (
-          <a className="btn" href={adminHref('activity')}>
+          <a className={buttonLink()} href={adminHref('activity')}>
             Show in Activity
           </a>
         )}
@@ -388,7 +389,7 @@ function Conversation({ data, set, reviews }: { data: RequestPage; set: SetData<
       <label htmlFor="reply" className="head">
         Reply to the agent
       </label>
-      <textarea id="reply" value={text} placeholder="Ask, explain, or say what to change" onChange={(e) => setText(e.target.value)} />
+      <Textarea id="reply" value={text} placeholder="Ask, explain, or say what to change" onChange={(e) => setText(e.target.value)} />
       {error && <p className="failed">{error}</p>}
       <div className="actions">
         <Button variant="go" disabled={busy || !text.trim()} onClick={go}>
@@ -986,6 +987,7 @@ function SubmitAgain({ data, set }: { data: RequestPage; set: SetData<RequestPag
       <h3>Agents</h3>
       {error && <p className="failed">{error}</p>}
       <SubmitButton
+        className="mb-3 w-full"
         count={toReview(data)}
         disabled={data.counts.blockers > 0}
         onClick={() => send<RequestPage>(`/api/requests/${data.request.slug}/submit`, {}).then((p) => set(p, 'saved'), (err: Error) => setError(err.message))}
@@ -1075,7 +1077,7 @@ function AboutPlans({ data, set }: { data: RequestPage; set: SetData<RequestPage
                 </a>
                 <div className="soft">{named[i]?.target ?? p.plan_slug}</div>
                 {p.role !== 'new' && (
-                  <Button variant="text" disabled={busy} aria-label={`Remove ${p.plan_slug}`} onClick={() => void remove(p)}>
+                  <Button variant="text" className="text-muted-foreground underline" disabled={busy} aria-label={`Remove ${p.plan_slug}`} onClick={() => void remove(p)}>
                     Remove
                   </Button>
                 )}

@@ -65,6 +65,11 @@
     }
   },
   "$defs": {
+    "rowID": {
+      "description": "A row's ID in the history: a UUIDv7, or for one of a plan's sections (entity plan_sections) the plan's ID and the section, \"<plan id>/background\" or \"<plan id>/instructions\".",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(/(background|instructions))?$"
+    },
     "uuidv7": {
       "description": "Lowercase, hyphenated UUIDv7 (RFC 9562).",
       "type": "string",
@@ -268,6 +273,55 @@
             "low",
             "lowest"
           ]
+        },
+        "review": {
+          "title": "when the user and an AI last reviewed the plan",
+          "description": "Read-only, in gad plans list's items (a plan document has none): gad plans review sets the times, and a save ignores it, so an item goes back in. Nothing waits on a review. Each count is the changes to the plan's text after that review (a task's status, an answer, a comment or a Work Log entry isn't one), 0 when it never happened.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "human_at",
+            "changes_since_human",
+            "ai_at",
+            "ai_model",
+            "changes_since_ai"
+          ],
+          "properties": {
+            "human_at": {
+              "title": "when the user last marked it reviewed",
+              "description": "RFC 3339, UTC; null if never.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "changes_since_human": {
+              "title": "changes to its text since the user's review",
+              "type": "integer",
+              "minimum": 0
+            },
+            "ai_at": {
+              "title": "when an AI review last finished",
+              "description": "RFC 3339, UTC; null if never.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ai_model": {
+              "title": "the model of that review",
+              "description": "As gad names it, such as opus_5.5; null if never.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "changes_since_ai": {
+              "title": "changes to its text since the AI's review",
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       }
     },
@@ -598,6 +652,11 @@
           "title": "when the row's contents last changed",
           "description": "When the row's contents last changed.",
           "$ref": "#/$defs/timestamp"
+        },
+        "kind": {
+          "title": "the section it belongs to",
+          "description": "A plan keeps notes of these kinds only: instructions (Agent Instructions), background (Project Background) and log (Work Log).",
+          "enum": ["instructions", "background", "log"]
         }
       },
       "unevaluatedProperties": false

@@ -244,3 +244,27 @@ test('a title in one short line', () => {
   assert.equal(shortTitle('Gift cards: pay for part of an order: step 1'), 'Gift cards')
   assert.equal(shortTitle('Gift cards at 10:30'), 'Gift cards at 10:30')
 })
+
+test('the Your review filter and the review columns, as gad plans list --review has them', () => {
+  const review = (human, changes, ai = null, aiChanges = 0) => ({ human_at: human, changes_since_human: changes, ai_at: ai, ai_model: ai && 'opus_5.5', changes_since_ai: aiChanges })
+  const plans = [
+    { ...p('never'), review: review(null, 0, '2026-12-20T10:00:00Z', 0) },
+    { ...p('behind'), review: review('2026-12-19T10:00:00Z', 4, '2026-12-19T10:00:00Z', 4) },
+    { ...p('current'), review: review('2026-12-21T10:00:00Z', 0) },
+    { ...p('far behind'), review: review('2026-12-18T10:00:00Z', 12) },
+    p('old server'), // sends no review: never reviewed
+  ]
+  const titles = (q) => filterPlans(plans, readFilters(q)).map((x) => x.title).join(', ')
+  assert.equal(titles('?review=none'), 'never, old server')
+  assert.equal(titles('?review=changed'), 'behind, far behind')
+  assert.equal(titles('?review=current'), 'current')
+  assert.equal(titles('?review=nope'), 'never, behind, current, far behind, old server')
+  const f = readFilters('?review=changed&state=active')
+  assert.equal(writeQuery(readSort(''), f), '?sort=-updated&state=active&review=changed')
+  assert.deepEqual(readFilters(writeQuery(readSort(''), f)), f)
+  // Never reviewed first, then the most changes since; the first click on a column sorts that way.
+  assert.equal(nextSort(readSort(''), 'review').down, true)
+  assert.equal(order(plans, '-review'), 'never old server far behind behind current')
+  assert.equal(order(plans, 'review'), 'current behind far behind never old server')
+  assert.equal(order(plans, '-ai_review'), 'current far behind old server behind never')
+})

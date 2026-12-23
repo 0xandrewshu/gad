@@ -17,7 +17,7 @@ export type Request = {
   id: string
   slug: string
   title: string
-  kind: 'close' | 'archive' | 'combine' | 'spin_off' | 'update' | 'new_plan' | 'general' | 'reopen' | 'undo'
+  kind: 'close' | 'archive' | 'combine' | 'spin_off' | 'update' | 'new_plan' | 'general' | 'reopen' | 'review' | 'undo'
   status: 'open' | 'ready' | 'review' | 'done' | 'dropped' // whose turn
   step: 'questions' | 'draft' | 'failed' | 'answers' | 'queued' | 'checking' | 'applying' | 'changed' | 'unchanged' | 'reopened' | null
   body: string | null
@@ -109,6 +109,7 @@ export type Change = {
   plan?: string
   task?: string
   status?: string
+  priority?: string
   title?: string
   body?: string
   to_plan?: string
@@ -384,6 +385,10 @@ export function parseAnswer(body: string, options: Parsed['options']): { key: st
 export const requestsOfPlan = <R extends Pick<Request, 'slug' | 'plans'>>(rs: R[], planID: string) =>
   rs.filter((r) => r.plans.some((p) => p.plan_id === planID)).sort((a, b) => Number(b.slug) - Number(a.slug))
 
+/** The plan's unfinished review request, for the AI's review pill. */
+export const reviewing = <R extends Pick<Request, 'slug' | 'plans' | 'kind' | 'status'>>(rs: R[], planID: string) =>
+  requestsOfPlan(rs, planID).find((r) => r.kind === 'review' && inFlight(r))
+
 /** The plan's unfinished request to close or to reopen it, unless it's a draft, which only says what it would do. */
 export const turning = <R extends Pick<Request, 'slug' | 'plans' | 'kind' | 'status' | 'check_only'>>(rs: R[], planID: string, to: 'close' | 'reopen') =>
   requestsOfPlan(rs, planID).find((r) => inFlight(r) && !r.check_only && (r.kind === to || (to === 'close' && r.kind === 'archive')))
@@ -395,6 +400,10 @@ export function lastChecks(cs: ReqComment[]): ReqComment[] {
   return checks.filter((c) => c.created_at === at)
 }
 
+/** A new task's priority after what describes it, when it isn't the default, as the server's priorityWords
+ * (api/replychanges.go). */
+const priorityWords = (p?: string) => (!p || p === 'medium' ? '' : `, ${p[0].toUpperCase()}${p.slice(1)} priority`)
+
 /** A proposed change, in words: what gad will do. */
 export function changeText(c: Change): string {
   switch (c.op) {
@@ -402,14 +411,16 @@ export function changeText(c: Change): string {
       return `Mark ${c.plan} ${c.status}`
     case 'task_status':
       return `Mark ${c.task} ${c.status}`
+    case 'task_priority':
+      return `Set ${c.task}'s priority to ${c.priority}`
     case 'note':
-      return `Add the section “${c.title}” to ${c.plan}`
+      return `Add the note “${c.title}” to ${c.plan}`
     case 'task':
-      return `Add the task “${c.title}” to ${c.plan}`
+      return `Add the task “${c.title}” to ${c.plan}${priorityWords(c.priority)}`
     case 'edit':
       return c.new ? `In ${c.task || c.plan}, change “${c.old}” to “${c.new}”` : `In ${c.task || c.plan}, remove “${c.old}”`
     case 'todo':
-      return `Add the to-do “${c.title}” to ${c.plan}`
+      return `Add the to-do “${c.title}” to ${c.plan}${priorityWords(c.priority)}`
     case 'link':
       return `Link ${c.plan} to ${c.to_plan} (${c.kind})`
     case 'blocker':
@@ -435,6 +446,7 @@ export const KIND_DOES: Record<Request['kind'], string[]> = {
   new_plan: ['Read what you asked and the plans it names', 'Draft the new plan, for you to apply'],
   general: ['Work out what you asked, and answer it', 'Draft any changes to plans, for you to apply'],
   reopen: ['Check why it was closed, and what changed since', 'Mark the plan active again, with the tasks to take up again', 'Note that it was reopened, and why'],
+  review: ['Look for what contradicts itself, the code or other plans', 'Ask you what only you can settle, and draft the fixes', 'Record an AI review of the plan'],
 }
 
 /** The kind of request an action asks for, from its first word, as the server's KindOfAction (store/requests.go)
@@ -442,13 +454,13 @@ export const KIND_DOES: Record<Request['kind'], string[]> = {
 export function kindOfAction(action: string): Request['kind'] {
   const verb = action.toLowerCase().trim().split(' ')[0].replace(/^[.,:;!]+|[.,:;!]+$/g, '')
   if (verb === 'archive') return 'close' // Archive and Close are one action: the agent picks completed or archived
-  if (verb === 'close' || verb === 'update' || verb === 'reopen') return verb
+  if (verb === 'close' || verb === 'update' || verb === 'reopen' || verb === 'review') return verb
   if (verb === 'new' || verb === 'create') return 'new_plan'
   return 'general'
 }
 
-/** "Review plan", beside a plan's "+ New request": a request already written, to edit before it's sent. "Review" is no
- * kind of the server's, so its agent goes by the words (kindOfAction: general). */
+/** "Review plan", beside a plan's "+ New request": a request already written, to edit before it's sent. Its action makes it
+ * a review request (kindOfAction), as ticking the AI's review pill does without the words. */
 export const REVIEW = {
   label: 'Review plan',
   hint: 'Find inconsistencies, and plans that need an update',
@@ -467,7 +479,7 @@ Propose a fix for each thing you find, in whichever plan it's in. Ask me where o
 export function fitsAction(p: { status: string; request?: { holds: boolean; in_words?: boolean } | null }, action: string): boolean {
   const shut = p.status === 'completed' || p.status === 'archived'
   const kind = kindOfAction(action)
-  const words = kind === 'update' || kind === 'general' // several of these may be open on a plan
+  const words = kind === 'update' || kind === 'general' || kind === 'review' // several of these may be open on a plan (one review)
   if (p.request?.holds && !(words && p.request.in_words)) return false
   if (kind === 'reopen') return shut
   return words || !shut

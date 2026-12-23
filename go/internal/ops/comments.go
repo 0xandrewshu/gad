@@ -194,6 +194,19 @@ func ListComments(ctx context.Context, tx *store.Tx, _ Deps, in PlanGetInput) ([
 	return tx.Comments(ctx, in.ID)
 }
 
+// BlockerCommentsInput names one question or action: <plan>:B2, or its ID.
+type BlockerCommentsInput struct{ Ref string }
+
+// ListBlockerComments returns one question's or action's thread, oldest first: the comments ListComments gives for
+// its plan that are on it, replies included.
+func ListBlockerComments(ctx context.Context, tx *store.Tx, _ Deps, in BlockerCommentsInput) ([]plan.Comment, error) {
+	id, err := InTx(ctx, tx).Item("blocker", in.Ref, "")
+	if err != nil {
+		return nil, err
+	}
+	return tx.BlockerComments(ctx, id)
+}
+
 // GetComments returns the comments with the given IDs.
 func GetComments(ctx context.Context, tx *store.Tx, _ Deps, in IDsGetInput) ([]plan.Comment, error) {
 	out := make([]plan.Comment, 0, len(in.IDs))

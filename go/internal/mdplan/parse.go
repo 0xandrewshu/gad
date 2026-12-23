@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ type parser struct {
 	rowAt     map[string]int // task ID -> offset of its Task List row
 	readWaits bool           // "Waits on …" in Brief comments adds what the Blockers section doesn't have (ParseNew)
 	rows      []waitRow      // rows of the Blockers table that wait on an entry under it
+	keepGad   bool           // keep gad's own text that came without an ID (IsGadText), as sectionIntros needs
 }
 
 func (p *parser) line(offset int) int { return bytes.Count(p.src[:offset], []byte("\n")) + 1 }
@@ -95,6 +97,17 @@ func parseOpts(src []byte, slug string, gen plan.IDGen, allowMissing bool) (plan
 }
 
 func parseWith(p *parser, slug string, allowMissing bool) (plan.Document, []Warning, error) {
+	made := map[string]bool{} // the IDs gen made: for lines the markdown gave none
+	if outer := p.gen; outer != nil {
+		p.gen = func() string {
+			id := outer()
+			for bytes.Contains(p.src, []byte(id)) { // one the file has already: only a test's numbered IDs can be
+				id = outer()
+			}
+			made[id] = true
+			return id
+		}
+	}
 	src, gen := p.src, p.gen
 	root := md.Parser().Parse(text.NewReader(src))
 
@@ -210,6 +223,11 @@ func parseWith(p *parser, slug string, allowMissing bool) (plan.Document, []Warn
 	})
 	d.ConvertDecisions()
 	sortUserBlockers(&d)
+	if !p.keepGad { // text gad writes itself, read back from a render: not the plan's own (a stored copy has its ID)
+		all := d // IsGadText reads the whole document, so it's judged before any note goes
+		all.Notes = slices.Clone(d.Notes)
+		d.Notes = slices.DeleteFunc(d.Notes, func(n plan.Note) bool { return made[n.ID] && IsGadText(n, all) })
+	}
 	d.DeriveSlugs()
 	if err := d.Validate(); err != nil {
 		return plan.Document{}, p.warnings, err

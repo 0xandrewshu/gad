@@ -266,11 +266,15 @@ func TestOpenIf(t *testing.T) {
 	if asked != "" {
 		t.Errorf("asked %q with nothing to upgrade", asked)
 	}
-	if _, err := OpenIf(ctx, filepath.Join(t.TempDir(), "new.db"), ask, BackupOptions{}); !errors.Is(err, no) || asked != "0 to 2;" {
+	known, err := Known()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenIf(ctx, filepath.Join(t.TempDir(), "new.db"), ask, BackupOptions{}); !errors.Is(err, no) || asked != fmt.Sprintf("0 to %d;", known) {
 		t.Errorf("a refused create: %v, asked %q", err, asked)
 	}
 	asked = ""
-	if _, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), ask, BackupOptions{}); !errors.Is(err, no) || asked != "2 to 900;" {
+	if _, err := open(ctx, path, withMigration(t, "ALTER TABLE plans ADD COLUMN extra TEXT;"), ask, BackupOptions{}); !errors.Is(err, no) || asked != fmt.Sprintf("%d to 900;", known) {
 		t.Errorf("a refused upgrade: %v, asked %q", err, asked)
 	}
 	if got := backups(t, path); len(got) != 0 {

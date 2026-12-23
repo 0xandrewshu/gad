@@ -1,6 +1,7 @@
 import { Fragment, memo, useLayoutEffect } from 'react'
 import { Columns, type Open } from './Columns'
 import { Html } from './Html'
+import { PlanPanel } from './PlanPanel'
 import { Artifacts, Contents } from './Sidebars'
 import { useReading } from './reading'
 import { headBottom } from './stickyHead'
@@ -11,7 +12,8 @@ import { sectionsOf, type Page, type PlanView, type Section } from './plan'
 import type { Turning } from './StatusCard'
 import { Workspaces } from './Workspaces'
 
-/** One of the two tabs that show the plan itself, with its headings on the left and the plan's artifacts on the right. */
+/** One of the two tabs that show the plan itself, with its headings and artifacts on the left and the plan's panel on the
+ * right. */
 export function PlanTab({ live, view, anchor, open, setOpen, turning }: { live: Live; view: PlanView; anchor: string; open: Open; setOpen: (o: Open) => void; turning: Turning }) {
   const { page } = live
   const sections = sectionsOf(page, view)
@@ -38,8 +40,19 @@ export function PlanTab({ live, view, anchor, open, setOpen, turning }: { live: 
       open={open}
       setOpen={setOpen}
       className="plan-tab"
-      left={{ label: 'Contents', content: <Contents sections={sections} at={at || (sections[0]?.anchor ?? '')} /> }}
-      right={{ label: 'Artifacts', content: <Artifacts page={page} /> }}
+      left={{
+        label: 'Contents',
+        content: (
+          <>
+            <Contents sections={sections} at={at || (sections[0]?.anchor ?? '')} />
+            <div className="side-part">
+              <h3>Artifacts</h3>
+              <Artifacts page={page} />
+            </div>
+          </>
+        ),
+      }}
+      right={{ label: 'Plan', hide: 'the plan panel', content: <PlanPanel live={live} turning={turning} /> }}
     >
       {view === 'summary' && <Summary live={live} turning={turning} />}
       {sections.map((s) => (

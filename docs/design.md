@@ -212,3 +212,34 @@ A value of its own is right only where it's not rhythm:
 
 Tags aren't pills. The radii that aren't tokens are circles (`50%`: dots) and the ends of a thin bar
 (`2px`).
+
+## Components
+
+The shared pieces of the page are components in `ui/src/components/`. Use them, not an element styled on its own:
+`docs/frontend.md` says how they're built. Their looks come from the tokens above, through Tailwind's names for them:
+
+| Tailwind's name                    | gad's token             |
+|------------------------------------|-------------------------|
+| `background`, `popover`            | `--bg`                  |
+| `foreground`                       | `--ink`                 |
+| `card`                             | `--side`                |
+| `primary`, `primary-foreground`    | `--cta`, `--on-cta`     |
+| `secondary`, `muted`               | `--code`                |
+| `muted-foreground`                 | `--soft`                |
+| `accent`                           | `--hover`               |
+| `border`, `input`                  | `--line`                |
+| `ring`                             | `--focus`               |
+| `destructive`                      | `--bad`                 |
+| `link`, `pick`, `run`, `done`, `cta-edge`, `cta-button`, `on-cta-button` | the token of the same name |
+| `font-regular`, `font-strong`, `font-bold` | the three weights |
+| `text-xs` to `text-2xl`, `rounded-sm` to `rounded-lg` | the sizes and corners of the same name |
+| a step of spacing (`p-1`)          | 3px, `--space-2`: `p-2` is `--space-3`, `p-4` `--space-5`, `p-8` `--space-7` |
+
+| Component                      | Use it for                                  | Its kinds, and their tokens                                                                                  |
+|--------------------------------|---------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+| `Button` (`buttonLink()` for a link that looks like one) | An action                 | `default`: outlined in `--line`, `--hover` over it. `go`: the main action, `--cta` with `--cta-edge`. `submit`: outlined until there's something to send, then `go`'s. `text`: looks like a link, `--link`. `banner`: on a `--cta` banner, `--cta-button`. `bare`: its classes alone |
+| `Tag`                          | A short label beside an item                | `plain` on `--code`; `you` (waits on the user) on `--cta`; `run` (an agent's work) in `--run`; `ok` (done) in `--done`; `quiet` in `--soft`, no fill; `server` on `--pick` in `--link`; `revoked`, struck through |
+| `Input`, `Select`, `Textarea` (`Field.tsx`) | Text fields and menus          | One look: `--bg`, a line of `--line`, the text's colour, `--radius-md`. `FILTER` caps a filter's width     |
+| `Dialog`                       | A choice that stops the page                | Over `--backdrop`, `--bg`, `--radius-lg`                                                                      |
+| `Drawer`                       | A form or detail beside the page            | `--bg`, a line of `--line` on its left, `--shadow-soft`                                                       |
+| `DataTable`, `Table`           | Rows of data, sortable, a page at a time    | Rows ruled in `--line` and striped in `--stripe`; a sorted heading in `--ink`. Cells and columns are still `main.css`'s |

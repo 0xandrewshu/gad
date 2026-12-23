@@ -154,3 +154,45 @@ func TestBackgroundChannel(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateWordingOnChannel: on the rc channel, gad update --check names the newest build on that channel, not the
+// latest release, which the installed rc may be newer than.
+func TestUpdateWordingOnChannel(t *testing.T) {
+	old := version
+	t.Cleanup(func() { version = old })
+	t.Setenv("PATH", t.TempDir()) // no gh, whose login would be a token
+	script := func(v string) []byte { return []byte("#!/bin/sh\necho 'Current version: " + v + "'\n") }
+	const dev = "acme/gad-dev"
+	for _, tc := range []struct {
+		name, channel, installed, want string
+	}{
+		{"the newest rc", "rc", "0.3.0-rc.1", "this gad, v0.3.0-rc.1, is the newest build on the rc channel"},
+		{"newer than the rc channel", "rc", "0.3.0-rc.2", "this gad, v0.3.0-rc.2, is newer than the newest build on the rc channel, v0.3.0-rc.1"},
+		{"the latest release", "release", "0.2.0", "this gad, v0.2.0, is the latest release"},
+		{"newer than the latest release", "release", "0.3.0-rc.1", "this gad, v0.3.0-rc.1, is newer than the latest release, v0.2.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			version = "v" + tc.installed
+			gh := releasetest.New(t)
+			gh.Publish(t, "v0.2.0", script("0.2.0"))
+			gh.Private(dev)
+			gh.PublishIn(t, dev, "v0.3.0-rc.1", script("0.3.0-rc.1"))
+			global, exe := t.TempDir(), filepath.Join(t.TempDir(), "gad")
+			if err := os.WriteFile(exe, script(tc.installed), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cfg := "[update]\nchannel = \"" + tc.channel + "\"\nrc_repo = \"" + dev + "\"\n"
+			if err := os.WriteFile(filepath.Join(global, "config.toml"), []byte(cfg), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env, out, errb := configEnv(t, global, t.TempDir(), map[string]string{"GAD_GITHUB_API_URL": gh.URL, "GH_TOKEN": releasetest.Token})
+			env.Executable = func() (string, error) { return exe, nil }
+			if code := Run(env, []string{"update", "--check"}); code != ExitOK {
+				t.Fatalf("exit %d: %s", code, errb)
+			}
+			if got := strings.TrimSpace(out.String()); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

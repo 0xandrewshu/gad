@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { Textarea } from './components/Field'
 import { Button } from './components/Button'
 
 export type Box = {
@@ -28,7 +29,7 @@ export function CommentBox({ value, onChange, post }: Box) {
   return (
     <div className="add-comment">
       <h3 id={label}>Conversation</h3>
-      <textarea aria-labelledby={label} value={value} readOnly={busy} placeholder="Ask or note something. This doesn’t answer anything." onChange={(e) => onChange(e.target.value)} />
+      <Textarea aria-labelledby={label} value={value} readOnly={busy} placeholder="Ask or note something. This doesn’t answer anything." onChange={(e) => onChange(e.target.value)} />
       {error && (
         <p className="failed" role="alert">
           {error}

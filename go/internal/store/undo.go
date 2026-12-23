@@ -94,14 +94,15 @@ type undoItem struct {
 }
 
 // undoTables are the tables with history, each after those it points at.
-var undoTables = []string{"plans", "phases", "tasks", "notes", "blockers", "blocker_waits", "links", "artifacts", "artifact_tasks", "comments"}
+var undoTables = []string{"plans", "plan_sections", "phases", "tasks", "work_log", "blockers", "blocker_waits", "links", "artifacts", "artifact_tasks", "comments"}
 
 // undoRefs are the columns that point at another row, by table. (Every table's plan_id is added below.)
 var undoRefs = map[string]map[string]string{
 	"plans":          {},
 	"phases":         {},
 	"tasks":          {"phase_id": "phases"},
-	"notes":          {"task_id": "tasks"},
+	"plan_sections":  {},
+	"work_log":       {"task_id": "tasks"},
 	"blockers":       {"watched_task_id": "tasks"},
 	"blocker_waits":  {"task_id": "tasks", "waiting_blocker_id": "blockers", "blocker_id": "blockers"},
 	"links":          {"from_task_id": "tasks", "to_plan_id": "plans", "to_task_id": "tasks"},
@@ -121,7 +122,8 @@ func init() {
 // restorers write a row as JSON to each table, adding or replacing it.
 func restorers(q *db.Queries) map[string]func(context.Context, string) error {
 	return map[string]func(context.Context, string) error{
-		"plans": q.RestorePlan, "phases": q.RestorePhase, "tasks": q.RestoreTask, "notes": q.RestoreNote, "blockers": q.RestoreBlocker,
+		"plans": q.RestorePlan, "phases": q.RestorePhase, "tasks": q.RestoreTask, "work_log": q.RestoreWorkLog, "blockers": q.RestoreBlocker,
+		"plan_sections": q.RestorePlanSection,
 		"blocker_waits": q.RestoreBlockerWait, "links": q.RestoreLink, "artifacts": q.RestoreArtifact, "artifact_tasks": q.RestoreArtifactTask, "comments": q.RestoreComment,
 	}
 }
@@ -129,7 +131,8 @@ func restorers(q *db.Queries) map[string]func(context.Context, string) error {
 func deleters(q *db.Queries) map[string]func(context.Context, string) error {
 	return map[string]func(context.Context, string) error{
 		"plans":  func(ctx context.Context, id string) error { _, err := q.DeletePlan(ctx, id); return err },
-		"phases": q.DeletePhase, "tasks": q.DeleteTask, "notes": q.DeleteNote, "blockers": q.DeleteBlocker,
+		"phases": q.DeletePhase, "tasks": q.DeleteTask, "work_log": q.DeleteWorkLog, "blockers": q.DeleteBlocker,
+		"plan_sections": q.ClearPlanSection,
 		"blocker_waits": q.DeleteBlockerWait, "links": q.DeleteLink, "artifacts": q.DeleteArtifact, "artifact_tasks": q.DeleteArtifactTask, "comments": q.DeleteComment,
 	}
 }
@@ -217,6 +220,12 @@ func (t *Tx) canUndo(ctx context.Context, ids []string) error {
 		}
 		if c.Command == "baseline" {
 			return fmt.Errorf("change %s is the start of the history, with everything that was stored before it: it can't be undone", id)
+		}
+		if old, err := t.q.ChangeHasEntity(ctx, db.ChangeHasEntityParams{ChangeID: id, Entity: "notes"}); err != nil {
+			return err
+		} else if old {
+			return fmt.Errorf("change %s changed a plan's sections before gad kept them as Project Background, Agent "+
+				"Instructions and the Work Log, which changed their shape: it can't be undone. Make the change again by hand", id)
 		}
 		if by, err := t.undoneBy(ctx, c); err != nil {
 			return err
@@ -347,6 +356,9 @@ func (u *undo) load(ctx context.Context, ids []string) error {
 				continue
 			}
 			seenItem[i.ID] = true
+			if i.Entity == "notes" { // from before the sections had columns: such a change can't be undone (canUndo)
+				continue
+			}
 			it := undoItem{id: i.ID, change: i.ChangeID, key: key, op: i.Op}
 			if err := json.Unmarshal([]byte(i.Row), &it.row); err != nil {
 				return fmt.Errorf("change item %s: %w", i.ID, err)
@@ -457,7 +469,7 @@ func derived(entity, column string, a, b any) bool {
 	case "rank":
 		return true
 	case "slug":
-		return entity == "notes" || entity == "blockers" || entity == "links"
+		return entity == "work_log" || entity == "blockers" || entity == "links"
 	}
 	return false
 }
@@ -917,6 +929,10 @@ func (u *undo) ref(key string) string {
 		return "the wait of " + u.ref("blockers/"+s("waiting_blocker_id")) + " on " + u.ref("blockers/"+s("blocker_id"))
 	case "artifact_tasks":
 		return u.ref("artifacts/"+s("artifact_id")) + " for " + u.ref("tasks/"+s("task_id"))
+	case "plan_sections":
+		return "section " + plan.TaskRef(u.slugs[s("plan_id")], s("field"))
+	case "work_log":
+		return "Work Log entry " + plan.TaskRef(u.slugs[s("plan_id")], s("slug"))
 	}
 	return strings.TrimSuffix(e, "s") + " " + plan.TaskRef(u.slugs[s("plan_id")], s("slug"))
 }

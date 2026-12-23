@@ -52,6 +52,37 @@ type Plan struct {
 	// does the status, and a new plan is PriorityMedium: plans update, and a markdown header's **Priority** line, set
 	// it. Loaded plans always have it.
 	Priority Priority `json:"priority,omitempty"`
+	// Review is when the user and an AI last reviewed the plan, with how many changes to its text came after each.
+	// Read-only, like a list item's counts: a stored plan's list (gad plans list, the Plans page) fills it, a save ignores it, and gad plans review sets the
+	// times. nil in a plan document.
+	Review *Review `json:"review,omitempty"`
+}
+
+// Review is a plan's review times. A time is nil when that review never happened, and its count is then 0.
+// Nothing waits on a review: it's shown only.
+type Review struct {
+	HumanAt      *string `json:"human_at"`            // when the user last marked the plan reviewed (RFC 3339, UTC)
+	HumanChanges int     `json:"changes_since_human"` // changes to the plan's text since then
+	AIAt         *string `json:"ai_at"`               // when an AI review last finished
+	AIModel      *string `json:"ai_model"`            // that review's model, as gad names it ("opus_5.5")
+	AIChanges    int     `json:"changes_since_ai"`    // changes to the plan's text since then
+}
+
+// ReviewFilters are plans list's --review values: never reviewed by the user, changed since their review, or not.
+var ReviewFilters = []string{"none", "changed", "current"}
+
+// Matches reports whether a plan with review r passes plans list's --review filter f.
+func (r *Review) Matches(f string) bool {
+	switch {
+	case f == "":
+		return true
+	case r == nil || r.HumanAt == nil:
+		return f == "none"
+	case r.HumanChanges > 0:
+		return f == "changed"
+	default:
+		return f == "current"
+	}
 }
 
 // TagRule is what a tag may be: lower-case letters, digits and hyphens, 1 to 32 characters, starting with a letter
@@ -219,6 +250,14 @@ var NoteKinds = []NoteKind{
 	NoteLog, NoteAdditional, NoteTodos,
 }
 
+// KeptNoteKinds are the kinds of note a plan keeps as text: Agent Instructions, Project Background and the Work Log.
+// The other kinds are what a markdown file has that gad writes itself (headings, intros) or that belongs in a note
+// artifact; a save refuses them.
+var KeptNoteKinds = []NoteKind{NoteInstructions, NoteBackground, NoteLog}
+
+// Kept reports whether a plan keeps notes of kind k (KeptNoteKinds).
+func (k NoteKind) Kept() bool { return slices.Contains(KeptNoteKinds, k) }
+
 // Valid reports whether k is one of the NoteKind constants.
 func (k NoteKind) Valid() bool { return slices.Contains(NoteKinds, k) }
 
@@ -349,9 +388,15 @@ func ValidPhaseSlug(slug string) bool { return phaseSlugRe.MatchString(slug) }
 func ValidTodoSlug(slug string) bool { return todoSlugRe.MatchString(slug) }
 
 // ValidDerivedSlug reports whether slug looks like a note's, blocker's or link's: log_task_1.2,
-// background_1, task_1.2_1.1, related_plan_plan-b; or a placeholder, log-3. gad derives these
+// log_1, task_1.2_1.1, related_plan_plan-b; or a placeholder, log-3. gad derives these
 // slugs at every save (DeriveSlugs), so Validate doesn't check them; this is for references.
 func ValidDerivedSlug(slug string) bool { return derivedSlugRe.MatchString(slug) }
+
+// ValidNoteSlug reports whether slug looks like a note's: a derived slug, or the name of a section kept as one text,
+// background or instructions.
+func ValidNoteSlug(slug string) bool {
+	return ValidDerivedSlug(slug) || slug == string(NoteBackground) || slug == string(NoteInstructions)
+}
 
 // ValidID reports whether id is a lowercase, hyphenated UUIDv7.
 func ValidID(id string) bool { return uuidV7Re.MatchString(id) }

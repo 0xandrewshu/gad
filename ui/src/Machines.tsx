@@ -1,3 +1,4 @@
+import { Tag } from './components/Tag'
 import { useEffect } from 'react'
 import { get, useGet } from './api'
 import { DataTable, type Column } from './components/DataTable'
@@ -112,9 +113,9 @@ const COLUMNS: Column<PageMachine>[] = [
     cell: (m) => {
       const state = machineState(m)
       return (
-        <span className={`tag-state ${state.cls}`} title={m.revoked_at ? `Revoked ${m.revoked_at}: its token no longer works, and its history stays.` : undefined}>
+        <Tag tone={state.tone} title={m.revoked_at ? `Revoked ${m.revoked_at}: its token no longer works, and its history stays.` : undefined}>
           {state.text}
-        </span>
+        </Tag>
       )
     },
   },
